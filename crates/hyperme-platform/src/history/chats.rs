@@ -8,9 +8,10 @@
 
 use std::path::PathBuf;
 
+use hyperme_core::agent::access::Stored;
 use hyperme_core::agent::label::{Label, Mark, Used};
 use hyperme_core::config::{self, Retention};
-use hyperme_core::outgoing::OTHERS;
+use hyperme_core::outgoing::{OTHERS, SEARCHES};
 use hyperme_core::traits::{DictationId, Error};
 use rusqlite::{Connection, params};
 
@@ -161,7 +162,7 @@ pub(super) fn create(db: &Connection) -> Result<(), Error> {
     .map_err(|e| error(format!("creating the chat tables: {e}")))?;
     // Spec 381 slice 5: a thread tied to a mail thread (R-22) and when it goes (R-31). Spec 922,
     // R-22: the agent's mark, the label and the accounts read, what an answer used and its note;
-    // R-19: how many words not his have left, and which.
+    // R-19: how many words not his have left, which, the accounts that gave text, and the searches made.
     // Additive, so tables made before them get them; old rows stay `NULL`.
     for (table, column, kind) in [
         ("chat_threads", "title", "TEXT"),
@@ -173,6 +174,8 @@ pub(super) fn create(db: &Connection) -> Result<(), Error> {
         ("chat_threads", "sources", "TEXT"),
         ("chat_threads", "others", "INTEGER"),
         ("chat_threads", "left_words", "TEXT"),
+        ("chat_threads", "gave", "TEXT"),
+        ("chat_threads", "searches", "INTEGER"),
         ("chat_turns", "used", "TEXT"),
         ("chat_turns", "note", "TEXT"),
     ] {
@@ -439,35 +442,49 @@ impl SqliteHistory {
     }
 
     /// Makes `thread` the agent's (spec 922, R-22), before anything is read in it: clean, with no
-    /// account read and no word of its own sent (R-19).
+    /// account read, no text given and no word of its own sent (R-19).
     pub fn mark_agent(&mut self, thread: ThreadId) -> Result<(), Error> {
-        self.set_mark(thread, Label::Clean, &[])?;
-        Self::sql(self.db.execute(
-            "UPDATE chat_threads SET others = 0, left_words = '[]' WHERE id = ?1",
-            params![thread],
+        let changed = Self::sql(self.db.execute(
+            "UPDATE chat_threads SET agent = 1, label = ?2, sources = '[]', others = 0,
+                 left_words = '[]', gave = '[]', searches = 0
+             WHERE id = ?1",
+            params![thread, Label::Clean.as_str()],
         ))?;
+        if changed == 0 {
+            return Err(error(format!("no thread {thread}")));
+        }
         Ok(())
     }
 
-    /// The words he did not say that searches of the agent's `thread` have sent (spec 922, R-19);
-    /// `None` when that cannot be told, which counts as all it may send.
-    pub fn words_left(&self, thread: ThreadId) -> Result<Option<Vec<String>>, Error> {
+    /// What the agent's `thread` has sent and holds (spec 922, R-19): the words he did not say, the
+    /// searches and the accounts that gave text, each `None` when it cannot be told, which counts as all
+    /// it may send; and every question.
+    pub fn stored(&self, thread: ThreadId) -> Result<Stored, Error> {
+        type Row = (Option<i64>, Option<String>, Option<i64>, Option<String>);
         let found = self.db.query_row(
-            "SELECT others, left_words FROM chat_threads WHERE id = ?1 AND agent = 1",
+            "SELECT others, left_words, searches, gave FROM chat_threads
+             WHERE id = ?1 AND agent = 1",
             params![thread],
-            |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<String>>(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         );
-        let (others, words) = match found {
-            Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
+        let (others, words, searches, gave): Row = match found {
+            Err(rusqlite::Error::QueryReturnedNoRows) => Row::default(),
             found => Self::sql(found)?,
         };
-        let words: Option<Vec<String>> = words.and_then(|json| serde_json::from_str(&json).ok());
-        Ok(words.filter(|words| others == Some(words.len() as i64)))
+        let list = |json: Option<String>| -> Option<Vec<String>> {
+            json.and_then(|json| serde_json::from_str(&json).ok())
+        };
+        Ok(Stored {
+            words: list(words).filter(|words| others == Some(words.len() as i64)),
+            searches: searches.and_then(|made| usize::try_from(made).ok()),
+            questions: self.questions(thread)?,
+            gave: list(gave),
+        })
     }
 
-    /// Counts `new` words as sent, before the search that sends them (spec 922, R-19). `saw`: those
-    /// that had left when they were checked. False, and nothing changes, when others have left since,
-    /// or when they are more than a chat may send in its life. The count is never lowered.
+    /// Counts a search, and its `new` words as sent, before it is (spec 922, R-19). `saw`: those that had
+    /// left when they were checked. False, and nothing changes, when others have left since, or when the
+    /// words or the search are more than a chat may send in its life. No count is ever lowered.
     pub fn reserve_words(
         &mut self,
         thread: ThreadId,
@@ -479,14 +496,17 @@ impl SqliteHistory {
         };
         // One statement, so that two answers of one chat never count from the same words.
         let changed = Self::sql(self.db.execute(
-            "UPDATE chat_threads SET others = others + ?2, left_words = ?3
-             WHERE id = ?1 AND agent = 1 AND others + ?2 <= ?4 AND left_words = ?5",
+            "UPDATE chat_threads SET searches = searches + 1, others = others + ?2,
+                 left_words = CASE WHEN ?2 = 0 THEN left_words ELSE ?3 END
+             WHERE id = ?1 AND agent = 1 AND searches < ?6
+                 AND (?2 = 0 OR (others + ?2 <= ?4 AND left_words = ?5))",
             params![
                 thread,
                 new.len() as i64,
                 json(&[saw, new].concat())?,
                 OTHERS as i64,
                 json(saw)?,
+                SEARCHES as i64,
             ],
         ))?;
         Ok(changed == 1)
@@ -503,33 +523,46 @@ impl SqliteHistory {
     }
 
     /// Something of `source` is about to be read in the agent's `thread` (spec 922, R-22): it is
-    /// private from here on, and `source` is one of its accounts.
-    pub fn read_from(&mut self, thread: ThreadId, source: &str) -> Result<(), Error> {
-        let mark = self.mark(thread)?;
-        if !mark.agent {
-            return Err(error(format!("thread {thread} is not the agent's")));
-        }
-        let mut sources = mark.sources.unwrap_or_default();
-        if !sources.iter().any(|s| s == source) {
-            sources.push(source.to_owned());
-        }
-        self.set_mark(thread, Label::Private, &sources)
-    }
-
-    fn set_mark(
+    /// private from here on, and `source` is one of its accounts; accounts that are not known stay so.
+    /// `from_mail`: it goes [`MAIL_KEPT_MS`] after the first such read. Refused in the same statement when
+    /// an account of it was signed in again ([`signed_in_again`](Self::signed_in_again)): an answer may
+    /// have been under way.
+    pub fn read_from(
         &mut self,
         thread: ThreadId,
-        label: Label,
-        sources: &[String],
+        source: &str,
+        from_mail: bool,
     ) -> Result<(), Error> {
-        let sources =
-            serde_json::to_string(sources).map_err(|e| error(format!("the sources: {e}")))?;
+        let goes = from_mail.then(|| (self.now)() + MAIL_KEPT_MS);
         let changed = Self::sql(self.db.execute(
-            "UPDATE chat_threads SET agent = 1, label = ?2, sources = ?3 WHERE id = ?1",
-            params![thread, label.as_str(), sources],
+            "UPDATE chat_threads SET label = ?2, expires_ms = COALESCE(expires_ms, ?4),
+                 sources = CASE
+                     WHEN NOT json_valid(sources) THEN sources
+                     WHEN EXISTS (SELECT 1 FROM json_each(sources) WHERE value = ?3) THEN sources
+                     ELSE json_insert(sources, '$[#]', ?3)
+                 END
+             WHERE id = ?1 AND agent = 1 AND COALESCE(sources, '') NOT LIKE '%#earlier\"%'",
+            params![thread, Label::Private.as_str(), source, goes],
         ))?;
         if changed == 0 {
-            return Err(error(format!("no thread {thread}")));
+            return Err(error(format!("nothing can be read in thread {thread}")));
+        }
+        Ok(())
+    }
+
+    /// Text of `source` is about to reach the model in the agent's `thread` (spec 922, R-19). A list that
+    /// is not known stays so.
+    pub fn gave(&mut self, thread: ThreadId, source: &str) -> Result<(), Error> {
+        let changed = Self::sql(self.db.execute(
+            "UPDATE chat_threads SET gave = CASE
+                 WHEN NOT json_valid(gave) THEN gave
+                 WHEN EXISTS (SELECT 1 FROM json_each(gave) WHERE value = ?2) THEN gave
+                 ELSE json_insert(gave, '$[#]', ?2)
+             END WHERE id = ?1 AND agent = 1",
+            params![thread, source],
+        ))?;
+        if changed == 0 {
+            return Err(error(format!("thread {thread} is not the agent's")));
         }
         Ok(())
     }
@@ -600,7 +633,8 @@ impl SqliteHistory {
     }
 
     /// The account was disconnected: its mail threads in Chat go now (spec 381, R-31), and the
-    /// agent's threads that read it (spec 922, R-22), one whose accounts are not known included.
+    /// agent's threads that read it or a to-do that came from it (spec 922, R-22), one whose accounts are
+    /// not known included.
     pub fn delete_account_threads(&mut self, account: &str) -> Result<(), Error> {
         let mut threads: Vec<ThreadId> = {
             let mut query = Self::sql(
@@ -612,7 +646,8 @@ impl SqliteHistory {
         };
         for thread in self.ids("SELECT id FROM chat_threads WHERE agent = ?1", 1)? {
             let sources = self.mark(thread)?.sources;
-            if sources.is_none_or(|sources| sources.iter().any(|s| s == account)) {
+            let its = |s: &String| s.strip_prefix("#todos:").unwrap_or(s) == account;
+            if sources.is_none_or(|sources| sources.iter().any(its)) {
                 threads.push(thread);
             }
         }

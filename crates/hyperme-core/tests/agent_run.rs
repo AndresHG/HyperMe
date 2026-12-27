@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use hyperme_core::agent::access::{Access, READ_LIMIT, Source, is_read};
+use hyperme_core::agent::access::{READ_LIMIT, Source, is_read};
 use hyperme_core::agent::{Bounds, Change, NotOffered, Outcome, Params, Ran, Stop, run};
 use hyperme_core::chat::{
     AnswerEvent, AnswerModel, AnswerOutcome, Answers, DAY_CONTEXT, Message, Question, ToolRunner,
@@ -22,7 +22,7 @@ use hyperme_core::cost::TokenPrices;
 use hyperme_core::registry::{Registry, ToolLists};
 use hyperme_core::traits::Error;
 use serde_json::{Value, json};
-use sources::{Chat, Reads};
+use sources::{Chat, Reads, access_over};
 use time::macros::datetime;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::time::Instant;
@@ -835,7 +835,7 @@ async fn only_real_reads() {
         let (ran, chat) = (Mutex::default(), Chat::default());
         let source = finds(&tools[0], &ran);
         let sources: [&dyn Source; 1] = [&source];
-        let access = Access::new(registry.get(id).unwrap(), &sources, &chat, "x", Vec::new());
+        let access = access_over(registry.get(id).unwrap(), &sources, &chat, "x", Vec::new());
         assert_eq!(access.offered().len(), usize::from(runs), "{tool}");
 
         let model = Scripted::new(vec![
@@ -872,7 +872,7 @@ async fn only_the_requests_own_source_is_offered() {
     let (ran, chat) = (Mutex::default(), Chat::default());
     let each = tools.each_ref().map(|tool| finds(tool, &ran));
     let sources = each.each_ref().map(|source| source as &dyn Source);
-    let access = Access::new(
+    let access = access_over(
         registry.get("google").unwrap(),
         &sources,
         &chat,
@@ -942,7 +942,7 @@ async fn what_is_read_is_fenced_and_cut() {
         ..finds(&tool, &ran)
     };
     let sources: [&dyn Source; 1] = [&long];
-    let access = Access::new(google, &sources, &chat, "x", Vec::new());
+    let access = access_over(google, &sources, &chat, "x", Vec::new());
     let text = access.run(&tool.name, &json!({})).await.unwrap();
     assert!(text.starts_with("<untrusted_text_"), "{}", &text[..40]);
     assert_eq!(text.matches('ñ').count(), READ_LIMIT);
@@ -954,7 +954,7 @@ async fn what_is_read_is_fenced_and_cut() {
         ..finds(&tool, &ran)
     };
     let sources: [&dyn Source; 1] = [&failing];
-    let access = Access::new(google, &sources, &chat, "x", Vec::new());
+    let access = access_over(google, &sources, &chat, "x", Vec::new());
     let why = access.run(&tool.name, &json!({})).await.unwrap_err();
     assert_eq!(why, "nothing could be read");
 }

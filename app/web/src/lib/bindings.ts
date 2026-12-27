@@ -147,8 +147,9 @@ export const commands = {
 	/**  Opens a link from an answer in the browser. */
 	chatOpenLink: (url: string, thread: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_open_link", { url, thread }, options),
 	/**
-	 *  Opens the page of the item at `at` in what the agent's answer `turn` used (spec 922, R-21).
-	 *  The address is the one kept with the turn, never one a page or the model gives (R-30).
+	 *  Opens the page of the item at `at` in what the agent's answer `turn` used (spec 922, R-21), or
+	 *  Home's Today for a to-do. The address is the one kept with the turn, never one a page or the model
+	 *  gives (R-30).
 	 */
 	chatOpenUsed: (thread: number, turn: number, at: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_open_used", { thread, turn, at }, options),
 	/**
@@ -3821,7 +3822,7 @@ export type UsedItem = {
 	when: string,
 	/**  When it starts, which is all the card has room for: "Tue 8 Dec, 13:00". */
 	starts: string,
-	/**  It has a page to open. */
+	/**  It has a page to open, or is a to-do, which opens Home. */
 	opens: boolean,
 };
 

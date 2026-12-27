@@ -11,9 +11,12 @@
 //!   that were read are found when written as one.
 //! - A passage in several calls, when all but three of its words, or fewer, are free: words of one message
 //!   of his in each call. When all are ("safe is", then "under the blue stone"), only their order is told.
-//! - Which of his own words go, each as often as he said it in one message, and their order (some 22 bits
-//!   in a search of ten, and more the more he has written in the chat), where the one pair of quotes
-//!   stands (6 bits), and whether a word keeps its marks or its operator, with which of `<`, `>`, `<=` and `>=`. The same of the others that have left already.
+//! - Which of his own words go, but for those of one letter or figure, each as often as he said it in one
+//!   message, and their order (some 22 bits in a search of ten, and more the more he has written in the
+//!   chat: with a long text he pasted, what was read, an address or a password too). [`SEARCHES`] bounds how
+//!   much that is in a chat, and stops none of it. Also where the one pair of quotes stands (6 bits), and
+//!   whether a word keeps its marks or its operator, with which of `<`, `>`, `<=` and `>=`. The same of the
+//!   others that have left already.
 //! - Which ids, fixed choices, switches and optional fields the model sends, the order of a list, and
 //!   how many calls it makes.
 //! - An address with letters added at its end (`ana@acme.comx`), as the words it has.
@@ -40,6 +43,9 @@ use super::{Kept, Outgoing, decoded, emails, is_date, parts, phones, plain, unes
 
 /// How many words he did not say may leave in one chat.
 pub const OTHERS: usize = 3;
+/// How many searches with words a chat may make, once another source was read, in a place other than the
+/// only one read. It bounds how much his own words can carry there: an address still fits.
+pub const SEARCHES: usize = 10;
 /// How many letters and figures count as one word: more of them, joined, are several.
 const LETTERS: usize = 16;
 const FIGURES: usize = 4;
@@ -82,6 +88,8 @@ pub enum Stopped {
     Copied,
     /// More words he did not say than a request may send.
     TooManyWords,
+    /// The chat has made its [`SEARCHES`].
+    TooManySearches,
 }
 
 /// A read the model asks for.
@@ -183,6 +191,10 @@ pub struct Left {
     others: Vec<String>,
     /// How many of those words may leave.
     most: usize,
+    /// The [`SEARCHES`] the chat has made.
+    searches: usize,
+    /// Whether a call that passed since is one more.
+    searched: bool,
     /// The email addresses and phone numbers that stand whole in one of the chat's questions.
     asked: HashSet<String>,
     /// The words of each call that added one, at most [`OTHERS`] calls: all of them, and without those of
@@ -191,20 +203,26 @@ pub struct Left {
 }
 
 impl Left {
-    /// What had left before this request: the words the chat keeps, `None` when that cannot be told,
-    /// which counts as all it may send; and every question of the chat, as he wrote them and never an
+    /// What had left before this request: the words the chat keeps and the searches it made, `None` when
+    /// that cannot be told, which counts as all it may send; and every question of the chat, as he wrote them and never an
     /// answer. Their words are his, and their searches may have left: an address made of them and new
     /// ones is still found, unless it stands whole in one of them.
-    pub fn of_chat(words: Option<Vec<String>>, questions: Vec<String>) -> Self {
+    pub fn of_chat(
+        words: Option<Vec<String>>,
+        searches: Option<usize>,
+        questions: Vec<String>,
+    ) -> Self {
         let mut left = Left {
             said: Vec::new(),
             sent: Vec::new(),
             asked: HashSet::new(),
             others: Vec::new(),
             most: OTHERS,
+            searches: 0,
+            searched: false,
             added: Vec::new(),
         };
-        left.reload(words, questions);
+        left.reload(words, searches, questions);
         left
     }
 
@@ -213,10 +231,20 @@ impl Left {
         &self.others
     }
 
+    /// Whether the calls that passed since the last [`reload`](Self::reload) are one search more.
+    pub fn searched(&self) -> bool {
+        self.searched
+    }
+
     /// Takes what the chat keeps now: another answer of it may have sent words, and he may have asked
     /// something, since. A chat only gains words: false, and nothing changes, when they do not begin with
     /// those known.
-    pub fn reload(&mut self, words: Option<Vec<String>>, questions: Vec<String>) -> bool {
+    pub fn reload(
+        &mut self,
+        words: Option<Vec<String>>,
+        searches: Option<usize>,
+        questions: Vec<String>,
+    ) -> bool {
         let most = if words.is_some() { OTHERS } else { 0 };
         let words = words.unwrap_or_default();
         let Some(new) = words.strip_prefix(self.others.as_slice()) else {
@@ -225,6 +253,8 @@ impl Left {
         self.sent.extend_from_slice(new);
         self.others = words;
         self.most = most;
+        self.searches = searches.unwrap_or(SEARCHES);
+        self.searched = false;
         self.asked.clear();
         self.said = questions
             .iter()
@@ -303,7 +333,7 @@ impl Request {
             accented: HashMap::new(),
             marked: HashMap::new(),
             ids: HashSet::new(),
-            left: Left::of_chat(Some(Vec::new()), Vec::new()),
+            left: Left::of_chat(Some(Vec::new()), Some(0), Vec::new()),
         }
     }
 
@@ -371,6 +401,11 @@ impl Request {
         }
         let mut sent = Sent::default();
         let arguments = self.rewritten(call.written, call.schema, call.source, &mut sent)?;
+        // A read with only fixed choices and ids of the source is no search.
+        let search = !sent.words.is_empty();
+        if search && self.left.searches >= SEARCHES {
+            return Err(Stopped::TooManySearches);
+        }
         let text = latin(&sent.texts.join(" "));
         if self.contact(call.source, &text) {
             return Err(Stopped::Contact);
@@ -401,6 +436,7 @@ impl Request {
         self.left.added = slices;
         self.left.others.extend(others);
         self.left.sent.push(text);
+        self.left.searched |= search;
         Ok(Allowed(arguments))
     }
 
@@ -564,7 +600,7 @@ impl Request {
     }
 
     /// The same when his are the words of `said`. One more often than he said it there is not his: `the the
-    /// a the` could spell anything.
+    /// a the` could spell anything. Nor is one of a single letter or figure.
     fn others_beside(&self, words: &[String], said: &Said) -> (Vec<String>, String) {
         // What he wrote with marks in another message (`follow-up`, `#1234`) counts as its parts, but for a
         // date, a name that ends in marks (`C++`) and lone marks. What was read with marks is one word.
@@ -586,7 +622,11 @@ impl Request {
         for word in words {
             let used = used.entry(word).or_default();
             *used += 1;
-            let mut added = said.words.get(word).is_some_and(|(_, said)| *used <= *said);
+            // One letter or figure always costs, whatever its marks: many of them, all his, could spell
+            // what was read.
+            let one = word.chars().filter(|c| c.is_alphanumeric()).count() == 1;
+            let his = said.words.get(word).is_some_and(|(_, said)| *used <= *said);
+            let mut added = his && !one;
             let pieces = match date(word) {
                 _ if added => Vec::new(),
                 Some(date) => vec![date],

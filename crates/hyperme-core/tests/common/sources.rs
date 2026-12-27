@@ -6,10 +6,11 @@
 use std::sync::Mutex;
 
 use futures_util::future::BoxFuture;
-use hyperme_core::agent::access::{Cleared, Piece, Source, Stored, Thread};
+use hyperme_core::agent::access::{Access, Cleared, Piece, Source, Stored, Thread};
 use hyperme_core::agent::label::{Label, Mark};
 use hyperme_core::commands::tools::Tool;
-use hyperme_core::outgoing::OTHERS;
+use hyperme_core::outgoing::{OTHERS, SEARCHES};
+use hyperme_core::registry::Connector;
 use serde_json::Value;
 
 /// Reads with `tool`, writes its name in `ran`, and gives `text` or fails.
@@ -50,9 +51,17 @@ pub struct Chat {
     pub sources: Option<Vec<String>>,
     /// The accounts stored by the reads of this request.
     pub read: Mutex<Vec<String>>,
+    /// Those of them that gave text of a mail.
+    pub mail: Mutex<Vec<String>>,
     pub left: Mutex<Option<Vec<String>>>,
+    /// The searches counted, `None` when that is not known.
+    pub searches: Mutex<Option<usize>>,
     pub questions: Mutex<Vec<String>>,
+    /// The accounts that gave text, `None` when that is not known.
+    pub gave: Mutex<Option<Vec<String>>>,
     pub full: bool,
+    /// Nothing more can be stored once a read has begun.
+    pub full_after: bool,
 }
 
 impl Default for Chat {
@@ -61,11 +70,31 @@ impl Default for Chat {
             label: Label::Clean,
             sources: Some(Vec::new()),
             read: Mutex::default(),
+            mail: Mutex::default(),
             left: Mutex::new(Some(Vec::new())),
+            searches: Mutex::new(Some(0)),
             questions: Mutex::default(),
+            gave: Mutex::new(Some(Vec::new())),
             full: false,
+            full_after: false,
         }
     }
+}
+
+/// The reads of a request in `chat`, which holds the message being answered, `his`, as every chat does.
+pub fn access_over<'a>(
+    connector: &'a Connector,
+    sources: &'a [&'a dyn Source],
+    chat: &'a Chat,
+    his: &str,
+    earlier: Vec<(Option<String>, String)>,
+) -> Access<'a> {
+    let mut questions = chat.questions.lock().unwrap();
+    if !questions.iter().any(|question| question == his) {
+        questions.push(his.to_owned());
+    }
+    drop(questions);
+    Access::new(connector, sources, chat, his, earlier)
 }
 
 impl Thread for Chat {
@@ -86,7 +115,9 @@ impl Thread for Chat {
     fn left(&self) -> Result<Stored, String> {
         Ok(Stored {
             words: self.left.lock().unwrap().clone(),
+            searches: *self.searches.lock().unwrap(),
             questions: self.questions.lock().unwrap().clone(),
+            gave: self.gave.lock().unwrap().clone(),
         })
     }
 
@@ -95,17 +126,44 @@ impl Thread for Chat {
             return Err("disk full".to_owned());
         }
         let mut left = self.left.lock().unwrap();
+        let mut searches = self.searches.lock().unwrap();
         let fits = left.as_deref() == Some(saw) && saw.len() + new.len() <= OTHERS;
-        if fits {
+        let Some(made) = searches.filter(|made| *made < SEARCHES) else {
+            return Ok(false);
+        };
+        if new.is_empty() || fits {
+            *searches = Some(made + 1);
+        }
+        if !new.is_empty() && fits {
             *left = Some([saw, new].concat());
         }
-        Ok(fits)
+        Ok(new.is_empty() || fits)
     }
 
-    fn read_from(&self, source: &str) -> Result<(), String> {
-        self.read.lock().unwrap().push(source.to_owned());
+    fn read_from(&self, source: &str, from_mail: bool) -> Result<(), String> {
+        let mut read = self.read.lock().unwrap();
+        let known = self.sources.iter().flatten().chain(read.iter());
+        if known.clone().any(|known| known.ends_with("#earlier")) {
+            return Err("signed in again".to_owned());
+        }
+        read.push(source.to_owned());
+        if from_mail {
+            self.mail.lock().unwrap().push(source.to_owned());
+        }
         (!self.full)
             .then_some(())
             .ok_or_else(|| "disk full".to_owned())
+    }
+
+    fn gave(&self, source: &str) -> Result<(), String> {
+        if self.full_after {
+            return Err("disk full".to_owned());
+        }
+        if let Some(gave) = self.gave.lock().unwrap().as_mut()
+            && !gave.iter().any(|s| s == source)
+        {
+            gave.push(source.to_owned());
+        }
+        Ok(())
     }
 }

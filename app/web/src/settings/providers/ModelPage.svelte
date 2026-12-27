@@ -369,13 +369,13 @@
         <div class="card-rows languages">
           <div class="row" data-search data-words="let hyper work things out agent calendar steps">
             <div class="what">Let Hyper work things out<small id="work-it-out-note">
-              Hyper searches your Google Calendar for what no command answers, and shows the words it searches for.
+              Hyper searches your Google Calendar and reads your to-dos for what no command answers, and shows the words it searches for.
               {#if agent.why_not}
                 {agent.why_not}
               {:else if agent.on_this_mac}
-                {agent.model} runs on this Mac, so the events stay here; only the search words and days go to Google. Spoken questions go to your voice commands model first.
+                {agent.model} runs on this Mac, so the events and to-dos stay here; only the search words and days go to Google. Spoken questions go to your voice commands model first.
               {:else}
-                Your words, the date and time zone, and the titles and times of the events it finds go to {agent.provider_name} ({agent.model}), for that request and its follow-ups only. Spoken questions go to your voice commands model first.
+                Your words, the date and time zone, the titles and times of the events it finds, and the titles, state and dates of your open to-dos, those from GitHub, Linear and mail included, go to {agent.provider_name} ({agent.model}), for that request and its follow-ups only. Spoken questions go to your voice commands model first.
               {/if}
             </small></div>
             <Setting section="commands" key="work_it_out" field="work_it_out" label="Let Hyper work things out" describedby="work-it-out-note" />

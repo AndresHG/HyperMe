@@ -132,7 +132,7 @@ morning_latest = "09:30"
 # From key release to the card, in ms. After it, "Took too long" with Retry and Paste as text.
 deadline_ms = 4000
 # Let Hyper work things out: a request no command fits may go to the model of [models.agent]
-# below, which can look at your calendar to answer it. Off unless set to true.
+# below, which can look at your calendar and to-dos to answer it. Off unless set to true.
 # work_it_out = true
 
 [[commands.keywords]]

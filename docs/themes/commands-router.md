@@ -182,6 +182,10 @@ Not here: the tools a command calls on a connector
   the answer end in Chat (`chats::replace_card_answer`); closing the card stops it (`chats::cancel_card_answer`). Chat's own answers keep the engine as before.
 - A machine runs the agent in the app: the end-to-end start `agent` (`scripts/rig-e2e.sh`; its words and calls are `agent_script`, its calendar `rig/google/agent.toml`) and
   `live::agent_card_keeps_focus` and `live::agent_esc_cancels`. A new read or a new way in gets its test there. No model gets the fit mark before these are green on a Mac.
+- What the agent reads is a `Source` (`agent::access`): the calendar and, since A2 of slice 6, the open to-dos (`agent::todos`), taken from the store before the request runs.
+  The to-dos count as another place for the check (`#todos`, and `#todos:<account>` for what came from one, so Disconnect finds its chats), and close the web and the
+  added connectors, never Google. All reads share one list of marks (`agent::seen`). A chat keeps which accounts gave it text (`gave`) and how many searches it made in
+  another place (`searches`, at most `outgoing::request::SEARCHES`), both stored before the model gets or sends anything.
 - The agent runs only on a model whose prices the catalogue has, since its 25 cent stop cannot work without them (spec 922, R-47).
 - The one answer slot is taken, and an answer card's stream is cancelled, under the panel's lock
   that shows or closes the card; a stream's updates show only while it holds the slot. Lock order

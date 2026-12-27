@@ -8,10 +8,11 @@ mod sources;
 
 use std::sync::Mutex;
 
-use hyperme_core::agent::access::{Access, READ_LIMIT, Source};
-use hyperme_core::agent::calendar::{Account, Calendar, Seen, read_of};
+use hyperme_core::agent::access::{READ_LIMIT, Source};
+use hyperme_core::agent::calendar::{Account, Calendar, read_of};
 use hyperme_core::agent::label::{Label, Mark, Used};
 use hyperme_core::agent::request::{Reply, Request, UNANSWERED, work_it_out};
+use hyperme_core::agent::todos::{Todos, read_todos};
 use hyperme_core::chat::{AnswerEvent, AnswerModel, Earlier, Message, ToolRunner};
 use hyperme_core::commands::stages::Context;
 use hyperme_core::commands::tools::Tool;
@@ -20,12 +21,12 @@ use hyperme_core::connector_settings as cs;
 use hyperme_core::cost::TokenPrices;
 use hyperme_core::registry::{Connector, ToolAccess};
 use hyperme_core::schedule::Zone;
-use hyperme_core::tasks::DayRules;
+use hyperme_core::tasks::{DayRules, Due, Reminder, Source as TaskSource, Task};
 use hyperme_core::traits::Error;
 use pages::PagedCalendar;
 use serde_json::{Value, json};
-use sources::Chat;
-use time::macros::datetime;
+use sources::{Chat, access_over};
+use time::macros::{date, datetime, time};
 use time::{UtcDateTime, UtcOffset};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -137,9 +138,10 @@ fn calendar<'a>(
         tool,
         accounts,
         now: datetime!(2026-12-22 08:00 UTC).to_utc(),
+        today: date!(2026 - 12 - 22),
         zone: &Madrid,
         step,
-        seen: Seen::default(),
+        seen: Box::leak(Box::default()),
     }
 }
 
@@ -151,7 +153,7 @@ async fn read(
 ) -> Result<String, String> {
     let sources: [&dyn Source; 1] = [calendar];
     let chat = Chat::default();
-    let access = Access::new(connector, &sources, &chat, "", Vec::new());
+    let access = access_over(connector, &sources, &chat, "", Vec::new());
     access.run("read_calendar", arguments).await
 }
 
@@ -159,6 +161,10 @@ async fn read(
 struct Went {
     reply: Reply,
     kept: Vec<String>,
+    /// Those of them stored as holding text of a mail.
+    mail: Vec<String>,
+    /// The accounts stored as having given text.
+    gave: Option<Vec<String>>,
     steps: Vec<String>,
     accounts: Vec<Account<PagedCalendar>>,
     /// The calendar as a log line would hold it, after the request.
@@ -192,14 +198,45 @@ async fn go_on(
     storing: bool,
 ) -> Went {
     let chat = Chat {
+        // Which accounts the answers given came from is not known.
+        gave: Mutex::new(earlier.is_empty().then(Vec::new)),
         full: !storing,
         ..Chat::default()
     };
     go_in(chat, connector, model, accounts, text, earlier).await
 }
 
+/// The to-dos `open`, for the request that reads `calendar`.
+fn todos<'a>(open: Vec<Task>, calendar: &Calendar<'a, PagedCalendar>) -> Todos<'a> {
+    Todos {
+        tool: read_todos().unwrap(),
+        open,
+        mail: vec!["gmail".to_owned()],
+        rules: DayRules::default(),
+        today: calendar.today,
+        day_began_ms: datetime!(2026-12-22 03:00 UTC).unix_timestamp() * 1000,
+        now: calendar.now,
+        zone: calendar.zone,
+        step: calendar.step,
+        seen: calendar.seen,
+    }
+}
+
 /// The same in `chat`, which gets the questions.
 async fn go_in(
+    chat: Chat,
+    connector: &Connector,
+    model: &Scripted,
+    accounts: Vec<Account<PagedCalendar>>,
+    text: &str,
+    earlier: &[Earlier],
+) -> Went {
+    go_with(vec![], chat, connector, model, accounts, text, earlier).await
+}
+
+/// The same with these to-dos open.
+async fn go_with(
+    open: Vec<Task>,
     mut chat: Chat,
     connector: &Connector,
     model: &Scripted,
@@ -213,6 +250,7 @@ async fn go_in(
     chat.questions = Mutex::new(questions.collect());
     let step = |said: &str| steps.lock().unwrap().push(said.to_owned());
     let calendar = calendar(connector, accounts, &step);
+    let todos = todos(open, &calendar);
     let context = Context {
         now: datetime!(2026-12-22 09:00),
         rules: DayRules::default(),
@@ -232,12 +270,15 @@ async fn go_in(
         earlier,
         context: &context,
     };
-    let reply = work_it_out(model, prices, connector, &calendar, &chat, &request).await;
-    let logged = format!("{calendar:?}");
+    let reads = (&calendar, &todos);
+    let reply = work_it_out(model, prices, connector, reads, &chat, &request).await;
+    let logged = format!("{calendar:?} {todos:?}");
     let accounts = calendar.accounts;
     Went {
         reply,
         kept: chat.read.into_inner().unwrap(),
+        mail: chat.mail.into_inner().unwrap(),
+        gave: chat.gave.into_inner().unwrap(),
         steps: steps.into_inner().unwrap(),
         accounts,
         logged,
@@ -359,8 +400,9 @@ async fn only_the_words_and_the_events_reach_the_model() {
     )
     .await;
     let sent = model.sent();
-    assert!(sent[0].starts_with("[\"read_calendar\"]"), "{}", sent[0]);
-    assert!(sent[0].contains(ASKED) && sent[0].contains("Europe/Madrid"));
+    let first = &sent[0];
+    assert!(first.starts_with("[\"read_calendar\", \"read_todos\"]"));
+    assert!(first.contains(ASKED) && first.contains("Europe/Madrid"));
     assert!(sent[1].contains("[e1] Mon 2026-03-02 13:00 to 14:00: Lunch with Alex"));
     assert!(sent[1].contains("untrusted_text"));
     for private in [
@@ -453,7 +495,9 @@ fn a_chat_does_not_go_on_with_another_account() {
         &'static [&'static str],
         bool,
     );
-    let rows: [Row; 6] = [
+    let rows: [Row; 7] = [
+        // The to-dos are on the Mac, whatever account they came from.
+        (Some(&["#todos", "#todos:google:gone"]), &[], true),
         (Some(&[]), &["google:studio"], true),
         (Some(&["google:studio"]), &["google:studio"], true),
         (Some(&["google:personal"]), &["google:studio"], false),
@@ -753,7 +797,8 @@ async fn a_logged_calendar_holds_no_event() {
     let days = json!({"from": "2026-01-01", "to": "now"});
     let (went, told) = look(vec![lunch], days, "In March [e1].").await;
     assert!(told.contains("Lunch with Alex"), "it was read");
-    assert_eq!(went.logged, "Calendar { accounts: 1, .. }");
+    let logged = "Calendar { accounts: 1, .. } Todos { open: 0, .. }";
+    assert_eq!(went.logged, logged);
 }
 
 /// R-21: only our marks leave the answer; other brackets the model wrote stay, before a mark or
@@ -902,7 +947,7 @@ async fn a_stopped_request_says_what_was_read() {
     assert_eq!(
         answered(&went.reply).0,
         "He parado antes de terminar: necesitaba demasiadas consultas. \
-         Consultas a tu calendario hechas: 1. Consultas que fallaron: 4."
+         Consultas hechas: 1. Consultas que fallaron: 4."
     );
 
     // With none failed, nothing is said of failures.
@@ -919,7 +964,7 @@ async fn a_stopped_request_says_what_was_read() {
     let went = go(&model, vec![personal], ASKED, &[], true).await;
     assert_eq!(
         answered(&went.reply).0,
-        "I stopped before the end: it needed too many look-ups. Looks at your calendar done: 5."
+        "I stopped before the end: it needed too many look-ups. Look-ups done: 5."
     );
 }
 
@@ -944,19 +989,280 @@ async fn a_follow_up_sends_its_threads_turns() {
     assert!(sent[0].contains("On 19 November.") && sent[0].contains(ASKED));
 }
 
-/// R-16, R-17: with no calendar connected, or its read taken away in Settings, no model is asked.
+/// R-16, R-17: with no calendar connected, or its read taken away in Settings, the to-dos are still read,
+/// and the model is told of nothing else.
 #[tokio::test]
-async fn with_nothing_to_read_no_model_is_asked() {
-    let model = Scripted::new(vec![]);
-    let none = go(&model, vec![], ASKED, &[], true).await;
-    assert!(matches!(none.reply, Reply::Failed(_)));
-
+async fn todos_need_no_account() {
     let mut off = Connectors::default();
     cs::set_tool(&mut off, "google", "list_events", ToolAccess::Off).unwrap();
-    let account = account("personal", Some(PagedCalendar::default()));
-    let taken = go_on(&google(&off), &model, vec![account], ASKED, &[], true).await;
-    assert!(matches!(taken.reply, Reply::Failed(_)));
-    assert!(model.sent().is_empty());
+    let personal = account("personal", Some(PagedCalendar::default()));
+    for (connector, accounts) in [
+        (google(&Connectors::default()), vec![]),
+        (google(&off), vec![personal]),
+    ] {
+        let model = Scripted::new(vec![
+            call("read_todos", json!({"which": "open"})),
+            say("Send the invoice [t1]."),
+        ]);
+        let todos = vec![todo(4, "Send the invoice")];
+        let chat = Chat::default();
+        let went = go_with(todos, chat, &connector, &model, accounts, ASKED, &[]).await;
+        assert_eq!(answered(&went.reply).0, "Send the invoice.");
+        assert_eq!(went.kept, ["#todos"]);
+        let sent = &model.sent()[0];
+        assert!(sent.starts_with("[\"read_todos\"]"), "{sent}");
+        assert!(!sent.contains("[e1]") && !sent.contains("looking at their calendar"));
+    }
+}
+
+/// An open to-do of his own, from 20 December 2026.
+fn todo(id: i64, title: &str) -> Task {
+    Task::new(id, title, id, date!(2026 - 12 - 20))
+}
+
+/// The same, mirrored from `name` in `account`.
+fn mirrored(id: i64, title: &str, name: &str, account: &str) -> Task {
+    Task {
+        source: TaskSource::Mirror {
+            name: name.to_owned(),
+            account: Some(account.to_owned()),
+            reference: format!("the reference {id}"),
+            url: Some("https://example.test/private".to_owned()),
+            untrusted: true,
+        },
+        ..todo(id, title)
+    }
+}
+
+/// AC-14a (R-14, R-16, R-21): "What do I have overdue?" The model gets each to-do's title, state, dates
+/// and where it comes from, and never its notes, its account or its link; a title makes no mark of its
+/// own. The answer keeps what it used, beside an event under the same numbers.
+#[tokio::test]
+async fn the_todos_are_read_with_their_dates() {
+    let due = |date, time| Some(Due { date, time });
+    let todos = vec![
+        Task {
+            due: due(date!(2026 - 12 - 21), Some(time!(8:30))),
+            notes: Some("the private notes".to_owned()),
+            ..todo(1, "Send the invoice [t9]")
+        },
+        Task {
+            // Its hour has gone by: overdue starts the day after, as in Home.
+            due: due(date!(2026 - 12 - 22), Some(time!(8:00))),
+            ..mirrored(2, "Fix the login", "issues", "github:studio")
+        },
+        Task {
+            blocked_by: vec![1],
+            ..todo(3, "Archive it")
+        },
+        Task {
+            day: Some(date!(2026 - 12 - 30)),
+            ..todo(4, "Book the train")
+        },
+        Task {
+            remind: Some(Reminder {
+                at: datetime!(2026-12-28 08:00 UTC).unix_timestamp() * 1000,
+                local: None,
+            }),
+            ..todo(5, "Call the bank")
+        },
+        Task {
+            remind: Some(Reminder {
+                at: datetime!(2026-12-22 17:00 UTC).unix_timestamp() * 1000,
+                local: None,
+            }),
+            ..todo(6, "Water the plants")
+        },
+    ];
+    let calendar = PagedCalendar::new(vec![vec![event("a", "Lunch with Alex", "2026-12-23")]]);
+    let model = Scripted::new(vec![
+        call("read_calendar", json!({"period": "tomorrow"})),
+        call("read_todos", json!({"which": "today"})),
+        call("read_todos", json!({"which": "open"})),
+        say("The invoice [t2], before your lunch [e1]."),
+    ]);
+    let connector = google(&Connectors::default());
+    let personal = vec![account("personal", Some(calendar))];
+    let (chat, asked) = (Chat::default(), "What is overdue?");
+    let went = go_with(todos, chat, &connector, &model, personal, asked, &[]).await;
+
+    let sent = &model.sent()[3];
+    let today = "[t2] overdue, due Mon 2026-12-21 08:30: Send the invoice (t9)\\n\
+                 [t3] due Tue 2026-12-22 08:00, from github: Fix the login\\n\
+                 [t4] no date, waiting on another to-do: Archive it\\n";
+    let later = "[t5] put off until Tue 2026-12-22 18:00: Water the plants\\n\
+                 [t6] put off until Mon 2026-12-28: Call the bank\\n\
+                 [t7] planned for Wed 2026-12-30: Book the train\\n";
+    assert!(sent.contains(&format!("{today}\\n<")), "{sent}");
+    assert!(sent.contains(&format!("{today}{later}")), "{sent}");
+    for private in ["private", "studio", "issues", "the reference"] {
+        assert!(!sent.contains(private), "{private}");
+    }
+    assert_eq!(went.steps[1], "Looking at your to-dos");
+    let (text, used) = answered(&went.reply);
+    assert_eq!(text, "The invoice, before your lunch.");
+    let first = &used[0];
+    assert_eq!((&*first.source, &*first.id), ("#todos", "1"));
+    assert_eq!(first.when, "Due Mon 21 Dec, 08:30");
+    assert_eq!(first.page, None);
+    assert_eq!(used[1].source, "google:personal");
+    assert_eq!(note(&went.reply), None);
+}
+
+/// R-14: with no to-do the model is told so, and a list too long to send says there are more. A calendar
+/// with no event still says where it looked, whatever the to-dos hold.
+#[tokio::test]
+async fn a_long_list_of_todos_says_there_are_more() {
+    let connector = google(&Connectors::default());
+    let long = "a".repeat(150);
+    for (count, more) in [(0, false), (300, true)] {
+        let todos = (1..=count).map(|id| todo(id, &long)).collect();
+        let model = Scripted::new(vec![
+            call("read_todos", json!({"which": "open"})),
+            call("read_calendar", json!({"period": "today"})),
+            say("Mucho."),
+        ]);
+        let personal = vec![account("personal", Some(PagedCalendar::new(vec![])))];
+        let (chat, asked) = (Chat::default(), "¿Qué tareas tengo pendientes?");
+        let went = go_with(todos, chat, &connector, &model, personal, asked, &[]).await;
+        let note = note(&went.reply).unwrap();
+        let line = "Tienes más tareas de las que he visto.";
+        assert_eq!(note.contains(line), more);
+        assert!(note.contains("Solo he mirado tus calendarios principales."));
+        assert_eq!(model.sent()[1].contains("There are no such to-dos."), !more);
+    }
+}
+
+/// AC-17a (R-19): the text of a to-do counts as read, whatever it comes from: four words only it holds do
+/// not reach the calendar, and in a follow-up neither.
+#[tokio::test]
+async fn todos_count_as_read() {
+    let connector = google(&Connectors::default());
+    let title = "Lunch: Omar, Petra, Bruno, Nadia";
+    let search = call(
+        "read_calendar",
+        json!({"words": "Nadia Omar Bruno Petra", "period": "past_2_years"}),
+    );
+    let read = call("read_todos", json!({"which": "open"}));
+    let earlier = [Earlier {
+        question: "What do I have?".to_owned(),
+        answer: format!("{title}."),
+    }];
+    let later = Chat {
+        label: Label::Private,
+        sources: Some(vec!["#todos".to_owned()]),
+        gave: Mutex::new(Some(vec!["#todos".to_owned()])),
+        ..Chat::default()
+    };
+    for (chat, rounds, earlier) in [
+        (
+            Chat::default(),
+            vec![read, search.clone(), say("No.")],
+            &[][..],
+        ),
+        (later, vec![search, say("No.")], &earlier[..]),
+    ] {
+        let todos = vec![mirrored(1, title, "github", "github:studio")];
+        let model = Scripted::new(rounds);
+        let personal = vec![account("personal", Some(PagedCalendar::default()))];
+        let went = go_with(todos, chat, &connector, &model, personal, "When?", earlier).await;
+        assert_eq!(searched(&went), [("personal", vec![])]);
+        let note = note(&went.reply).unwrap();
+        assert!(note.starts_with("I have reached the limit of words"));
+        assert_eq!(went.gave, Some(vec!["#todos".to_owned()]));
+    }
+}
+
+/// AC-17a (R-19, R-24): the to-dos do not close the calendar, one from another service neither, in the
+/// same request or the next, and the other way round.
+#[tokio::test]
+async fn todos_do_not_close_the_calendar() {
+    let connector = google(&Connectors::default());
+    let list = || call("read_todos", json!({"which": "open"}));
+    let look = || call("read_calendar", json!({"period": "today"}));
+    for sources in [&["#todos"][..], &["#todos", "#todos:github:studio"]] {
+        let owned = || sources.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        for (before, rounds) in [
+            (vec![], vec![list(), look()]),
+            (vec![], vec![look(), list()]),
+            (owned(), vec![look(), list()]),
+        ] {
+            let todos = match sources.len() {
+                1 => vec![todo(1, "Fix the login")],
+                _ => vec![mirrored(1, "Fix the login", "github", "github:studio")],
+            };
+            let chat = Chat {
+                label: if before.is_empty() {
+                    Label::Clean
+                } else {
+                    Label::Private
+                },
+                sources: Some(before),
+                ..Chat::default()
+            };
+            let model = Scripted::new(rounds.into_iter().chain([say("Nothing.")]).collect());
+            let personal = vec![account("personal", Some(PagedCalendar::default()))];
+            let went = go_with(todos, chat, &connector, &model, personal, ASKED, &[]).await;
+            let calls = went.accounts[0].caller.as_ref().unwrap().calls();
+            assert_eq!(calls.len(), 1);
+            let mut kept = went.kept;
+            kept.sort_unstable();
+            let mut all = owned();
+            all.push("google:personal".to_owned());
+            assert_eq!(kept, all);
+        }
+    }
+}
+
+/// AC-17a (R-19): after the to-dos, five days are looked at with no word and no search spent: each is a
+/// choice of ours.
+#[tokio::test]
+async fn five_days_after_the_todos_cost_nothing() {
+    let connector = google(&Connectors::default());
+    let (step, chat) = (|_: &str| {}, Chat::default());
+    let personal = vec![account("personal", Some(PagedCalendar::default()))];
+    let calendar = calendar(&connector, personal, &step);
+    let todos = todos(vec![todo(1, "Send the invoice")], &calendar);
+    let sources: [&dyn Source; 2] = [&calendar, &todos];
+    let access = access_over(&connector, &sources, &chat, ASKED, Vec::new());
+    let which = json!({"which": "today"});
+    assert!(access.run("read_todos", &which).await.is_ok());
+    for period in ["today", "tomorrow", "thursday", "friday", "monday"] {
+        access.together(&["read_calendar"]);
+        let day = json!({ "period": period });
+        assert!(access.run("read_calendar", &day).await.is_ok(), "{period}");
+    }
+    let calls = calendar.accounts[0].caller.as_ref().unwrap().calls();
+    let days: Vec<_> = calls.iter().map(|call| &call["startTime"]).collect();
+    assert_eq!(days.len(), 5);
+    assert!((1..5).all(|n| !days[..n].contains(&days[n])), "{days:?}");
+    assert_eq!(chat.left.lock().unwrap().as_deref(), Some(&[][..]));
+    assert_eq!(*chat.searches.lock().unwrap(), Some(0));
+}
+
+/// R-22: a to-do that came from a mail is text of a mail, so its chat goes with the mails. One that is not
+/// in the list asked for starts nothing, and nor does one of his own or from a tracker.
+#[tokio::test]
+async fn a_todo_from_a_mail_starts_the_14_days() {
+    let connector = google(&Connectors::default());
+    let todos = || {
+        vec![
+            todo(1, "Send the invoice"),
+            mirrored(2, "Fix the login", "issues", "github:studio"),
+            Task {
+                day: Some(date!(2026 - 12 - 30)),
+                ..mirrored(3, "Reply to Alex", "gmail", "google:work")
+            },
+        ]
+    };
+    for (which, mail) in [("today", &[][..]), ("open", &["#todos:google:work"])] {
+        let list = call("read_todos", json!({ "which": which }));
+        let model = Scripted::new(vec![list, say("Three.")]);
+        let chat = Chat::default();
+        let went = go_with(todos(), chat, &connector, &model, vec![], ASKED, &[]).await;
+        assert_eq!(went.mail, mail, "{which}");
+        assert!(went.kept.contains(&"#todos:github:studio".to_owned()));
+    }
 }
 
 /// R-22: only a thread stored as clean is clean; one from before labels, or with a word this
@@ -1012,6 +1318,7 @@ async fn and_before_that_searches_what_the_answer_said() {
             let chat = Chat {
                 label: Label::Private,
                 sources: Some(read.iter().map(|id| (*id).to_owned()).collect()),
+                gave: Mutex::new(Some(read.iter().map(|id| (*id).to_owned()).collect())),
                 left: Mutex::new(Some(spent.to_vec())),
                 ..Chat::default()
             };
@@ -1034,6 +1341,110 @@ async fn and_before_that_searches_what_the_answer_said() {
             assert_eq!(note(&went.reply).is_none(), goes, "{read:?} {from}");
         }
     }
+}
+
+/// A chat that has asked both accounts and spent its words, with text of `gave`.
+fn spent(gave: Option<Vec<String>>) -> Chat {
+    let words = ["marta", "soler", "invoice"].map(str::to_owned);
+    Chat {
+        label: Label::Private,
+        sources: Some(vec![
+            "google:personal".to_owned(),
+            "google:studio".to_owned(),
+        ]),
+        gave: Mutex::new(gave),
+        left: Mutex::new(Some(words.to_vec())),
+        ..Chat::default()
+    }
+}
+
+/// Both accounts: the first holds an event, and the second those of `studio`.
+fn two_accounts(studio: Vec<Value>) -> Vec<Account<PagedCalendar>> {
+    let review = event("a", "Review with María Fernández García", "2026-03-02");
+    vec![
+        account("personal", Some(PagedCalendar::new(vec![vec![review]]))),
+        account("studio", Some(PagedCalendar::new(vec![studio]))),
+    ]
+}
+
+/// The words each account was searched for.
+fn searched(went: &Went) -> Vec<(&str, Vec<String>)> {
+    let words = |calls: Vec<Value>| -> Vec<String> {
+        let words = calls.iter().map(|call| call["fullText"].as_str());
+        words.flatten().map(str::to_owned).collect()
+    };
+    let accounts = went.accounts.iter();
+    accounts
+        .map(|a| (a.label.as_str(), words(a.caller.as_ref().unwrap().calls())))
+        .collect()
+}
+
+/// AC-17a (R-19; owner, 25 December 2026): with two accounts on, the one all the text of the chat came
+/// from is searched again for what an answer said, with the words spent too; the other is left out and
+/// named. Once both gave text, neither is.
+#[tokio::test]
+async fn with_two_accounts_his_yes_holds_for_the_one_that_answered() {
+    let connector = google(&Connectors::default());
+    let search = || {
+        call(
+            "read_calendar",
+            json!({"words": "María Fernández García", "period": "past_2_years"}),
+        )
+    };
+    let lunch = event("b", "Lunch", "2026-02-02");
+    for (studio, goes) in [(vec![], true), (vec![lunch], false)] {
+        // The first request asks both, and stores who gave text.
+        let first = Scripted::new(vec![last_time(), say("With María Fernández García [e1].")]);
+        let went = go(&first, two_accounts(studio.clone()), ASKED, &[], true).await;
+        assert_eq!(went.kept, ["google:personal", "google:studio"]);
+        let earlier = [Earlier {
+            question: ASKED.to_owned(),
+            answer: answered(&went.reply).0.to_owned(),
+        }];
+
+        let model = Scripted::new(vec![search(), say("In March.")]);
+        let accounts = two_accounts(studio);
+        let chat = spent(went.gave);
+        let went = go_in(chat, &connector, &model, accounts, "And before?", &earlier).await;
+        let asked = if goes {
+            vec!["María Fernández García".to_owned()]
+        } else {
+            vec![]
+        };
+        assert_eq!(searched(&went), [("personal", asked), ("studio", vec![])]);
+        let note = note(&went.reply).unwrap();
+        assert_eq!(note == "I did not search in: studio.", goes, "{note}");
+        assert_eq!(note.starts_with("I did not make one search."), !goes);
+    }
+}
+
+/// AC-17a (R-19): an answer held text of an account nobody knows, and the next one repeats it after
+/// reading a known one. The model gets only the second, and still no account is searched for it free.
+#[tokio::test]
+async fn an_unknown_chat_stays_unknown() {
+    let connector = google(&Connectors::default());
+    let asked = json!({"words": "Alex", "period": "past_week"});
+    let look = call("read_calendar", asked);
+    let model = Scripted::new(vec![look, say("María Fernández García, as before.")]);
+    let earlier = [Earlier {
+        question: "Who was it?".to_owned(),
+        answer: "María Fernández García.".to_owned(),
+    }];
+    let accounts = two_accounts(vec![]);
+    let went = go_in(spent(None), &connector, &model, accounts, ASKED, &earlier).await;
+    assert_eq!(searched(&went)[0].1, ["Alex"], "it gave text");
+    assert_eq!(went.gave, None);
+
+    let earlier = [Earlier {
+        question: ASKED.to_owned(),
+        answer: answered(&went.reply).0.to_owned(),
+    }];
+    let search = json!({"words": "María Fernández García", "period": "past_week"});
+    let model = Scripted::new(vec![call("read_calendar", search), say("No.")]);
+    let accounts = two_accounts(vec![]);
+    let chat = spent(went.gave);
+    let went = go_in(chat, &connector, &model, accounts, "And before?", &earlier).await;
+    assert_eq!(searched(&went), [("personal", vec![]), ("studio", vec![])]);
 }
 
 /// R-16: the days of a read are a period, counted from today, or days by name, one of them alone too;
@@ -1060,6 +1471,27 @@ async fn days_are_a_period_or_named() {
         ),
         (json!({"period": "past_2_years"}), day("2024-12-21"), now),
         (
+            json!({"period": "yesterday"}),
+            day("2026-12-21"),
+            day("2026-12-22"),
+        ),
+        (
+            json!({"period": "tomorrow"}),
+            day("2026-12-23"),
+            day("2026-12-24"),
+        ),
+        // It is a Tuesday, which counts; Monday is the next one.
+        (
+            json!({"period": "tuesday"}),
+            day("2026-12-22"),
+            day("2026-12-23"),
+        ),
+        (
+            json!({"period": "monday"}),
+            day("2026-12-28"),
+            day("2026-12-29"),
+        ),
+        (
             json!({"from": "2026-11-19"}),
             day("2026-11-19"),
             day("2026-11-20"),
@@ -1080,6 +1512,32 @@ async fn days_are_a_period_or_named() {
         let calls = went.accounts[0].caller.as_ref().unwrap().calls();
         assert!(calls.is_empty(), "{arguments}");
         assert!(told.contains("a period"), "{arguments}");
+    }
+}
+
+/// R-16: before the day start (04:00) the periods count from the day the to-dos are on, as the model is
+/// told: at 01:00 of a Tuesday, "today" is still Monday.
+#[tokio::test]
+async fn before_the_day_start_today_is_the_day_before() {
+    let connector = google(&Connectors::default());
+    let step = |_: &str| {};
+    let days = [
+        ("today", "2026-12-21", "2026-12-22"),
+        ("tomorrow", "2026-12-22", "2026-12-23"),
+        ("monday", "2026-12-21", "2026-12-22"),
+        ("tuesday", "2026-12-22", "2026-12-23"),
+    ];
+    for (period, from, to) in days {
+        let personal = account("personal", Some(PagedCalendar::default()));
+        let mut calendar = calendar(&connector, vec![personal], &step);
+        calendar.now = datetime!(2026-12-22 00:00 UTC).to_utc();
+        calendar.today = DayRules::default().day_of(datetime!(2026-12-22 01:00));
+        let asked = json!({ "period": period });
+        read(&connector, &calendar, &asked).await.unwrap();
+        let calls = calendar.accounts[0].caller.as_ref().unwrap().calls();
+        let midnight = |day: &str| format!("{day}T00:00:00+01:00");
+        assert_eq!(calls[0]["startTime"], midnight(from), "{period}");
+        assert_eq!(calls[0]["endTime"], midnight(to), "{period}");
     }
 }
 

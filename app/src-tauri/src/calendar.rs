@@ -8,6 +8,10 @@ use std::future::Future;
 use std::time::{Duration as StdDuration, Instant};
 
 use hyperme_core::calendar::{self, Day, Entry, View};
+use hyperme_core::config::Config;
+use hyperme_core::connector_settings::AccountEntry;
+use hyperme_core::connector_setup::features_on;
+use hyperme_core::registry::Connector;
 use hyperme_core::schedule::Zone;
 use hyperme_core::sync::{Event, RangeEvents, SyncError};
 use hyperme_core::tasks::{Task, TaskId};
@@ -714,6 +718,21 @@ pub fn link_to_open<'a>(events: &'a [Event], key: &str) -> Option<&'a str> {
         .filter(|url| url.starts_with("https://"))
 }
 
+/// The accounts of `connector` in use, each with whether its calendar is on.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn in_use<'a>(
+    config: &'a Config,
+    connector: &'a Connector,
+) -> impl Iterator<Item = (&'a AccountEntry, bool)> {
+    let accounts = config.connectors.accounts.iter();
+    accounts
+        .filter(|a| a.enabled && a.connector == connector.id)
+        .map(move |a| {
+            let on = features_on(connector, a).iter().any(|f| f == "calendar");
+            (a, on)
+        })
+}
+
 // --- The commands (macOS) --------------------------------------------------------------------
 
 #[cfg(target_os = "macos")]
@@ -735,7 +754,7 @@ mod mac {
     use time::{Date, UtcDateTime};
 
     use super::{
-        Account, Ask, RangeView, Refresh, SYNC_JOB, Slot, Source, link_to_open, parse_day,
+        Account, Ask, RangeView, Refresh, SYNC_JOB, Slot, Source, in_use, link_to_open, parse_day,
         parse_view, read_range, view_name,
     };
 
@@ -799,18 +818,9 @@ mod mac {
         let Some(connector) = registry.get("google") else {
             return Ok(Vec::new());
         };
-        Ok(config
-            .connectors
-            .accounts
-            .iter()
-            .filter(|a| {
-                a.enabled
-                    && a.connector == connector.id
-                    && hyperme_core::connector_setup::features_on(connector, a)
-                        .iter()
-                        .any(|f| f == "calendar")
-            })
-            .map(|a| Account {
+        Ok(in_use(&config, connector)
+            .filter(|(_, calendar)| *calendar)
+            .map(|(a, _)| Account {
                 id: a.id(),
                 label: a.label.clone(),
                 sign_in: store.sign_in_needed(&a.id()).unwrap_or(false),
@@ -818,15 +828,18 @@ mod mac {
             .collect())
     }
 
-    /// The connector whose calendar the agent reads, and its accounts.
+    /// The connector whose calendar the agent reads, its accounts with the calendar on, and the ids of
+    /// all those in use.
     pub type AgentCalendar = (
         hyperme_core::registry::Connector,
         Vec<hyperme_core::agent::calendar::Account<hyperme_providers::mcp::McpCaller>>,
+        Vec<String>,
     );
 
-    /// The connector whose calendar the agent reads, and every account that has it on (spec 922,
-    /// R-14): one that needs a new sign-in, or cannot be reached, comes with nobody to ask, so
-    /// the answer names it. Each caller may call the pull's list tool and nothing else (R-16).
+    /// The connector whose calendar the agent reads, every account that has it on (spec 922, R-14),
+    /// and those in use: a chat that read one goes on with its calendar off (R-22). One that needs a new
+    /// sign-in, or cannot be reached, comes with nobody to ask, so the answer names it. Each caller may call
+    /// the pull's list tool and nothing else (R-16).
     pub fn for_agent(app: &AppHandle) -> Result<AgentCalendar, String> {
         let store = crate::tasks::task_store(app)?;
         let registry = crate::tasks::connector_registry(app)?;
@@ -860,7 +873,10 @@ mod mac {
                 }
             })
             .collect();
-        Ok((connector, accounts))
+        let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+        let used = in_use(&config, &connector).map(|(account, _)| account.id());
+        let used = used.collect();
+        Ok((connector, accounts, used))
     }
 
     struct AppSource {

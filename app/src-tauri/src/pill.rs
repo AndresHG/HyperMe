@@ -1983,7 +1983,7 @@ pub struct UsedView {
     pub when: String,
     /// When it starts, which is all the card has room for: "Tue 8 Dec, 13:00".
     pub starts: String,
-    /// It has a page to open.
+    /// It has a page to open, or is a to-do, which opens Home.
     pub opens: bool,
 }
 
@@ -1993,7 +1993,7 @@ impl From<&hyperme_core::agent::label::Used> for UsedView {
             title: used.title.clone(),
             when: used.when.clone(),
             starts: used.starts.clone(),
-            opens: used.page.is_some(),
+            opens: used.page.is_some() || used.source == hyperme_core::agent::todos::TODOS,
         }
     }
 }
@@ -4013,9 +4013,21 @@ mod level_tests {
             "Había más eventos de los que he visto.",
             "I looked only at your main calendars.",
             "Solo he mirado tus calendarios principales.",
+            "You have more to-dos than I saw.",
+            "Tienes más tareas de las que he visto.",
         ] {
             assert_eq!(lines(&card(Some(one), 0)), 1.0, "{one}");
         }
+
+        // A to-do has no page, and opens Home, where the list is.
+        let todo = |source: &str| {
+            UsedView::from(&Used {
+                source: source.into(),
+                page: None,
+                ..lunch.clone()
+            })
+        };
+        assert!(todo("#todos").opens && !todo("google:personal").opens);
 
         let json = serde_json::to_string(&whole).unwrap();
         assert!(!json.contains("https://"), "{json}");
