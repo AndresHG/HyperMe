@@ -25,11 +25,16 @@ All notable changes to HyperMe are recorded here. The format follows
 ### Changed
 
 - A to-do with a time now alerts twice: ten minutes before, as until now, and again at its time if you
-  did not answer the first alert. Any button on it counts as an answer, **Later** too. A to-do you set
-  with less than ten minutes left alerts at its time; it used to say nothing. If the Mac was asleep or
-  HyperMe was closed at that time, the alert comes when it is back. An alert stays for a minute; if you
-  are not there to see it, only the mark on Hyper stays. A to-do you finish, drop or move takes its
-  alert with it (#1291).
+  did not answer the first alert. A to-do you set with less than ten minutes left alerts at its time; it
+  used to say nothing. If the Mac was asleep or HyperMe was closed at that time, the alert comes when it
+  is back. An alert stays for a minute, and if you are away it waits and its minute starts when you come
+  back; then only the mark on Hyper stays. A to-do you finish, drop or move takes its alert with it
+  (#1291).
+- **Later** on an alert now asks when: in 30 minutes, 1 hour or 3 hours, tomorrow, Monday, or a day and
+  time you pick. **Remind me later** offers the same for a to-do in Today and in the quick panel, where it
+  takes the place of Tomorrow (#1291).
+- The card that says what Hyper did, with Undo, stays for 10 seconds, and longer while the pointer is on
+  it (#1361).
 - If the Mac was asleep when a meeting was about to start, its alert now comes when the Mac wakes,
   until the meeting ends, and says when it started. It used to be lost once the meeting had begun
   (#1291).
