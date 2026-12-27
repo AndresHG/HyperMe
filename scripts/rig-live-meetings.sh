@@ -152,6 +152,9 @@ lock_ends_verdict() {
   local d=$1 bad=0 got
   live_recorded "$d" || return $?
   grep -qx yes "$d/locked" 2> /dev/null || { echo "not measured: the screen was not locked: '$(cat "$d/locked" 2> /dev/null)'"; return 3; }
+  # The lock closed it, and not an end of its own before.
+  got=$(jq -er .open "$d/lock-before.json" 2> /dev/null)
+  if ! awk -v g="${got:-0}" 'BEGIN { exit !(g >= 0.95) }'; then echo "it was not recording just before the lock: '$(head -c 200 "$d/lock-before.json" 2> /dev/null)'"; bad=1; fi
   live_none "$d" after-lock "2 s after the lock" || bad=1
   jq -e '.recording == false and .meeting == null' "$d/ended.json" > /dev/null 2>&1 || { echo "the meeting is not closed: '$(head -c 200 "$d/ended.json" 2> /dev/null)'"; bad=1; }
   got=$(cat "$d/rows" 2> /dev/null)
@@ -460,6 +463,7 @@ meeting_ends_at_a_lock() {
     if live_yes; then echo yes > "$live_dir/started"; fi
     sleep 12
     live_stretch recording "$from"
+    live_last_second lock-before
     osascript -e 'tell application "System Events" to key code 12 using {control down, command down}' >> "$live_dir/tools.txt" 2>&1
     if until_n 10 live_locked; then echo yes; else echo "macOS does not say so"; fi > "$live_dir/locked"
     from=$(live_now)

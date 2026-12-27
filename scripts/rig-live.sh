@@ -2468,7 +2468,6 @@ meet_dir="$work/meeting"
 # The end-to-end run's helpers click the sign through this one.
 RIG_GESTURE=$gesture
 mkdir -p "$meet_dir"/{card,sign}
-# meet_keep <folder> <moment>: what the app says of the meeting now.
 # meet_keys <folder> <moment> <key…>: those real keys between two looks at the app, and the fixture's log.
 meet_keys() {
   local d=$1 n=$2 from k sent=0

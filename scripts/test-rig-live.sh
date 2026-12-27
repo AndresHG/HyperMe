@@ -1457,6 +1457,7 @@ good_folder() {
     reallock)
       echo yes > "$d/started"; echo yes > "$d/locked"; echo 1 > "$d/rows"
       echo '{"open": 11.2, "others": ["com.brave.Browser"]}' > "$d/recording.json"
+      echo '{"open": 1.0, "others": ["com.brave.Browser"]}' > "$d/lock-before.json"
       echo '{"open": 0.0, "others": ["com.brave.Browser"]}' > "$d/after-lock.json"
       echo '{"recording":false,"meeting":null}' > "$d/ended.json"
       ;;
@@ -1708,6 +1709,7 @@ for n in killed held; do
 done
 s5_case 0 "1293 AC-8: a real lock closes it" reallock lock_ends_verdict
 s5_case 3 "1293 AC-8: a screen that was not locked is not measured" reallock lock_ends_verdict 'echo "macOS does not say so" > locked'
+s5_case 1 "1293 AC-8: a meeting that had ended before the lock is red" reallock lock_ends_verdict 'cp after-lock.json lock-before.json'
 s5_case 1 "1293 AC-8: a stream after the lock is red" reallock lock_ends_verdict 'echo "{\"open\": 9.0, \"others\": [\"com.brave.Browser\"]}" > after-lock.json'
 s5_case 1 "1293 AC-8: a witness that saw nobody is red" reallock lock_ends_verdict 'echo "{\"open\": 0.0, \"others\": []}" > after-lock.json'
 s5_case 1 "1293 AC-8: a meeting still open is red" reallock lock_ends_verdict 'echo "{\"recording\":true,\"meeting\":\"1\"}" > ended.json'
