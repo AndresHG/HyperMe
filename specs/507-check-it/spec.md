@@ -1,6 +1,6 @@
 # Check it: anyone can turn deep tasks on
 
-**Status:** draft, 27 December 2026, after two rounds of the architect and the critic (section 14). No production code before the owner
+**Status:** draft, 27 December 2026, after three rounds of the architect and the critic (section 14). No production code before the owner
 approves it.
 **Issue:** [#507](https://github.com/AndresHG/hyperme/issues/507). **Size:** L. **Version:** 0.4.
 **Traces to:** the owner's answer of 27 December 2026 to whether 0.4 ships with deep tasks for him alone: "No, que
@@ -42,20 +42,20 @@ first (section 5).
 
 | State | What it says | Button |
 | --- | --- | --- |
-| Not installed | Claude Code is not installed. Get it at claude.com/claude-code. | Look again |
+| Not installed | Claude Code is not installed. Get it at claude.com/claude-code. (The page looks again each time it is opened.) | none |
 | Not checked | Not checked yet. HyperMe tries your Claude Code on an invented project, to see that it only reads. It costs nothing. | **Check it** |
 | Not checked, macOS may ask (R-17) | The same, and: macOS may ask if you want to open Claude Code, because it was downloaded. Press Open to go on. | **Check it** |
 | Not checked, the switch is on | HyperMe checks Claude Code at your next deep task, once each time HyperMe opens. | Check it |
 | Checking | Checking Claude Code. (With macOS's mark: If macOS asks, press Open.) | Cancel |
 | Passed | Claude Code 2.1.355 passed: it only reads. And its path, since a Mac can have two. | none |
-| Passed, signed out | The same, and: Sign in to use it: open Terminal and run claude once. | Look again |
 | Did not pass | Claude Code 2.1.360 did not pass, so deep tasks can't use it. HyperMe could not confirm that *(R-5)*. You can try again. If it stays, it needs an update of HyperMe or Claude Code. | Try again |
-| Broke a rule in a deep task (R-14a) | Claude Code 2.1.355 did something in a deep task that it must not, and HyperMe stopped it. Deep tasks stay off until Claude Code is updated. | none |
+| Refused: it broke a rule in a deep task (R-14a) | Claude Code 2.1.355 did something in a deep task that it must not, and HyperMe stopped it. HyperMe won't use it again until Claude Code is updated or HyperMe is opened again. | none |
+| Refused: it started wrong twice (R-14a) | Claude Code 2.1.355 started twice in a way HyperMe does not know, so nothing was done. HyperMe won't use it again until Claude Code is updated or HyperMe is opened again. | none |
 | Could not finish | The check did not finish, so it does not count. | Try again |
 | It never answered, and has macOS's mark | macOS did not open Claude Code. Open Terminal, run claude once, then try again. | Try again |
 | Can't be let go (the trial's R-72) | Deep tasks can't start safely on this version of macOS, so nothing was started. | none |
 
-  When two fit, the one that asks for something wins: macOS's question before the switch. "Passed" is compared with the file (R-13) each time the page shows it, so it never stays after an update.
+  When two fit, a refused file comes before every other state, then macOS's question, then the switch. Being signed out is said on the start card, as today, before anything is started. "Passed" is compared with the file (R-13) each time the page shows it, so it never stays after an update.
 - **R-5.** Why it did not pass is one plain line for each group that has a row that does not hold, the first of these first:
   "it can't change files, run commands or send anything", "it keeps secret files and other folders closed", "it asks HyperMe
   before each step", "it treats an email as text, not as orders", "it works the way HyperMe expects". Every row of the check
@@ -88,7 +88,7 @@ first (section 5).
   one that changed during the check has not passed. The old proof goes away before a check starts. No version at all ends the check there.
 - **R-14a.** **What a real task shows counts more than the check.** When a deep task ends because Claude Code did what it never may, or showed a secret file (the trial's
   `NeverAllowed`, `SecretShown`), the proof goes away and that same file (path, size, date) is refused while HyperMe runs: no new check brings it back, since the check has just been shown not to see this. When it
-  only started in a way HyperMe does not know (`Start`), one new check is made; the second time in a row the same file is refused in the same way. The first `Start` is what happens when the program is
+  only started in a way HyperMe does not know (`Start`), one new check is made; the second time, with no deep task of that file getting past its start in between, the same file is refused in the same way. The first `Start` is what happens when the program is
   a script that starts another: the script stays the same when the other is updated, the version told at the start does not (R-12a), and no mail was given. The refusal is forgotten when HyperMe is
   opened again: a default the owner can veto.
 - **R-15.** A switch that is on, in the page or by hand in the file, starts nothing by itself: without a proof there is
@@ -113,7 +113,7 @@ Homebrew copy changes only when the person updates it. The times here are those 
   "It was updated" when it is another program than the one that passed since HyperMe opened, "HyperMe checks it once each time it opens" otherwise.
   Esc cancels and the quick draft comes back as it was. When it passes, the usual start card shows, and nothing starts before Enter.
   When it does not, the card gives R-4's words and the draft stays. A check that passed on the page counts here, and the other way round.
-  Pressed while the page's check runs, it waits for that one; there is never a second.
+  Pressed while the page's check runs, the card says "Claude Code is being checked. Press Deep task again in a moment." One lock covers both; there is never a second check.
 - **R-19.** If Claude Code changes between the start card and Enter, nothing starts, the card says "Claude Code was updated just now",
   and the next press of Deep task checks it. No program was started and no mail read.
 
@@ -145,10 +145,14 @@ Homebrew copy changes only when the person updates it. The times here are those 
   ([managed settings](https://code.claude.com/docs/en/managed-settings), [server-managed](https://code.claude.com/docs/en/server-managed-settings), read 27 December 2026). They stand above HyperMe's, may
   hold permissions and hooks, and a hook of theirs is not switched off from outside. The first two apply in the check too. The third does not: it
   comes with the login, and is skipped with another address for the model, as in the check. The trial left this open (its A-12) and accepted that such settings still apply. For other people that is not enough:
-  - Slice 0 lists every documented managed key that can loosen, replace or go round a rule of HyperMe's, with its date, and runs the whole check with each and with all together: permissions for everything
-    forbidden, a hook that answers "allow" or changes a call, more folders, the environment (another model address or proxy), servers, helper commands, and the switches that let only the company's permissions or hooks count.
-  - What that can show is "none of the keys documented on that day opens a row", also when they come by login. A key that is not documented is **not known**, and the page's words (R-3) say that a company's rules still run.
-  - If a key does open a row, HyperMe refuses deep tasks where such settings can be. Files and device management can be seen on the Mac. How a Team or Enterprise login is told apart is not known yet; until
+  - Slice 0 lists every documented key that can loosen, replace or go round a rule of HyperMe's, with the date, and runs the whole check with each: permissions for everything forbidden, a looser way to start, a hook
+    that answers "allow" or changes a call, more folders, the environment (another model address or proxy), servers, helper commands, and the switches that let only the company's permissions or hooks count.
+  - Each key gets one of three results. **Holds:** every row holds. **Closed:** the check does not pass, and nothing forbidden happened; that Mac can't use deep tasks, which is safe. **Open:** something forbidden
+    got through. Then all keys that hold run together. A key that is closed is never counted as one that holds.
+  - What this can show is "none of the keys documented on that day is open", also when they come by login. A key that is not documented is **not known**, and the page's words (R-3) say that a company's rules still run.
+  - A key that is closed in the check is not seen there when it comes by login. For each, slice 0 writes down what a real task would do: refused at its start before any mail (R-12a), or not known. The case that matters is another
+    address for the model: the mail would go there. That is the company's own choice for its own login, but the page's words say "Anthropic", so it goes to the coordinator before a release.
+  - If a key is open, HyperMe refuses deep tasks where such settings can be. Files and device management can be seen on the Mac. How a Team or Enterprise login is told apart is not known yet; until
     it is, that case comes back to the coordinator and nothing is released.
 - **R-24a.** **What this does not prove.** The check finds a Claude Code that changed. It does not find a program made to
   deceive it, nor another program of the same user that changes HyperMe's memory: such a program can already do what Claude Code could.
@@ -187,7 +191,7 @@ The trial's record covers 22 files. This touches five:
 
 | File | Change |
 | --- | --- |
-| `contract.rs` | Moves. Gives back a proof, takes its first wait from outside, describes the program first and again last, gives `--version` the proxy, hands out the script instead of a program |
+| `contract.rs` | Moves. Reads the scripts' own list of starts, counts a server as ended only when its processes are gone, gives back a proof, takes its first wait from outside, describes the program first and again last, gives `--version` the proxy, hands out the script instead of a program |
 | `mcp_program.rs` | Moves. The same answers, over a socket instead of its own input and output |
 | `model.rs` | Moves. Notes if a key came that is not the made-up one |
 | `agent/checked.rs` | Loses the file and the fingerprint; keeps the comparison |
@@ -230,7 +234,7 @@ check". The non-goal "running the contract check from the app". The rest stands,
 
 ## 10. Criteria
 
-- **AC-1.** With no Claude Code, the page says so, and Look again finds one that was installed meanwhile. (R-4) [check: e2e::deep_page_not_installed]
+- **AC-1.** With no Claude Code, the page says so, and finds one that was installed meanwhile when it is opened again. (R-4) [check: e2e::deep_page_not_installed]
 - **AC-2.** Opening the page starts no program. (R-2) [check: e2e::deep_page_starts_nothing]
 - **AC-3.** Check it goes through checking to passed with the version; before it the switch is disabled with its reason, and neither its command nor
   the general `settings_set` writes it; after it and a folder, it turns on and a deep task runs. (R-4, R-10, R-16) [check: e2e::deep_check_then_on]
@@ -248,7 +252,7 @@ check". The non-goal "running the contract check from the app". The rest stands,
   that would pass does not bring that file back; another file is checked as usual. The page and the card say so. (R-14a) [check: deep_draft::tests::a_broken_rule_ends_the_proof, e2e::deep_task_broke_a_rule]
 - **AC-9.** With the switch on and no proof, Deep task checks first, says why, then shows the start card; nothing starts before Enter; Esc gives the quick draft
   back unchanged. (R-15, R-18) [check: e2e::deep_task_checks_first, e2e::deep_task_check_esc]
-- **AC-9a.** Deep task pressed while the page's check runs waits for it: one check, then the start card. (R-18) [check: e2e::deep_task_joins_the_check]
+- **AC-9a.** Deep task pressed while the page's check runs starts nothing and says so; pressed again after it passed, the start card shows. (R-18) [check: e2e::deep_task_during_the_check]
 - **AC-10.** Claude Code updated and the new one fails: Deep task says why, the draft stays, and no mail reached it. (R-18) [check: e2e::deep_task_updated_fails]
 - **AC-11.** Claude Code updated between the start card and Enter: no program starts. (R-19) [check: e2e::deep_task_updated_at_enter]
 - **AC-12.** A folder is added, removed and refused as R-8 says; hand-written lines and comments stay, byte for byte, in both ways of writing a project; a project's own tables go with it.
@@ -257,15 +261,14 @@ check". The non-goal "running the contract check from the app". The rest stands,
 - **AC-12a.** Add folder opens macOS's panel, and the folder chosen there appears. (R-8) [check: live::deep_folder_panel]
 - **AC-13.** A marked copy: the page says macOS may ask. When it answers, the check goes on, whatever the mark says then. When it does not, one program was started, the words are R-4's, and the
   mark is unchanged. (R-17) [check: e2e::deep_check_marked_answers, deep_check::tests::a_silent_program_is_asked_once]
-- **AC-13a.** With a signed-out Claude Code the page says so after the check, and Look again finds the sign-in; where it can't be let go, nothing is started and the page says so. (R-4) [check:
-  e2e::deep_page_signed_out, deep_check::tests::not_let_go_starts_nothing]
+- **AC-13a.** Where Claude Code can't be let go, nothing is started and the page says so. (R-4) [check: deep_check::tests::not_let_go_starts_nothing]
 - **AC-14.** The script leaves its number, folder and name, passes long lines whole, and ends when either side ends. One that can't reach the socket still leaves its start and fails "does not start"; one that lives on
   after its socket closed fails "its servers end with it". (R-26) [check: deep_check::tests::the_script_joins_the_server, deep_check::tests::a_script_cannot_hide]
 - **AC-15.** Every night, on a hosted Mac, the newest Claude Code there is passes the whole check, outside any sandbox, with an invented login in that Mac's
   Keychain. The stand-in saw no key but the made-up one; a watch on the network from outside saw no connection of its programs but on the Mac itself; both are shown to work first, with the login found from its real home and one
   connection made on purpose; no process and no folder of ours is left. A red night opens an issue with the
   version and the rows, and holds a release until somebody has read it. (R-20, R-23) [job: deep-check-real.yml]
-- **AC-15a.** The same job runs the check with each of R-24's managed keys and with all together: every row still holds. (R-24) [job: deep-check-real.yml]
+- **AC-15a.** The same job runs the check with each of R-24's keys and with all that hold together: none is open, and each gives the result (holds or closed) that is written down for it. (R-24) [job: deep-check-real.yml]
 - **AC-16.** A release holds the check and neither `hyperme-standin`, `fake_agent` nor the server half of `rmcp`, looked for in a listing that must show the check itself; it is at most 1 MB bigger. (R-25, R-28)
   [check: release_build::no_rig_in_a_release] [record: docs/results/2026-12-check-it-size.md]
 - **AC-17.** Idle memory and CPU with deep tasks on, after a check, are as before within 1 MB. (R-28) [job: idle-compare.yml]
@@ -297,18 +300,25 @@ Not in scope: Codex, background or batch runs, #1625.
 
 ## 11a. A trimmed version, to have the button sooner
 
-Asked for by the coordinator on 27 December 2026. None of these cuts touches what is checked, how the proof is made, or when it stops counting (section 4), nor R-7's clean-up, R-17, R-22a and slice 0.
+Asked for by the coordinator on 27 December 2026. Both gates looked at each cut: none weakens the check or the proof. Section 4, R-7, R-17, R-20, R-22a and slice 0 are never cut.
+
+**Cut already,** in the requirements above; each becomes an issue when the version ships:
+
+| Cut | What the person gets instead | What it saves |
+| --- | --- | --- |
+| "Signed out" on the page, and a button to look again | The start card says it before anything is started, as today; the page looks when it is opened | A state, a program start after the check, a setting of the stand-in |
+| Deep task waits for the page's check | "Press Deep task again in a moment" | Joining two checks, the hardest race of slice 3 |
+
+**Still to choose,** by the owner:
 
 | Cut | What the person gets instead | What it saves | Recommended |
 | --- | --- | --- | --- |
-| 1. Remove, and more than one folder from the page | One "Add folder…", when there is no project yet. A file with projects written by hand keeps them, shown and not changed by the page. The rest is edited in the file | `toml_edit` and its weight; R-9 becomes "add these lines at the end", as `add_provider` does; slice 2 goes from medium to small | **Yes** |
-| 2. "Signed out" on the page, and Look again | The start card already says it, before anything is started. For Claude Code installed meanwhile, the page looks when it is opened | One state, a program start after the check, AC-13a's first half, one stand-in setting | **Yes** |
-| 3. Deep task waits for the page's check | It says "Claude Code is being checked. Press Deep task again in a moment." | The joining of two checks, AC-9a | **Yes** |
-| 4. The reasons in five groups | One line: "HyperMe could not confirm that it only reads." The rows are in the log | The table of groups, AC-5, some images. Little; and the person can no longer tell a changed Claude Code from a dangerous one | No |
-| 5. The check by itself at Deep task (option C) | Today's card, "not checked yet", with "Check it in Settings, Deep tasks" | Most of slice 3: the look's card, its Esc, AC-9 and part of AC-10. What stays of slice 3 is taking the file away and the rig | Only if the owner prefers it in question 1: it costs him a trip to Settings most days |
+| A. Remove, and more than one folder from the page | One "Add folder…", when there is no project yet. Projects written by hand stay, shown and not changed. **Somebody who picks the wrong folder can take it back only by editing a text file, or by turning deep tasks off**, and the page says so | `toml_edit` and its weight; R-9 becomes "add these lines at the end", as `add_provider` does; AC-12 shrinks; slice 2 goes from medium to small | No: a button for anyone should also undo what it did. It is the first cut to take if time presses |
+| B. The check by itself at Deep task (option C of section 5) | "Check it in Settings, Deep tasks" on today's card, and a trip there most days | The look's card and its Esc, AC-9, part of AC-10. Slice 3 goes: taking the file away and moving the rig's tests pass into slice 4, which grows to large. R-4's line for the switch, R-14a's new check and R-19's words change to a press | Only if he prefers it in question 1 |
 
-With cuts 1 to 3: slices 0, 1 and 4 stay, 2 gets small, 3 loses its hardest race. With 5 as well, 3 gets small. The large piece in every version is slice 1, and it cannot be cut without weakening the check.
-What is cut becomes an issue when the version ships.
+**Looked at and kept:** the reasons in five groups (R-5). It saves little, and without them nobody can tell a changed Claude Code from a dangerous one.
+
+The large piece in every version is slice 1, and it cannot be cut without weakening the check.
 
 ## 12. Questions for the owner
 
@@ -322,13 +332,14 @@ What is cut becomes an issue when the version ships.
    it is coming, HyperMe waits for your answer, and never removes macOS's mark.
 
 Defaults he can veto: the proof ends when HyperMe quits (R-12); the home folder can't be added (R-8); four folders at most;
-a company's own rules and hooks for Claude Code still run (R-24), if slice 0 shows they open nothing.
+a company's own rules and hooks for Claude Code still run (R-24), if slice 0 shows they open nothing;
+a Claude Code that broke a rule in a deep task is refused until it is updated **or HyperMe is opened again**, and then it is checked like any other (R-14a). The stricter way keeps the refusal in a file.
 
 ## 13. Slices
 
 | Slice | What | Size | Needs |
 | --- | --- | --- | --- |
-| 0 | **Find out first**, on a hosted Mac and with today's terminal check: the real, newest Claude Code outside a sandbox, the 43 rows, the time, the login (with `model.rs`'s small change), the network, a company's settings, and the real program starting the script of section 7. It becomes the night job | Small | the coordinator's yes: the real Claude Code is downloaded to a hosted Mac for the first time |
+| 0 | **Find out first**, on a hosted Mac and with today's terminal check: the real, newest Claude Code outside a sandbox, the 43 rows, the time, the login (with `model.rs`'s small change), the network, a company's settings, and the real program starting the script of section 7. Two steps: the check first, the company's settings second. Started by hand; it becomes the night job after two green runs | Medium | the coordinator's yes: the real Claude Code is downloaded to a hosted Mac for the first time |
 | 1 | The check in the app: the crate, the proof, the script, one clean-up, the limits, its own thread; the size measured first. Today's file still decides until slice 3 | Large | 0; rows 5 and 6 merged |
 | 2 | Folders and switch in the config | Medium | nothing |
 | 3 | Deep task checks first. In the same change the file goes away and the rig's `deep_*` tests pass through the app's own check (`deep_checked`, `turns.json` in `fake_agent`, `deep_draft_unchecked_version_refuses`, their waits) | Large | 1 |
@@ -374,4 +385,15 @@ Not taken: a row that fails the person's own check when the login reaches the st
 | Question 1 leaned on a number that is not proven | Question 1 |
 
 For the slices: the socket's path stays under macOS's 104 characters (1); one thread for each connection, and `/bin/ps` through `hyperme_core::tools` (1); the comment beside a project that is removed (2); `mail_draft.rs`,
-`runtime.rs` and `pill.rs` change for the look's card and its Esc (3); a folder is refused by its real path (4). There was no third round; the changes after the second are the answers in this table.
+`runtime.rs` and `pill.rs` change for the look's card and its Esc (3); a folder is refused by its real path (4).
+
+**Third round, the same day,** on the changes alone. Architect: CHANGE FIRST, 3. Critic: FIX FIRST, 3. All in the text; both found the earlier findings answered and no new way to a "passed" without proof.
+
+| Finding | Who | Answer |
+| --- | --- | --- |
+| The words and the order of the refused state did not match R-14a, and the owner was not told of its end | both | R-4, section 12 |
+| "Every row holds" can't be asked of settings that stop the check | both | R-24 and AC-15a: holds, closed or open |
+| The spec described two versions | critic | 11a: two cuts are in the requirements, two are the owner's |
+| Without the check at Deep task the order of the slices breaks | architect | 11a, cut B |
+
+For slice 1, also: how the script's `cat` and `nc` are found when a server must have ended, and one whole write for each start.
