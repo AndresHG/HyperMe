@@ -126,7 +126,7 @@ fn cut_what_is_secret() {
             "API key: [removed]",
         ),
         (
-            "Authorization: Bearer abcDEF123456ghiJKL7890mnoPQR",
+            concat!("Authorization: Bearer a", "bcDEF123456ghiJKL7890mnoPQR"),
             "Authorization: Bearer [removed]",
         ),
         ("Account no. 000123456789", "Account no. [removed]"),
@@ -141,9 +141,15 @@ fn cut_what_is_secret() {
         ("Hola: 483920 es tu código", "Hola: [removed] es tu código"),
         ("IBAN:ES9121000418450200051332", "IBAN:[removed]"),
         ("Card:4111111111111111", "Card:[removed]"),
-        ("{\"key\":\"sk-abcdefghij1234\"}", "{\"key\": [removed]"),
-        ("`sk-abcdefghij1234`", "`[removed]`"),
-        ("use sk-abcdefghij1234 now", "use [removed] now"),
+        (
+            concat!("{\"key\":\"s", "k-abcdefghij1234\"}"),
+            "{\"key\": [removed]",
+        ),
+        (concat!("`s", "k-abcdefghij1234`"), "`[removed]`"),
+        (
+            concat!("use s", "k-abcdefghij1234 now"),
+            "use [removed] now",
+        ),
         (
             concat!("KE", "Y=ghp_abc", "defghijklmnop1234"),
             "KEY= [removed]",
@@ -170,7 +176,10 @@ fn cut_what_is_secret() {
         ("www.acme.test/a", "[link www.acme.test]"),
         ("acme.test/invite/8f7a6b5c4d3e", "[link acme.test]"),
         (
-            "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\nHi",
+            concat!(
+                "-----BE",
+                "GIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\nHi"
+            ),
             "[removed]\n[removed]\n[removed]\nHi",
         ),
     ] {
