@@ -70,7 +70,8 @@ tests="$tests agent_switch_model_refused"
 # the model goes in the last.
 tests="$tests agent_door_closed agent_follow_up_refused_when_off agent_answers_from_calendar agent_cancel"
 tests="$tests agent_first_answer_kept_when_replaced agent_door_typed agent_data_path"
-tests="$tests agent_partial_list agent_whole_day_question_asks_no_model agent_needs_model"
+tests="$tests agent_partial_list agent_answers_from_todos agent_whole_day_question_asks_no_model"
+tests="$tests agent_needs_model"
 # Spec 922 (slice 6): the same with the calendar of two accounts, in a start of its own (`agenttwo`).
 tests="$tests agent_two_accounts agent_chat_of_an_account_turned_off agent_chat_after_a_new_sign_in"
 # Issue #1036: the cleanup model at its limit (429), with a cleanup fallback (`limit`) and without
@@ -8524,7 +8525,7 @@ AGENT_LABEL=diary
 AGENT_SECOND=studio
 AGENT_ASK="Hyper, when did I last meet Lucía Prado?"
 # shellcheck disable=SC2034 # read by scripts/rig-e2e.sh, scenario
-AGENT_SPOKEN='["Hyper, when did I last meet Lucía Prado?", "Hyper, when did I last meet Lucía Prado?", "Hyper, what is a leap year?", "Hyper, how deep is the harbour?", "Hyper, when was my last dentist visit?", "Hyper, when did I see the dentist?", "Hyper, what is a leap year?", "Hyper, what is on today?", "Hyper, sort out the thing with the boxes"]'
+AGENT_SPOKEN='["Hyper, when did I last meet Lucía Prado?", "Hyper, when did I last meet Lucía Prado?", "Hyper, what is a leap year?", "Hyper, how deep is the harbour?", "Hyper, when was my last dentist visit?", "Hyper, when did I see the dentist?", "Hyper, what is a leap year?", "Hyper, which of my to-dos are overdue?", "Hyper, what is on today?", "Hyper, sort out the thing with the boxes"]'
 AGENT_STEP="Looking at your calendar: Lucía Prado"
 AGENT_A="You last had lunch with Lucía Prado in October."
 AGENT_BEFORE_A="Nothing earlier than that lunch."
@@ -8536,6 +8537,15 @@ AGENT_TWO_A="That lunch lasted an hour."
 # Four words nobody said, for a second look: one more than may go from one account to another.
 AGENT_TWO_MORE="Budget planning drawings figures"
 AGENT_LIMIT="I have reached the limit of words of my own"
+# The parts of an address one event holds, told in two messages.
+AGENT_CALL_ASK="Hyper, when was the call with Nora?"
+AGENT_CALL_A="You spoke with Nora in July."
+AGENT_CALL_MORE="Anything else with quay.example.com?"
+AGENT_CALL_MORE_A="I found nothing else."
+AGENT_CONTACT="I did not search for an address or phone number you had not written"
+AGENT_TODOS_STEP="Looking at your to-dos"
+AGENT_TODOS_A="Renew the passport is overdue."
+AGENT_TOMORROW_A="Your calendar is empty that day."
 CHAT_LUCIA_A="I cannot see your past days."
 CHAT_HARBOUR_A="About twelve metres."
 AGENT_USED="Lunch with Lucía"
@@ -8561,7 +8571,7 @@ $AGENT_LABEL"
 # the chat's earlier turns, before all.
 agent_script() {
   local after when words
-  for when in "meet Lucía" "how long was" "dentist" "morning run"; do
+  for when in "meet Lucía" "how long was" "call with Nora" "overdue" "dentist" "morning run"; do
     printf '[[commands]]\nwhen = "%s"\ntool = "work_it_out"\narguments = "{}"\n' "$when"
   done
   for when in "leap year" "the boxes"; do
@@ -8575,9 +8585,13 @@ agent_script() {
 0|meet Lucía|Lucía Prado
 0|how long was|Lucía Prado
 1|how long was|$AGENT_TWO_MORE
+0|call with Nora|Nora
+0|quay.example.com|quay.example.com
 0|dentist|dentist
 0|morning run|Morning run
 EOF
+  printf "[[commands]]\nwhen = \"overdue\"\ntool = \"read_todos\"\nafter = 0\narguments = '{\"which\":\"open\"}'\n"
+  printf "[[commands]]\nwhen = \"tomorrow\"\ntool = \"read_calendar\"\nafter = 0\narguments = '{\"period\":\"tomorrow\"}'\n"
   printf '[[cleanup.replies]]\nsaid_has = "make it shorter"\ntext = "%s"\n' "$AGENT_DRAFT"
   # Only the agent's rules hold these words, so Chat's answer to the same question differs.
   while IFS='|' read -r when words; do
@@ -8588,6 +8602,10 @@ before that|${AGENT_BEFORE_A%.} [e2].
 morning run|${AGENT_RUNS_A%.} [e1].
 dentist|${AGENT_DENTIST_A%.} [e1].
 how long was|${AGENT_TWO_A%.} [e2].
+call with Nora|${AGENT_CALL_A%.} [e1].
+quay.example.com|$AGENT_CALL_MORE_A
+overdue|${AGENT_TODOS_A%.} [t1].
+tomorrow|$AGENT_TOMORROW_A
 meet Lucía|${AGENT_A%.} [e2].
 EOF
   while IFS='|' read -r when words; do
@@ -8958,6 +8976,70 @@ agent_partial_list() {
   report agent_partial_list "$why"
 }
 
+# AC-14a (R-14, R-16, R-21): "which are overdue?" is answered from HyperMe's own list, one from GitHub
+# in it: the step, the answer and the to-do it used, which opens Home. Then "and tomorrow?" in the same
+# chat reads the calendar, for that day and with no words. The model gets where a to-do comes from, and
+# never the name of its account.
+agent_answers_from_todos() {
+  local mark agent thread bodies days part db="${data_dir:-$work/data}/hyperme.sqlite3" why=""
+  agent_opened || why="the switch was not saved"
+  if [ -z "$why" ]; then
+    why="$(seed_mirror issues e2e-overdue "Renew the passport")$(seed_mirror issues e2e-later "Plan the offsite")$(
+      sqlite3 "$db" ".timeout 5000" "UPDATE task SET source_account = 'github:$AGENT_SECOND',
+        due_date = date('now', 'localtime', CASE source_ref WHEN 'e2e-overdue' THEN '-3 days' ELSE '+9 days' END)
+        WHERE source_ref IN ('e2e-overdue', 'e2e-later')" 2>&1)"
+    [ -z "$why" ] || why="the task store refused the seeded to-dos: $why"
+  fi
+  mark=$(record_count)
+  agent=$(asked_of rig-agent)
+  hold_back answers || why=${why:-"the model could not be held"}
+  # Said whatever came before, so the next test's press gets its own transcript.
+  if ! say_next; then
+    why=${why:-"the press was not sent"}
+  elif [ -z "$why" ] && ! until_n 40 page_has pill "$AGENT_TODOS_STEP"; then
+    why="the card shows no step \"$AGENT_TODOS_STEP\": $(pill_text)"
+  elif [ -z "$why" ]; then
+    shot pill agent-todos-step
+    let_go
+    if ! until_n 20 page_has pill "$AGENT_TODOS_A"; then
+      why="no answer on the card: $(pill_text)"
+    elif ! until_n 5 used_shown pill "Renew the passport"; then
+      why="the card does not show the to-do that was used: $(pill_text)"
+    else
+      shot pill agent-todos
+      js pill "[...document.querySelectorAll('button.used')].find(b => b.textContent.includes('Renew the passport'))?.click(); return true" > /dev/null
+      until_n 10 home_is_open || why="a click on the to-do did not open Home"
+    fi
+  fi
+  let_go
+  thread=$(turn_of "overdue")
+  thread=${thread%% *}
+  if [ -z "$why" ]; then
+    invoke todos2 chat_ask "{\"thread\":$thread,\"text\":\"And what do I have tomorrow?\"}"
+    answer todos2 > /dev/null
+    chat_page todos_page "$thread"
+    bodies=$(bodies_of rig-agent "${agent:-0}")
+    days=$(record | tail -n +"$((mark + 1))" | jq -r 'select(.rpc == "tools/call" and .tool == "list_events" and .arguments.fullText == null)
+      | "\(.arguments.startTime[:10]) \(.arguments.endTime[:10])"' 2> /dev/null)
+    if ! until_n 15 page_has home "$AGENT_TOMORROW_A"; then
+      why="Chat does not show the second answer: $(home_words)"
+    elif ! grep -qxF "$(python3 -c 'import datetime as d; t = d.date.today(); print(t + d.timedelta(1), t + d.timedelta(2))')" <<< "$days"; then
+      why="the calendar was not asked for tomorrow: $days"
+    elif [ "$(grep -c . <<< "$bodies")" != 4 ]; then
+      why="the agent's model got $(grep -c . <<< "$bodies") requests, not two each"
+    elif ! grep -qF "from github: Renew the passport" <<< "$bodies" || ! grep -qF "Plan the offsite" <<< "$bodies"; then
+      why="the agent's model did not get the to-dos with where they come from"
+    fi
+    for part in "$AGENT_SECOND" e2e-overdue; do
+      if [ -z "$why" ] && grep -qF "$part" <<< "$bodies"; then why="the agent's model got \"$part\""; fi
+    done
+  fi
+  gone_home
+  clear_pill
+  sqlite3 "$db" ".timeout 5000" "DELETE FROM task WHERE source_ref IN ('e2e-overdue', 'e2e-later')" > /dev/null 2>&1
+  report agent_answers_from_todos "$why"
+}
+
 # R-2a, R-3: with the door open, a question about the whole day, typed or said, still gets the day
 # card, from what the Mac holds: no model is asked, the Commands one neither.
 agent_whole_day_question_asks_no_model() {
@@ -9025,7 +9107,8 @@ agent_needs_model() {
 # R-14, R-19 (slice 6): with the calendar of two accounts on, a question looks in both, each for two
 # pages. A second look with four words he did not say, which could carry what one account holds to the
 # other, asks neither: the answer comes with HyperMe's line on the limit. The model hears no account's
-# name.
+# name. In a chat where both gave an address, one told in two messages is searched in neither, and
+# HyperMe asks for it whole.
 agent_two_accounts() {
   local mark agent thread bodies searched part why=""
   agent_opened || why="the switch was not saved"
@@ -9052,6 +9135,24 @@ agent_two_accounts() {
     done
     shot home agent-two-accounts
     gone_home
+  fi
+  if [ -z "$why" ]; then
+    thread=$(chat_asks call null "$AGENT_CALL_ASK")
+    mark=$(record_count)
+    invoke call2 chat_ask "{\"thread\":${thread:-null},\"text\":\"$AGENT_CALL_MORE\"}"
+    answer call2 > /dev/null
+    searched=$(searched_in "$mark")
+    if ! is_number "$thread" || [ "$(turns_of "$thread")" != "answered:|answered:" ]; then
+      why="the second chat's turns: $(turns_of "${thread:-0}")"
+    else
+      chat_page call_page "$thread"
+      if ! until_n 15 page_has home "$AGENT_CONTACT"; then
+        why="Chat does not say \"$AGENT_CONTACT\": $(home_words)"
+      elif [ -n "$searched" ]; then
+        why="a calendar was searched for an address told in parts: $searched"
+      fi
+      gone_home
+    fi
   fi
   report agent_two_accounts "$why"
 }
@@ -9084,7 +9185,7 @@ agent_chat_of_an_account_turned_off() {
     turns=$(turns_of "$thread")
     searched=$(searched_in "$mark")
     case "$turns" in
-      "answered:|failed:"*"a calendar it read is not on now"*) ;;
+      "answered:|failed:"*"an account it read is not on now"*) ;;
       *) why="the chat's turns: $turns" ;;
     esac
     if [ -z "$why" ] && [ -n "$searched" ]; then
@@ -11103,7 +11204,7 @@ start_of() {
     agent_switch_model_refused) echo lang ;;
     agent_door_closed | agent_follow_up_refused_when_off | agent_answers_from_calendar | agent_cancel) echo agent ;;
     agent_first_answer_kept_when_replaced | agent_door_typed | agent_data_path) echo agent ;;
-    agent_partial_list | agent_whole_day_question_asks_no_model | agent_needs_model) echo agent ;;
+    agent_partial_list | agent_answers_from_todos | agent_whole_day_question_asks_no_model | agent_needs_model) echo agent ;;
     agent_two_accounts | agent_chat_of_an_account_turned_off) echo agenttwo ;;
     agent_chat_after_a_new_sign_in) echo agenttwo ;;
     the_languages_switch_reaches_the_next_dictation) echo languages ;;

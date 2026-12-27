@@ -29,43 +29,41 @@ pub(super) struct Checked {
 }
 
 pub(super) struct Check {
+    /// The message being answered.
+    his: String,
     request: Arc<Mutex<Request>>,
     /// What the model had when it wrote its last reply, not worked out yet. It is taken with
     /// `request` held, so no check runs between a text leaving here and counting as read.
     had: Arc<Mutex<Vec<Text>>>,
     /// What the reads of that reply return: the model gets it with its next request.
     fresh: Mutex<Vec<Text>>,
-    /// The one account the earlier answers came from, if it is known.
-    answers: Option<String>,
     /// Held over a whole call, so that they are checked in order.
     turn: tokio::sync::Mutex<()>,
 }
 
 impl Check {
     /// `his`: the message being answered. `earlier`: the answers the model is given again, each
-    /// with its account when that is known. `left`: what the chat has sent.
+    /// with the one account its text came from, when that is known. `left`: what the chat has sent.
     pub(super) fn new(his: &str, earlier: Vec<(Option<String>, String)>, left: Left) -> Self {
         let mut request = Request::new(his);
         request.set_left(left);
-        // One for all of them (`earlier_source`). They are read as from nobody knows where: whether they
-        // are still that account's is asked before each read.
-        let answers = earlier.first().and_then(|(source, _)| source.clone());
-        let earlier = earlier.into_iter().map(|(_, text)| Text {
-            source: None,
+        let earlier = earlier.into_iter().map(|(source, text)| Text {
+            source,
             text,
             ids: Vec::new(),
         });
         Check {
+            his: his.to_owned(),
             request: Arc::new(Mutex::new(request)),
             had: Arc::new(Mutex::new(earlier.collect())),
             fresh: Mutex::default(),
-            answers,
             turn: tokio::sync::Mutex::default(),
         }
     }
 
-    /// A read gave `pieces`. Those of one account count as one text, and ours as none.
-    pub(super) fn gave(&self, pieces: &[Piece]) {
+    /// A read gave `pieces`. Those of one account count as one text, and ours as none. The accounts, each
+    /// once.
+    pub(super) fn gave(&self, pieces: &[Piece]) -> Vec<String> {
         let mut texts: Vec<Text> = Vec::new();
         for piece in pieces {
             let Piece::Read { source, text, ids } = piece else {
@@ -85,7 +83,10 @@ impl Check {
             texts[at].text.push_str(text);
             texts[at].ids.extend(ids.iter().cloned());
         }
+        let sources = texts.iter().filter_map(|text| text.source.clone());
+        let sources = sources.collect();
         list(&self.fresh).extend(texts);
+        sources
     }
 
     /// The model wrote another reply: it has what its last reads gave. The reads of one reply do
@@ -95,8 +96,8 @@ impl Check {
         list(&self.had).extend(fresh);
     }
 
-    /// Asks for each of `accounts` whether `written` may go there, and counts the words of all that
-    /// passed with `thread`, once, before any is sent. `Err`: they could not be counted, so none
+    /// Asks for each of `accounts` whether `written` may go there, and counts the search and the words of
+    /// all that passed with `thread`, once, before any is sent. `Err`: they could not be counted, so none
     /// may go.
     pub(super) async fn ask(
         &self,
@@ -110,18 +111,19 @@ impl Check {
         for _ in 0..2 {
             // Read each time: another answer may be on its way, and he may have asked something since.
             let stored = thread.left().map_err(|_| NOT_NOTED)?;
-            let alone = self.answers.clone().filter(|one| {
-                let sources = thread.mark().ok().and_then(|mark| mark.sources);
-                sources.is_some_and(|sources| sources == [one.as_str()])
-            });
+            // Another chat, which got the id of the one deleted.
+            if !stored.questions.contains(&self.his) {
+                return Err(NOT_NOTED);
+            }
             let (request, had) = (self.request.clone(), self.had.clone());
             let (accounts, schema) = (accounts.to_vec(), schema.clone());
             let written = written.clone();
-            let work = move || work_out(&request, &had, stored, alone, accounts, &schema, &written);
+            let work = move || work_out(&request, &had, stored, accounts, &schema, &written);
             let worked = tokio::task::spawn_blocking(work).await;
             let (checked, before, after) = worked.ok().flatten().ok_or(NOT_NOTED)?;
             let new = &after.others()[before.others().len()..];
-            let noted = new.is_empty()
+            // One search, however many accounts it goes to. New words are always in one.
+            let noted = !after.searched()
                 || thread
                     .reserve(before.others(), new)
                     .map_err(|_| NOT_NOTED)?;
@@ -141,7 +143,6 @@ fn work_out(
     request: &Mutex<Request>,
     had: &Mutex<Vec<Text>>,
     stored: Stored,
-    alone: Option<String>,
     accounts: Vec<String>,
     schema: &Value,
     written: &Value,
@@ -152,17 +153,12 @@ fn work_out(
         request.read(text.source.as_deref(), &text.text, &text.ids);
     }
     let mut before = request.left().clone();
-    if !before.reload(stored.words, stored.questions) {
+    if !before.reload(stored.words, stored.searches, stored.questions) {
         return None;
     }
     request.set_left(before.clone());
     let mut checked = Checked::default();
     for account in accounts {
-        // All the chat has read is this account's, so nothing of another can go to it (R-19).
-        if alone.as_ref() == Some(&account) {
-            checked.passed.push((account, written.clone()));
-            continue;
-        }
         let call = ReadCall {
             source: &account,
             added: false,

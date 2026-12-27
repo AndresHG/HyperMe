@@ -1,14 +1,16 @@
 //! The agent's turns in Chat (specs/922-hyper-agent, R-18, R-21, R-22, R-25): the question kept
 //! in a thread marked as the agent's before anything is read, the calendar read with the user's
-//! own accounts, and the answer kept with what it used. What a request says and how it ends is
+//! own accounts and the to-dos from the store, and the answer kept with what it used. What a request says and how it ends is
 //! `hyperme_core::agent::request`'s.
 
 use std::sync::{Mutex, PoisonError};
 
 use hyperme_core::agent::access;
-use hyperme_core::agent::calendar::{Account, Calendar, Seen, read_of};
+use hyperme_core::agent::calendar::{Account, Calendar, read_of};
 use hyperme_core::agent::label::Mark;
 use hyperme_core::agent::request::{Reply, Request, work_it_out};
+use hyperme_core::agent::seen::Seen;
+use hyperme_core::agent::todos::{Todos, read_todos};
 use hyperme_core::chat::AnswerOutcome;
 use hyperme_core::config::{AgentModel, Config, Task};
 use hyperme_core::cost::TokenPrices;
@@ -30,10 +32,10 @@ use crate::runtime::{with_history, with_history_mut};
 pub(crate) const OFF: &str =
     "Hyper cannot go on with this chat: working things out is off, or has no model";
 
-/// A follow-up in a thread that read an account whose calendar is not on any more, that was signed in
-/// again since, or that is not known: what it holds could go to another account (R-19).
-const ANOTHER_ACCOUNT: &str = "Hyper cannot go on with this chat: a calendar it read is not on now, \
-or was signed in again";
+/// A follow-up in a thread that read an account that is not in use any more, that was signed in again
+/// since, or that is not known: what it holds could go to another account (R-19).
+const ANOTHER_ACCOUNT: &str = "Hyper cannot go on with this chat: an account it read is not on \
+now, or was signed in again";
 
 /// What a request runs with.
 struct Ready {
@@ -41,6 +43,12 @@ struct Ready {
     prices: TokenPrices,
     connector: Connector,
     accounts: Vec<Account<McpCaller>>,
+    /// The ids of the accounts in use, with the calendar on or not.
+    in_use: Vec<String>,
+    /// The open to-dos.
+    todos: Vec<hyperme_core::tasks::Task>,
+    /// The mirrors that make a to-do of a mail.
+    mail: Vec<String>,
 }
 
 /// The chat a request is answered in, as it is stored.
@@ -55,20 +63,19 @@ impl access::Thread for Kept<'_> {
     }
 
     fn left(&self) -> Result<access::Stored, String> {
-        with_history(self.app, |h| {
-            Ok(access::Stored {
-                words: h.words_left(self.thread)?,
-                questions: h.questions(self.thread)?,
-            })
-        })
+        with_history(self.app, |h| h.stored(self.thread))
     }
 
     fn reserve(&self, saw: &[String], new: &[String]) -> Result<bool, String> {
         with_history_mut(self.app, |h| h.reserve_words(self.thread, saw, new))
     }
 
-    fn read_from(&self, source: &str) -> Result<(), String> {
-        with_history_mut(self.app, |h| h.read_from(self.thread, source))
+    fn read_from(&self, source: &str, from_mail: bool) -> Result<(), String> {
+        with_history_mut(self.app, |h| h.read_from(self.thread, source, from_mail))
+    }
+
+    fn gave(&self, source: &str) -> Result<(), String> {
+        with_history_mut(self.app, |h| h.gave(self.thread, source))
     }
 }
 
@@ -77,23 +84,35 @@ pub(crate) fn fit(config: &Config) -> Result<AgentModel, &'static str> {
     config.agent().ok_or(OFF)
 }
 
-fn ready(app: &AppHandle) -> Result<Ready, String> {
+async fn ready(app: &AppHandle) -> Result<Ready, String> {
     let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
     let agent = fit(&config)?;
-    let (connector, accounts) = crate::calendar::for_agent(app)?;
+    let (connector, accounts, in_use) = crate::calendar::for_agent(app)?;
+    let store = crate::tasks::task_store(app)?;
+    // Synchronous SQLite: off the async worker.
+    let todos = tokio::task::spawn_blocking(move || store.open_now())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    let registry = crate::tasks::connector_registry(app)?;
+    let pulls = registry.connectors().iter().flat_map(|c| &c.pulls);
+    let mail = pulls.filter(|pull| pull.into == "mail" && pull.mirror);
     Ok(Ready {
         setup: setup(app, Task::Agent, None)?,
         prices: agent.prices,
         connector,
         accounts,
+        in_use,
+        todos,
+        mail: mail.map(|pull| pull.server.clone()).collect(),
     })
 }
 
 /// [`ready`], for `thread`: refused when it holds something of an account not in use.
-fn ready_for(app: &AppHandle, thread: i64) -> Result<Ready, String> {
-    let ready = ready(app)?;
+async fn ready_for(app: &AppHandle, thread: i64) -> Result<Ready, String> {
+    let ready = ready(app).await?;
     let mark = with_history(app, |h| h.mark(thread))?;
-    if mark.read_only_from(ready.accounts.iter().map(|a| a.id.as_str())) {
+    if mark.read_only_from(ready.in_use.iter().map(String::as_str)) {
         Ok(ready)
     } else {
         Err(ANOTHER_ACCOUNT.to_owned())
@@ -138,7 +157,10 @@ pub(crate) async fn answer(
         prices,
         connector,
         accounts,
-    } = match ready_for(app, thread) {
+        todos,
+        mail,
+        ..
+    } = match ready_for(app, thread).await {
         Ok(ready) => ready,
         Err(message) => {
             pending.settled = true;
@@ -173,20 +195,37 @@ pub(crate) async fn answer(
         let mut on_text = on_text.lock().unwrap_or_else(PoisonError::into_inner);
         (*on_text)(&format!("{line}\n"));
     };
-    let reply = match read_of(&connector) {
+    let seen = Seen::default();
+    let reply = match read_of(&connector).zip(read_todos()) {
         None => Reply::Failed(Error {
             kind: ErrorKind::Other,
             message: "This calendar cannot be read".to_owned(),
         }),
-        Some((pull, tool)) => {
+        Some(((pull, tool), todos_tool)) => {
+            let now = MacClock.now();
+            let rules = setup.context.rules;
+            let (today, day_began_ms) = crate::tasks::today_of(&MacClock, &rules, now);
             let calendar = Calendar {
                 pull,
                 tool,
                 accounts,
-                now: MacClock.now(),
+                now,
+                today,
                 zone: &MacClock,
                 step: &step,
-                seen: Seen::default(),
+                seen: &seen,
+            };
+            let todos = Todos {
+                tool: todos_tool,
+                open: todos,
+                mail,
+                rules,
+                today,
+                day_began_ms,
+                now,
+                zone: &MacClock,
+                step: &step,
+                seen: &seen,
             };
             let request = Request {
                 text: question.as_str(),
@@ -197,7 +236,7 @@ pub(crate) async fn answer(
                 &setup.model,
                 prices,
                 &connector,
-                &calendar,
+                (&calendar, &todos),
                 &Kept { app, thread },
                 &request,
             )

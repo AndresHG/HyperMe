@@ -47,7 +47,7 @@ pub struct Mark {
     pub agent: bool,
     pub label: Label,
     /// The accounts read, such as `google:personal`; `None` when it is not known, as in a thread
-    /// from before.
+    /// from before. An entry that begins with `#` is of the to-dos, which no account in use answers for.
     pub sources: Option<Vec<String>>,
 }
 
@@ -57,16 +57,17 @@ impl Mark {
     /// to the thread's sources, which is never one of `accounts`.
     pub fn read_only_from<'a>(&self, accounts: impl IntoIterator<Item = &'a str>) -> bool {
         let accounts: Vec<&str> = accounts.into_iter().collect();
+        let known = |id: &String| id.starts_with('#') || accounts.contains(&id.as_str());
         self.sources
             .as_ref()
-            .is_some_and(|read| read.iter().all(|id| accounts.contains(&id.as_str())))
+            .is_some_and(|read| read.iter().all(known))
     }
 }
 
 /// An item an answer used (R-21), kept with the answer so its link lives as long.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Used {
-    /// The account it was read from, `google:personal`.
+    /// The account it was read from, `google:personal`, or `#todos`.
     pub source: String,
     pub id: String,
     pub title: String,

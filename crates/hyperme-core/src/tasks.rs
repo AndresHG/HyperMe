@@ -102,7 +102,7 @@ impl Reminder {
 }
 
 /// `at` as the store keeps it.
-fn unix_ms(at: UtcDateTime) -> i64 {
+pub(crate) fn unix_ms(at: UtcDateTime) -> i64 {
     (at - UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64
 }
 

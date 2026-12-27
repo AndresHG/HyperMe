@@ -62,6 +62,14 @@ start = "2026-09-15T08:00:00Z"
 end = "2026-09-15T08:30:00Z"
 status = "confirmed"
 
+# Its title holds an address, which nobody tells the agent whole (`agent_two_accounts`).
+[[events]]
+id = "event-call"
+summary = "Call with nora@quay.example.com"
+start = "2026-07-21T09:00:00Z"
+end = "2026-07-21T09:30:00Z"
+status = "confirmed"
+
 [[events]]
 id = "event-run-03"
 summary = "Morning run"

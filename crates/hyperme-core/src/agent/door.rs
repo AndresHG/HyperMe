@@ -12,7 +12,8 @@ pub const WORK_IT_OUT: &str = "work_it_out";
 /// description is not changed: the fallback's retry is offered `answer` too, and sends today's
 /// request (AC-11).
 const DESCRIPTION: &str = "Answer a question about the user's own calendar on other days than \
-today, tomorrow and this week, such as when they last met someone, or when they next do. Not for \
+today, tomorrow and this week, such as when they last met someone, or when they next do, or about \
+their to-dos: which are overdue, when one is due, which are put off or for later. Not for \
 general knowledge or for the titles and times of today, tomorrow and this week: those are \
 answer. Not for adding or changing anything: a task, an event or a ticket has its own tool.";
 

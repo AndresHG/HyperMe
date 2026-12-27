@@ -15,6 +15,8 @@ pub mod door;
 pub mod handoff;
 pub mod label;
 pub mod request;
+pub mod seen;
+pub mod todos;
 
 use std::time::Duration;
 

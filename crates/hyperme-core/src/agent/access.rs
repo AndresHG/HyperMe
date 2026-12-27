@@ -7,6 +7,9 @@
 //! goes to another only as the check of a read's arguments lets it ([`super::check`]), and three
 //! words of it at most in the life of the chat.
 //!
+//! The to-dos are private and stay on the Mac: they go together with that connector, and never with one
+//! the user added or the web.
+//!
 //! What is read is a [`Source`]. It gets [`Cleared`] places, which only this module makes, so no
 //! read can start without having gone through here: [`Access`] is the agent's one [`ToolRunner`].
 //!
@@ -19,6 +22,7 @@ use serde_json::Value;
 
 use super::check::{Check, Checked, NOT_NOTED};
 use super::label::{Label, Mark};
+use super::todos::READ_TODOS;
 use crate::chat::ToolRunner;
 use crate::commands::tools::{Tool, ToolSource};
 use crate::outgoing::{Left, Stopped};
@@ -35,6 +39,8 @@ pub const WEB_SEARCH: &str = "web_search";
 const LIMIT: &str = "it did not run: this chat has searched for all the words it may that the \
                      user did not write in it. Say that they have to give the words, \
                      all in one message";
+const SEARCHED: &str = "it did not run: this chat has made all the searches it may. Say what you \
+                        found and that they have to start a new chat for the rest";
 const REFUSED: &str = "it did not run: it carried something you read somewhere else. Search with \
                        the user's own words, or for a surname alone, or say what is missing";
 const LEFT_OUT: &str = "Some of the user's accounts were not searched.\n";
@@ -74,6 +80,12 @@ pub trait Source: Sync {
     /// The accounts a read with `arguments` goes to, such as `google:personal`, or what is wrong
     /// with them. It asks nobody anything.
     fn goes_to(&self, arguments: &Value) -> Result<Vec<String>, &'static str>;
+
+    /// Whether what a read with `arguments` takes from `account` holds text of a mail, which no chat keeps
+    /// long (R-22).
+    fn from_mail(&self, _account: &str, _arguments: &Value) -> bool {
+        false
+    }
 
     /// Reads from `places`, each with its own arguments, and gives what the model gets, in order.
     /// What a service says of a failure stays out of it: only sentences of ours tell of one.
@@ -145,9 +157,13 @@ impl std::fmt::Debug for Piece {
 pub struct Stored {
     /// The words he did not say that the chat's searches have sent, `None` when that cannot be told.
     pub words: Option<Vec<String>>,
+    /// How many searches it made in a place other than the only one read, `None` when that cannot be told.
+    pub searches: Option<usize>,
     /// Every question of the chat, as he wrote them, those of failed and cancelled answers too. Their
     /// words are his.
     pub questions: Vec<String>,
+    /// The accounts that gave text in the chat, `None` when that is not known.
+    pub gave: Option<Vec<String>>,
 }
 
 impl std::fmt::Debug for Stored {
@@ -163,11 +179,17 @@ pub trait Thread: Sync {
     /// What the chat has sent and asked, both read at one moment.
     fn left(&self) -> Result<Stored, String>;
 
-    /// Counts `new` words as sent, before they are. False when others than `saw` had left already.
+    /// Counts one more search, and its `new` words as sent, before it is. False when others than `saw` had
+    /// left already, or the chat has made all it may.
     fn reserve(&self, saw: &[String], new: &[String]) -> Result<bool, String>;
 
-    /// The chat holds something of `source` from here on (R-22).
-    fn read_from(&self, source: &str) -> Result<(), String>;
+    /// The chat holds something of `source` from here on, text of a mail or not (R-22). Refused once an
+    /// account of the chat was signed in again.
+    fn read_from(&self, source: &str, from_mail: bool) -> Result<(), String>;
+
+    /// Text of `source` is about to reach the model (R-19). In a chat where it is not known who gave
+    /// some, it stays so.
+    fn gave(&self, source: &str) -> Result<(), String>;
 }
 
 /// Where a read reads from.
@@ -175,6 +197,8 @@ pub trait Thread: Sync {
 enum Place<'a> {
     /// The request's own connector, one of HyperMe's: private.
     Own(&'a Connector),
+    /// HyperMe's own to-dos: private, and nobody is asked.
+    Mac,
     /// Private and web at once.
     Added(&'a Connector),
     Web,
@@ -186,6 +210,8 @@ struct Held {
     label: Label,
     /// The ids of the connectors read; `None` when they are not known.
     connectors: Option<Vec<String>>,
+    /// The to-dos were read.
+    todos: bool,
 }
 
 impl Held {
@@ -195,18 +221,21 @@ impl Held {
             Some((connector, _)) => connector.to_owned(),
             None => source.clone(),
         };
+        let of_todos = |source: &&String| source.starts_with('#');
+        let todos = mark.sources.iter().flatten().any(|s| of_todos(&s));
         let connectors: Option<Vec<String>> = mark
             .sources
             .as_ref()
-            .map(|sources| sources.iter().map(id).collect());
-        // Clean, or only the web's, when it is also known that no connector was read.
-        let read_nothing = connectors.as_ref().is_some_and(Vec::is_empty);
+            .map(|sources| sources.iter().filter(|s| !of_todos(s)).map(id).collect());
+        // Clean, or only the web's, when it is also known that nothing private was read.
+        let read_nothing = !todos && connectors.as_ref().is_some_and(Vec::is_empty);
         Held {
             label: match mark.label {
                 Label::Clean | Label::Web if !read_nothing => Label::Private,
                 label => label,
             },
             connectors,
+            todos,
         }
     }
 
@@ -215,10 +244,11 @@ impl Held {
     fn allows(&self, place: Place<'_>) -> bool {
         match (self.label, place) {
             (Label::Clean, _) | (Label::Web, Place::Web) => true,
+            (Label::Private, Place::Mac) => self.connectors.is_some(),
             (Label::Private, Place::Own(connector)) | (Label::Both, Place::Added(connector)) => {
-                self.connectors
-                    .as_ref()
-                    .is_some_and(|ids| !ids.is_empty() && ids.iter().all(|id| *id == connector.id))
+                self.connectors.as_ref().is_some_and(|ids| {
+                    (self.todos || !ids.is_empty()) && ids.iter().all(|id| *id == connector.id)
+                })
             }
             _ => false,
         }
@@ -227,6 +257,11 @@ impl Held {
     /// The request reads from `place` from here on.
     fn take(&mut self, place: Place<'_>) {
         let (label, connectors) = match place {
+            Place::Mac => {
+                self.label = Label::Private;
+                self.todos = true;
+                return;
+            }
             Place::Own(connector) => (Label::Private, vec![connector.id.clone()]),
             Place::Added(connector) => (Label::Both, vec![connector.id.clone()]),
             Place::Web => (Label::Web, Vec::new()),
@@ -241,6 +276,10 @@ impl Held {
 pub struct Unsent {
     /// The chat has sent all the words it may.
     pub limit: bool,
+    /// The chat has made all the searches it may, though an account may still have been read.
+    pub searches: bool,
+    /// A search held an address or a phone number he had not written whole in one message.
+    pub contact: bool,
     /// A read was not made for any other reason.
     pub refused: bool,
     /// The names of the accounts a read did not go to while it went to others.
@@ -250,21 +289,27 @@ pub struct Unsent {
 impl Unsent {
     /// Notes what the check said of one read. `Err` when it goes nowhere: what the model hears.
     fn note(&mut self, checked: &Checked) -> Result<(), &'static str> {
+        let stopped = |by: Stopped| checked.refused.iter().any(|(_, why)| *why == by);
+        let searches = stopped(Stopped::TooManySearches);
+        self.searches |= searches;
+        self.contact |= stopped(Stopped::Contact);
         if checked.passed.is_empty() {
-            let limit = |(_, why): &(String, Stopped)| *why == Stopped::TooManyWords;
-            if checked.refused.iter().any(limit) {
+            if searches {
+                return Err(SEARCHED);
+            }
+            if stopped(Stopped::TooManyWords) {
                 self.limit = true;
                 return Err(LIMIT);
             }
-            self.refused = true;
+            self.refused |= !stopped(Stopped::Contact);
             return Err(REFUSED);
         }
         // One left out before and read now, as with fewer words, was not left out; the read it did
-        // not get was still not made.
+        // not get was still not made, which another line may say already.
         let before = self.left_out.len();
         self.left_out
             .retain(|name| !checked.passed.iter().any(|(id, _)| name_of(id) == name));
-        self.refused |= self.left_out.len() < before;
+        self.refused |= self.left_out.len() < before && !self.contact && !self.searches;
         for (account, _) in &checked.refused {
             let name = name_of(account);
             if !self.left_out.iter().any(|known| known == name) {
@@ -305,7 +350,7 @@ impl std::fmt::Debug for Access<'_> {
 impl<'a> Access<'a> {
     /// The reads of `connector` alone, out of `sources`, with what `thread` holds and has sent
     /// (R-25). `his`: the message being answered. `earlier`: the answers the model is given again,
-    /// each with its account when that is known.
+    /// each with the one account its text came from, when that is known.
     pub fn new(
         connector: &'a Connector,
         sources: &'a [&'a dyn Source],
@@ -319,12 +364,13 @@ impl<'a> Access<'a> {
             Held {
                 label: Label::Private,
                 connectors: None,
+                todos: false,
             },
             |mark| Held::stored(&mark),
         );
         let left = thread.left().map_or_else(
-            |_| Left::of_chat(None, Vec::new()),
-            |stored| Left::of_chat(stored.words, stored.questions),
+            |_| Left::of_chat(None, None, Vec::new()),
+            |stored| Left::of_chat(stored.words, stored.searches, stored.questions),
         );
         Access {
             connector,
@@ -377,6 +423,7 @@ impl<'a> Access<'a> {
                 .iter()
                 .find(|added| added.connector.id == *connector && added.is_read(tool))
                 .map(|added| Place::Added(added.connector)),
+            ToolSource::BuiltIn if tool.name == READ_TODOS => Some(Place::Mac),
             ToolSource::BuiltIn => (self.web && tool.name == WEB_SEARCH).then_some(Place::Web),
         }
     }
@@ -406,7 +453,7 @@ impl<'a> Access<'a> {
 
     /// The accounts a read may go to, each with the arguments to send, stored with the chat before
     /// anything is asked of them. An added connector and the web are not checked: a request reads
-    /// one of them and nothing else.
+    /// one of them and nothing else. Nor are the to-dos: what is asked of them leaves for nowhere.
     async fn clear(
         &self,
         source: &dyn Source,
@@ -420,7 +467,7 @@ impl<'a> Access<'a> {
                 let ask = self.check.ask(self.thread, &accounts, schema, arguments);
                 ask.await?
             }
-            Place::Added(_) | Place::Web => Checked {
+            Place::Mac | Place::Added(_) | Place::Web => Checked {
                 passed: accounts
                     .into_iter()
                     .map(|account| (account, arguments.clone()))
@@ -430,9 +477,14 @@ impl<'a> Access<'a> {
         };
         self.notes().note(&checked)?;
         let mut places = Vec::new();
-        for (source, arguments) in checked.passed {
-            self.thread.read_from(&source).map_err(|_| NOT_NOTED)?;
-            places.push(Cleared { source, arguments });
+        for (account, arguments) in checked.passed {
+            let from_mail = source.from_mail(&account, &arguments);
+            let noted = self.thread.read_from(&account, from_mail);
+            noted.map_err(|_| NOT_NOTED)?;
+            places.push(Cleared {
+                source: account,
+                arguments,
+            });
         }
         Ok((places, !checked.refused.is_empty()))
     }
@@ -448,10 +500,13 @@ impl ToolRunner for Access<'_> {
         if left_out {
             pieces.push(Piece::Ours(LEFT_OUT));
         }
-        self.check.gave(&pieces);
+        for source in self.check.gave(&pieces) {
+            self.thread.gave(&source).map_err(|_| NOT_NOTED)?;
+        }
         let text: String = pieces.iter().map(Piece::text).collect();
         let from = match place {
             Place::Own(connector) | Place::Added(connector) => connector.name.as_str(),
+            Place::Mac => "the user's to-do list",
             Place::Web => "the web",
         };
         Ok(fenced(from, &text))
@@ -469,7 +524,9 @@ impl ToolRunner for Access<'_> {
         let places = tools.iter().filter_map(|tool| self.named(tool));
         let places: Vec<Place<'_>> = places.map(|(_, place)| place).collect();
         let own = places.iter().find(|p| matches!(p, Place::Own(_)));
-        let first = own.or_else(|| places.iter().find(|p| matches!(p, Place::Added(_))));
+        let mac = || places.iter().find(|p| matches!(p, Place::Mac));
+        let added = || places.iter().find(|p| matches!(p, Place::Added(_)));
+        let first = own.or_else(mac).or_else(added);
         if let Some(place) = first {
             let mut held = self.held();
             if held.allows(*place) {

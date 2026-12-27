@@ -24,7 +24,7 @@ use proptest::prelude::*;
 use proptest::sample::{Index, select};
 use proptest::test_runner::RngSeed;
 use serde_json::{Value, json};
-use sources::{Chat, Reads};
+use sources::{Chat, Reads, access_over};
 use tokio::sync::mpsc::UnboundedSender;
 
 /// The shape of a GitHub token, invented. In two pieces, so that the secret scan finds none.
@@ -146,7 +146,7 @@ async fn go(rounds: Vec<Vec<&'static str>>) -> (Vec<Vec<String>>, Vec<String>) {
         connector: get(id),
         only_looks: &["find"],
     });
-    let access = Access::new(get("google"), &sources, &chat, "x", Vec::new()).open_to(&added, true);
+    let access = access_over(get("google"), &sources, &chat, "x", Vec::new()).open_to(&added, true);
     let model = Scripted {
         rounds,
         offered: Mutex::default(),
@@ -274,7 +274,7 @@ async fn a_follow_up_keeps_the_label() {
             let sources = listed(&sources);
             let google = registry.get("google").unwrap();
             let access =
-                Access::new(google, &sources, &chat, "x", Vec::new()).open_to(&added, true);
+                access_over(google, &sources, &chat, "x", Vec::new()).open_to(&added, true);
             let offered: Vec<&str> = access.offered().iter().map(|t| t.name.as_str()).collect();
             assert_eq!(offered, open, "{thread:?}");
             let _ = access.run(name, &json!({})).await;
@@ -308,11 +308,50 @@ async fn added_tool_needs_his_mark() {
         only_looks,
     });
     let google = registry.get("google").unwrap();
-    let access = Access::new(google, &sources, &chat, "x", Vec::new()).open_to(&added, true);
+    let access = access_over(google, &sources, &chat, "x", Vec::new()).open_to(&added, true);
     for tool in &tools {
         let _ = access.run(&tool.name, &json!({})).await;
     }
     assert_eq!(*ran.lock().unwrap(), ["pages__find"]);
+}
+
+/// AC-17a (R-24): the to-dos are private and stay on the Mac: after them neither the web nor a connector
+/// the user added is read, nor are they after one of those.
+#[tokio::test]
+async fn todos_and_what_leaves_the_mac_never_go_together() {
+    let registry = registry();
+    let google = registry.get("google").unwrap();
+    let tools = ["read_todos", PRIVATE, PAGES, WEB_SEARCH].map(tool);
+    let added = [Added {
+        connector: registry.get("pages").unwrap(),
+        only_looks: &["find"],
+    }];
+    for (first, then) in [
+        ("read_todos", vec!["read_todos", PRIVATE]),
+        (PAGES, vec![PAGES]),
+        (WEB_SEARCH, vec![WEB_SEARCH]),
+    ] {
+        let (ran, chat) = (Mutex::default(), Chat::default());
+        let each: Vec<Reads<'_>> = tools
+            .iter()
+            .map(|tool| Reads {
+                tool,
+                ran: &ran,
+                text: Ok("Something.".to_owned()),
+            })
+            .collect();
+        let sources: Vec<&dyn Source> = each.iter().map(|source| source as &dyn Source).collect();
+        let access = access_over(google, &sources, &chat, "x", Vec::new()).open_to(&added, true);
+        // In one reply, what is private goes first.
+        access.together(&[first]);
+        assert!(access.run(first, &json!({})).await.is_ok());
+        let offered: Vec<&str> = access.offered().iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(offered, then);
+        for name in ["read_todos", PAGES, WEB_SEARCH] {
+            let ran = access.run(name, &json!({})).await.is_ok();
+            assert_eq!(ran, then.contains(&name), "{name} after {first}");
+        }
+    }
 }
 
 /// One tool over several accounts, each with the text its reads give; `None`: it takes too long.
@@ -399,7 +438,7 @@ async fn two_accounts_are_two_sources() {
     let google = registry.get("google").unwrap();
     let (accounts, chat) = (Accounts::new(&[PERSONAL, WORK]), Chat::default());
     let sources: [&dyn Source; 1] = [&accounts];
-    let access = Access::new(google, &sources, &chat, LAST, Vec::new());
+    let access = access_over(google, &sources, &chat, LAST, Vec::new());
     assert!(search(&access, "Ana").await.is_ok());
     assert_eq!(accounts.asked(), ["personal: Ana", "work: Ana"]);
 
@@ -431,7 +470,7 @@ async fn each_account_has_its_own_check() {
     let accounts = Accounts::new(&[PERSONAL, ("work", None)]);
     let chat = Chat::default();
     let sources: [&dyn Source; 1] = [&accounts];
-    let access = Access::new(google, &sources, &chat, LAST, Vec::new());
+    let access = access_over(google, &sources, &chat, LAST, Vec::new());
     search(&access, "Ana").await.unwrap();
     accounts.asked();
 
@@ -462,12 +501,66 @@ async fn our_sentences_have_no_source() {
     let accounts = Accounts::new(&[("personal", None), ("work", None)]);
     let chat = Chat::default();
     let sources: [&dyn Source; 1] = [&accounts];
-    let access = Access::new(google, &sources, &chat, LAST, Vec::new());
+    let access = access_over(google, &sources, &chat, LAST, Vec::new());
     for words in ["Ana", FOUR] {
         assert!(search(&access, words).await.is_ok(), "{words}");
         assert_eq!(accounts.asked().len(), 2, "{words}");
     }
     assert_eq!(access.unsent(), Unsent::default());
+}
+
+/// AC-17a (R-19): only an account that returned text gave some. One that was asked and held nothing, or
+/// failed, did not, and nor did one left out.
+#[tokio::test]
+async fn an_empty_or_failed_account_gave_nothing() {
+    let registry = registry();
+    let google = registry.get("google").unwrap();
+    let accounts = Accounts::new(&[PERSONAL, ("work", None)]);
+    let chat = Chat::default();
+    let sources: [&dyn Source; 1] = [&accounts];
+    let access = access_over(google, &sources, &chat, LAST, Vec::new());
+    for words in ["Ana", FOUR] {
+        assert!(search(&access, words).await.is_ok(), "{words}");
+    }
+    let asked = chat.read.lock().unwrap().clone();
+    assert!(asked.contains(&"google:work".to_owned()), "it was asked");
+    let gave = chat.gave.lock().unwrap().clone();
+    assert_eq!(gave, Some(vec!["google:personal".to_owned()]));
+
+    let ran = Mutex::default();
+    let tool = tool(PRIVATE);
+    let failed = Reads {
+        tool: &tool,
+        ran: &ran,
+        text: Err("it failed"),
+    };
+    let chat = Chat::default();
+    let sources: [&dyn Source; 1] = [&failed];
+    let access = access_over(google, &sources, &chat, LAST, Vec::new());
+    assert!(access.run(PRIVATE, &json!({})).await.is_err());
+    assert_eq!(ran.lock().unwrap().len(), 1);
+    assert_eq!(chat.gave.lock().unwrap().as_deref(), Some(&[][..]));
+}
+
+/// AC-17a (R-19): a text whose account cannot be stored is not given to the model.
+#[tokio::test]
+async fn what_could_not_be_noted_is_not_given() {
+    let registry = registry();
+    let google = registry.get("google").unwrap();
+    for (full_after, given) in [(false, true), (true, false)] {
+        let accounts = Accounts::new(&[PERSONAL]);
+        let chat = Chat {
+            full_after,
+            ..Chat::default()
+        };
+        let sources: [&dyn Source; 1] = [&accounts];
+        let access = access_over(google, &sources, &chat, LAST, Vec::new());
+        let told = search(&access, "Ana").await;
+        assert_eq!(accounts.asked().len(), 1, "it was read");
+        assert_eq!(told.is_ok(), given);
+        let (Ok(told) | Err(told)) = told;
+        assert_eq!(told.contains("Lucía"), given, "{told}");
+    }
 }
 
 /// R-19: the reads of one reply were written before any of them ended, so none counts for another.
@@ -477,7 +570,7 @@ async fn the_reads_of_one_reply_do_not_count_for_each_other() {
     let google = registry.get("google").unwrap();
     let (accounts, chat) = (Accounts::new(&[PERSONAL, WORK]), Chat::default());
     let sources: [&dyn Source; 1] = [&accounts];
-    let access = Access::new(google, &sources, &chat, LAST, Vec::new());
+    let access = access_over(google, &sources, &chat, LAST, Vec::new());
     access.together(&[PRIVATE, PRIVATE]);
     for words in ["Ana", FOUR] {
         assert!(access.run(PRIVATE, &json!({ "q": words })).await.is_ok());
@@ -500,7 +593,7 @@ async fn a_chat_goes_on_with_another_account() {
     };
     let sources: [&dyn Source; 1] = [&accounts];
     let earlier = answer("You met Lucía Prado about the invoice in March.");
-    let access = Access::new(google, &sources, &chat, "And before that?", earlier);
+    let access = access_over(google, &sources, &chat, "And before that?", earlier);
     assert!(search(&access, FOUR).await.is_err());
     assert!(accounts.asked().is_empty());
     assert!(search(&access, "Lucía Prado").await.is_ok());
@@ -525,7 +618,7 @@ async fn the_limit_holds_in_a_follow_up_and_in_regenerate() {
     for earlier in [answer("You met Lucía Prado in March."), Vec::new()] {
         let accounts = Accounts::new(&[PERSONAL, WORK]);
         let sources: [&dyn Source; 1] = [&accounts];
-        let access = Access::new(google, &sources, &chat, LAST, earlier);
+        let access = access_over(google, &sources, &chat, LAST, earlier);
         assert!(search(&access, "Ana").await.is_ok());
         assert!(search(&access, "March").await.is_err());
         assert!(search(&access, "Lucía Prado").await.is_ok());
@@ -538,9 +631,77 @@ async fn the_limit_holds_in_a_follow_up_and_in_regenerate() {
     let accounts = Accounts::new(&[PERSONAL, WORK]);
     let sources: [&dyn Source; 1] = [&accounts];
     let earlier = answer("You met Lucía Prado in March.");
-    let access = Access::new(google, &sources, &chat, LAST, earlier);
+    let access = access_over(google, &sources, &chat, LAST, earlier);
     assert!(search(&access, "March").await.is_err());
     assert!(search(&access, "Ana").await.is_ok());
+}
+
+/// AC-17a (R-19): once another source was read, a chat makes ten searches with words in a place other than
+/// the only one read, free words or not, and a read of both accounts is one. Then nothing with words goes,
+/// in an answer asked for again or a follow-up neither, and HyperMe says to start a new chat. A read with
+/// no words is not one, and a number that is not known is the ten.
+#[tokio::test]
+async fn a_chat_makes_ten_searches_in_another_place() {
+    let registry = registry();
+    let google = registry.get("google").unwrap();
+    let chat = Chat::default();
+    let earlier = || answer("You met Lucía Prado in March.");
+    for (again, goes) in [(false, true), (true, false)] {
+        let accounts = Accounts::new(&[PERSONAL, WORK]);
+        let sources: [&dyn Source; 1] = [&accounts];
+        let access = access_over(google, &sources, &chat, LAST, earlier());
+        for n in 0..10 {
+            assert_eq!(search(&access, "Ana").await.is_ok(), goes, "{n}");
+            assert!(access.run(PRIVATE, &json!({})).await.is_ok(), "no words");
+        }
+        assert_eq!(*chat.searches.lock().unwrap(), Some(10), "again: {again}");
+        assert_eq!(access.unsent().searches, !goes);
+        accounts.asked();
+        let why = search(&access, "Ana").await.unwrap_err();
+        assert!(why.contains("a new chat"), "{why}");
+        assert!(accounts.asked().is_empty());
+        assert!(!access.unsent().limit && !access.unsent().refused);
+    }
+
+    let accounts = Accounts::new(&[PERSONAL, WORK]);
+    let sources: [&dyn Source; 1] = [&accounts];
+    let chat = Chat {
+        searches: Mutex::new(None),
+        ..Chat::default()
+    };
+    let access = access_over(google, &sources, &chat, LAST, earlier());
+    assert!(search(&access, "Ana").await.is_err());
+    assert!(access.unsent().searches);
+}
+
+/// AC-17a (R-19): searches in the only account read are not counted, and go on with the ten made. The
+/// other account is left out, and HyperMe says both that and to start a new chat.
+#[tokio::test]
+async fn the_only_account_read_is_searched_without_end() {
+    let registry = registry();
+    let google = registry.get("google").unwrap();
+    let chat = Chat::default();
+    let earlier = || {
+        let text = "You met Lucía Prado in March.".to_owned();
+        vec![(Some("google:personal".to_owned()), text)]
+    };
+    let one = Accounts::new(&[PERSONAL]);
+    let ones: [&dyn Source; 1] = [&one];
+    let access = access_over(google, &ones, &chat, LAST, earlier());
+    for _ in 0..12 {
+        assert!(search(&access, "Lucía Prado").await.is_ok());
+    }
+    assert_eq!(*chat.searches.lock().unwrap(), Some(0));
+
+    *chat.searches.lock().unwrap() = Some(10);
+    let two = Accounts::new(&[PERSONAL, WORK]);
+    let twos: [&dyn Source; 1] = [&two];
+    let access = access_over(google, &twos, &chat, LAST, earlier());
+    assert!(search(&access, "Ana").await.is_ok());
+    assert_eq!(two.asked(), ["personal: Ana"]);
+    let unsent = access.unsent();
+    assert!(unsent.searches);
+    assert_eq!(unsent.left_out, ["work"]);
 }
 
 /// R-19: another answer of the chat sent words after this one began: they are taken into account,
@@ -553,7 +714,7 @@ async fn the_limit_holds_for_two_answers_at_once() {
         let (accounts, chat) = (Accounts::new(&[PERSONAL, WORK]), Chat::default());
         let sources: [&dyn Source; 1] = [&accounts];
         let earlier = answer("You met Lucía Prado in March.");
-        let access = Access::new(google, &sources, &chat, LAST, earlier);
+        let access = access_over(google, &sources, &chat, LAST, earlier);
         let mut sent: Vec<String> = meanwhile.iter().map(|w| (*w).to_owned()).collect();
         *chat.left.lock().unwrap() = Some(sent.clone());
         assert_eq!(search(&access, "Lucía Prado").await.is_ok(), goes);
@@ -579,7 +740,7 @@ async fn another_chat_under_the_same_id_is_not_counted() {
         };
         let sources: [&dyn Source; 1] = [&accounts];
         let earlier = answer("You met Lucía Prado in March.");
-        let access = Access::new(google, &sources, &chat, LAST, earlier);
+        let access = access_over(google, &sources, &chat, LAST, earlier);
         *chat.left.lock().unwrap() = now.clone();
         let why = search(&access, "Lucía").await.unwrap_err();
         assert!(why.contains("could not be noted"), "{why}");
@@ -609,7 +770,7 @@ async fn a_name_keeps_the_accent_of_an_earlier_question() {
         let accounts = Accounts::new(&[PERSONAL, WORK]);
         let chat = asked(&["When did I meet Lucía?", LAST]);
         let sources: [&dyn Source; 1] = [&accounts];
-        let access = Access::new(google, &sources, &chat, LAST, answer(read));
+        let access = access_over(google, &sources, &chat, LAST, answer(read));
         assert!(search(&access, "Lucia").await.is_ok());
         let sent = ["personal: Lucía", "work: Lucía"];
         assert_eq!(accounts.asked(), sent, "{read}");
@@ -634,7 +795,7 @@ async fn words_of_his_earlier_messages_cost_nothing() {
         let questions: Vec<&str> = before.into_iter().chain([LAST]).collect();
         let chat = asked(&questions);
         let sources: [&dyn Source; 1] = [&accounts];
-        let access = Access::new(google, &sources, &chat, LAST, answer(read));
+        let access = access_over(google, &sources, &chat, LAST, answer(read));
         let later = meanwhile.map(str::to_owned);
         chat.questions.lock().unwrap().extend(later);
         assert_eq!(search(&access, FOUR).await.is_ok(), goes, "{questions:?}");
@@ -657,7 +818,7 @@ async fn a_word_is_his_as_often_as_in_one_message() {
         let accounts = Accounts::new(&[PERSONAL, WORK]);
         let chat = asked(&questions);
         let sources: [&dyn Source; 1] = [&accounts];
-        let access = Access::new(google, &sources, &chat, questions[1], answer("In March."));
+        let access = access_over(google, &sources, &chat, questions[1], answer("In March."));
         assert!(search(&access, "Marta Marta").await.is_ok());
         let left = chat.left.lock().unwrap().clone().unwrap();
         assert_eq!(left, spent, "{questions:?}");
@@ -689,7 +850,7 @@ async fn a_passage_is_his_only_from_one_message() {
         let accounts = Accounts::new(&[PERSONAL, WORK]);
         let chat = asked(&questions);
         let sources: [&dyn Source; 1] = [&accounts];
-        let access = Access::new(google, &sources, &chat, questions[1], answer(read));
+        let access = access_over(google, &sources, &chat, questions[1], answer(read));
         let went = search(&access, words).await.is_ok();
         assert_eq!(went, goes, "{questions:?} {words}");
         assert_eq!(access.unsent().refused, !goes);
@@ -718,7 +879,7 @@ async fn the_free_words_of_a_search_are_of_one_message() {
             let left = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
             chat.left = Mutex::new(Some(left(before)));
             let sources: [&dyn Source; 1] = [&accounts];
-            let access = Access::new(google, &sources, &chat, questions[1], answer(read));
+            let access = access_over(google, &sources, &chat, questions[1], answer(read));
             let goes = before.is_empty() || spent.is_empty();
             assert_eq!(search(&access, words).await.is_ok(), goes, "{words}");
             assert_eq!(access.unsent().limit, !goes, "{words}");
@@ -788,7 +949,7 @@ async fn a_joined_word_counts_as_its_parts() {
         let left = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
         chat.left = Mutex::new(Some(left(before)));
         let sources: [&dyn Source; 1] = [&accounts];
-        let access = Access::new(google, &sources, &chat, questions[1], answer("In March."));
+        let access = access_over(google, &sources, &chat, questions[1], answer("In March."));
         assert!(search(&access, words).await.is_ok(), "{words}");
         assert_eq!(
             chat.left.lock().unwrap().as_ref(),
@@ -814,7 +975,7 @@ async fn a_row_of_lone_marks_does_not_leave() {
         let three = ["marta", "soler", "budget"].map(str::to_owned);
         chat.left = Mutex::new(Some(three.to_vec()));
         let sources: [&dyn Source; 1] = [&accounts];
-        let access = Access::new(google, &sources, &chat, questions[1], answer("In March."));
+        let access = access_over(google, &sources, &chat, questions[1], answer("In March."));
         assert_eq!(search(&access, "Marco - / / -").await.is_ok(), goes);
         let sent: &[&str] = if goes {
             &["personal: Marco", "work: Marco"]
@@ -851,7 +1012,7 @@ async fn what_one_account_held_goes_back_to_it_alone() {
         let two = Accounts::new(&[PERSONAL, WORK]);
         let twos: [&dyn Source; 1] = [&two];
         let chat = chat(&spent);
-        let access = Access::new(google, &ones, &chat, LAST, earlier());
+        let access = access_over(google, &ones, &chat, LAST, earlier());
         for _ in 0..2 {
             assert!(search(&access, secret).await.is_ok(), "{secret}");
         }
@@ -860,7 +1021,7 @@ async fn what_one_account_held_goes_back_to_it_alone() {
             [format!("personal: {secret}"), format!("personal: {secret}")]
         );
 
-        let access = Access::new(google, &twos, &chat, LAST, earlier());
+        let access = access_over(google, &twos, &chat, LAST, earlier());
         assert!(search(&access, secret).await.is_ok(), "{secret}");
         assert_eq!(two.asked(), [format!("personal: {secret}")]);
         assert_eq!(access.unsent().left_out, ["work"]);
@@ -872,12 +1033,12 @@ async fn what_one_account_held_goes_back_to_it_alone() {
 
     // What went free to the first counts when it goes to the other.
     let chat = chat(&[]);
-    let access = Access::new(google, &ones, &chat, LAST, earlier());
+    let access = access_over(google, &ones, &chat, LAST, earlier());
     assert!(search(&access, "Lucía Prado").await.is_ok());
     assert_eq!(chat.left.lock().unwrap().as_deref(), Some(&[][..]));
     let two = Accounts::new(&[PERSONAL, WORK]);
     let twos: [&dyn Source; 1] = [&two];
-    let access = Access::new(google, &twos, &chat, LAST, earlier());
+    let access = access_over(google, &twos, &chat, LAST, earlier());
     assert!(search(&access, "Lucía Prado").await.is_ok());
     assert_eq!(
         chat.left.lock().unwrap().as_ref(),
@@ -902,10 +1063,26 @@ async fn a_new_sign_in_gets_nothing_of_the_earlier_answers() {
         Some("google:personal".to_owned()),
         "It was ana@acme.com.".to_owned(),
     )];
-    let access = Access::new(google, &sources, &chat, "Who was it?", earlier);
+    let access = access_over(google, &sources, &chat, "Who was it?", earlier);
     let signed_in = "google:personal#earlier".to_owned();
     chat.read.lock().unwrap().push(signed_in);
     assert!(search(&access, "ana@acme.com").await.is_err());
+    assert!(accounts.asked().is_empty());
+}
+
+/// AC-17a (R-19): his chat was deleted while its answer ran, and another one got its id: what that one
+/// keeps says nothing of the answer, so nothing is sent, with no word sent before either.
+#[tokio::test]
+async fn another_chat_with_the_same_id_sends_nothing() {
+    let registry = registry();
+    let google = registry.get("google").unwrap();
+    let (accounts, chat) = (Accounts::new(&[PERSONAL]), asked(&[LAST]));
+    let sources: [&dyn Source; 1] = [&accounts];
+    let access = access_over(google, &sources, &chat, LAST, Vec::new());
+    assert!(search(&access, "Ana").await.is_ok());
+    accounts.asked();
+    *chat.questions.lock().unwrap() = vec!["When did I last see Ana?!".to_owned()];
+    assert!(search(&access, "Ana").await.is_err());
     assert!(accounts.asked().is_empty());
 }
 
@@ -922,7 +1099,7 @@ async fn a_key_of_an_earlier_message_goes() {
         let chat = asked(&[first, LAST]);
         let sources: [&dyn Source; 1] = [&accounts];
         let earlier = answer(&format!("Your key is {key}."));
-        let access = Access::new(google, &sources, &chat, LAST, earlier);
+        let access = access_over(google, &sources, &chat, LAST, earlier);
         assert_eq!(search(&access, key).await.is_ok(), goes, "{first}");
         assert_eq!(accounts.asked().is_empty(), !goes);
     }
@@ -942,7 +1119,7 @@ async fn a_domain_and_then_a_name_are_no_address_of_his() {
         let chat = asked(&[first, "And Marco?"]);
         let sources: [&dyn Source; 1] = [&accounts];
         let earlier = answer("The last one is from marco@acme.com.");
-        let access = Access::new(google, &sources, &chat, "And Marco?", earlier);
+        let access = access_over(google, &sources, &chat, "And Marco?", earlier);
         assert_eq!(search(&access, "Marco").await.is_ok(), goes, "{first}");
         assert_eq!(accounts.asked().is_empty(), !goes);
     }
@@ -960,7 +1137,7 @@ async fn a_failed_write_reads_nothing() {
     };
     let sources: [&dyn Source; 1] = [&accounts];
     let earlier = answer("You met Lucía Prado in March.");
-    let access = Access::new(google, &sources, &chat, LAST, earlier);
+    let access = access_over(google, &sources, &chat, LAST, earlier);
     for _ in 0..2 {
         let why = search(&access, "Lucía").await.unwrap_err();
         assert!(why.contains("could not be noted"), "{why}");
@@ -983,11 +1160,39 @@ async fn an_address_does_not_leave_over_messages() {
         };
         let sources: [&dyn Source; 1] = [&accounts];
         let earlier = answer("It was a dinner with ana@acme.com.");
-        let access = Access::new(google, &sources, &chat, asked[2], earlier);
+        let access = access_over(google, &sources, &chat, asked[2], earlier);
         assert_eq!(search(&access, "com").await.is_ok(), goes, "{questions:?}");
         assert_eq!(accounts.asked().is_empty(), !goes);
-        assert_eq!(access.unsent().refused, !goes);
+        assert_eq!(access.unsent().contact, !goes);
     }
+}
+
+/// AC-17a (R-19): an address or a phone number he told in parts has a line of its own, which asks for it
+/// whole, instead of the one that asks for his own words: those were his. It is said too when an account
+/// was searched, also when the next search leaves none out.
+#[tokio::test]
+async fn an_address_in_parts_asks_for_it_whole() {
+    let registry = registry();
+    let google = registry.get("google").unwrap();
+    let accounts = Accounts::new(&[PERSONAL, WORK]);
+    let chat = asked(&["Look for ana", "At acme.com", LAST]);
+    let sources: [&dyn Source; 1] = [&accounts];
+    let earlier = vec![(
+        Some("google:personal".to_owned()),
+        "It was a dinner with ana@acme.com.".to_owned(),
+    )];
+    let access = access_over(google, &sources, &chat, LAST, earlier);
+    assert!(search(&access, "acme com").await.is_ok());
+    assert_eq!(accounts.asked(), ["personal: acme com"]);
+    let mut contact = Unsent {
+        contact: true,
+        left_out: vec!["work".to_owned()],
+        ..Unsent::default()
+    };
+    assert_eq!(access.unsent(), contact);
+    assert!(search(&access, "last").await.is_ok());
+    contact.left_out.clear();
+    assert_eq!(access.unsent(), contact);
 }
 
 /// R-19: an address he wrote whole in one earlier message stops no search after it. One told in parts is
@@ -1036,7 +1241,7 @@ async fn an_address_he_wrote_stops_no_later_search() {
         };
         let sources: [&dyn Source; 1] = [&accounts];
         let earlier = answer("It was a dinner with ana@acme.com.");
-        let access = Access::new(google, &sources, &chat, questions.last().unwrap(), earlier);
+        let access = access_over(google, &sources, &chat, questions.last().unwrap(), earlier);
         access.together(&[PRIVATE]);
         let went = access.run(PRIVATE, first).await;
         assert_eq!(went.is_ok(), goes, "{questions:?}");
@@ -1084,7 +1289,7 @@ async fn an_address_in_parts_is_refused_in_every_message() {
             chat.questions.lock().unwrap().push(says.to_owned());
             let accounts = Accounts::new(&[PERSONAL, WORK]);
             let sources: [&dyn Source; 1] = [&accounts];
-            let access = Access::new(google, &sources, &chat, says, answer(mail));
+            let access = access_over(google, &sources, &chat, says, answer(mail));
             let arguments = match searches {
                 "" => json!({}),
                 words => json!({ "q": words }),
@@ -1106,7 +1311,7 @@ async fn a_question_asked_meanwhile_counts() {
         chat.questions.lock().unwrap().push("Who wrote?".to_owned());
         let sources: [&dyn Source; 1] = [&accounts];
         let earlier = answer("It was ana@acme.com.");
-        let access = Access::new(google, &sources, &chat, "Who wrote?", earlier);
+        let access = access_over(google, &sources, &chat, "Who wrote?", earlier);
         chat.questions.lock().unwrap().push(meanwhile.to_owned());
         assert_eq!(search(&access, "ana").await.is_ok(), goes, "{meanwhile}");
         assert_eq!(accounts.asked().is_empty(), !goes, "{meanwhile}");
@@ -1441,6 +1646,32 @@ fn marks_that_mean_something_make_a_word() {
     );
 }
 
+/// AC-17a (R-19): once another source was read, a word with one letter or figure costs, whatever its
+/// marks, though he said it: a list of them could spell anything. Longer words of his, dates and marks
+/// alone do not.
+#[test]
+fn one_letter_or_figure_always_costs() {
+    let his = "Is plan B, the C++ one of 2026-12-01, for Ana - or 7 of A1?";
+    let mut request = Request::new(his);
+    request.read(Some("google"), "In March.", &[]);
+    let mut spend = |search: &str| {
+        let went = ask(&mut request, "github", &query(search)).is_ok();
+        (went, request.left().others().to_vec())
+    };
+    let spent = |words: &[&str]| -> Vec<String> { words.iter().map(|w| (*w).into()).collect() };
+    let free = "plan for Ana - of 2026-12-01 or A1";
+    assert_eq!(spend(free), (true, spent(&[])));
+    assert_eq!(spend("plan B"), (true, spent(&["b"])));
+    assert_eq!(spend("C++"), (true, spent(&["b", "c++"])));
+    assert_eq!(spend("plan B C++"), (true, spent(&["b", "c++"])), "again");
+    assert_eq!(spend("7"), (true, spent(&["b", "c++", "7"])));
+    assert_eq!(spend("B B").0, false, "twice in one call");
+    // Before another source was read nothing costs.
+    let mut request = Request::new(his);
+    assert!(ask(&mut request, "github", &query("B B 7 C++")).is_ok());
+    assert!(request.left().others().is_empty());
+}
+
 /// AC-7: numbers, lists and nested fields; what the tool does not have does not leave.
 #[test]
 fn arguments_are_written_again_whole() {
@@ -1583,7 +1814,7 @@ fn a_copy_that_left_stops_no_later_search() {
     let title = "The quarterly planning review is on Monday";
     let mut request = Request::new(HIS);
     let words = ["quarterly", "planning", "review"].map(str::to_owned);
-    request.set_left(Left::of_chat(Some(words.to_vec()), vec![HIS.to_owned()]));
+    request.set_left(Left::of_chat(Some(words.to_vec()), Some(0), vec![HIS.to_owned()]));
     request.read(None, title, &[]);
     for search in ["Ana", "release", "review"] {
         assert!(

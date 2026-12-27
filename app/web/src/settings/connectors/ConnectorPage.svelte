@@ -122,8 +122,11 @@
   }
 
   async function disconnect() {
-    // Spec 381 R-31 and spec 922 R-22: Google is the one kind of account a chat is about for now.
-    const chats = connector === 'google' ? " Chats about this account's mail or calendar are deleted too." : '';
+    // Spec 381 R-31 and spec 922 R-22: Google is the one kind of account a chat is about for now; a
+    // to-do comes from any.
+    const chats = connector === 'google'
+      ? " Chats about this account's mail or calendar, or that used a to-do from it, are deleted too."
+      : ' Chats that used a to-do from it are deleted too.';
     const note = chats + (page.disconnect_note ? ` ${page.disconnect_note}` : '');
     if (!confirm(`Disconnect ${page.title}? This removes access and deletes what HyperMe cached from this account.${note}`)) return;
     try {

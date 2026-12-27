@@ -1,6 +1,8 @@
 //! Chat's threads for the pages (spec 271, R-8, R-12, R-13, R-19a, R-21, R-22): read and
 //! written only through these commands, never kept in the web view's storage.
 
+use hyperme_core::agent::label::Used;
+use hyperme_core::agent::todos::TODOS;
 use hyperme_platform::history::{Thread, Turn, TurnState};
 use serde::Serialize;
 use tauri::AppHandle;
@@ -1764,20 +1766,31 @@ pub fn chat_open_link(app: AppHandle, url: String, thread: Option<i64>) -> Resul
     open_in_browser(web_link(&url)?)
 }
 
-/// Opens the page of the item at `at` in what the agent's answer `turn` used (spec 922, R-21).
-/// The address is the one kept with the turn, never one a page or the model gives (R-30).
+/// Opens the page of the item at `at` in what the agent's answer `turn` used (spec 922, R-21), or
+/// Home's Today for a to-do. The address is the one kept with the turn, never one a page or the model
+/// gives (R-30).
 #[tauri::command(async)]
 #[specta::specta]
 pub fn chat_open_used(app: AppHandle, thread: i64, turn: i64, at: u32) -> Result<(), String> {
     let turns = crate::runtime::with_history(&app, |h| h.turns(thread))?;
+    let of_todos = |item: &Used| item.source == TODOS;
+    if used_at(&turns, turn, at).is_some_and(of_todos) {
+        crate::home::open(&app, "today");
+        return Ok(());
+    }
     let page = used_page(&turns, turn, at).ok_or("That item has no page to open")?;
     open_in_browser(&page)
 }
 
+/// What `turn` used at `at`.
+fn used_at(turns: &[Turn], turn: i64, at: u32) -> Option<&Used> {
+    let used = &turns.iter().find(|t| t.id == turn)?.used;
+    used.get(usize::try_from(at).ok()?)
+}
+
 /// The page of what `turn` used at `at`, only if it is still a Google Calendar one.
 fn used_page(turns: &[Turn], turn: i64, at: u32) -> Option<String> {
-    let used = &turns.iter().find(|t| t.id == turn)?.used;
-    let page = used.get(usize::try_from(at).ok()?)?.page.as_ref()?;
+    let page = used_at(turns, turn, at)?.page.as_ref()?;
     hyperme_core::commands::event::open_link(&serde_json::json!({ "htmlLink": page }))
 }
 
@@ -3084,7 +3097,7 @@ mod tests {
         let kept = threads.lock().unwrap().reserve_words(agents, &[], &ana);
         assert!(kept.unwrap());
         assert!(about(agents, Some("another-model")).is_err());
-        let left = threads.lock().unwrap().words_left(agents).unwrap();
+        let left = threads.lock().unwrap().stored(agents).unwrap().words;
         assert_eq!(left.as_deref(), Some(&ana[..]));
         assert!(matches!(about(chat, Some("another-model")), Ok(None)));
         assert!(matches!(about(mails, None), Ok(Some(About::Mail(_)))));
@@ -3092,6 +3105,42 @@ mod tests {
         assert!(crate::agent::fit(&with_agent(true)).is_ok());
         for off in [with_agent(false), Config::default()] {
             assert_eq!(crate::agent::fit(&off).err(), Some(crate::agent::OFF));
+        }
+    }
+
+    /// Spec 922, AC-17a (R-19, R-22): a chat that read an account goes on when only its calendar is
+    /// switched off, and that calendar is not read. With the account itself off, or gone, it does not.
+    #[test]
+    fn a_chat_goes_on_with_its_calendar_off() {
+        use hyperme_core::agent::label::{Label, Mark};
+        use hyperme_core::config::DEFAULT_CONFIG;
+        let mark = Mark {
+            agent: true,
+            label: Label::Private,
+            sources: Some(vec!["google:work".to_owned()]),
+        };
+        let home = "google:home";
+        for (work, goes_on, read) in [
+            ("label = \"work\"", true, &["google:work", home][..]),
+            ("label = \"work\"\nfeatures = [\"gmail\"]", true, &[home]),
+            ("label = \"work\"\nenabled = false", false, &[home]),
+            ("label = \"other\"", false, &["google:other", home]),
+        ] {
+            let text = format!(
+                "{DEFAULT_CONFIG}\n[[connectors.accounts]]\nconnector = \"google\"\n{work}\n\n\
+                 [[connectors.accounts]]\nconnector = \"google\"\nlabel = \"home\"\n"
+            );
+            let config = Config::parse(&text, std::path::Path::new("config.toml")).unwrap();
+            let registry =
+                hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
+            let google = registry.get("google").unwrap();
+            let in_use = || crate::calendar::in_use(&config, google);
+            let ids: Vec<String> = in_use().map(|(account, _)| account.id()).collect();
+            let goes = mark.read_only_from(ids.iter().map(String::as_str));
+            assert_eq!(goes, goes_on, "{work}");
+            let calendars = in_use().filter(|(_, calendar)| *calendar);
+            let calendars: Vec<String> = calendars.map(|(account, _)| account.id()).collect();
+            assert_eq!(calendars, read, "{work}");
         }
     }
 

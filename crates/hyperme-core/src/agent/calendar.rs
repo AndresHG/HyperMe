@@ -4,7 +4,6 @@
 //! writes beside what it uses. Attendees never go to a model (the preset's rule, #353): a search
 //! by a person's name says that the events match, not who is in them.
 
-use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
@@ -13,6 +12,7 @@ use time::{Date, OffsetDateTime, PrimitiveDateTime, UtcDateTime};
 
 use super::access::{Cleared, Piece, READ_LIMIT, Source};
 use super::label::Used;
+use super::seen::{AROUND, Seen, one_line, plain_brackets};
 use crate::commands::event::{open_link, past_or_coming_text, start_text};
 use crate::commands::tools::Tool;
 use crate::registry::{Connector, Pull};
@@ -26,16 +26,12 @@ pub const READ_CALENDAR: &str = "read_calendar";
 /// whole ends when the request's reads do (R-9).
 const ACCOUNT_LIMIT: Duration = Duration::from_secs(8);
 
-/// Left of a read's characters for what is said around the list.
-const AROUND: usize = 600;
-
-/// The longest title kept and sent, so one never takes the place of the events after it.
-const TITLE_LIMIT: usize = 200;
-
 /// The periods the model may choose, each with the days it starts before today and the days it ends
 /// after it; `None`: it ends now. A choice of ours costs no word in the check (R-19); a date is one.
-const PERIODS: [(&str, i64, Option<i64>); 9] = [
+const PERIODS: [(&str, i64, Option<i64>); 11] = [
     ("today", 0, Some(0)),
+    ("yesterday", 1, Some(-1)),
+    ("tomorrow", -1, Some(1)),
     ("past_week", 7, None),
     ("next_week", 0, Some(7)),
     ("past_month", 31, None),
@@ -46,11 +42,34 @@ const PERIODS: [(&str, i64, Option<i64>); 9] = [
     ("next_year", 0, Some(366)),
 ];
 
+/// More of them: the next of each, today counted.
+const WEEKDAYS: [&str; 7] = [
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+];
+
+/// The days `period` starts before `today` and ends after it, as in [`PERIODS`].
+fn period_of(period: &str, today: Date) -> Option<(i64, Option<i64>)> {
+    if let Some((_, before, after)) = PERIODS.iter().find(|(name, ..)| *name == period) {
+        return Some((*before, *after));
+    }
+    let weekday = WEEKDAYS.iter().position(|name| *name == period)?;
+    let days = weekday as i64 - i64::from(today.weekday().number_days_from_monday());
+    let ahead = days.rem_euclid(7);
+    Some((-ahead, Some(ahead)))
+}
+
 /// The calendar pull of `connector`, and the read the model is offered over its tool.
 pub fn read_of(connector: &Connector) -> Option<(&Pull, Tool)> {
     let pull = connector.pulls.iter().find(|p| p.into == "events")?;
     let day = |what: &str, pattern: &str| json!({"type": "string", "pattern": pattern, "description": what});
-    let periods = PERIODS.map(|(name, ..)| name);
+    let periods = PERIODS.iter().map(|(name, ..)| *name).chain(WEEKDAYS);
+    let periods: Vec<&str> = periods.collect();
     let tool = Tool::read_over(
         &connector.id,
         &pull.tool,
@@ -66,7 +85,7 @@ first.",
                 "words": {"type": "string", "minLength": 1, "maxLength": 100,
                     "description": "The fewest words that find it, such as a person's name. Leave it out for every event of the days."},
                 "period": {"type": "string", "enum": periods,
-                    "description": "The days, counted from today, which is in all of them."},
+                    "description": "The days, counted from today, which is in all but yesterday and tomorrow. A weekday is the next one, today if it is that day."},
                 "from": day("The first day, as YYYY-MM-DD.", r"^\d{4}-\d{2}-\d{2}$"),
                 "to": day("The last day, included, as YYYY-MM-DD, or \"now\" for events that have started already. Leave it out for one day.",
                     r"^(now|\d{4}-\d{2}-\d{2})$"),
@@ -95,10 +114,12 @@ pub struct Calendar<'a, C> {
     pub tool: Tool,
     pub accounts: Vec<Account<C>>,
     pub now: UtcDateTime,
+    /// The day the periods count from, the to-dos' own: before the day start it is the one before.
+    pub today: Date,
     pub zone: &'a (dyn Zone + Sync),
     /// Hears each step as it starts, with the exact words searched for (R-21).
     pub step: &'a (dyn Fn(&str) + Sync),
-    pub seen: Seen,
+    pub seen: &'a Seen,
 }
 
 impl<C> std::fmt::Debug for Calendar<'_, C> {
@@ -109,30 +130,11 @@ impl<C> std::fmt::Debug for Calendar<'_, C> {
     }
 }
 
-/// What the reads of one request found, for the answer.
-#[derive(Debug, Default)]
-pub struct Seen(Mutex<Found>);
-
-#[derive(Debug, Default)]
-struct Found {
-    /// Each event given to the model, once; its mark is its place here, from 1.
-    items: Vec<Used>,
-    /// A calendar answered.
-    answered: bool,
-    /// The reads of each account that did not end well. One starts here and leaves when
-    /// it succeeds, or another for the same words that covers its days.
-    unread: Vec<Unread>,
-    /// An event came without what an event needs.
-    unreadable: bool,
-    /// A list was longer than what was read or sent.
-    part: bool,
-}
-
 /// A read of one account that has not answered.
 #[derive(Debug)]
-struct Unread {
+pub(super) struct Unread {
     /// The account's name.
-    account: String,
+    pub(super) account: String,
     words: Option<String>,
     from: Date,
     to: OffsetDateTime,
@@ -144,106 +146,6 @@ impl Unread {
         let words = |words: &Option<String>| words.as_deref().map(str::to_lowercase);
         // The check may have written the same words in small letters.
         words(&self.words) == words(&asked.words) && asked.from <= self.from && self.to <= asked.to
-    }
-}
-
-impl Seen {
-    fn found(&self) -> std::sync::MutexGuard<'_, Found> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// The accounts that could not be read, or whose read was cut short, each once.
-    pub fn failed(&self) -> Vec<String> {
-        let mut names: Vec<String> = Vec::new();
-        for unread in &self.found().unread {
-            if !names.contains(&unread.account) {
-                names.push(unread.account.clone());
-            }
-        }
-        names
-    }
-
-    /// Whether the calendars were read and held no event.
-    pub fn nothing(&self) -> bool {
-        let found = self.found();
-        found.answered && found.items.is_empty()
-    }
-
-    /// Whether some event could not be read (R-14).
-    pub fn unreadable(&self) -> bool {
-        self.found().unreadable
-    }
-
-    /// Whether a read gave only part of a list (R-14).
-    pub fn part(&self) -> bool {
-        self.found().part
-    }
-
-    /// `text` without the marks the model wrote (`[e2]`), and the items they name, each once and
-    /// in the order of the text. A mark that names nothing read goes too.
-    pub fn used(&self, text: &str) -> (String, Vec<Used>) {
-        let found = self.found();
-        let mut out = String::with_capacity(text.len());
-        let mut used: Vec<Used> = Vec::new();
-        let mut rest = text;
-        while let Some(at) = rest.find('[') {
-            let marks = rest[at + 1..]
-                .split_once(']')
-                .and_then(|(inside, after)| marks(inside).map(|marks| (marks, after)));
-            let Some((marks, after)) = marks else {
-                out.push_str(&rest[..=at]);
-                rest = &rest[at + 1..];
-                continue;
-            };
-            out.push_str(rest[..at].trim_end_matches(' '));
-            for item in marks
-                .into_iter()
-                .filter_map(|n| found.items.get(n.checked_sub(1)?))
-            {
-                if !used.contains(item) {
-                    used.push(item.clone());
-                }
-            }
-            rest = after;
-        }
-        out.push_str(rest);
-        (out.trim().to_owned(), used)
-    }
-}
-
-/// `text`, an answer cut anywhere, without the mark it was cut in: `[`, `[e1` or `[e1, e`.
-pub(super) fn without_cut_mark(text: &str) -> &str {
-    let cut = |mark: &str| {
-        let mark = mark.trim();
-        mark.is_empty()
-            || mark
-                .strip_prefix('e')
-                .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
-    };
-    match text.rsplit_once('[') {
-        Some((before, inside)) if inside.split(',').all(cut) => before,
-        _ => text,
-    }
-}
-
-/// The numbers of `e1, e2`, when that is all `inside` holds.
-fn marks(inside: &str) -> Option<Vec<usize>> {
-    inside
-        .split(',')
-        .map(|mark| mark.trim().strip_prefix('e')?.parse().ok())
-        .collect()
-}
-
-/// Text HyperMe did not write, such as an event's title or a model's words, as it shows: hidden
-/// characters dropped, on one line and never too long.
-fn one_line(text: &str) -> String {
-    // Each word cleaned by itself, so one of hidden characters alone leaves no gap.
-    let words: Vec<String> = text.split_whitespace().map(sync::shown).collect();
-    let line = words.join(" ");
-    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
-    match line.char_indices().nth(TITLE_LIMIT) {
-        Some((end, _)) => format!("{}…", line[..end].trim_end()),
-        None => line,
     }
 }
 
@@ -263,16 +165,17 @@ impl<C: ToolCaller + Sync> Calendar<'_, C> {
         let given = |name: &str| !arguments[name].is_null();
         // The check may write it as he did (R-19).
         let is_now = |to: &str| to.eq_ignore_ascii_case("now");
-        let period = PERIODS.iter().find(|p| arguments["period"] == p.0);
+        let period = arguments["period"].as_str();
+        let period = period.and_then(|period| period_of(period, self.today));
         // `None` ends now.
         let (from, last) = match period {
             Some(_) if given("from") || given("to") => {
                 return Err("give a period, or from and to, not both");
             }
-            Some((_, before, after)) => {
+            Some((before, after)) => {
                 let days = time::Duration::days;
-                let last = after.map(|after| now.date() + days(after));
-                (now.date() - days(*before), last)
+                let last = after.map(|after| self.today + days(after));
+                (self.today - days(before), last)
             }
             None if !given("from") => return Err("give a period, or from"),
             None => {
@@ -380,13 +283,8 @@ impl<C: ToolCaller + Sync> Calendar<'_, C> {
                     .as_ref()
                     .and_then(|page| open_link(&json!({ "htmlLink": page }))),
             };
-            let known = found
-                .items
-                .iter()
-                .position(|i| (&i.source, &i.id) == (&item.source, &item.id));
-            let mark = known.unwrap_or(found.items.len()) + 1;
-            // Only our marks have square brackets, so a title can never hold one.
-            let title = item.title.replace('[', "(").replace(']', ")");
+            let mark = found.number(&item);
+            let title = plain_brackets(&item.title);
             let line = format!("[e{mark}] {}: {title}\n", self.when(event));
             length += line.chars().count();
             if length > READ_LIMIT - AROUND {
@@ -398,9 +296,7 @@ impl<C: ToolCaller + Sync> Calendar<'_, C> {
                 // The model gets the mark, never an id of the calendar's.
                 ids: Vec::new(),
             });
-            if known.is_none() {
-                found.items.push(item);
-            }
+            found.give(item);
         }
         (list, true)
     }
