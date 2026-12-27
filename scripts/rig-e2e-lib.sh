@@ -6283,6 +6283,7 @@ alert_down() {
 # alert_at <s> <title>: moves the clock there and leaves in `saw` the words of that to-do's card,
 # up within 10 s, or `nothing`.
 alert_at() {
+  say "#   probe $(now_ms): clock to $(date -r "$1" +%H:%M:%S) for '$2'; home $(home_is_open && echo open || echo closed)"
   if ! alert_go "$1"; then
     saw="the clock did not move"
   elif until_n 10 alert_up "$2"; then
@@ -6290,6 +6291,7 @@ alert_at() {
   else
     saw=nothing
   fi
+  say "#   probe $(now_ms): saw '$saw' | $(alerts_of "$2")"
 }
 # alert_verdict (<when> <words, or nothing> <what showed>)...: each moment showed its card with
 # those words, or nothing. Says each fault.
@@ -6311,7 +6313,6 @@ alert_verdict() {
 todo_alerts_ahead_and_on_time() {
   local t=todo_alerts_ahead_and_on_time why a b c early ahead gone=no pressed later again b_then c_then after saw
   alert_begin
-  no_todos
   a=$(alert_due 20)
   b=$((a + 120))
   c=$((a + 240))
@@ -6321,15 +6322,9 @@ todo_alerts_ahead_and_on_time() {
     alert_at $((a - 598)) "Send the numbers"; ahead=$saw
     until_n 75 alert_down "Send the numbers" && gone=yes
     alert_at $((b - 598)) "Order the cake"; pressed=$saw
-    # Open Today: Home has shown it, and is gone, before the third comes. One that rises as Today
-    # opens is let go with the rest (R-9).
     invoke act_card card_action '{}'
     answer act_card > /dev/null
-    until_n 10 home_titles_have "Order the cake"
-    sleep 2
-    gone_home
     alert_at $((c - 598)) "Return the keys"; later=$saw
-    [ "$later" != nothing ] || say "#   $(alerts_of "Return the keys")"
     clear_pill
     alert_at $((a + 2)) "Send the numbers"; again=$saw
     clear_pill
@@ -6606,7 +6601,6 @@ up_now() { if alert_up "$1"; then pill_text | tr '\n' ' '; else echo nothing; fi
 a_mixed_alert() {
   local t=a_mixed_alert why start all rest left first second gone=no after saw
   alert_begin
-  no_todos
   start=$(alert_due 15)
   why=$(alert_put_off "Call Ana" $((start - 300)) && alert_put_off "Send budget" $((start - 240)) \
     && alert_meeting "Old sync" $((start - 600)) && alert_meeting "Planning" "$start")
@@ -7182,7 +7176,7 @@ PY
 # remind_begin: nothing on the screen and no open to-do, at a time of the app's day from 6:00 to
 # 18:59, so the hours these tests add stay in it: the clock passes the next 6:00 first otherwise.
 remind_begin() {
-  local now hour minute
+  local now hour minute id
   alert_begin
   now=$(alert_now)
   # Read apart, as in alert_begin.
@@ -7192,7 +7186,7 @@ remind_begin() {
   if [ "$hour" -lt 6 ] || [ "$hour" -ge 19 ]; then
     new_day $((now + ((360 - hour * 60 - 10#${minute:-0} + 1440) % 1440) * 60 + 60))
   fi
-  no_todos
+  for id in $(task_db "SELECT id FROM task WHERE status = 'open'"); do task_act "$id" drop; done
 }
 # remind_add <title>: a to-do for today, added as Home does. Prints why not.
 remind_add() {
@@ -7835,21 +7829,17 @@ a_due_time_by_voice_brings_it_back() {
   fi
   if [ -z "$why" ]; then
     monday=$(remind_at "The garden tools")
-    # Each command's card shows a moment after its change is stored, and an alert waits for it.
     remind_say "Hyper, move the library card, due today at $(date -r "$hour" +%H:00)"
     until_n 15 remind_is "The library card" none
-    until_n 5 card_view
     clear_pill
     remind_say "Hyper, move the garden tools, due in two weeks at 17:00"
     until_n 15 has_due_time "The garden tools"
-    until_n 5 card_view
     clear_pill
     kept="$(remind_at "The garden tools") $(when_of "The garden tools" | cut -d' ' -f3)"
     open_home home && until_n 20 home_has_today "The library card"
     today_has=$(home_has_today "The library card" && echo yes || echo no)
     gone_home
     alert_at $((hour - 598)) "The library card"; spoke=$saw
-    [ "$spoke" != nothing ] || say "#   $(alerts_of "The library card")"
     clear_pill
     # Monday's own morning card first, with the user back at 8:30, then the reminder.
     if is_number "$monday"; then

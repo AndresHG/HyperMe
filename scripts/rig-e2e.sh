@@ -469,7 +469,15 @@ for t in $tests; do
     started=""
     continue
   fi
+  say "#   probe $(now_ms): test $t"
   "$t"
+  if [ "$t" = morning_card_counts_as_the_alert ]; then
+    for again in 1 2 3 4 5 6; do
+      say "#   probe $(now_ms): repeat $again"
+      todo_alerts_ahead_and_on_time
+      a_due_time_by_voice_brings_it_back
+    done
+  fi
 done
 
 finish

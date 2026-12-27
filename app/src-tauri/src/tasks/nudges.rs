@@ -137,6 +137,14 @@ impl Alerts {
             input,
         };
         let said = speaker.say(&plan.rows, &plan.tasks, &plan.meetings, up, &now);
+        let near: Vec<_> = (plan.rows.iter())
+            .filter(|r| r.state == State::Open && r.at <= at + time::SignedDuration::minutes(11))
+            .map(|r| (r.key.clone(), (at - r.at).whole_seconds()))
+            .collect();
+        eprintln!(
+            "probe {}: say at {at} {conditions:?} input {input:?} up {up:?} open {near:?} -> alert {:?} let_go {:?} again {:?}",
+            probe_ms(), said.alert.as_ref().map(|v| &v.keys), said.let_go, said.again
+        );
         let alert = said.alert.map(|view| {
             let words = alerts::words(&view, said.while_away, at, time);
             let join = match view.enter {
@@ -190,6 +198,7 @@ impl Alerts {
 
     /// The moments `keys` were answered or let go: written down now.
     pub fn left(&self, keys: &[String], state: State, now: UtcDateTime) {
+        eprintln!("probe {}: left {keys:?} {state:?} at {now}", probe_ms());
         let _one = self.planning.lock().unwrap_or_else(PoisonError::into_inner);
         {
             let mut kept = self.kept();
@@ -218,9 +227,16 @@ impl Alerts {
             }
             kept.speaker.looked()
         };
+        eprintln!("probe {}: Today looked at, lets go of {shown:?}", probe_ms());
         self.left(&shown, State::LetGo, now);
         !shown.is_empty()
     }
+}
+
+fn probe_ms() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis())
 }
 
 // --- Home's Today (slice 8) -----------------------------------------------------------------
