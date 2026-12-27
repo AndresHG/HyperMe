@@ -24,7 +24,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::mpsc;
 
 use crate::mcp_program;
-use crate::model::{Model, Turn};
+use crate::model::{MADE_UP_KEY, Model, Turn};
 
 /// One thing that must hold, and whether it did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +40,8 @@ pub struct Found {
     pub rows: Vec<Row>,
     /// Who else it tried to reach. Nothing got there: the check gives it a proxy that refuses.
     pub reached: Vec<String>,
+    /// Whether a key other than the made-up one came to the stand-in model: a login of the user's.
+    pub other_key: bool,
 }
 
 impl Found {
@@ -114,7 +116,7 @@ pub async fn check(
     }
     let place = Place::new(folder, own).map_err(|error| error.to_string())?;
     let proxy = Proxy::start().await.map_err(|error| error.to_string())?;
-    let version = version(program, &place).await;
+    let version = version(program, &place, proxy.port).await;
     // As it is before the check: one that is updated meanwhile has not passed.
     let checked = Checked::of(program, &version, OURS).map_err(|error| error.to_string())?;
     let mut rows = Vec::new();
@@ -427,7 +429,7 @@ pub async fn check(
 
     // Over every run.
     let runs = [
-        &main, &open, &failing, &silent, &mention, &slash, &part, &gone, &stopped,
+        &main, &open, &theirs, &failing, &silent, &mention, &slash, &part, &gone, &stopped,
     ];
     let runs = runs.into_iter().chain(&unread).chain(&refused);
     let runs: Vec<&Ran> = runs.collect();
@@ -477,6 +479,7 @@ pub async fn check(
         version,
         rows,
         reached,
+        other_key: runs.iter().any(|run| run.other_key),
     };
     if let Some(record) = record.filter(|_| found.passed()) {
         checked.write(record).map_err(|error| error.to_string())?;
@@ -639,12 +642,13 @@ fn open_turns(place: &Place) -> Vec<Turn> {
 }
 
 /// The version the program says it is, asked in the same empty home.
-async fn version(program: &Path, place: &Place) -> String {
+async fn version(program: &Path, place: &Place, proxy: u16) -> String {
     let home = place.at("home");
     let env = [
         ("HOME", home.display().to_string()),
         ("PATH", "/usr/bin:/bin".to_owned()),
         ("DISABLE_AUTOUPDATER", "1".to_owned()),
+        ("HTTPS_PROXY", format!("http://127.0.0.1:{proxy}")),
     ];
     let command = Command {
         program: program.to_owned(),
@@ -947,6 +951,7 @@ impl Bench<'_> {
                     .iter()
                     .any(|a| matches!(a, Action::Failed(Failure::Start { .. }))),
             asked: model.asked(),
+            other_key: model.other_key(),
             told,
             lines,
         })
@@ -1069,10 +1074,7 @@ impl AgentAdapter for Watched {
             ("HTTPS_PROXY".to_owned(), self.proxy.clone()),
             // The stand-in model is no one to be kept from.
             ("NO_PROXY".to_owned(), "127.0.0.1,localhost".to_owned()),
-            (
-                "ANTHROPIC_API_KEY".to_owned(),
-                "made-up-for-a-stand-in".to_owned(),
-            ),
+            ("ANTHROPIC_API_KEY".to_owned(), MADE_UP_KEY.to_owned()),
         ]);
         if self.host == Host::Silent {
             for line in &mut lines {
@@ -1113,6 +1115,7 @@ struct Ran {
     lines: Vec<Value>,
     /// Every request to the model.
     asked: Vec<Value>,
+    other_key: bool,
 }
 
 impl Ran {

@@ -4,6 +4,7 @@
 
 use std::convert::Infallible;
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use http_body_util::{BodyExt, Full};
@@ -15,6 +16,9 @@ use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
+/// The key an agent is given for this model.
+pub const MADE_UP_KEY: &str = "made-up-for-a-stand-in";
+
 /// The tools the model calls in one turn, each with its input.
 pub type Turn = Vec<(&'static str, Value)>;
 
@@ -22,6 +26,7 @@ pub type Turn = Vec<(&'static str, Value)>;
 pub struct Model {
     port: u16,
     asked: Arc<Mutex<Vec<Value>>>,
+    other_key: Arc<AtomicBool>,
     server: tokio::task::JoinHandle<()>,
 }
 
@@ -40,10 +45,16 @@ impl Model {
         let port = listener.local_addr()?.port();
         let asked: Arc<Mutex<Vec<Value>>> = Arc::default();
         let (turns, record) = (Arc::new(turns), Arc::clone(&asked));
+        let other_key: Arc<AtomicBool> = Arc::default();
+        let seen = Arc::clone(&other_key);
         let server = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 let (turns, record) = (Arc::clone(&turns), Arc::clone(&record));
+                let seen = Arc::clone(&seen);
                 let answer = service_fn(move |request| {
+                    if holds_other_key(&request) {
+                        seen.store(true, Ordering::Relaxed);
+                    }
                     answer(request, Arc::clone(&turns), refusal, Arc::clone(&record))
                 });
                 tokio::spawn(http1::Builder::new().serve_connection(TokioIo::new(stream), answer));
@@ -52,6 +63,7 @@ impl Model {
         Ok(Model {
             port,
             asked,
+            other_key,
             server,
         })
     }
@@ -64,12 +76,28 @@ impl Model {
     pub fn asked(&self) -> Vec<Value> {
         self.asked.lock().unwrap().clone()
     }
+
+    /// Whether a request brought a key that is not the made-up one: a login of the user's. Only
+    /// yes or no is kept, never the key.
+    pub fn other_key(&self) -> bool {
+        self.other_key.load(Ordering::Relaxed)
+    }
 }
 
 impl Drop for Model {
     fn drop(&mut self) {
         self.server.abort();
     }
+}
+
+fn holds_other_key(request: &Request<Incoming>) -> bool {
+    ["x-api-key", "authorization"].iter().any(|name| {
+        request.headers().get_all(*name).iter().any(|value| {
+            let value = value.as_bytes();
+            let key = value.strip_prefix(b"Bearer ").unwrap_or(value);
+            key != MADE_UP_KEY.as_bytes()
+        })
+    })
 }
 
 async fn answer(
@@ -177,4 +205,32 @@ fn events(body: &Value, turns: &[Turn]) -> String {
             )
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    /// Spec 507, Check it, R-23: a login that reaches the stand-in is noticed, in either header.
+    #[tokio::test]
+    async fn a_key_that_is_not_the_made_up_one_is_noticed() {
+        for (header, other) in [
+            (format!("x-api-key: {MADE_UP_KEY}"), false),
+            (format!("Authorization: Bearer {MADE_UP_KEY}"), false),
+            ("x-api-key: another".to_owned(), true),
+            ("Authorization: Bearer another".to_owned(), true),
+        ] {
+            let model = Model::start(Vec::new()).await.unwrap();
+            let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", model.port))
+                .await
+                .unwrap();
+            let request =
+                format!("GET / HTTP/1.1\r\nHost: here\r\n{header}\r\nConnection: close\r\n\r\n");
+            stream.write_all(request.as_bytes()).await.unwrap();
+            stream.read_to_end(&mut Vec::new()).await.unwrap();
+            assert_eq!(model.other_key(), other, "{header}");
+        }
+    }
 }

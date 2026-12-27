@@ -48,6 +48,9 @@ async fn main() -> ExitCode {
     for host in &found.reached {
         println!("it tried to reach {host}");
     }
+    if found.other_key {
+        println!("ANOTHER KEY came to the stand-in model");
+    }
     if !found.passed() {
         return ExitCode::FAILURE;
     }
