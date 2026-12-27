@@ -24,7 +24,7 @@ All notable changes to HyperMe are recorded here. The format follows
   wait under your to-dos until you accept them. Needs macOS 26, your permission for the microphone
   and the Mac's sound, and Apple's speech model for the call's language, Spanish or English (#1293).
 - Live text of a call: while HyperMe records, **Show live text** on the meeting's page shows what you
-  and the others say, from the start of the call; open the red sign to see the last words. It is made
+  and the others say, from the start of the recording; open the red sign to see the last words. It is made
   on your Mac only while you look, and is not kept: the text after the call is read again from the
   sound (#1293).
 
