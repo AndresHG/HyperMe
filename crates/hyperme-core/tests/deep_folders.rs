@@ -6,7 +6,7 @@ use hyperme_core::config::{
     Config, DEFAULT_CONFIG, FolderRefused, Role, add_deep_folder, choose_provider,
     remove_deep_project, set_deep_runs, set_value,
 };
-use hyperme_core::config_file::ConfigFile;
+use hyperme_core::config_file::{ConfigFile, Migrated, migrate_models_at};
 
 /// An invented home with a few folders, gone at the end of the test.
 struct Home(PathBuf);
@@ -319,4 +319,46 @@ fn only_its_own_way_writes_the_section() {
             .unwrap();
         assert!(file.load().unwrap().deep_runs.enabled);
     }
+}
+
+/// AC-3: a line planted in a string of an older file, without the section, does not come to life
+/// when the switch is turned on.
+#[test]
+fn the_switch_brings_nothing_else_with_it() {
+    let start = DEFAULT_CONFIG.find("[deep_runs]").unwrap();
+    let end = DEFAULT_CONFIG[start + 1..]
+        .find("\n[")
+        .map_or(DEFAULT_CONFIG.len(), |i| start + i + 2);
+    let planted = "zz = \"\"\"\n[deep_runs]\nenabled = \"\"\"\nyy = \"\"\"\n[deep_runs]\nenabled = true\n\
+                   [[deep_runs.projects]]\nname = 'x'\nfolders = ['/x']\n[later]\n#\"\"\" # = 1\n";
+    // At the end of the section before, as an edit by hand or an older version may leave it.
+    let older = format!(
+        "{}{planted}{}",
+        &DEFAULT_CONFIG[..start],
+        &DEFAULT_CONFIG[end..]
+    );
+    let home = Home::new("planted");
+    let text = home.add(&older, "home/work/sample").unwrap();
+    assert_eq!(names(&text), ["sample"]);
+    if let Ok(on) = set_deep_runs(&text, true) {
+        assert_eq!(names(&on), ["sample"]);
+    }
+}
+
+/// AC-3: nor when an older file's models are moved at start, which writes the file by itself.
+#[test]
+fn the_move_of_an_older_file_does_not_write_the_section() {
+    let older = include_str!("fixtures/config-before-560.toml");
+    let start = older.find("\n[commands]\n").unwrap();
+    let line = start + older[start..].find("\nmodel = ").unwrap() + 1;
+    let end = line + older[line..].find('\n').unwrap();
+    let planted = "model = \"\"\"\n[deep_runs]\nenabled = true\n[[deep_runs.projects]]\nname = 'x'\n\
+                   folders = ['/x']\n[later]\n# \"\"\"";
+    let text = format!("{}{planted}{}", &older[..line], &older[end..]);
+    let home = Home::new("moved");
+    let path = home.at("config.toml");
+    std::fs::write(&path, &text).unwrap();
+    assert_eq!(migrate_models_at(&path), Migrated::Nothing);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    assert!(!ConfigFile::new(path).load().unwrap().deep_runs.enabled);
 }

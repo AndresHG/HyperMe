@@ -42,6 +42,11 @@ pub fn set_value(text: &str, section: &str, key: &str, value: &str) -> Result<St
         path: path.to_owned(),
         message: what,
     };
+    // One line for one setting: a name or value over several lines could hold others, for a later
+    // edit to bring to life (specs/507-check-it, R-10).
+    if !section.split('.').all(bare_key) || !bare_key(key) || value.contains(['\n', '\r']) {
+        return Err(unknown(format!("{full} is not a setting")));
+    }
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
     let header = format!("[{section}]");
     // A section added after the file was written (`[tasks]`): it goes at the end, and the

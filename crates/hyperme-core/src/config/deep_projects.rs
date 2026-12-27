@@ -139,9 +139,10 @@ pub fn add_deep_folder(
             format!("{text}{gap}\n[[deep_runs.projects]]\nname = {named}\nfolders = [{folders}]\n")
         }
     };
-    let after = Config::parse(&out, Path::new("config.toml"))?;
-    let added = after.deep_runs.projects.last();
-    if after.deep_runs.projects.len() != projects.len() + 1
+    // The whole section, so nothing else in it can have changed with the edit.
+    let mut after = Config::parse(&out, Path::new("config.toml"))?.deep_runs;
+    let added = after.projects.pop();
+    if after != config.deep_runs
         || added.is_none_or(|project| project.name != name || project.folders != [path])
     {
         return Err(not_a_change("deep_runs.projects").into());
@@ -152,45 +153,50 @@ pub fn add_deep_folder(
 /// Takes out the project of this name, its own tables included. Without a project left the switch
 /// goes off (R-10).
 pub fn remove_deep_project(text: &str, name: &str) -> Result<String, ConfigError> {
-    let before = Config::parse(text, Path::new("config.toml"))?;
-    let mut left = before.deep_runs.projects;
-    let at = left.iter().position(|project| project.name == name);
+    let before = Config::parse(text, Path::new("config.toml"))?.deep_runs;
+    let mut wanted = before.clone();
+    let at = before
+        .projects
+        .iter()
+        .position(|project| project.name == name);
     let at = at.ok_or_else(|| not_a_change("deep_runs.projects"))?;
-    left.remove(at);
+    wanted.projects.remove(at);
+    wanted.enabled &= !wanted.projects.is_empty();
     let mut out = without(text, at)?;
-    if left.is_empty() && before.deep_runs.enabled {
-        out = switched(&out, false)?;
+    if wanted.enabled != before.enabled {
+        out = switched(&out, wanted.enabled)?;
     }
-    let after = Config::parse(&out, Path::new("config.toml"))?;
-    if after.deep_runs.projects != left {
-        return Err(not_a_change("deep_runs.projects"));
-    }
+    only(&out, &wanted)?;
     Ok(out)
 }
 
 /// Turns deep tasks on or off. On needs a project; that Claude Code was checked is the caller's
 /// to show (R-10).
 pub fn set_deep_runs(text: &str, on: bool) -> Result<String, ConfigError> {
-    let config = Config::parse(text, Path::new("config.toml"))?;
-    if on && config.deep_runs.projects.is_empty() {
+    let mut wanted = Config::parse(text, Path::new("config.toml"))?.deep_runs;
+    if on && wanted.projects.is_empty() {
         return Err(ConfigError::Invalid {
             path: "config.toml".into(),
             key: "deep_runs.enabled".to_owned(),
             message: "needs a folder first".to_owned(),
         });
     }
-    if config.deep_runs.enabled == on {
+    if wanted.enabled == on {
         return Ok(text.to_owned());
     }
+    wanted.enabled = on;
     let out = switched(text, on)?;
-    if Config::parse(&out, Path::new("config.toml"))?
-        .deep_runs
-        .enabled
-        != on
-    {
-        return Err(not_a_change("deep_runs.enabled"));
-    }
+    only(&out, &wanted)?;
     Ok(out)
+}
+
+/// Refuses a text whose whole section is not `wanted`: an edit may not bring anything else to
+/// life in it.
+fn only(out: &str, wanted: &DeepRuns) -> Result<(), ConfigError> {
+    match Config::parse(out, Path::new("config.toml"))?.deep_runs == *wanted {
+        true => Ok(()),
+        false => Err(not_a_change("deep_runs")),
+    }
 }
 
 fn not_a_change(key: &str) -> ConfigError {
