@@ -15,6 +15,7 @@ on:
       - scripts/rig-live-bundle.sh
       - rig/live/**
       - scripts/rig-thread-time.py
+      - scripts/rig-tone.py
       - scripts/test-rig-live.sh
       - scripts/rig-e2e-lib.sh
       - scripts/live-report.sh

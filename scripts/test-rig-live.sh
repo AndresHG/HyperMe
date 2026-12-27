@@ -915,12 +915,209 @@ sense_by_hand() {
   ! grep -q '^live::call_sense_delays_no_dictation$' "$here/rig/live-checks.txt" \
     && [ "$(grep -c '^  report_check call_sense_delays_no_dictation sense_starts_verdict ' "$here/scripts/rig-live.sh")" -eq 1 ] \
     && grep -qx "        if: github.event_name == 'workflow_dispatch' && inputs.sense_starts" "$wf" \
-    && [ "$(grep -c '^        if: .*!inputs.sense_starts' "$wf")" -eq 4 ]
+    && [ "$(grep -c '^        if: .*!inputs.sense_starts' "$wf")" -eq 5 ]
 }
 expect 0 "spec 1291: the comparison of a dictation's start runs by hand only" sense_by_hand
 # shellcheck disable=SC2016 # a workflow's expression, written as is
 expect 0 "spec 1291: the app's logs of each start of the comparison are kept" \
   grep -qxF '            ${{ runner.temp }}/live/sense-*/logs' "$wf"
+# #1293: a recording of the steady tone, whole or not.
+tone_of() { # <what happens to it>: the line rig-tone.py reads from two seconds of it
+  python3 "$here/scripts/rig-tone.py" make "$scratch/tone.wav" 1 && python3 - "$scratch" "$1" << 'PY' && python3 "$here/scripts/rig-tone.py" read "$scratch/cut.wav" | tr '\t' ' '
+import sys, wave
+folder, what = sys.argv[1:]
+with wave.open(folder + "/tone.wav") as w:
+    pcm = w.readframes(48000 + 24000)[2 * 777:]
+ms = 48  # bytes
+two = pcm[: 2000 * ms]
+def without(at, long): return pcm[: at * ms] + pcm[(at + long) * ms : (2000 + long) * ms]
+cut = {
+    "whole": two,
+    "one piece": without(900, 20),
+    "five pieces": without(900, 100),
+    "eight pieces": without(900, 160),
+    "five buffers": two[: 900 * ms] + pcm[900 * ms + 2560 : 2000 * ms + 2560],
+    "two places": without(400, 20)[: 1200 * ms] + without(400, 20)[1220 * ms :],
+    "silent start": bytes(300 * ms) + two[300 * ms :],
+    "silent middle": two[: 900 * ms] + bytes(50 * ms) + two[950 * ms :],
+    "one buffer silent": two[: 903 * ms] + bytes(512) + two[903 * ms + 512 :],
+    "one buffer silent in step": two[: 901 * ms] + bytes(512) + two[901 * ms + 512 :],
+    "silence": bytes(2000 * ms),
+}[what]
+with wave.open(folder + "/cut.wav", "wb") as w:
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000)
+    w.writeframes(cut)
+PY
+}
+tone_is() { local want=$1; [ "$(tone_of "$2")" = "$want" ]; }
+expect 0 "#1293: a whole recording has no hole" tone_is "2000 1 0 0 0" whole
+expect 0 "#1293: 20 ms left out are a hole" tone_is "2000 1 0 1 0" "one piece"
+expect 0 "#1293: 100 ms left out are a hole" tone_is "2000 1 0 1 0" "five pieces"
+expect 0 "#1293: 160 ms left out are a hole" tone_is "2000 1 0 1 0" "eight pieces"
+expect 0 "#1293: five buffers of the sound system left out are a hole" tone_is "2000 1 0 1 0" "five buffers"
+expect 0 "#1293: pieces left out in two places are two holes" tone_is "1980 1 0 2 0" "two places"
+tone_starts_silent() { local ms tone start holes rest; read -r ms tone start holes rest <<< "$(tone_of "silent start")"; [ "$ms $tone $holes" = "2000 1 0" ] && [ "$start" -ge 290 ] && [ "$start" -le 305 ]; }
+expect 0 "#1293: silence at the start is told from a hole" tone_starts_silent
+tone_middle_silent() { local ms tone start holes silent; read -r ms tone start holes silent <<< "$(tone_of "silent middle")"; [ "$tone $start $holes" = "1 0 1" ] && [ "$silent" -ge 30 ] && [ "$silent" -le 55 ]; }
+expect 0 "#1293: silence in the middle is one hole" tone_middle_silent
+expect 0 "#1293: one buffer of silence is a hole wherever it falls" tone_is "2000 1 0 1 0" "one buffer silent"
+expect 0 "#1293: and with nothing moved after it" tone_is "2000 1 0 1 0" "one buffer silent in step"
+expect 0 "#1293: a recording with no tone says so" tone_is "2000 0 0 0 0" silence
+# A dictation's start without and with the busy programs. <launches> <hundredths of a core they used> <first,
+# later and slowest later in ms, without> <the same, with> [one recording beside them: <ms> <tone> <silent start> <holes>]
+busy_starts() {
+  local i k kind ms cores first later slow one
+  for ((i = 1; i <= $1; i++)); do
+    for kind in without with; do
+      if [ "$kind" = with ]; then cores=$2 first=$6 later=$7 slow=$8; else cores=0 first=$3 later=$4 slow=$5; fi
+      for k in 1 2 3 4 5 6; do
+        ms=$later
+        [ "$k" = 1 ] && ms=$first
+        [ "$k" = 6 ] && ms=$slow
+        one="1960 1 0 0"
+        if [ "$i$kind$k" = "${busy_where:-3with4}" ]; then one=${9:-$one}; fi
+        # shellcheck disable=SC2086 # four columns
+        printf '%s\t%d\t%s\t%d000\t2000\t%s\t%s\t%s\t%s\t0\t%s\t%d\n' "$kind" "$i" "$([ "$k" = 1 ] && echo first || echo later)" "$ms" $one "${busy_whose:-unknown}" "$cores"
+      done
+    done
+  done > "$scratch/busy.tsv"
+  busy_starts_verdict "$scratch/busy.tsv"
+}
+busy_not_measured() { local got=0; busy_starts "$@" || got=$?; [ "$got" -eq 3 ]; }
+# One start's own database, through the script's own query and join to the verdict's columns.
+busy_history() { # <what is wrong with the third dictation>
+  local i wait sound state data_dir="$scratch/busy-data"
+  rm -rf "$data_dir" && mkdir -p "$data_dir/history"
+  {
+    echo "CREATE TABLE dictations (id INTEGER PRIMARY KEY, started_ms INTEGER, state TEXT);
+      CREATE TABLE trace (id INTEGER PRIMARY KEY, history_id INTEGER, kind TEXT, started_ms INTEGER);
+      CREATE TABLE span (trace_id INTEGER, name TEXT, duration_us INTEGER, fields TEXT);"
+    for i in 1 2 3 4 5 6; do
+      wait='{"press_wait_us":1500}' sound='{}' state='done'
+      if [ "$i" = 3 ]; then
+        case "$1" in no-wait) wait='{}' ;; no-sound) sound='{"no_audio":true}' ;; failed) state=failed ;; late) wait='{"press_wait_us":151500}' ;; esac
+      fi
+      echo "INSERT INTO dictations VALUES ($i, $i, '$state'); INSERT INTO trace VALUES (10$i, $i, 'dictation', $i);
+        INSERT INTO span VALUES (10$i, 'dictation', 9000000, '$wait'), (10$i, 'mic_start', 45678, '$sound'), (10$i, 'capture', 2001234, '{}');"
+    done
+  } | sqlite3 "$data_dir/history/history.sqlite3"
+  busy_rows | while read -r _ start held; do printf '%s\t%s\t1960\t1\t0\t0\t0\t-\n' "$start" "$held"; done | busy_join with 3 290 6
+}
+busy_history_is() { [ "$(busy_history "$1" | sed -n "$2p")" = "$(printf %b "$3")" ]; }
+expect 0 "#1293: a start's rows have the press's wait in both times" busy_history_is good 3 'with\t3\tlater\t47178\t2002\t1960\t1\t0\t0\t0\t-\t290'
+expect 0 "#1293: a start's own first dictation is its first" busy_history_is good 1 'with\t3\tfirst\t47178\t2002\t1960\t1\t0\t0\t0\t-\t290'
+expect 0 "#1293: and its second is not" busy_history_is good 2 'with\t3\tlater\t47178\t2002\t1960\t1\t0\t0\t0\t-\t290'
+expect 0 "#1293: a press the engine took 150 ms late is a late start" busy_history_is late 3 'with\t3\tlater\t197178\t2152\t1960\t1\t0\t0\t0\t-\t290'
+expect 0 "#1293: a dictation with no sound is lost, not left out" busy_history_is no-sound 1 'with\t3\tlost\t1'
+expect 0 "#1293: a dictation that failed is lost, not left out" busy_history_is failed 1 'with\t3\tlost\t1'
+expect 0 "#1293: a dictation without its press's wait is not counted as good" busy_history_is no-wait 1 'with\t3\tlost\t1'
+busy_with_row() { # <status> <row added to a good run>
+  local got=0
+  busy_starts 8 290 60 40 50 60 40 50 > /dev/null
+  printf %b "$2" >> "$scratch/busy.tsv"
+  busy_starts_verdict "$scratch/busy.tsv" || got=$?
+  [ "$got" -eq "$1" ]
+}
+expect 0 "#1293: one dictation lost beside 8 good launches is red" busy_with_row 1 'with\t17\tlost\t1\n'
+expect 0 "#1293: one dictation lost without the busy programs is not measured" busy_with_row 3 'without\t17\tlost\t1\n'
+busy_ends() { printf %b "$1" > "$scratch/over.tsv"; busy_over "$scratch/over.tsv"; }
+expect 0 "#1293: a lost dictation ends the run" busy_ends 'with\t2\tlost\t1\n'
+expect 0 "#1293: a recording without the tone ends the run" busy_ends 'with\t2\tfirst\t47178\t2002\t1960\t0\t0\t0\t0\t-\t290\n'
+expect 1 "#1293: a good start does not end the run" busy_ends 'with\t2\tfirst\t47178\t2002\t1960\t1\t0\t0\t0\t-\t290\n'
+expect 0 "#1293: a dictation as good on a busy Mac is green" busy_starts 8 290 60 40 50 62 45 60
+expect 0 "#1293: exactly at each limit is green" busy_starts 8 200 60 40 50 110 60 100 "1860 1 0 0"
+expect 1 "#1293: a median 21 ms longer is red" busy_starts 8 290 60 40 50 60 61 70
+expect 1 "#1293: a tail 51 ms longer is red" busy_starts 8 290 60 40 50 60 40 101
+expect 1 "#1293: a first dictation 51 ms longer is red" busy_starts 8 290 60 40 50 111 40 50
+busy_red() { local got=0; busy_starts "$@" > "$scratch/busy-said" || got=$?; [ "$got" -eq 1 ]; }
+expect 0 "#1293: one recording with a hole is red" busy_red 8 290 60 40 50 60 40 50 "1960 1 0 1"
+expect 0 "#1293: one recording 101 ms shorter is red" busy_red 8 290 60 40 50 60 40 50 "1859 1 0 0"
+expect 0 "#1293: one recording that begins with 101 ms of silence is red" busy_red 8 290 60 40 50 60 40 50 "1960 1 101 0"
+expect 0 "#1293: a hole is red even when the busy programs hardly ran" busy_red 8 10 60 40 50 60 40 50 "1960 1 0 1"
+expect 0 "#1293: busy programs that did not run are not measured" busy_not_measured 8 0 60 40 50 60 40 50
+expect 0 "#1293: busy programs that used under two cores are not measured" busy_not_measured 8 199 60 40 50 60 40 50
+expect 0 "#1293: a recording without the tone is not measured" busy_not_measured 8 290 60 40 50 60 40 50 "1960 0 0 0"
+expect 0 "#1293: 7 launches are not measured" busy_not_measured 7 290 60 40 50 60 40 50
+busy_no_rows() { local got=0; busy_starts_verdict "$scratch/nothing.tsv" || got=$?; [ "$got" -eq 3 ]; }
+expect 0 "#1293: no rows are not measured" busy_no_rows
+busy_rig_holes() { local busy_where=3without4; busy_not_measured 8 290 60 40 50 60 40 50 "1960 1 0 1"; }
+expect 0 "#1293: holes without the busy programs that nobody else heard for are not measured" busy_rig_holes
+busy_tone_hole() { local busy_whose=test; busy_starts 8 290 60 40 50 60 40 50 "1960 1 0 1" > /dev/null; }
+expect 0 "#1293: a hole the other program heard too is the tone's" busy_tone_hole
+busy_tone_hole_short() { local busy_whose=test; busy_red 8 290 60 40 50 60 40 50 "1859 1 0 1"; }
+expect 0 "#1293: the tone's own hole excuses no lost beginning" busy_tone_hole_short
+busy_app_hole() { local busy_whose=app busy_where=$1; busy_red 8 290 60 40 50 60 40 50 "1960 1 0 1"; }
+expect 0 "#1293: a hole only HyperMe has is red" busy_app_hole 3with4
+expect 0 "#1293: a hole only HyperMe has is red without the busy programs too" busy_app_hole 3without4
+# Two recordings of the same tone at two rates, as HyperMe and the other program make them, through the
+# script's own reading of the app's database and the other's log. <what the tone did> <what HyperMe did>: places in
+# ms from the recording's start, `<ms>:<long>` for silence and `<ms>x<long>` for a piece left out. HyperMe hears
+# the tone with its holes, and its own come on top.
+heard_twice() {
+  local work="$scratch/heard" root="$here" data_dir="$scratch/heard/data"
+  rm -rf "$work" && mkdir -p "$data_dir/history/audio"
+  # The first sample came 40 ms after the press: `mic_start` ended 60 ms after it, when the sample was 20 ms old.
+  sqlite3 "$data_dir/history/history.sqlite3" "CREATE TABLE trace (id INTEGER, history_id INTEGER, kind TEXT, started_ms INTEGER);
+    CREATE TABLE span (trace_id INTEGER, name TEXT, duration_us INTEGER, fields TEXT);
+    INSERT INTO trace VALUES (70, 7, 'dictation', $((1798406000960 + ${heard_late:-0})));
+    INSERT INTO span VALUES (70, 'mic_start', 60000, '{\"first_sample_ago_us\":20000}');"
+  printf 'hearing 48000 1798406000000\t123\n%b' "${heard_log:-}" > "$work/heard-3.tsv"
+  python3 - "$work" "$1" "$2" "${heard_ms:-4000}" << 'PY' && busy_whose 3 7
+import math, re, struct, sys, wave
+work, tone_did, app_did, heard_ms = sys.argv[1:]
+def cut(pcm, rate, what, begins):
+    for at, kind, long in re.findall(r"(\d+)([:x])(\d+)", what):
+        a, n = (begins + int(at)) * rate // 1000, int(long) * rate // 1000
+        pcm = pcm[:a] + ([0] * n + pcm[a + n :] if kind == ":" else pcm[a + n :])
+    return pcm
+# The player stops: silence, and the wave goes on from where it was. Both hear the same.
+def source(rate):
+    pcm = [int(8000 * math.sin(2 * math.pi * 409.1 * i / rate)) for i in range(rate * 5)]
+    for at, _, long in re.findall(r"(\d+)([:])(\d+)", tone_did):
+        a, n = (1000 + int(at)) * rate // 1000, int(long) * rate // 1000
+        pcm = pcm[:a] + [0] * n + pcm[a:]
+    return pcm
+app = cut(source(24000)[24000:], 24000, app_did, 0)[:48000]
+with wave.open(work + "/data/history/audio/7.wav", "wb") as w:
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000)
+    w.writeframes(struct.pack(f"<{len(app)}h", *app))
+heard = source(48000)[: 48 * int(heard_ms)]
+open(work + "/heard-3.tsv.pcm", "wb").write(struct.pack(f"<{len(heard)}h", *heard))
+PY
+}
+heard_is() { local want=$1; shift; [ "$(heard_twice "$@")" = "$want" ]; }
+expect 0 "#1293: a hole that both have, alike, is the tone's" heard_is test 900:11 ""
+expect 0 "#1293: two holes that both have are the tone's" heard_is test "400:11 1500:11" ""
+heard_late_is() { local heard_late=$1; shift; heard_is "$@"; }
+expect 0 "#1293: a hole that both have with the clocks 80 ms apart is the tone's" heard_late_is 80 test 900:11 ""
+expect 0 "#1293: and with the clocks 80 ms apart the other way" heard_late_is -80 test 900:11 ""
+expect 1 "#1293: with the clocks 130 ms apart nothing is the tone's" heard_late_is 130 test 900:11 ""
+expect 0 "#1293: silence only HyperMe has is HyperMe's" heard_is app "" 900:11
+expect 0 "#1293: a piece only HyperMe left out is HyperMe's" heard_is app "" 900x20
+expect 0 "#1293: HyperMe's hole far from the tone's is HyperMe's" heard_is app 900:11 1200:11
+expect 0 "#1293: HyperMe's hole 130 ms from the tone's is HyperMe's" heard_is app 900:11 1041:11
+expect 0 "#1293: HyperMe's silence 60 ms after the tone's is HyperMe's" heard_is app 900:11 960:11
+expect 0 "#1293: a piece HyperMe left out 80 ms after the tone's hole is HyperMe's" heard_is app 900:11 980x20
+expect 1 "#1293: a longer silence at the tone's hole is not the tone's" heard_is test 900:11 900:100
+expect 1 "#1293: a piece left out at the tone's hole is not the tone's" heard_is test 900:11 895x40
+expect 1 "#1293: one more silent buffer just after the tone's hole is not the tone's" heard_is test 900:11 916:11
+heard_not_ours() { [ "$(heard_twice "$1" "")" != app ]; }
+expect 0 "#1293: a tone that stops twice in a row is not called HyperMe's" heard_not_ours "900:11 914:11"
+heard_sample() { heard_twice 900:11 "" > /dev/null && grep -q 'begins 1000 ms into' "$scratch/heard/busy-tone.txt"; }
+expect 0 "#1293: a recording begins with its first sample, not when the engine heard of it" heard_sample
+heard_short() { local heard_ms=2500; heard_is unknown 900:11 ""; }
+expect 0 "#1293: a recording the other program did not hear to the end is unknown" heard_short
+heard_lost() { local heard_log='lost 512\t124\n'; heard_is unknown 900:11 ""; }
+expect 0 "#1293: a program that lost a piece itself says nothing" heard_lost
+heard_kept() { heard_twice 900:11 "" > /dev/null && [ -s "$scratch/heard/busy-3-7-heard.wav" ] && grep -q 'here \[(9' "$scratch/heard/busy-tone.txt"; }
+expect 0 "#1293: what the other program heard, and where the holes are, are kept" heard_kept
+busy_by_hand() {
+  ! grep -q '^live::busy_mac_loses_no_dictation$' "$here/rig/live-checks.txt" \
+    && [ "$(grep -c '^  report_check busy_mac_loses_no_dictation busy_starts_verdict ' "$here/scripts/rig-live.sh")" -eq 1 ] \
+    && grep -qx "        if: github.event_name == 'workflow_dispatch' && inputs.busy_starts && !inputs.sense_starts && !inputs.meeting_budgets" "$wf" \
+    && [ "$(grep -c '^        if: .*!inputs.busy_starts' "$wf")" -eq 3 ]
+}
+expect 0 "#1293: the comparison on a busy Mac runs by hand only" busy_by_hand
 expect 0 "#1224: two real presses with their waits are green" press_wait_verdict "0 43400"
 expect 1 "#1224: a real press with no press time is red" press_wait_verdict "1700 none"
 expect 1 "#1224: a wait from another clock is red" press_wait_verdict "1700 2295438063920"
@@ -1972,8 +2169,9 @@ bundle_alone() {
     && [ "$(grep -c '^ *live_begin ' "$here/scripts/rig-live-meetings.sh")" = 3 ] && ! grep -q 'live_begin' "$here/scripts/rig-live.sh"
 }
 expect 0 "#1630: only the three runs of meetings use the bundle" bundle_alone
-# No sound among the evidence: neither the data folder nor a .wav of any run.
-no_sound_kept() { ! sed -n "/Keep the run's evidence/,/retention-days/p" "$wf" | grep -E '^ *\$' | grep -E 'wav|/data|/real-(streams|lock|budgets)(/\*)?$'; }
+# No sound among the evidence: neither the data folder nor a .wav of any run. The one exception, by its whole
+# line, is the busy Mac's comparison (#1293): run by hand, with no meeting, and its files hold only the test's tone.
+no_sound_kept() { ! sed -n "/Keep the run's evidence/,/retention-days/p" "$wf" | grep -E '^ *\$' | grep -vxF '            ${{ runner.temp }}/live/busy-*.wav' | grep -E 'wav|/data|/real-(streams|lock|budgets)(/\*)?$'; }
 expect 0 "#1630: no sound goes out with the evidence" no_sound_kept
 # The two tools: a stream by another program, one that began before the stretch, and a tone in a file.
 streams_tool() (
