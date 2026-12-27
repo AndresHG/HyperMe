@@ -7,9 +7,10 @@
 //   meet default in|out NAME           makes the device whose name starts with NAME the default
 //   meet witness --secs N              which programs use the microphone or play sound: every notice
 //                                      macOS sends, and beside it a reading every 100 ms
-//   meet call --secs N [--mic] [--tone HZ] [--device NAME] [--mute-at S --mute-for S]
-//                                      a stand-in for a call app: opens the microphone, plays a tone
-//   meet record --secs N [--mic] [--mic-at S] [--tap] [--out DIR] [--skip PID]
+//   meet call --secs N [--mic] [--tone HZ] [--device NAME [--channel N]] [--mute-at S --mute-for S]
+//                                      a stand-in for a call app: opens the microphone, plays a tone,
+//                                      on that one channel of the device (from 1), or on all
+//   meet record --secs N [--mic] [--mic-at S] [--tap] [--out DIR] [--skip PID] [--listen HZ,HZ]
 //                                      a stand-in for HyperMe: each side to its own WAV, with levels
 //   meet hear LOCALE FILE... [--alone] reads files with Apple's speech detector and recognizer
 //
@@ -91,15 +92,22 @@ func defaultDevice(_ s: AudioObjectPropertySelector) -> AudioObjectID { read(sys
 
 // MARK: Levels and files
 
+let listen = (value("--listen") ?? "").split(separator: ",").compactMap { Double($0) }
+
 /// One side of a recording: counts what arrives, writes it, and says how loud each second was.
 final class Side {
     let name: String
     var file: AVAudioFile?
     var frames = 0, callbacks = 0, sum = 0.0, n = 0, peak: Float = 0
     var first: Double?
+    /// For each tone of `--listen`, how much of it there is this second (one bin of a Fourier sum).
+    var tones = listen.map { ($0, 0.0, 0.0) }
+    var place = 0
+    let rate: Double
     let lock = NSLock()
     init(_ name: String, _ format: AVAudioFormat, _ dir: String?) throws {
         self.name = name
+        rate = format.sampleRate
         file = try dir.map {
             try AVAudioFile(forWriting: URL(fileURLWithPath: "\($0)/\(name).wav"),
                             settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: format.sampleRate,
@@ -116,6 +124,20 @@ final class Side {
             guard let p = buf.mData?.assumingMemoryBound(to: Float.self) else { continue }
             for i in 0..<Int(buf.mDataByteSize) / 4 { sum += Double(p[i] * p[i]); n += 1; peak = max(peak, abs(p[i])) }
         }
+        if !tones.isEmpty, let data = b.floatChannelData {
+            // One channel from the mean of all, as HyperMe makes it.
+            let count = Int(b.format.channelCount), step = b.stride
+            for i in 0..<Int(b.frameLength) {
+                var x = 0.0
+                for c in 0..<count { x += Double(data[c][i * step]) }
+                x /= Double(count)
+                for t in tones.indices {
+                    let turn = 2 * .pi * tones[t].0 * Double(place + i) / rate
+                    tones[t].1 += x * cos(turn); tones[t].2 += x * sin(turn)
+                }
+            }
+            place += Int(b.frameLength)
+        }
         try? file?.write(from: b)
     }
     func close() { lock.lock(); file = nil; lock.unlock() }  // writes the length into the header
@@ -123,6 +145,16 @@ final class Side {
         lock.lock(); defer { lock.unlock() }
         let rms = n == 0 ? -160 : 10 * log10(max(sum / Double(n), 1e-16))
         emit("level", ["side": name, "db": (rms * 10).rounded() / 10, "peak": Double(peak), "frames": frames, "callbacks": callbacks])
+        if !tones.isEmpty {
+            var said: [String: Double] = [:]
+            for t in tones.indices {
+                let size = place == 0 ? 0 : 2 * (tones[t].1 * tones[t].1 + tones[t].2 * tones[t].2).squareRoot() / Double(place)
+                said[String(Int(tones[t].0))] = (200 * log10(max(size, 1e-8))).rounded() / 10
+                tones[t].1 = 0; tones[t].2 = 0
+            }
+            emit("tones", ["side": name, "db": said])
+            place = 0
+        }
         sum = 0; n = 0; peak = 0
     }
 }
@@ -293,6 +325,7 @@ case "witness":
 
 case "call":
     let mic = flag("--mic"), hz = value("--tone").flatMap(Double.init), dev = value("--device")
+    let channel = value("--channel").flatMap(Int.init)
     let muteAt = Double(value("--mute-at") ?? "0")!, muteFor = Double(value("--mute-for") ?? "0")!
     var input: AVAudioEngine?
     if mic { input = try startMic(nil).0 }
@@ -304,14 +337,27 @@ case "call":
                                          kAudioUnitScope_Global, 0, &d, UInt32(MemoryLayout<AudioObjectID>.size))
             if s != noErr { fail("output device", s) }
         }
-        let f = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
+        var f = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
+        if channel != nil {
+            // The device's own channels, which no mixer spreads.
+            let all = player.outputNode.outputFormat(forBus: 0).channelCount
+            guard all >= 2, channel! <= all, let layout = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | all) else {
+                emit("error", ["at": "no such channel", "channels": all]); exit(3)
+            }
+            f = AVAudioFormat(standardFormatWithSampleRate: 48000, channelLayout: layout)
+        }
         var phase = 0.0
         let tone = AVAudioSourceNode(format: f) { _, _, count, list in
-            let p = UnsafeMutableAudioBufferListPointer(list)[0].mData!.assumingMemoryBound(to: Float.self)
-            for i in 0..<Int(count) { p[i] = Float(sin(phase) * 0.2); phase += 2 * .pi * hz / 48000 }
+            let buffers = UnsafeMutableAudioBufferListPointer(list)
+            for i in 0..<Int(count) {
+                let x = Float(sin(phase) * 0.2); phase += 2 * .pi * hz / 48000
+                for (c, b) in buffers.enumerated() {
+                    b.mData!.assumingMemoryBound(to: Float.self)[i] = channel == nil || c == channel! - 1 ? x : 0
+                }
+            }
             return noErr
         }
-        player.attach(tone); player.connect(tone, to: player.mainMixerNode, format: f)
+        player.attach(tone); player.connect(tone, to: channel == nil ? player.mainMixerNode : player.outputNode, format: f)
         try player.start(); emit("tone_started", ["hz": hz])
         // Choosing a device can stop the engine a moment later.
         try await Task.sleep(for: .seconds(1))

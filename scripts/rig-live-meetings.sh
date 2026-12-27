@@ -489,7 +489,8 @@ live_press_keep_going() {
 meeting_within_budgets() {
   local from whole=no
   live_begin real-budgets 2700 || return
-  RIG_GESTURE=$gesture # read by real_gesture, for this run alone
+  # shellcheck disable=SC2034 # read by real_gesture, for this run alone
+  RIG_GESTURE=$gesture
   mkdir -p "$work/run3"
   front
   if HYPERME_NO_WALKTHROUGH=1 start_app real-budgets "$(live_scenario)"; then
