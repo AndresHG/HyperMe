@@ -1363,7 +1363,8 @@ good_folder() {
       echo yes > "$d/clicked-1"
       echo yes > "$d/clicked-2"
       echo yes > "$d/clicked-3"
-      for n in start:4 unclicked:6 answered:6 next:7 left:8 after:9; do s5_state 1 1 0,0 "${n#*:}" > "$d/${n%:*}.state"; done
+      echo yes > "$d/clicked-back"
+      for n in start:4 unclicked:6 answered:6 next:7 back:7 left:8 after:9; do s5_state 1 1 0,0 "${n#*:}" > "$d/${n%:*}.state"; done
       : > "$d/told-unclicked.txt"
       printf '%s\n' '["AskUserQuestion",true,"Your questions have been answered: {\"Which day suits you?\":\"Monday\"}"]' > "$d/told-answered.txt"
       cp "$d/told-answered.txt" "$d/told-next.txt"
@@ -1519,6 +1520,8 @@ s5_case 1 "507 AC-34: a digit for the card that reached the fixture is red" asks
 s5_case 1 "507 AC-33: a second digit at once that counted is red" asks ask_keys_verdict "sed 's/Monday/Monday, Friday/' told-next.txt > told-answered.txt"
 s5_case 1 "507 AC-33: a key that answered the next card is red" asks ask_keys_verdict 'cp told-after.txt told-next.txt'
 s5_case 1 "507 AC-75: a click that gave no keyboard is red" asks ask_keys_verdict 'echo no > clicked-2'
+s5_case 1 "507 AC-34: a click back into the fixture that was not made is red" asks ask_keys_verdict 'rm clicked-back'
+s5_case 1 "507 AC-34: a card that kept the keyboard after a real click in the fixture is red" asks ask_keys_verdict 's5_state 1 0 0,0 7 > back.state'
 s5_case 1 "507 AC-75: an A that did not allow is red" asks ask_keys_verdict 'cp told-next.txt told-after.txt'
 s5_case 1 "507 AC-75: a fixture not key after the ask is red" asks ask_keys_verdict 's5_state 1 0 0,0 9 > after.state'
 s5_case 1 "507 AC-34: a card that kept the keyboard after a click elsewhere is red" asks ask_keys_verdict 'cp told-after.txt told-left.txt'
