@@ -430,3 +430,5 @@ It is in R-24 and AC-15a.
 | AC-15a asked for a refusal that R-24 does not promise | both | AC-15a |
 | The issue, size, version and "Builds on" lines were lost in the edit | both | the top |
 | Anthropic's points had nothing that holds them | architect | 8a |
+
+**Closing verdicts, on ffe6d1c:** architect FITS, critic MERGE. For slice 0: the plan's sign-in is AC-15's invented one, never a real account, and the names of the start's answer are confirmed on the real program first.
