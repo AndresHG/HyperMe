@@ -113,7 +113,10 @@ excused() {
 #   `ps` says the name a program gives itself, so it must end in the name the kernel told tcpdump;
 # - that it leads its own group: one that launchd has, but in another's group, was left by its starter;
 # - that it is no general tool, which goes where it is told.
-# Or it is GitHub's agent at its one path, there since the watch's first look.
+# Or it is GitHub's agent at its one path, or the one exception: the helper that the agent starts through
+# sudo from a temporary folder, `provjobd` and digits. Both must have been there at the watch's first
+# look, before Claude Code was started for the first time on that Mac.
+# A program is its number and its start time, so a later one with the number or the name is another.
 # Known limit: a program of macOS that Claude Code asked for through the system is started by launchd,
 # and so is one that let go of its starter between two looks. Neither can be told from macOS's own.
 excuse() {
@@ -125,6 +128,8 @@ excuse() {
       return path ~ /^(\/System\/Cryptexes\/[A-Za-z]+)?(\/usr\/libexec|\/System\/Library)\/./ &&
         path !~ /\/(\.\.?)?\// && path !~ /\/(bin|sbin|Applications)\//
     }
+    function before(n) { return (n in at) && !(n in moved) && since[n] == first && claude && !early }
+    function agent(n) { return before(n) && at[n] == "/opt/hca/hosted-compute-agent" }
     function general(path) {
       path = tolower(path)
       return path ~ /\/(python|ruby|perl|tcl|tk|javascriptcore|webkit|osakit|applescriptkit|automator)[^\/]*\// ||
@@ -134,20 +139,26 @@ excuse() {
     {
       if (NR == 1) first = $1
       path = $0
-      sub(/^[^ ]+ +[0-9]+ +[0-9]+ +[0-9]+ +/, "", path)
+      sub(/^[^ ]+ +[0-9]+ +[0-9]+ +[0-9]+ +[^ ]+ */, "", path)
       n = $2
-      if (!(n in since)) { since[n] = $1; parent[n] = $3 }
-      if (parent[n] != $3) moved[n] = 1
+      if (base(path) == "claude") { claude = 1; if ($1 == first) early = 1 }
+      if (!(n in since)) { since[n] = $1; parent[n] = $3; start[n] = $5 }
+      if (parent[n] != $3 || start[n] != $5) moved[n] = 1
       # launchd starts a program in its own group, and one that ends has only its short name left.
       if ($4 != n && $4 != 1) grouped[n] = 1
       if (!(n in at)) at[n] = path
-      else if (path != at[n] && path != "(" substr(base(at[n]), 1, length(path) - 2) ")") moved[n] = 1
+      else if (path != at[n] && path != "<defunct>" && path != "(" substr(base(at[n]), 1, length(path) - 2) ")") moved[n] = 1
     }
     END {
       if (!(number in at) || (number in moved) || length(name) < 15 && base(at[number]) != name ||
         substr(base(at[number]), 1, length(name)) != name) exit
       line = name " " number ": " at[number]
-      if (at[number] == "/opt/hca/hosted-compute-agent" && since[number] == first) { print line; exit }
+      if (agent(number)) { print line; exit }
+      if (at[number] ~ /^\/var\/folders\/[^\/]+\/[^\/]+\/T\/provjobd[0-9]+$/ && before(number)) {
+        by = parent[number]
+        if (before(by) && at[by] == "sudo" && agent(parent[by])) print "exception: " line " < sudo < " at[parent[by]]
+        exit
+      }
       for (step = 0; step < 20; step++) {
         if (!(number in at) || (number in moved)) exit
         if (number == 1) { if (step && at[1] == "/sbin/launchd" && parent[1] == 0) print line; exit }
@@ -160,7 +171,8 @@ excuse() {
 
 # origins NETWORK PROGRAMS: for each unlisted program, where it is and what started it, up to the
 # first program of all: "curl 81, group 80: /usr/bin/curl < /t/claude < /sbin/launchd". PROGRAMS has
-# a line "time number parent group path" for each program seen, the time being its first. macOS
+# a line "time number parent group start path" for each program seen, the time being the watch's first
+# sight of it and the start what `ps` says, in one word. macOS
 # gives a program to launchd once what started it has ended, so the first other parent counts, or
 # else the head of its group. One that came and went between two looks is `not seen`, and then only
 # the times can say whose it was.
@@ -178,7 +190,7 @@ line_of() {
       if ($4 != $2 && !($2 in head)) head[$2] = $4
       group[$2] = $4
       path = $0
-      sub(/^[^ ]+ +[0-9]+ +[0-9]+ +[0-9]+ +/, "", path)
+      sub(/^[^ ]+ +[0-9]+ +[0-9]+ +[0-9]+ +[^ ]+ */, "", path)
       at[$2] = path
     }
     END {

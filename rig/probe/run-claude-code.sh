@@ -72,6 +72,8 @@ plan_key="$(invented oat01 plan)"
 saved_key="$(invented api03 saved)"
 env_key="$(invented api03 env)"
 helper_key="$(invented api03 helper)"
+given_key="$(invented api03 given)"
+given=()
 sign_in_plan() {
   local ends
   ends=$((($(date +%s) + 31536000) * 1000))
@@ -120,9 +122,11 @@ watch_starts() { # [the interfaces]
   touch "$out/looking"
   while [ -e "$out/looking" ]; do
     date "+at %T"
-    ps -axwwo pid=,ppid=,pgid=,comm=
+    LC_ALL=C ps -axwwo pid=,ppid=,pgid=,lstart=,comm=
     sleep 0.2
-  done | awk '$1 == "at" { at = $2; next } !seen[$0]++ { print at " " $0; fflush() }' > "$out/programs.txt" &
+  done | sed -lE 's/^( *[0-9]+ +[0-9]+ +[0-9]+ +)([A-Z][a-z]+) +([A-Z][a-z]+) +([0-9]+) +([0-9:]+) +([0-9]+) */\1\2-\3-\4-\5-\6 /' |
+    awk '$1 == "at" { at = $2; next } !seen[$0]++ { print at " " $0; fflush() }' >> "$out/programs.txt" &
+  # Added to, never begun again: the first look must be the one before Claude Code's first start.
   sleep 3
 }
 watch_ends() {
@@ -202,7 +206,7 @@ pays() { # words folder [home]
   echo "== who pays: $1"
   # The three variables are for its own guard; Claude Code gets none of them.
   said="$(clean GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS="$ImageOS" perl -e 'alarm shift; exec @ARGV' 200 "$bin/agent_pays" "$claude" "$home" "$user" "$dir" \
-    "plan=$plan_key" "saved=$saved_key" "env=$env_key" "helper=$helper_key" 2> "$dir/errors.txt")"
+    "plan=$plan_key" "saved=$saved_key" "env=$env_key" "helper=$helper_key" ${given[@]+"${given[@]}"} 2> "$dir/errors.txt")"
   echo "| $1 | ${said:-no answer: $(tail -n 1 "$dir/errors.txt")} |" >> "$out/who-pays.md"
   { echo "$1"; cat "$dir/errors.txt"; } >> "$out/names.txt"
 }
@@ -217,6 +221,7 @@ sign_in_plan; by_helper; pays "a plan, and a helper in the person's settings" pa
 signed_out; sign_in_key; pays "a key saved at sign-in" pays-saved
 signed_out; in_env; pays "a key in the person's settings" pays-env
 signed_out; by_helper; pays "a helper in the person's settings" pays-helper
+signed_out; given=("given=$given_key"); pays "a key given by HyperMe itself, as in the check" pays-given
 signed_out
 on_purpose "$control_last"
 sleep 3
@@ -240,7 +245,8 @@ verdict="$(whole_word < "$out/judged.txt")"
   cat "$out/who-pays.md"
   echo
   echo "The name looked up on purpose was seen $(of_claude "$out/network.txt" | grep -cF "$control_name") times."
-  echo "Programs that are not on the list and were excused, by where they are and what started them: $(sed 's/.* \([0-9]*\): .*/\1/' "$out/excused.txt" | sort -u | grep -c .)."
+  echo "Programs that are not on the list and were excused, by where they are and what started them: $(sed '/^exception: /d; s/.* \([0-9]*\): .*/\1/' "$out/excused.txt" | sort -u | grep -c .)."
+  echo "One exception beside them, GitHub's own helper (provjobd), there before Claude Code was first started: $(if grep -q '^exception: ' "$out/excused.txt"; then echo seen; else echo "not seen"; fi)."
   echo "Known limit: a program of macOS that Claude Code asked for through the system would be among them."
   if [ -n "$(unlisted "$out/network.txt" "$out/programs.txt")" ]; then printf '\nA program not on the list, and not excused, used the network.\n'; fi
   printf '\nVerdict: **%s**\n' "$verdict"

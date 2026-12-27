@@ -8,7 +8,8 @@
 //!
 //! It starts `<program>` with a deep task's own command line, in an empty project in `<folder>`,
 //! and plays the model on this Mac: it refuses every request and says by name which of the invented
-//! keys came. A key it was not told of is `ANOTHER`; no key's text is ever printed. The names of the
+//! keys came. A key named `given` is also put in the program's own environment, as the check gives its
+//! made-up one. A key it was not told of is `ANOTHER`; no key's text is ever printed. The names of the
 //! fields the program answers with go to standard error, for whoever writes the next question.
 
 use std::collections::BTreeSet;
@@ -40,6 +41,7 @@ type Seen<T> = Arc<Mutex<T>>;
 struct Watched {
     agent: Claude,
     model: String,
+    given: Option<(String, String)>,
     /// What the start's answer says of the account: the names of its sources only.
     start: Seen<String>,
 }
@@ -82,6 +84,7 @@ impl AgentAdapter for Watched {
         closed(&mut command);
         let model = ("ANTHROPIC_BASE_URL".to_owned(), self.model.clone());
         command.env.extend([model]);
+        command.env.extend(self.given.clone());
         (command, lines)
     }
     fn on_line(&mut self, line: &str, resolve: Resolve<'_>) -> Vec<Effect> {
@@ -186,9 +189,13 @@ async fn run(args: &[String]) -> Result<(), String> {
         .map(|(name, key)| (name.to_owned(), key.to_owned()))
         .collect();
 
+    let given = keys.iter().find(|(name, _)| name == "given");
+    let given = given.map(|(_, key)| ("ANTHROPIC_API_KEY".to_owned(), key.clone()));
+
     // What the start card asks, as it asks it; only the web is closed.
     let mut asked = question(program, &account, SIGN_IN).ok_or("the question")?;
     closed(&mut asked);
+    asked.env.extend(given.clone());
     let said = ask(&asked, LIMIT, &folder.join("ask.json"))
         .await
         .map_err(|error| format!("auth status did not start: {error:?}"))?
@@ -238,6 +245,7 @@ async fn run(args: &[String]) -> Result<(), String> {
     let agent = Watched {
         agent: Claude::new(spec).map_err(|error| error.to_string())?,
         model,
+        given,
         start: Arc::clone(&start),
     };
     let (_open, mut say) = tokio::sync::mpsc::channel(1);
@@ -257,7 +265,7 @@ async fn run(args: &[String]) -> Result<(), String> {
     let as_expected = matches!(end, Some(Action::Failed(Failure::SignIn)));
     let same = match card {
         SignIn::Plan => keys == ["plan"],
-        SignIn::Key => matches!(keys[..], ["saved" | "env" | "helper"]),
+        SignIn::Key => matches!(keys[..], ["saved" | "env" | "helper" | "given"]),
         SignIn::Nobody => keys.is_empty(),
         SignIn::Unknown => false,
     };
