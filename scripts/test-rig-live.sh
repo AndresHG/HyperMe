@@ -915,7 +915,7 @@ sense_by_hand() {
   ! grep -q '^live::call_sense_delays_no_dictation$' "$here/rig/live-checks.txt" \
     && [ "$(grep -c '^  report_check call_sense_delays_no_dictation sense_starts_verdict ' "$here/scripts/rig-live.sh")" -eq 1 ] \
     && grep -qx "        if: github.event_name == 'workflow_dispatch' && inputs.sense_starts" "$wf" \
-    && [ "$(grep -c '^        if: .*!inputs.sense_starts' "$wf")" -eq 3 ]
+    && [ "$(grep -c '^        if: .*!inputs.sense_starts' "$wf")" -eq 4 ]
 }
 expect 0 "spec 1291: the comparison of a dictation's start runs by hand only" sense_by_hand
 # shellcheck disable=SC2016 # a workflow's expression, written as is
@@ -1414,6 +1414,7 @@ s5_state() { printf 'state t active=%s key=%s front=1 responder=text sel=%s text
 s5_secure() { printf 'state t active=1 key=1 front=1 responder=secure sel=none text=0 secure=%s secureinput=%s\n' "$1" "${2:-1}"; }
 # live_side <440 by the second> <880 by the second>: what tones.py says of a file of 33 s.
 live_side() { echo "{\"seconds\":33.0,\"with\":{\"880\":\"$2\",\"440\":\"$1\",\"1320\":\"000000000000000000000000000000000\",\"660\":\"000000000000000000000000000000000\"},\"other\":\"000000000000000000000000000000000\"}"; }
+live_ten() { for _ in 1 2 3 4 5 6 7 8 9 10; do echo "$1"; done; } # <ms>: ten dictations of it
 good_folder() {
   local d=$2 n
   rm -rf "$d"
@@ -1450,6 +1451,19 @@ good_folder() {
       echo '{"recording":false,"meeting":null}' > "$d/ended.json"
       echo "me.wav them.wav" > "$d/files"
       echo 2 > "$d/late-tones"
+      ;;
+    reallock)
+      echo yes > "$d/started"; echo yes > "$d/locked"; echo 1 > "$d/rows"
+      echo '{"open": 11.2, "others": ["com.brave.Browser"]}' > "$d/recording.json"
+      echo '{"open": 0.0, "others": ["com.brave.Browser"]}' > "$d/after-lock.json"
+      echo '{"recording":false,"meeting":null}' > "$d/ended.json"
+      ;;
+    realbudgets)
+      echo yes > "$d/started"; echo yes > "$d/whole"
+      echo '{"open": 1199.0, "others": ["com.brave.Browser"]}' > "$d/recording.json"
+      for n in before inside after; do live_ten 40 > "$d/$n-key.txt"; live_ten 300 > "$d/$n-text.txt"; done
+      printf 'idle 90000\nminute-5 100000\nminute-20 104000\nafter 92000\n' > "$d/memory.txt"
+      printf 'idle 0.10\ninside 5.10\nafter 0.10\n' > "$d/cpu.txt"
       ;;
     meetsign)
       echo yes | tee "$d/started" "$d/sign-none" "$d/sign-gone" "$d/icon-gone" > "$d/window-over"
@@ -1683,6 +1697,52 @@ for n in killed held; do
   s5_case 1 "1293 AC-9: a witness that saw nobody is red ($n)" streams killed_recording_verdict "echo '{\"open\": 0.0, \"others\": []}' > $n-after.json"
   s5_case 1 "1293 AC-9: not recording before is red ($n)" streams killed_recording_verdict "rm $n-before.json"
 done
+s5_case 0 "1293 AC-8: a real lock closes it" reallock lock_ends_verdict
+s5_case 3 "1293 AC-8: a screen that was not locked is not measured" reallock lock_ends_verdict 'echo "macOS does not say so" > locked'
+s5_case 1 "1293 AC-8: a stream after the lock is red" reallock lock_ends_verdict 'echo "{\"open\": 9.0, \"others\": [\"x\"]}" > after-lock.json'
+s5_case 1 "1293 AC-8: a witness that saw nobody is red" reallock lock_ends_verdict 'echo "{\"open\": 0.0, \"others\": []}" > after-lock.json'
+s5_case 1 "1293 AC-8: a meeting still open is red" reallock lock_ends_verdict 'echo "{\"recording\":true,\"meeting\":\"1\"}" > ended.json'
+s5_case 1 "1293 AC-8: another that starts by itself is red" reallock lock_ends_verdict 'echo 2 > rows'
+s5_case 1 "1293 AC-8: a meeting that was not recorded is red" reallock lock_ends_verdict 'rm recording.json'
+s5_case 0 "1293 AC-15: within its budgets" realbudgets meeting_budgets_verdict
+s5_case 3 "1293 AC-15: a meeting that ended early is not measured" realbudgets meeting_budgets_verdict 'echo no > whole'
+for n in before-key inside-key after-text; do
+  s5_case 3 "1293 AC-15: too few times are not measured ($n)" realbudgets meeting_budgets_verdict "echo 40 > $n.txt"
+done
+s5_case 3 "1293 AC-15: a memory not read is not measured" realbudgets meeting_budgets_verdict 'sed -i.b "s/minute-20.*/minute-20 /" memory.txt'
+s5_case 3 "1293 AC-15: a processor not read is not measured" realbudgets meeting_budgets_verdict 'sed -i.b "/inside/d" cpu.txt'
+s5_case 1 "1293 AC-15: a dictation 6 ms later is red" realbudgets meeting_budgets_verdict 'live_ten 46 > inside-key.txt'
+s5_case 0 "1293 AC-15: a dictation 5 ms later is green" realbudgets meeting_budgets_verdict 'live_ten 45 > inside-key.txt'
+s5_case 1 "1293 AC-15: a text after 801 ms is red" realbudgets meeting_budgets_verdict 'live_ten 801 > inside-text.txt'
+s5_case 1 "1293 AC-15: over 400 MB is red" realbudgets meeting_budgets_verdict 'printf "idle 90000\nminute-5 409000\nminute-20 409601\nafter 90000\n" > memory.txt'
+s5_case 1 "1293 AC-15: memory that grows is red" realbudgets meeting_budgets_verdict 'printf "idle 90000\nminute-5 100000\nminute-20 110241\nafter 90000\n" > memory.txt'
+s5_case 1 "1293 AC-15: memory that stays after it is red" realbudgets meeting_budgets_verdict 'printf "idle 90000\nminute-5 100000\nminute-20 100000\nafter 95121\n" > memory.txt'
+s5_case 1 "1293 AC-15: over 15% of a core is red" realbudgets meeting_budgets_verdict 'printf "idle 0.10\ninside 15.10\nafter 0.10\n" > cpu.txt'
+s5_case 1 "1293 AC-15: a processor that stays busy after it is red" realbudgets meeting_budgets_verdict 'printf "idle 0.10\ninside 5.10\nafter 2.10\n" > cpu.txt'
+# The lock's line in the night's report: red, not measured or missing, the night is not green.
+lock_night() { # <the lock's line> <word>
+  printf '# live\nok one\nok two\n# exit 0\n' > "$scratch/lock-night.tap"
+  printf '# live\n%s\n' "$1" > "$scratch/lock.tap"
+  : > "$scratch/lock-none.txt"
+  with_lock "$scratch/lock.tap" "$scratch/lock-night.tap" \
+    && [ "$(tail -1 "$scratch/lock-night.tap")" = "# exit 0" ] \
+    && [ "$(night_word "$scratch/checks.txt" "$scratch/lock-night.tap" "$scratch/lock-none.txt" "")" = "$2" ]
+}
+expect 0 "1293 AC-8: a lock that closed the meeting leaves the night green" lock_night "ok sleep_ends_a_meeting" green
+expect 0 "1293 AC-8: a red lock makes the night red" lock_night "not ok sleep_ends_a_meeting" red
+expect 0 "1293 AC-8: a lock not measured is not green" lock_night "ok sleep_ends_a_meeting # SKIP not measured" red
+expect 0 "1293 AC-8: a lock that said nothing makes the night red" lock_night "#   nothing" red
+# By hand, or after everything else: on no list, and each reported once.
+alone_checks() {
+  ! grep -qE '^live::(sleep_ends_a_meeting|meeting_budgets)$' "$here/rig/live-checks.txt" \
+    && [ "$(grep -cE '^    report_check (sleep_ends_a_meeting lock_ends|meeting_budgets meeting_budgets)_verdict ' "$here/scripts/rig-live.sh")" -eq 2 ] \
+    && [ "$(grep -c -- '--lock ||' "$wf")" -eq 1 ] && [ "$(grep -c -- '--meeting-budgets ||' "$wf")" -eq 1 ] \
+    && [ "$(grep -n -- '--lock ||' "$wf" | cut -d: -f1)" -gt "$(grep -n -- '--no-soak ||' "$wf" | cut -d: -f1)" ]
+}
+expect 0 "#1630: the lock comes after the retry, and the 20 minutes by hand only" alone_checks
+# No sound among the evidence: neither the data folder nor a .wav of any run.
+no_sound_kept() { ! sed -n "/Keep the run's evidence/,/retention-days/p" "$wf" | grep -E '^ *\$' | grep -E 'wav|/data|/real-(streams|lock|budgets)(/\*)?$'; }
+expect 0 "#1630: no sound goes out with the evidence" no_sound_kept
 # The two tools: a stream by another program, one that began before the stretch, and a tone in a file.
 streams_tool() (
   d="$scratch/streams-tool"

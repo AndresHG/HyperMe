@@ -136,6 +136,73 @@ killed_recording_verdict() {
   return "$bad"
 }
 
+# AC-8 (R-17): a real lock closes the meeting at once (2 s for the witness to see it), and nothing starts
+# again by itself. macOS itself must say that the screen was locked.
+lock_ends_verdict() {
+  local d=$1 bad=0 got
+  live_recorded "$d" || return $?
+  grep -qx yes "$d/locked" 2> /dev/null || { echo "not measured: the screen was not locked: '$(cat "$d/locked" 2> /dev/null)'"; return 3; }
+  live_none "$d" after-lock "2 s after the lock" || bad=1
+  jq -e '.recording == false and .meeting == null' "$d/ended.json" > /dev/null 2>&1 || { echo "the meeting is not closed: '$(head -c 200 "$d/ended.json" 2> /dev/null)'"; bad=1; }
+  got=$(cat "$d/rows" 2> /dev/null)
+  if [ "$got" != 1 ]; then echo "there are '$got' meetings, not the one of before the lock"; bad=1; fi
+  return "$bad"
+}
+
+# AC-15 (R-24, section 8), with and without a meeting in one start of the app, on a hosted Mac.
+# <folder>/{before,inside,after}-{key,text}.txt: a dictation's times in ms, one a line.
+# <folder>/memory.txt: `<moment> <KiB>`; <folder>/cpu.txt: `<moment> <% of a core>`.
+# Red: a dictation in the meeting over its budget by comparison, and the meeting's own limits. What a
+# hosted Mac says of the absolute key-down is said, not judged (design 9); Apple's recognizer does not run
+# there, so its share is in none of these numbers.
+LIVE_BUDGET_ROWS=10
+LIVE_KEY_MORE_MS=5
+LIVE_TEXT_MS=800
+LIVE_OPEN_KIB=409600
+LIVE_GROWTH_KIB=10240
+LIVE_OPEN_CPU=15
+# After a meeting, "the same as before it" (section 8): what the soak lets 25 dictations add.
+LIVE_AFTER_KIB=5120
+live_median() { grep -E '^[0-9]+(\.[0-9]+)?$' "$1" 2> /dev/null | sort -n | awk '{ v[NR] = $1 } END { if (NR) print (v[int((NR + 1) / 2)] + v[int((NR + 2) / 2)]) / 2 }'; }
+live_at() { awk -v m="$2" '$1 == m && $2 ~ /^[0-9]+(\.[0-9]+)?$/ { print $2; exit }' "$1" 2> /dev/null; }
+live_over() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a > b) }'; }
+meeting_budgets_verdict() {
+  local d=$1 bad=0 when what n key_without key_with text_without text_with five twenty idle after cpu cpu_after
+  live_recorded "$d" || return $?
+  grep -qx yes "$d/whole" 2> /dev/null || { echo "not measured: the meeting did not record for its 20 minutes"; return 3; }
+  for when in before inside after; do
+    for what in key text; do
+      n=$(grep -cE '^[0-9]+(\.[0-9]+)?$' "$d/$when-$what.txt" 2> /dev/null)
+      if [ "${n:-0}" -lt "$LIVE_BUDGET_ROWS" ]; then echo "not measured: ${n:-0} times of $what $when the meeting, under $LIVE_BUDGET_ROWS"; return 3; fi
+    done
+  done
+  for when in idle minute-5 minute-20 after; do
+    [ -n "$(live_at "$d/memory.txt" "$when")" ] || { echo "not measured: no reading of the memory at '$when'"; return 3; }
+  done
+  for when in idle inside after; do
+    [ -n "$(live_at "$d/cpu.txt" "$when")" ] || { echo "not measured: no reading of the processor at '$when'"; return 3; }
+  done
+  # Before and after together, so a Mac that slows down by itself is not the meeting's doing.
+  cat "$d/before-key.txt" "$d/after-key.txt" > "$d/without-key.txt"
+  cat "$d/before-text.txt" "$d/after-text.txt" > "$d/without-text.txt"
+  key_without=$(live_median "$d/without-key.txt") key_with=$(live_median "$d/inside-key.txt")
+  text_without=$(live_median "$d/without-text.txt") text_with=$(live_median "$d/inside-text.txt")
+  idle=$(live_at "$d/memory.txt" idle) five=$(live_at "$d/memory.txt" minute-5)
+  twenty=$(live_at "$d/memory.txt" minute-20) after=$(live_at "$d/memory.txt" after)
+  cpu=$(live_at "$d/cpu.txt" inside) cpu_after=$(live_at "$d/cpu.txt" after)
+  echo "key-down to recording, median: $key_without ms without a meeting, $key_with with"
+  echo "key release to text, median: $text_without ms without, $text_with with"
+  echo "memory in KiB: $idle before, $five at minute 5, $twenty at minute 20, $after after; processor: $(live_at "$d/cpu.txt" idle)% before, $cpu% inside, $cpu_after% after"
+  if live_over "$key_with" "$(awk -v k="$key_without" -v m="$LIVE_KEY_MORE_MS" 'BEGIN { print k + m }')"; then echo "a dictation starts over $LIVE_KEY_MORE_MS ms later in a meeting"; bad=1; fi
+  if live_over "$text_with" "$LIVE_TEXT_MS"; then echo "the text takes over $LIVE_TEXT_MS ms in a meeting"; bad=1; fi
+  if live_over "$twenty" "$LIVE_OPEN_KIB"; then echo "a meeting takes over $LIVE_OPEN_KIB KiB"; bad=1; fi
+  if live_over "$((twenty - five))" "$LIVE_GROWTH_KIB"; then echo "the memory grows by over $LIVE_GROWTH_KIB KiB from minute 5 to 20"; bad=1; fi
+  if live_over "$cpu" "$LIVE_OPEN_CPU"; then echo "a meeting takes over $LIVE_OPEN_CPU% of a core"; bad=1; fi
+  if live_over "$((after - idle))" "$LIVE_AFTER_KIB"; then echo "over $LIVE_AFTER_KIB KiB stay after the meeting"; bad=1; fi
+  if live_over "$cpu_after" "$IDLE_LIVE_CPU"; then echo "over $IDLE_LIVE_CPU% of a core stays after the meeting"; bad=1; fi
+  return "$bad"
+}
+
 # --- The run ----------------------------------------------------------------------------------------
 
 live_now() { python3 -I "$root/rig/live/streams.py" now; }
@@ -145,7 +212,7 @@ live_tones() { python3 -I "$root/rig/live/tones.py" "$1" "$LIVE_ME" "$LIVE_THEM"
 live_kept() { echo "$(meet_files) $(task_db 'SELECT count(*) FROM meeting')"; }
 # live_call_on: a call in the owner's browser: it holds the microphone and plays the call's tone.
 live_call_on() {
-  "$live_dir/Call.app/Contents/MacOS/Call" call --mic --tone "$LIVE_THEM" --secs 600 >> "$live_dir/call.jsonl" 2>&1 &
+  "$live_dir/Call.app/Contents/MacOS/Call" call --mic --tone "$LIVE_THEM" --secs 2400 >> "$live_dir/call.jsonl" 2>&1 &
   live_call=$!
 }
 live_call_off() { [ -n "$live_call" ] && kill "$live_call" 2> /dev/null && wait "$live_call" 2> /dev/null; live_call=""; }
@@ -155,7 +222,7 @@ live_speak() {
   live_voice=""
   [ -n "${1:-}" ] || return 0
   # shellcheck disable=SC2086 # the channel is two words, or none
-  "$live_dir/meet" call --tone "$1" --device "BlackHole 16ch" $LIVE_VOICE_CHANNEL --secs 600 >> "$live_dir/voice.jsonl" 2>&1 &
+  "$live_dir/meet" call --tone "$1" --device "BlackHole 16ch" $LIVE_VOICE_CHANNEL --secs 2400 >> "$live_dir/voice.jsonl" 2>&1 &
   live_voice=$!
 }
 # On one channel of the 16, so that the tap of every other program does not take it (the probe of #1630).
@@ -197,16 +264,15 @@ delay_ms = 120
 text = \"$cleaned\""
 }
 
-# meetings_with_real_streams: AC-3, AC-35, AC-14, AC-6 and AC-9 in two starts, about 5 minutes. Last in
-# the run: it takes the sound devices for itself, and gives them back.
-meetings_with_real_streams() {
-  local yes hang from id input n
-  live_dir="$work/real-streams" live_call="" live_voice="" live_witness=""
+# live_begin <folder> <seconds>: the tools, the devices and the witness, for that long at most.
+live_begin() {
+  local n
+  live_dir="$work/$1" live_call="" live_voice="" live_witness=""
   data_dir="$live_dir/data"
   mkdir -p "$live_dir/Call.app/Contents/MacOS"
   if ! swiftc -O -swift-version 5 -target arm64-apple-macosx26.0 "$root/rig/probe/meet/Meet.swift" -o "$live_dir/meet" 2> "$live_dir/meet-build.txt"; then
     say "#   rig/probe/meet/Meet.swift did not compile; no meeting with real streams"
-    return
+    return 1
   fi
   # Brave, by its identity: the browser whose calls bring the card by themselves.
   cp "$live_dir/meet" "$live_dir/Call.app/Contents/MacOS/Call"
@@ -229,13 +295,28 @@ PLIST
     kill "$tone_pid" $n 2> /dev/null
     tone_pid=""
   fi
-  input=$(SwitchAudioSource -c -t input 2> /dev/null)
+  live_input=$(SwitchAudioSource -c -t input 2> /dev/null)
   if ! SwitchAudioSource -t input -s "BlackHole 16ch" > /dev/null 2>&1; then
     say "#   there is no BlackHole 16ch; no meeting with real streams"
-    return
+    return 1
   fi
-  "$live_dir/meet" witness --secs 900 > "$live_dir/witness.jsonl" 2>> "$live_dir/tools.txt" &
+  "$live_dir/meet" witness --secs "$2" > "$live_dir/witness.jsonl" 2>> "$live_dir/tools.txt" &
   live_witness=$!
+}
+# live_end: the tones, the witness and the devices as they were.
+live_end() {
+  live_call_off
+  live_speak
+  kill "$live_witness" 2> /dev/null
+  [ -n "${live_input:-}" ] && SwitchAudioSource -t input -s "$live_input" > /dev/null 2>&1
+  data_dir=""
+}
+
+# meetings_with_real_streams: AC-3, AC-35, AC-14, AC-6 and AC-9 in two starts, about 5 minutes. Last in
+# the run: it takes the sound devices for itself, and gives them back.
+meetings_with_real_streams() {
+  local yes hang from id
+  live_begin real-streams 900 || return
   front
   if HYPERME_NO_WALKTHROUGH=1 start_app real-streams "$(live_scenario)"; then
     sleep "$SETTLED_S" # #1221
@@ -332,9 +413,126 @@ PLIST
     say "#   real streams: the rig build's driver did not answer in 60 s"
   fi
   stop
-  live_call_off
-  live_speak
-  kill "$live_witness" 2> /dev/null
-  [ -n "$input" ] && SwitchAudioSource -t input -s "$input" > /dev/null 2>&1
-  data_dir=""
+  live_end
+}
+
+# meeting_ends_at_a_lock: AC-8, about a minute and a half. Nobody can unlock a hosted Mac, so it is a run of
+# its own (--lock), after everything else of the job, the retry included.
+meeting_ends_at_a_lock() {
+  local from
+  live_begin real-lock 300 || return
+  if HYPERME_NO_WALKTHROUGH=1 start_app real-lock "$(live_scenario)"; then
+    sleep "$SETTLED_S"
+    live_speak "$LIVE_ME"
+    live_call_on
+    sleep 1
+    from=$(live_now)
+    if live_yes; then echo yes > "$live_dir/started"; fi
+    sleep 12
+    live_stretch recording "$from"
+    from=$(live_now)
+    osascript -e 'tell application "System Events" to key code 12 using {control down, command down}' >> "$live_dir/tools.txt" 2>&1
+    sleep 12
+    if ioreg -n Root -d1 -a | plutil -extract IOConsoleLocked raw - 2>> "$live_dir/tools.txt" | grep -qx true; then echo yes; else echo "macOS does not say so"; fi > "$live_dir/locked"
+    live_stretch after-lock "$(awk -v f="$from" 'BEGIN { print f + 2 }')"
+    meet_keep "$live_dir" ended
+    task_db 'SELECT count(*) FROM meeting' > "$live_dir/rows"
+  else
+    say "#   real lock: the rig build's driver did not answer in 60 s"
+  fi
+  stop
+  live_end
+}
+
+# live_times <before|inside|after>: ten dictations, and how long each took to start and to give its text.
+live_times() {
+  local n since tool
+  tool=$(hm_quality_tool) || { say "#   no hyperme-quality build for the dictations' times"; return; }
+  since=$(now_ms)
+  for n in $(seq 1 "$LIVE_BUDGET_ROWS"); do
+    rig_post /rig/press > /dev/null
+    sleep 6
+  done
+  "$tool" budgets --db "$data_dir/history/history.sqlite3" --since-ms "$since" --each key_down > "$live_dir/$1-key.txt" 2>> "$live_dir/tools.txt"
+  "$tool" budgets --db "$data_dir/history/history.sqlite3" --since-ms "$since" --each release_to_text > "$live_dir/$1-text.txt" 2>> "$live_dir/tools.txt"
+}
+live_memory() { echo "$1 $(app_kib "$1")" >> "$live_dir/memory.txt"; }
+# live_cpu <moment>: the processor time of a minute in which nobody dictates.
+live_cpu() {
+  local pids before after
+  pids=$(app_pids | tr '\n' ' ')
+  [ -n "${pids// /}" ] || return
+  # shellcheck disable=SC2086 # one argument per pid
+  before=$(hm_cpu_seconds $pids)
+  sleep 60
+  # shellcheck disable=SC2086
+  after=$(hm_cpu_seconds $pids)
+  echo "$1 $(idle_cpu_pct "$before" "$after" 60)" >> "$live_dir/cpu.txt"
+}
+# live_keep_going <until>: until that second of the witness's clock. Tones are no words, so HyperMe asks
+# whether the meeting goes on, and is told so as a person would. Fails when it records no more.
+live_keep_going() {
+  while awk -v n="$(live_now)" -v u="$1" 'BEGIN { exit !(n < u) }'; do
+    if meet_is '.card == "CallEnded" or .card == "StillThere"'; then live_press_keep_going; fi
+    meet_is .recording || return 1
+    sleep 3
+  done
+}
+live_press_keep_going() {
+  local x y
+  sleep 1 # The button counts once it has been there for half a second.
+  { meet_sign_button "Keep going" || meet_sign_open "Keep going"; } && read -r x y < "$work/panel/sign-button.txt" \
+    && "$gesture" click "$x" "$y" && front
+}
+
+# meeting_within_budgets: AC-15, about 30 minutes, on its own (--meeting-budgets).
+meeting_within_budgets() {
+  local from whole=no
+  live_begin real-budgets 2700 || return
+  RIG_GESTURE=$gesture # read by real_gesture, for this run alone
+  mkdir -p "$work/run3"
+  front
+  if HYPERME_NO_WALKTHROUGH=1 start_app real-budgets "$(live_scenario)"; then
+    sleep 60
+    presence key || true
+    front
+    live_speak "$LIVE_ME"
+    live_times before
+    sleep 30
+    live_memory idle
+    live_cpu idle
+    live_call_on
+    sleep 1
+    from=$(live_now)
+    if live_yes; then echo yes > "$live_dir/started"; fi
+    # A hang-up that is answered: nobody has spoken, which would end it at 5 minutes.
+    sleep 10
+    live_call_off
+    until_n 10 meet_is '.card == "CallEnded"' && live_press_keep_going
+    live_call_on
+    if live_keep_going "$(awk -v f="$from" 'BEGIN { print f + 300 }')"; then
+      live_memory minute-5
+      live_cpu inside
+      front
+      live_times inside
+      if live_keep_going "$(awk -v f="$from" 'BEGIN { print f + 1200 }')"; then whole=yes; fi
+      live_memory minute-20
+    fi
+    live_stretch recording "$from"
+    # Nearly all of it: the witness must have seen the streams for as long.
+    if ! jq -e '.open > 1190' "$live_dir/recording.json" > /dev/null 2>&1; then whole="no: $whole, and the witness saw $(jq -r .open "$live_dir/recording.json" 2> /dev/null) s"; fi
+    echo "$whole" > "$live_dir/whole"
+    live_call_off
+    until_n 60 meet_is '.recording == false and .meeting == null' || say "#   real budgets: the meeting did not close"
+    sleep 120
+    live_memory after
+    live_cpu after
+    front
+    live_times after
+  else
+    say "#   real budgets: the rig build's driver did not answer in 60 s"
+  fi
+  unset RIG_GESTURE
+  stop
+  live_end
 }

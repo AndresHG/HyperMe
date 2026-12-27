@@ -33,6 +33,8 @@
 #      and the 30th, the crash files of the whole job; then idle (design 9) and the budget report
 #      on the soak's own traces with --require key_down (design 4.1). Left out with --no-soak, the
 #      one retry of a red night (design 9), whose soak, idle and budgets say "not measured".
+# With --lock, only live::sleep_ends_a_meeting: it locks the screen for good, so live.yml runs it after
+# everything else and adds its line to the night's. With --meeting-budgets, only live::meeting_budgets, by hand.
 # With --sense-starts, none of these: only live::call_sense_delays_no_dictation (spec 1291), which is on no
 # list and runs when somebody asks for it.
 # Windows captured on the way (AC-31): the bubble at rest, the pill saying "Not available in
@@ -62,6 +64,9 @@ soak=1
 [ "${5:-}" = --no-soak ] && soak=0
 sense_only=0
 [ "${5:-}" = --sense-starts ] && sense_only=1
+# #1630: --lock and --meeting-budgets, each one check of scripts/rig-live-meetings.sh and nothing else.
+meeting_only=""
+case "${5:-}" in --lock | --meeting-budgets) meeting_only=$5 ;; esac
 binary="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
 fixture=$2
 gesture=$3
@@ -512,6 +517,26 @@ hold_ms = 1000"
   report_check call_sense_delays_no_dictation sense_starts_verdict "$sense_starts" "$sense_listed"
   # Only a plain `ok`: not measured is not green here either.
   grep -qx "ok call_sense_delays_no_dictation" "$tap"
+  exit
+fi
+
+# --- One check of a meeting with real streams, on its own (#1630) -------------------------------------
+
+if [ -n "$meeting_only" ]; then
+  start_fixture || say "#   the fixture did not start"
+  if [ "$meeting_only" = --lock ]; then
+    only=sleep_ends_a_meeting
+    meeting_ends_at_a_lock
+    report_check sleep_ends_a_meeting lock_ends_verdict "$work/real-lock"
+  else
+    only=meeting_budgets
+    meeting_within_budgets
+    report_check meeting_budgets meeting_budgets_verdict "$work/real-budgets"
+  fi
+  [ -n "$fixture_pid" ] && kill "$fixture_pid" 2> /dev/null
+  [ -n "$tone_pid" ] && kill "$tone_pid" 2> /dev/null
+  # Only a plain `ok`: not measured is not green here either.
+  grep -qx "ok $only" "$tap"
   exit
 fi
 

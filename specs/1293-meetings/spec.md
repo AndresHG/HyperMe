@@ -542,6 +542,13 @@ Test names are the ones to write; none exists yet. All voices and meetings are i
 - AC-20 (section 4): with a meeting read, no request leaves the app carrying sound, and its words are in no trace, log, crash file or report bundle. [check: e2e::meeting_sound_never_leaves, e2e::meeting_words_not_in_traces]
 - AC-35 (R-1, 6.1): with the real streams, a tone in the call app and another in the microphone are each in their own file only, HyperMe's own sounds in neither. [check: live::each_side_in_its_own_file]
 
+**What the live checks of AC-3, 6, 8, 9, 14, 15 and 35 prove, and what they don't** (#1630). They run on GitHub's hosted Macs, with macOS's own streams, virtual sound devices and a tone for each side. They prove the streams, the events and the files. They do not prove:
+
+- macOS's questions for the microphone and system sound, nor a refusal: those are seen with the owner.
+- Real words or Apple's recognizer, which does not run there. AC-14's words are `e2e::dictated_words_stay_out`'s; AC-15 is without Apple's share, without live text open and not while a meeting is being read.
+- The absolute key-down of a user's Mac: AC-15 compares with and without a meeting in one run, by hand (`meeting_budgets` in `live.yml`).
+- A real sleep: AC-8's live check is a real lock, last of all in the job, since nobody can unlock that Mac. `meeting::tests::sleep_closes` has the rule.
+
 **Slice 2**
 
 - AC-21 (R-5, R-20, R-25, R-27 to R-29): the three steps run in order and one that failed runs again alone; the card and the copied message say who will read the text, and name an outside service only when cleanup is Cloud; Cloud sends text to the chosen provider only; On this Mac to the local server only; Off to nobody until the press, which sends that meeting once to the service on the button; a later change of setting sends no older meeting. [check: e2e::meeting_text_goes_only_where_chosen] With several services each press sends to its own alone, and one that finds the text too long is said and not offered again (issue #1618). [check: e2e::notes_too_long_for_a_service, e2e::another_service_makes_the_notes, pages::meeting-two-services, pages::meeting-too-long]

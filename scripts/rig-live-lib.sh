@@ -2547,6 +2547,15 @@ needs_retry() {
   ! live_verdict "$1" "$3 $RETRY_LEAVES_OUT" > /dev/null 2>&1
 }
 
+# with_lock <report of --lock> <the night's report>: the lock's own line goes into the night's, before its
+# exit line; a run that gave none is red (#1630). The check is on no list, so its line alone says it.
+with_lock() {
+  local line
+  line=$(grep -E '^(not )?ok sleep_ends_a_meeting( # SKIP .*)?$' "$1" 2> /dev/null)
+  [ "$(printf '%s\n' "$line" | grep -c .)" = 1 ] || line="not ok sleep_ends_a_meeting"
+  { grep -v '^# exit ' "$2"; echo "$line"; grep '^# exit ' "$2"; } > "$2.new" && mv "$2.new" "$2"
+}
+
 # judged_quarantine <no soak: true|false> <quarantined>: the checks a verdict leaves out. A hand
 # start without the soak leaves out the three it never ran; a night (no soak false) never does.
 judged_quarantine() {

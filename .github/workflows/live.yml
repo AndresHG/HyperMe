@@ -42,6 +42,12 @@ on:
         description: Only compare a dictation's start with and without the microphone sensor (about 20 minutes)
         type: boolean
         default: false
+      meeting_budgets:
+        # Issue 1630, spec 1293 AC-15: a meeting of 20 minutes, with dictations in it and without one. By
+        # hand, like sense_starts, and no verdict of the live job comes from such a run.
+        description: Only measure dictation, memory and processor with and without a meeting (about 35 minutes)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -149,8 +155,17 @@ jobs:
           { echo '```'; cat "$RUNNER_TEMP/live/live.tap"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
+      - name: Dictation and the Mac with a meeting open (spec 1293 AC-15), by hand only
+        if: github.event_name == 'workflow_dispatch' && inputs.meeting_budgets && !inputs.sense_starts
+        run: |
+          status=0
+          bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
+            "$RUNNER_TEMP/live" --meeting-budgets || status=$?
+          { echo '```'; cat "$RUNNER_TEMP/live/live.tap"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
       - name: The live checks (spec 671, AC-29 to AC-31, AC-8b-1)
-        if: ${{ !inputs.sense_starts }}
+        if: ${{ !inputs.sense_starts && !inputs.meeting_budgets }}
         env:
           # A hand start may leave the soak out; a scheduled night never does.
           NO_SOAK: ${{ github.event_name == 'workflow_dispatch' && !inputs.soak }}
@@ -186,6 +201,10 @@ jobs:
             bash -c "$lib; merge_reports $checks \"\$1\" \"\$2\" \"\$3\"" merge "$first" "$RUNNER_TEMP/live-retry/live.tap" "$NO_SOAK" > "$v/live.tap"
             bash -c "$lib; unreliable_checks \"\$1\" \"\$2\"" unreliable "$first" "$RUNNER_TEMP/live-retry/live.tap" > "$v/unreliable.txt"
           fi
+          # A real lock, last of all: nobody can unlock this Mac (#1630, spec 1293 AC-8). One line, always.
+          bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
+            "$RUNNER_TEMP/live-lock" --lock || true
+          bash -c "$lib; with_lock \"\$1\" \"\$2\"" lock "$RUNNER_TEMP/live-lock/live.tap" "$v/live.tap"
           cp "$v/live.tap" "$v/judge.tap"
           word=$(bash -c "$lib; night_word $checks \"\$1\" \"\$2\" \"\$3\"" night "$v/judge.tap" "$v/unreliable.txt" "$judged")
           [ ! -s "$v/broken.txt" ] || word=red
@@ -200,7 +219,7 @@ jobs:
       # For live-report.yml (AC-32): the night's word and the tracking issue's words, names and
       # numbers only.
       - name: Keep the night's verdict
-        if: always() && !inputs.sense_starts
+        if: always() && !inputs.sense_starts && !inputs.meeting_budgets
         uses: actions/upload-artifact@v4
         with:
           name: live-verdict
@@ -249,6 +268,11 @@ jobs:
             ${{ runner.temp }}/live/real-streams/*.txt
             ${{ runner.temp }}/live-retry/real-streams/*.json*
             ${{ runner.temp }}/live-retry/real-streams/*.txt
+            ${{ runner.temp }}/live/real-budgets/*.json*
+            ${{ runner.temp }}/live/real-budgets/*.txt
+            ${{ runner.temp }}/live-lock/live.tap
+            ${{ runner.temp }}/live-lock/real-lock/*.json*
+            ${{ runner.temp }}/live-lock/real-lock/*.txt
             ${{ runner.temp }}/live/menu-keys
             # The ask box's run: the app's logs and the panel's trees (panel_ask_box_cursor,
             # panel_click_outside), on the retry too.
@@ -295,7 +319,7 @@ jobs:
 
       # Also on a red run: the ledger reads a failed check as failed, never as missing.
       - name: Keep the report for the ledger
-        if: always() && !inputs.sense_starts
+        if: always() && !inputs.sense_starts && !inputs.meeting_budgets
         uses: actions/upload-artifact@v4
         with:
           name: rig-reports-live
