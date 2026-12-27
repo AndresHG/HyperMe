@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chat_server::*;
-use hyperme_core::chat::{AnswerModel, AnswerOutcome, Answers, Message, Question, ToolRunner};
+use hyperme_core::chat::{
+    AnswerEvent, AnswerModel, AnswerOutcome, Answers, Message, Question, ToolRunner,
+};
 use hyperme_core::commands::day::DayRows;
 use hyperme_core::commands::stages::Context;
 use hyperme_core::config::{self, Config, DEFAULT_CONFIG, ResolvedTask, Role, Task};
@@ -318,6 +320,13 @@ async fn ac15_messages_passes_the_thinking_back_and_keeps_none() {
     assert_eq!(text, "Nothing today.");
     assert!(day_called);
     assert_eq!(bodies.len(), 2);
+    // Spec 922, AC-41: Chat's own rounds ask for caching, so a change to `pass_back_reasoning`
+    // cannot switch it off unseen.
+    for body in &bodies {
+        let mark = json!({"type": "ephemeral"});
+        assert_eq!(body["cache_control"], mark, "{body}");
+        assert_eq!(body["system"][0]["cache_control"], mark, "{body}");
+    }
     let turns = bodies[1]["messages"].as_array().unwrap();
     assert_eq!(turns.len(), 3, "{turns:?}");
     assert_eq!(turns[1]["role"], "assistant");
@@ -782,6 +791,82 @@ async fn a_call_whose_arguments_are_not_json_reaches_chat_with_none() {
             arguments: json!({}),
         }
     );
+}
+
+/// What `AnswersModel` sends on for a chat-completions stream of `chunks`.
+async fn answer_events(chunks: &[Value]) -> Vec<AnswerEvent> {
+    let (base, _) = serve(models(), sse(chunks)).await;
+    let model = hyperme_providers::llm::AnswersModel::new(
+        hyperme_providers::llm::AnyModel::Chat(
+            hyperme_providers::llm::OpenAiChat::new("groq", &base, "openai/gpt-oss-20b", KEY)
+                .unwrap(),
+        ),
+        config::ReasoningWire::Omit,
+    );
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let messages = [Message::User("What is on today?".to_owned())];
+    model.stream(&messages, &[], events).await.unwrap();
+    let mut seen = Vec::new();
+    while let Some(event) = received.recv().await {
+        seen.push(event);
+    }
+    seen
+}
+
+/// Spec 922, AC-4 (R-11): a call whose arguments were cut off is followed by one `CutOff`, so the
+/// agent does not run it; a whole call by none, or the agent would stop at its first read.
+#[tokio::test]
+async fn only_a_cut_off_call_says_so() {
+    let whole = json!({"range": "today"});
+    for (sent, arguments, cut_off) in [
+        ("{\"range\":\"today\"}", whole, false),
+        ("{\"range\":", json!({}), true),
+    ] {
+        let chunk = json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0,
+            "id": "c1", "type": "function",
+            "function": {"name": "day_context", "arguments": sent}}]},
+            "finish_reason": "tool_calls"}]});
+        let seen = answer_events(&[chunk]).await;
+        let calls: Vec<_> = seen
+            .into_iter()
+            .filter(|e| matches!(e, AnswerEvent::ToolCall { .. } | AnswerEvent::CutOff))
+            .collect();
+        let mut expected = vec![AnswerEvent::ToolCall {
+            id: "c1".to_owned(),
+            name: "day_context".to_owned(),
+            arguments,
+        }];
+        if cut_off {
+            expected.push(AnswerEvent::CutOff);
+        }
+        assert_eq!(calls, expected, "{sent}");
+    }
+}
+
+/// Spec 922, R-47: the tokens read from the cache and written to it reach the agent's cost, each
+/// alone too, in an event after the usage, which stays as Chat reads it. With neither there is
+/// no such event.
+#[tokio::test]
+async fn cached_tokens_reach_the_agent_when_there_are_any() {
+    for (read, written) in [(60, 10), (60, 0), (0, 10), (0, 0)] {
+        let text = json!({"choices": [{"index": 0, "delta": {"content": "Friday."},
+            "finish_reason": "stop"}]});
+        let usage = json!({"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 5,
+            "prompt_tokens_details": {"cached_tokens": read, "cache_write_tokens": written}}});
+        let seen = answer_events(&[text, usage]).await;
+        let counts: Vec<_> = seen
+            .into_iter()
+            .filter(|e| matches!(e, AnswerEvent::Usage { .. } | AnswerEvent::Cached { .. }))
+            .collect();
+        let mut expected = vec![AnswerEvent::Usage {
+            tokens_in: 100,
+            tokens_out: 5,
+        }];
+        if (read, written) != (0, 0) {
+            expected.push(AnswerEvent::Cached { read, written });
+        }
+        assert_eq!(counts, expected, "{read} read, {written} written");
+    }
 }
 
 /// AC-20 (R-7): a chat task on cleanup's provider and endpoint over chat completions shares
