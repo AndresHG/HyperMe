@@ -69,8 +69,9 @@ jobs:
     # The image the probe read (docs/results/2026-12-09-rig-probe.md): a binary started from the
     # job's shell may post events, read focus, capture windows and record from the default input.
     runs-on: macos-26
-    # The first try with its soak, the retry, and the builds.
-    timeout-minutes: 120
+    # The first try with its soak, the retry, the lock, and the builds: 103 minutes were seen before the
+    # meetings with real streams (#1630), and a job cut short loses its verdict.
+    timeout-minutes: 150
     defaults:
       run:
         shell: bash

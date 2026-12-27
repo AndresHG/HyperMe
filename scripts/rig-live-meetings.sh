@@ -132,7 +132,8 @@ killed_recording_verdict() {
   live_recorded "$d" || return $?
   for n in killed held; do
     got=$(jq -er .open "$d/$n-before.json" 2> /dev/null)
-    if ! awk -v g="${got:-0}" 'BEGIN { exit !(g > 1) }'; then echo "$n: it was not recording before: '$(head -c 200 "$d/$n-before.json" 2> /dev/null)'"; bad=1; fi
+    # The last second before it, all of it.
+    if ! awk -v g="${got:-0}" 'BEGIN { exit !(g >= 0.95) }'; then echo "$n: it was not recording just before: '$(head -c 200 "$d/$n-before.json" 2> /dev/null)'"; bad=1; fi
   done
   live_none "$d" killed-after "2 s after it was killed" || bad=1
   live_none "$d" held-after "7 s after its loop stood still" || bad=1
@@ -214,6 +215,8 @@ meeting_budgets_verdict() {
 
 # --- The run ----------------------------------------------------------------------------------------
 
+# meet_keep <folder> <moment>: what the app says of its meeting now.
+meet_keep() { rig_get /rig/meeting > "$1/$2.json"; }
 live_now() { python3 -I "$root/rig/live/streams.py" now; }
 # live_stretch <name> <from> [to]: what the witness saw of HyperMe in that stretch, by default until now.
 # Nothing when the witness has died, and every verdict is red without its file.
@@ -222,6 +225,12 @@ live_stretch() {
   python3 -I "$root/rig/live/streams.py" "$live_dir/witness.jsonl" "$pid" "$2" "${3:-$(live_now)}" > "$live_dir/$1.json" 2>> "$live_dir/tools.txt"
 }
 live_tones() { python3 -I "$root/rig/live/tones.py" "$1" "$LIVE_ME" "$LIVE_THEM" "$LIVE_ME_LATE" "$LIVE_THEM_LATE" 2>> "$live_dir/tools.txt"; }
+# live_last_second <name>: what was open in the second that ends now.
+live_last_second() {
+  local to
+  to=$(live_now)
+  live_stretch "$1" "$(awk -v t="$to" 'BEGIN { print t - 1 }')" "$to"
+}
 live_kept() { echo "$(meet_files) $(task_db 'SELECT count(*) FROM meeting')"; }
 # live_call_on: a call in the owner's browser: it holds the microphone and plays the call's tone.
 live_call_on() {
@@ -256,13 +265,13 @@ live_dictate() {
   live_mute "$1"
   # shellcheck disable=SC2329 # called through until_n
   live_dictated() { [ "$(done_count)" -gt "${before:-0}" ] 2> /dev/null && newest_traced; }
-  until_n 20 live_dictated || say "#   real streams: no dictation 20 s after the press"
-  outcome_of_newest > "$2" 2>&1 || true
+  # The newest one done may be an earlier one's.
+  if until_n 20 live_dictated; then outcome_of_newest; else echo "no dictation 20 s after the press"; fi > "$2" 2>&1
 }
 live_recording() { meet_is '.recording and .state == "Recording"'; }
-# live_yes: "Start meeting", its card and a yes.
+# live_yes: "Start meeting", its card and a yes; live_yes_at is the moment just after the press.
 live_yes() {
-  meet start > /dev/null && until_n 10 meet_card_up && meet_answer Transcribe && until_n 10 live_recording
+  meet start > /dev/null && until_n 10 meet_card_up && meet_answer Transcribe && live_yes_at=$(live_now) && until_n 10 live_recording
 }
 live_scenario() {
   echo "data_dir = \"$data_dir\"
@@ -359,8 +368,8 @@ meetings_with_real_streams() {
 
     # The yes, and a dictation in the middle.
     front
-    yes=$(live_now)
     if live_yes; then echo yes > "$live_dir/started"; fi
+    yes=${live_yes_at:-$(live_now)}
     id=$(meet_now .meeting)
     sleep 12
     from=$(live_now)
@@ -395,10 +404,9 @@ meetings_with_real_streams() {
     live_speak "$LIVE_ME"
     live_call_on
     sleep 1
-    from=$(live_now)
     if live_yes; then
-      sleep 4
-      live_stretch held-before "$from"
+      sleep 8
+      live_last_second held-before
       from=$(live_now)
       meet loop/holds > /dev/null && : > "$live_dir/held-asked"
       # The hold is of 12 s and begins within one turn of the loop. Looked at while it lasts: once the loop
@@ -411,14 +419,17 @@ meetings_with_real_streams() {
     fi
     sleep 4
     stop
+    # With the call on, its card would come by itself before the yes.
+    live_call_off
 
     # Killed while it records.
     if HYPERME_NO_WALKTHROUGH=1 start_app real-streams-killed "$(live_scenario)"; then
       sleep "$SETTLED_S"
-      from=$(live_now)
+      live_call_on
+      sleep 1
       if live_yes; then
-        sleep 4
-        live_stretch killed-before "$from"
+        sleep 8
+        live_last_second killed-before
         from=$(live_now)
         kill -9 "$pid"
         wait "$pid" 2> /dev/null
@@ -433,6 +444,8 @@ meetings_with_real_streams() {
   live_end
 }
 
+# shellcheck disable=SC2329 # called through until_n
+live_locked() { ioreg -n Root -d1 -a | plutil -extract IOConsoleLocked raw - 2>> "$live_dir/tools.txt" | grep -qx true; }
 # meeting_ends_at_a_lock: AC-8, about a minute and a half. Nobody can unlock a hosted Mac, so it is a run of
 # its own (--lock), after everything else of the job, the retry included.
 meeting_ends_at_a_lock() {
@@ -447,10 +460,10 @@ meeting_ends_at_a_lock() {
     if live_yes; then echo yes > "$live_dir/started"; fi
     sleep 12
     live_stretch recording "$from"
-    from=$(live_now)
     osascript -e 'tell application "System Events" to key code 12 using {control down, command down}' >> "$live_dir/tools.txt" 2>&1
-    sleep 12
-    if ioreg -n Root -d1 -a | plutil -extract IOConsoleLocked raw - 2>> "$live_dir/tools.txt" | grep -qx true; then echo yes; else echo "macOS does not say so"; fi > "$live_dir/locked"
+    if until_n 10 live_locked; then echo yes; else echo "macOS does not say so"; fi > "$live_dir/locked"
+    from=$(live_now)
+    sleep 10
     live_stretch after-lock "$(awk -v f="$from" 'BEGIN { print f + 2 }')"
     meet_keep "$live_dir" ended
     task_db 'SELECT count(*) FROM meeting' > "$live_dir/rows"

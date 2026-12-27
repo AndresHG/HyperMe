@@ -1695,6 +1695,7 @@ s5_case 1 "1293 AC-6: words of after the hang-up in the file are red" streams af
 s5_case 1 "1293 AC-6: tones of after the hang-up that were not played are red" streams after_hang_up_verdict 'echo 1 > late-tones'
 s5_case 0 "1293 AC-9: killed, and its loop held" streams killed_recording_verdict
 s5_case 1 "1293 AC-9: a meeting that ended by itself proves no deadline" streams killed_recording_verdict 'cp ended.json held.json'
+s5_case 1 "1293 AC-9: streams closed half a second before the kill are red" streams killed_recording_verdict 'echo "{\"open\": 0.5, \"others\": [\"com.brave.Browser\"]}" > killed-before.json'
 s5_case 1 "1293 AC-9: streams lost before the hold prove no deadline" streams killed_recording_verdict 'echo "{\"open\": 0.5, \"others\": [\"com.brave.Browser\"]}" > held-closing.json'
 s5_case 1 "1293 AC-9: another program than the call app does not vouch for the witness" streams killed_recording_verdict 'echo "{\"open\": 0.0, \"others\": [\"\"]}" > held-after.json'
 s5_case 0 "1293 AC-6: after the hang-up any other program does" streams after_hang_up_verdict 'echo "{\"open\": 0.0, \"others\": [\"\"]}" > after-32.json'
@@ -1748,6 +1749,31 @@ alone_checks() {
     && [ "$(grep -n -- '--lock ||' "$wf" | cut -d: -f1)" -gt "$(grep -n -- '--no-soak ||' "$wf" | cut -d: -f1)" ]
 }
 expect 0 "#1630: the lock comes after the retry, and the 20 minutes by hand only" alone_checks
+# The script takes the arguments the workflow gives it, and no others.
+live_takes() {
+  bash -c "$(sed -n '/^case "\$# /,/^esac/p' "$here/scripts/rig-live.sh"); exit 0" rig-live "$@" 2> /dev/null
+}
+for n in --no-soak --sense-starts --lock --meeting-budgets; do expect 0 "#1630: rig-live.sh takes $n" live_takes a b c d "$n"; done
+expect 0 "#1630: rig-live.sh takes four arguments" live_takes a b c d
+expect 1 "#1630: rig-live.sh refuses another flag" live_takes a b c d --look
+expect 1 "#1630: rig-live.sh refuses three arguments" live_takes a b c
+expect 1 "#1630: rig-live.sh refuses six arguments" live_takes a b c d --lock x
+# What the two runs of one check use of rig-live.sh is defined before they leave it.
+alone_defined() {
+  local branch name line kind used late=""
+  # shellcheck disable=SC2016 # the script's own text
+  branch=$(grep -n '^if \[ -n "\$meeting_only" \]' "$here/scripts/rig-live.sh" | cut -d: -f1)
+  is_count "$branch" || return 1
+  while IFS=: read -r line name kind; do
+    # A function by its word outside comments, a variable by its $.
+    if [ "$kind" = "=" ]; then used="\\\$\\{?$name([^A-Za-z0-9_]|\$)"; else used="(^|[^A-Za-z0-9_\$])$name([^A-Za-z0-9_=]|\$)"; fi
+    if [ "$line" -gt "$branch" ] && sed 's/^ *#.*//; s/ # .*//' "$here/scripts/rig-live-meetings.sh" | grep -qE -- "$used" \
+      && ! head -n "$branch" "$here/scripts/rig-live.sh" | grep -qE "^ *$name(=|\(\))" \
+      && ! grep -qE "^ *$name(=|\(\))|^ *local .*$name" "$here/scripts/rig-live-meetings.sh"; then late="$late $name"; fi
+  done < <(grep -nE '^[A-Za-z_][A-Za-z0-9_]*(=|\(\))' "$here/scripts/rig-live.sh" | sed -E 's/^([0-9]+):([A-Za-z0-9_]+)(=|\().*/\1:\2:\3/')
+  [ -z "$late" ] || { echo "defined too late:$late"; return 1; }
+}
+expect 0 "#1630: what the lock and the 20 minutes use is there when they run" alone_defined
 # No sound among the evidence: neither the data folder nor a .wav of any run.
 no_sound_kept() { ! sed -n "/Keep the run's evidence/,/retention-days/p" "$wf" | grep -E '^ *\$' | grep -E 'wav|/data|/real-(streams|lock|budgets)(/\*)?$'; }
 expect 0 "#1630: no sound goes out with the evidence" no_sound_kept

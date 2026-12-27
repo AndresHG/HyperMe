@@ -56,10 +56,13 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 . "$root/rig/probe/guard.sh"
 rig_hosted_guard scripts/rig-live.sh
 
-if [ $# -ne 4 ] && { [ $# -ne 5 ] || { [ "$5" != --no-soak ] && [ "$5" != --sense-starts ]; }; }; then
-  echo "usage: bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak | --sense-starts]" >&2
-  exit 2
-fi
+case "$# ${5:-}" in
+  "4 " | "5 --no-soak" | "5 --sense-starts" | "5 --lock" | "5 --meeting-budgets") ;;
+  *)
+    echo "usage: bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak | --sense-starts | --lock | --meeting-budgets]" >&2
+    exit 2
+    ;;
+esac
 soak=1
 [ "${5:-}" = --no-soak ] && soak=0
 sense_only=0
@@ -301,7 +304,7 @@ finish() {
 stop_all() {
   local p
   stop
-  for p in $fixture_pid $tone_pid $watch_pid $sampler_pid $sense_clients; do kill "$p" 2> /dev/null; done
+  for p in $fixture_pid $tone_pid $watch_pid $sampler_pid $sense_clients ${live_call:-} ${live_voice:-} ${live_witness:-}; do kill "$p" 2> /dev/null; done
 }
 trap stop_all EXIT
 
@@ -520,6 +523,9 @@ hold_ms = 1000"
   exit
 fi
 
+# How long the app is left after its driver answers, before the first click (#1221, below).
+SETTLED_S=20
+
 # --- One check of a meeting with real streams, on its own (#1630) -------------------------------------
 
 if [ -n "$meeting_only" ]; then
@@ -595,7 +601,6 @@ report_check call_sense_at_rest call_rest_verdict "$call_rest" "$call_busy" "$ca
 # helper now stays until the button is let go. None of the 106 clicks made 20 s or more after a
 # start stuck even before that. A check about something else still waits this long after its start
 # before its first real click, until nights with the new helper say it can go.
-SETTLED_S=20
 keys=""
 for i in $(seq 0 $((MIN_DICTATIONS - 1))); do
   keys="$keys
@@ -2464,7 +2469,6 @@ meet_dir="$work/meeting"
 RIG_GESTURE=$gesture
 mkdir -p "$meet_dir"/{card,sign}
 # meet_keep <folder> <moment>: what the app says of the meeting now.
-meet_keep() { rig_get /rig/meeting > "$1/$2.json"; }
 # meet_keys <folder> <moment> <key…>: those real keys between two looks at the app, and the fixture's log.
 meet_keys() {
   local d=$1 n=$2 from k sent=0
