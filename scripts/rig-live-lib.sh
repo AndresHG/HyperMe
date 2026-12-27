@@ -959,7 +959,7 @@ busy_rows() {
 # them, one row `lost`: a dictation that is not there is never left out in silence.
 busy_join() {
   awk -F'\t' -v s="$1" -v n="$2" -v c="$3" -v want="$4" '
-    NF == 8 { row[++r] = s "\t" n "\t" (r == 1 ? "first" : "later") "\t" $0 "\t" c }
+    NF == 8 { r++; row[r] = s "\t" n "\t" (r == 1 ? "first" : "later") "\t" $0 "\t" c }
     END { if (r != want) print s "\t" n "\tlost\t" want - r; else for (i = 1; i <= r; i++) print row[i] }'
 }
 # busy_whose <n> <recording>: whose the holes of a recording of that start are (rig-tone.py), from the app's

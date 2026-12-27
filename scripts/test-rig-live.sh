@@ -1003,6 +1003,8 @@ busy_history() { # <what is wrong with the third dictation>
 }
 busy_history_is() { [ "$(busy_history "$1" | sed -n "$2p")" = "$(printf %b "$3")" ]; }
 expect 0 "#1293: a start's rows have the press's wait in both times" busy_history_is good 3 'with\t3\tlater\t47178\t2002\t1960\t1\t0\t0\t0\t-\t290'
+expect 0 "#1293: a start's own first dictation is its first" busy_history_is good 1 'with\t3\tfirst\t47178\t2002\t1960\t1\t0\t0\t0\t-\t290'
+expect 0 "#1293: and its second is not" busy_history_is good 2 'with\t3\tlater\t47178\t2002\t1960\t1\t0\t0\t0\t-\t290'
 expect 0 "#1293: a press the engine took 150 ms late is a late start" busy_history_is late 3 'with\t3\tlater\t197178\t2152\t1960\t1\t0\t0\t0\t-\t290'
 expect 0 "#1293: a dictation with no sound is lost, not left out" busy_history_is no-sound 1 'with\t3\tlost\t1'
 expect 0 "#1293: a dictation that failed is lost, not left out" busy_history_is failed 1 'with\t3\tlost\t1'
