@@ -158,6 +158,13 @@ jobs:
           cargo build -p hyperme-app --features rig,custom-protocol --locked
           echo "Rig build: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # What scripts/release-symbols.sh looks for in a release's bytes is there in a real rig binary, or its
+      # silence would prove nothing (#1630).
+      - name: The rig's names are in the rig binary
+        run: |
+          for name in real_streams 'loop is held once in a run'; do
+            grep -aq "$name" target/debug/hyperme || { echo "::error::the rig binary does not hold '$name'"; exit 1; }
+          done
       - name: Guards (spec 671, AC-27)
         env:
           RIG_BINARY: target/debug/hyperme

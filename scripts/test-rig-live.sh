@@ -1449,7 +1449,7 @@ good_folder() {
       for n in 1 2 3 4 5 6; do echo false; done > "$d/mute-inside.txt"
       echo pasted > "$d/dictated.txt"
       echo '{"recording":false,"meeting":null}' > "$d/ended.json"
-      echo '{"recording":true,"meeting":"1"}' > "$d/held.json"
+      echo '{"recording":true,"meeting":"1"}' > "$d/held.json"; : > "$d/held-asked"
       echo "me.wav them.wav" > "$d/files"
       echo 2 > "$d/late-tones"
       ;;
@@ -1694,6 +1694,7 @@ s5_case 1 "1293 AC-6: words of after the hang-up in the file are red" streams af
 s5_case 1 "1293 AC-6: tones of after the hang-up that were not played are red" streams after_hang_up_verdict 'echo 1 > late-tones'
 s5_case 0 "1293 AC-9: killed, and its loop held" streams killed_recording_verdict
 s5_case 1 "1293 AC-9: a meeting that ended by itself proves no deadline" streams killed_recording_verdict 'cp ended.json held.json'
+s5_case 1 "1293 AC-9: a loop that was not held is red" streams killed_recording_verdict 'rm held-asked'
 s5_case 1 "1293 AC-9: an app that did not answer while held is red" streams killed_recording_verdict ': > held.json'
 for n in killed held; do
   s5_case 1 "1293 AC-9: a stream left is red ($n)" streams killed_recording_verdict "echo '{\"open\": 1.0, \"others\": [\"x\"]}' > $n-after.json"
