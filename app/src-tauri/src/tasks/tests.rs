@@ -1346,8 +1346,16 @@ fn an_alert_that_rises_while_today_opens_stays() {
     let left = said(&s, &both, local(FRI, 15, 56)).alert.unwrap().1.keys;
     assert!(left.len() == 1 && left != first, "{left:?}");
 
-    // A look with no opening before it, as Home's own sidebar, lets go of what is up.
+    // A press that Home, already on Today, never reported; then the quick panel's own, which counts.
+    alerts.opens();
     said(&s, &left, local(FRI, 15, 57));
+    alerts.opens();
+    alerts.asks_when();
+    assert!(
+        !alerts.looked(local(FRI, 15, 57)),
+        "R-25: it lets nothing go"
+    );
+    alerts.opens();
     assert!(alerts.looked(local(FRI, 15, 57)));
     assert!(alert_keys(&s, local(FRI, 15, 57)).is_empty());
 }

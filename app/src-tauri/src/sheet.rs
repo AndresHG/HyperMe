@@ -248,7 +248,12 @@ pub async fn sheet_open(app: AppHandle, limit: usize) -> Result<SheetOpen, Strin
 /// native panel's To do shows both (spec 1049, 5.7).
 pub(crate) fn shown(app: &AppHandle, tab: SheetTab) {
     match tab {
-        SheetTab::Today => crate::tasks::today_seen(app),
+        SheetTab::Today => {
+            // Asked for and on screen at once: an earlier press that Home, already on Today, did not
+            // report as a look does not count for this one.
+            crate::tasks::today_opens(app);
+            crate::tasks::today_seen(app);
+        }
         SheetTab::Waiting => {
             crate::waiting_mark::look(app, hyperme_core::waiting_mark::Group::Waiting)
         }
