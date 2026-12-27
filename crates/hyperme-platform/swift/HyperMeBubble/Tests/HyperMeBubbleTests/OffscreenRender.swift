@@ -135,8 +135,9 @@ enum OffscreenRender {
     static func compared(_ render: String, with reference: String, difference: Double) {
         print("look-render: \(render) \(reference) \(difference)")
         // At once, line by line: into a pipe the output leaves 16,384 bytes at a time, in the middle of a
-        // line, where XCTest's own messages then come in, and that render reads as not made.
-        fflush(stdout)
+        // line, where XCTest's own messages then come in, and look-renders.sh takes that render as not
+        // made. `nil` is every stream: naming `stdout` is an error in Swift 6 with older SDKs.
+        fflush(nil)
     }
 
     static func reference(_ name: String) throws -> CGImage {
