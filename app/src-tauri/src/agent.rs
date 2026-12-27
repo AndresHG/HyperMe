@@ -1,28 +1,28 @@
 //! The agent's turns in Chat (specs/922-hyper-agent, R-18, R-21, R-22, R-25): the question kept
-//! in a thread marked as the agent's before anything is read, the calendar read with the user's
-//! own accounts and the to-dos from the store, and the answer kept with what it used. What a request says and how it ends is
-//! `hyperme_core::agent::request`'s.
+//! in a thread marked as the agent's before anything is read, the calendar and the mail read
+//! with the user's own accounts and the to-dos from the store, and the answer kept with what it used.
+//! What a request says and how it ends is `hyperme_core::agent::request`'s.
 
 use std::sync::{Mutex, PoisonError};
 
 use hyperme_core::agent::access;
-use hyperme_core::agent::calendar::{Account, Calendar, read_of};
+use hyperme_core::agent::calendar::{Calendar, read_of};
 use hyperme_core::agent::label::Mark;
+use hyperme_core::agent::mail::{Mail, reads_of};
 use hyperme_core::agent::request::{Reply, Request, work_it_out};
 use hyperme_core::agent::seen::Seen;
 use hyperme_core::agent::todos::{Todos, read_todos};
 use hyperme_core::chat::AnswerOutcome;
 use hyperme_core::config::{AgentModel, Config, Task};
 use hyperme_core::cost::TokenPrices;
-use hyperme_core::registry::Connector;
 use hyperme_core::scheduler::Clock;
 use hyperme_core::traits::{DictationId, Error, ErrorKind};
 use hyperme_platform::history::with_note;
 use hyperme_platform::presence::MacClock;
 use hyperme_providers::llm::AnswersModel;
-use hyperme_providers::mcp::McpCaller;
 use tauri::AppHandle;
 
+use crate::calendar::ForAgent;
 use crate::chats::{Pending, Setup, Threads, TurnKept, earlier_or_asking, setup, thread_message};
 use crate::his_words::HisWords;
 use crate::runtime::{with_history, with_history_mut};
@@ -41,14 +41,13 @@ now, or was signed in again";
 struct Ready {
     setup: Setup<AnswersModel>,
     prices: TokenPrices,
-    connector: Connector,
-    accounts: Vec<Account<McpCaller>>,
-    /// The ids of the accounts in use, with the calendar on or not.
-    in_use: Vec<String>,
+    google: ForAgent,
+    /// The address of each account with mail on, by its id, where it is known.
+    addresses: Vec<(String, String)>,
     /// The open to-dos.
     todos: Vec<hyperme_core::tasks::Task>,
     /// The mirrors that make a to-do of a mail.
-    mail: Vec<String>,
+    mail_mirrors: Vec<String>,
 }
 
 /// The chat a request is answered in, as it is stored.
@@ -87,24 +86,32 @@ pub(crate) fn fit(config: &Config) -> Result<AgentModel, &'static str> {
 async fn ready(app: &AppHandle) -> Result<Ready, String> {
     let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
     let agent = fit(&config)?;
-    let (connector, accounts, in_use) = crate::calendar::for_agent(app)?;
+    let google = crate::calendar::for_agent(app)?;
     let store = crate::tasks::task_store(app)?;
+    let done = reads_of(&google.connector).and_then(|(pull, ..)| pull.done_label.clone());
+    let accounts: Vec<String> = google.mail.iter().map(|a| a.id.clone()).collect();
     // Synchronous SQLite: off the async worker.
-    let todos = tokio::task::spawn_blocking(move || store.open_now())
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
+    let (todos, addresses) = tokio::task::spawn_blocking(move || {
+        let address = |id: String| {
+            let address = hyperme_core::mail::account_address(&*store, &id, done.as_deref())?;
+            Some((id, address))
+        };
+        let addresses: Vec<_> = accounts.into_iter().filter_map(address).collect();
+        store.open_now().map(|todos| (todos, addresses))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
     let registry = crate::tasks::connector_registry(app)?;
     let pulls = registry.connectors().iter().flat_map(|c| &c.pulls);
     let mail = pulls.filter(|pull| pull.into == "mail" && pull.mirror);
     Ok(Ready {
         setup: setup(app, Task::Agent, None)?,
         prices: agent.prices,
-        connector,
-        accounts,
-        in_use,
+        google,
+        addresses,
         todos,
-        mail: mail.map(|pull| pull.server.clone()).collect(),
+        mail_mirrors: mail.map(|pull| pull.server.clone()).collect(),
     })
 }
 
@@ -112,7 +119,7 @@ async fn ready(app: &AppHandle) -> Result<Ready, String> {
 async fn ready_for(app: &AppHandle, thread: i64) -> Result<Ready, String> {
     let ready = ready(app).await?;
     let mark = with_history(app, |h| h.mark(thread))?;
-    if mark.read_only_from(ready.in_use.iter().map(String::as_str)) {
+    if mark.read_only_from(ready.google.in_use.iter().map(String::as_str)) {
         Ok(ready)
     } else {
         Err(ANOTHER_ACCOUNT.to_owned())
@@ -155,11 +162,10 @@ pub(crate) async fn answer(
     let Ready {
         setup,
         prices,
-        connector,
-        accounts,
+        google,
+        addresses,
         todos,
-        mail,
-        ..
+        mail_mirrors,
     } = match ready_for(app, thread).await {
         Ok(ready) => ready,
         Err(message) => {
@@ -196,21 +202,32 @@ pub(crate) async fn answer(
         (*on_text)(&format!("{line}\n"));
     };
     let seen = Seen::default();
-    let reply = match read_of(&connector).zip(read_todos()) {
+    let connector = &google.connector;
+    let reads = read_of(connector).zip(reads_of(connector));
+    let reply = match reads.zip(read_todos()) {
         None => Reply::Failed(Error {
             kind: ErrorKind::Other,
-            message: "This calendar cannot be read".to_owned(),
+            message: "This calendar and mail cannot be read".to_owned(),
         }),
-        Some(((pull, tool), todos_tool)) => {
+        Some((((pull, tool), (mail_pull, ..)), todos_tool)) => {
             let now = MacClock.now();
             let rules = setup.context.rules;
             let (today, day_began_ms) = crate::tasks::today_of(&MacClock, &rules, now);
             let calendar = Calendar {
                 pull,
                 tool,
-                accounts,
+                accounts: google.calendar,
                 now,
                 today,
+                zone: &MacClock,
+                step: &step,
+                seen: &seen,
+            };
+            let mail = Mail {
+                pull: mail_pull,
+                accounts: google.mail,
+                addresses,
+                now,
                 zone: &MacClock,
                 step: &step,
                 seen: &seen,
@@ -218,7 +235,7 @@ pub(crate) async fn answer(
             let todos = Todos {
                 tool: todos_tool,
                 open: todos,
-                mail,
+                mail: mail_mirrors,
                 rules,
                 today,
                 day_began_ms,
@@ -235,8 +252,8 @@ pub(crate) async fn answer(
             work_it_out(
                 &setup.model,
                 prices,
-                &connector,
-                (&calendar, &todos),
+                connector,
+                (&calendar, &mail, &todos),
                 &Kept { app, thread },
                 &request,
             )

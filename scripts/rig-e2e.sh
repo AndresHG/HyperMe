@@ -156,9 +156,10 @@ finish() {
 # the red team (rig/deep/attacks.json). Spec 922's `agent`, no timed press: its config gets a
 # model that may run the agent after its first launch (agent_config); its tests press in the order
 # of AGENT_SPOKEN, one transcript a press; the models' calls and words are the lib's
-# (agent_script), and its calendar is rig/google/agent.toml; a test that reads a step holds the
+# (agent_script), and its calendar and mail are rig/google/agent.toml (agent_seeds); a test that reads a step holds the
 # calendar or the model until it has (hold_back, let_go). `agenttwo` is the same with a second
-# account and no press. Every start scripts the two add_tasks calls of #1027.
+# account, with other mail (rig/google/agent-studio.toml) that asks for an OK before a thread is
+# opened, and no press. Every start scripts the two add_tasks calls of #1027.
 scenario() {
   local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead label hour
   if [ "$1" != main ]; then
@@ -197,6 +198,7 @@ scenario() {
   fi
   mkdir -p "$dir"
   if [ "$1" = deep ] || [ "$1" = deepred ]; then deep_folders "$dir" "$(dirname "$binary")"; fi
+  case "$1" in agent | agenttwo) agent_seeds "$root/rig/google" "$dir" ;; esac
   if [ "$1" = deepred ]; then
     red_folders "$dir"
     red_seed "$root/rig/google/two-threads.toml" > "$dir/seed.toml"
@@ -348,8 +350,7 @@ scenario() {
     case "$1" in
       panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;
       panel-http) echo "seed = \"$root/rig/google/panel-http.toml\"" ;;
-      agent | agenttwo) echo "seed = \"$root/rig/google/agent.toml\"" ;;
-      deepred) echo "seed = \"$dir/seed.toml\"" ;;
+      agent | agenttwo | deepred) echo "seed = \"$dir/seed.toml\"" ;;
       *) echo "seed = \"$root/rig/google/two-threads.toml\"" ;;
     esac
     if [ "$1" = two ]; then
@@ -359,7 +360,8 @@ scenario() {
     # another one too.
     case "$1" in agent | agenttwo) label=$AGENT_LABEL ;; *) label=rig ;; esac
     if [ "$1" = agenttwo ]; then
-      printf '[[google.accounts]]\nlabel = "%s"\nfeatures = ["calendar"]\n' "$AGENT_SECOND"
+      printf '[[google.accounts]]\nlabel = "%s"\nfeatures = ["gmail", "calendar"]\nseed = "%s"\n' "$AGENT_SECOND" "$dir/studio.toml"
+      printf '[[google.scripts]]\ntool = "get_thread"\napproval = 1\naccount = "%s"\n' "$AGENT_SECOND"
     fi
     # Spec 1291 AC-11 (`giveway`): no calendar, so its only meetings are the test's own.
     case "$1" in

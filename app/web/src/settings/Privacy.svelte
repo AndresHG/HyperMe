@@ -79,7 +79,7 @@
         <div class="what">{agent.provider_name}<small>Let Hyper work things out · {agent.model}</small></div>
         <span class="faint">{agent.on_this_mac
           ? 'Stays on this Mac. Only the search words and days go to Google'
-          : `Your words, the date and time zone, the titles and times of the events Hyper finds, and the titles, state and dates of your open to-dos, those from GitHub, Linear and mail included, go to ${agent.provider_name}. The search words and days go to Google`}</span>
+          : `Your words, the date and time zone, the titles and times of the events Hyper finds, who wrote the mails it finds and to whom, their dates, subjects, text and attachment names, and the titles, state and dates of your open to-dos, those from GitHub, Linear and mail included, go to ${agent.provider_name}. The search words and days go to Google`}</span>
       </div>
     {/if}
   </div>

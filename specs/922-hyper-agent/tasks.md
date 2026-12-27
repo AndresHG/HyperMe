@@ -102,7 +102,7 @@ Core only: no screen, and nothing in the app calls it.
 
 ## Slice 6
 
-**Status (27 December 2026):** A, the check in use with several accounts, is built and waits for its merge; A2, the to-dos, and B, mail in the core, are written on top of it, not compiled yet; mail is offered to no request. This is their design and that of mail (B, C). Read against master at 59f7b43 and Google's
+**Status (27 December 2026):** A, the check in use with several accounts, is built and waits for its merge; A2, the to-dos, and B, mail in the core, are on top of it, green on Linux; C, mail in the app, is written on top of them, not compiled yet and run by no machine. The switch stays off by default. This is their design and that of mail (B, C). Read against master at 59f7b43 and Google's
 [`search_threads`](https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/search_threads) and [`get_thread`](https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/get_thread) references, read that day. Line counts are estimates.
 
 ### What it does
@@ -131,7 +131,7 @@ Core only: no screen, and nothing in the app calls it.
 - An account that was empty, failed or was left out gave nothing. "Nothing found" is a sentence of ours: a later search in A can tell A, at most, that B had nothing, in words that pass A's check.
 - `sources` keeps its meaning, the accounts **asked**. Disconnect, a turned-off account and a new sign-in use it, not `gave`.
 - **"Turned off" is the account**, by its switch or a disconnect, never one of its services: calendar and mail of one account are one source. A chat goes on when only the calendar of an account it read is off; that calendar is not read. `for_agent` gives the accounts in use and, apart, those with each service on.
-- *Tests:* `agent_access::an_empty_or_failed_account_gave_nothing`; `what_could_not_be_noted_is_not_given`; `agent_calendar::with_two_accounts_his_yes_holds_for_the_one_that_answered`; `an_unknown_chat_stays_unknown`: answer 1 holds B's text and the chat's list is `NULL`, answer 2 repeats it after reading A, the model later gets only answer 2, and A's search is checked. `chats::a_chat_goes_on_with_its_calendar_off`. `e2e::agent_two_accounts` gains the follow-up.
+- *Tests:* `agent_access::an_empty_or_failed_account_gave_nothing`; `what_could_not_be_noted_is_not_given`; `agent_calendar::with_two_accounts_his_yes_holds_for_the_one_that_answered`; `an_unknown_chat_stays_unknown`: answer 1 holds B's text and the chat's list is `NULL`, answer 2 repeats it after reading A, the model later gets only answer 2, and A's search is checked. `chats::a_chat_goes_on_with_its_calendar_or_mail_off`. `e2e::agent_two_accounts` gains the follow-up.
 
 **2. A domain, then a name.** Stays refused: after "the mails from acme.com", "And Marco?" does not search an account other than the one where `marco@acme.com` was read. Every looser form lets out an address he never wrote as one, which changes R-19. With decision 1 it no longer touches the account that held the address, so it is met less often. *Test, there already:* `a_domain_and_then_a_name_are_no_address_of_his`.
 
@@ -201,7 +201,7 @@ So a rule by look is **not needed before mail**: the only other place is his own
 - `today` is `order_today`, so a to-do put off is not in it until it is back; one that waits on another says so. `open` also holds `order_later`'s, with the day each comes back.
 - The agent writes its own line for each: its title, the day, the due date, "overdue", whether it waits, and the service it comes from ("from github", "from a mail"), never the account's name. Nothing is shared with `chat::day_context`: a read is fenced whole and holds only open to-dos, so there was no code in common to take out.
 
-What B built differently (27 December 2026, not compiled yet):
+What B built differently (27 December 2026):
 
 - `sync::read_messages` gives the whole thread, each message with its attachments' names, and `read_thread` keeps its last three: no number is passed. `ThreadMessage` has no place for attachments, so a draft, a summary and a deep task cannot get them.
 - Of an opened thread only the newest message is cut; an older one that does not fit whole is left out, and so are those before it.
@@ -210,6 +210,16 @@ What B built differently (27 December 2026, not compiled yet):
 - Google's reference (the pages of `get_thread` and `search_threads`, read 27 December 2026) says that `sender` is an address, and that `addressDisplayNames` has the names. The agent alone reads them; a draft, a summary and a deep task get the sender as it comes. The live check says whether `sender` holds a name.
 - An id is free only in the field it goes back in: `m2` is free as a mark, and costs as a word or a sender.
 - `google.toml` gets `look` and three names in the thread's `fields`. A deep task reads none: of a preset it takes the connector's id, `forbidden_tools`, `[tools]` and the tools of `[[actions]]` (`deep::policy::no_pull_of_a_preset_changes_a_deep_task`, which takes every pull away and compares). The bytes of both files are in the contract check, which runs again.
+
+What C built differently, and what it leaves out (27 December 2026, not compiled yet):
+
+- The door's words, the switch and Privacy also name the attachments' names, which the model gets. The question before Disconnect named mail already.
+- The rules the model gets are put together from what is offered, the calendar, mail and to-dos in any mix. With `get_thread` taken away in Settings, they say that it sees first lines only.
+- A used mail opens in its own account only when its address is known, which is when the account's cached mail holds one it sent (`mail::account_address`, as Reply does). Until then it opens in the browser's first account.
+- The steps on the card are in English alone, as the calendar's and the to-dos' are. The Spanish of the table above waits for all of them.
+- Held-back mails are shown by `agent_read_approval`, not by `agent_partial_list`: the stand-in holds them back in every search of an account. A mailbox that fails has unit tests, no E2E case.
+- With `search_threads` taken away in Settings and `get_thread` left, `read_mail` is offered and opens nothing, since no mail has a mark; the rules say that mail cannot be read.
+- In the scenario, the words of a reply are looked for in the whole request, the tools' descriptions too, so "overdue" and "tomorrow" gave their answers to every question. They are longer now, and `scripts/test-rig-e2e.sh` refuses such words.
 
 **14 days**, from A2 on. `read_from` gets a flag, *from mail*. It comes from `Source`, by a method beside `goes_to` that says it for each place, false unless a source has mail: `#todos:google:work` does not tell a mail from an event. `Cleared` carries it, and `read_from` in the same statement sets `expires_ms` to 14 days from then when it is empty. The flag is set for a search of mail, before it is sent and whatever it finds, for an opened mail, and for a to-do that came from a mail. `tie_mail` counts from the start of the chat, which would shorten an old one, so it is not used. *Tests:* `chats::a_read_of_mail_starts_the_14_days` (a later read does not move them, his own to-do starts none), `agent_calendar::a_todo_from_a_mail_starts_the_14_days`; for a search of mail, in B.
 
@@ -267,7 +277,7 @@ Under the answer, in its language, stored apart and never sent to a model. Each 
 | Open | Reading a mail from Lucía Prado | Leyendo un correo de Lucía Prado |
 | To-dos | Looking at your to-dos | Mirando tus tareas |
 
-The texts of the switch, Privacy, Disconnect and the door name the same data: who wrote, to whom, date, subject and text of mails; titles, state and dates of to-dos, those from GitHub, Linear and mail included; words searched go to Google. Each changes in the pull request that starts reading it.
+The texts of the switch, Privacy, Disconnect and the door name the same data: who wrote, to whom, date, subject, text and attachment names of mails; titles, state and dates of to-dos, those from GitHub, Linear and mail included; words searched go to Google. Each changes in the pull request that starts reading it.
 
 ### Pull requests
 
