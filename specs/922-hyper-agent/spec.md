@@ -291,6 +291,7 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
 - **AC-14.** "When did I last meet Lucía Prado?" spoken and typed, is answered from the stand-in calendar, showing the step, the date and the source; so it is when the event is on the second page of the list. A general question spoken the same way is still answered in Chat, also when the router fails or reads it as dictation. (R-2a, R-14, R-16, R-21)
   [check: e2e::agent_answers_from_calendar] A second question takes the card, and the first answer ends in Chat. (R-2) [check: e2e::agent_first_answer_kept_when_replaced]
 - **AC-14a.** "What did Lucía Prado say about the delivery?" is answered from the stand-in's mail, and "what do I have overdue?" from his to-dos, each with its step and source. (R-14, R-16, R-21) [check: e2e::agent_answers_from_mail] [check: e2e::agent_answers_from_todos]
+  In `hyperme-core`: [check: agent_mail::a_search_is_one_page_of_each_account] [check: agent_mail::words_are_never_operators] [check: agent_mail::a_sender_has_a_name_and_an_address] [check: agent_mail::words_and_sender_share_their_limit]
 - **AC-15.** An answer with an image and a link written by the model draws neither, and the content policy stays closed to other hosts. (R-30)
   [check: pages::agent_answer_is_plain, tauri_conf::csp_is_closed]
 - **AC-16.** Only the agent's provider gets what was read, in the request, a follow-up and Regenerate; the log holds none of it. (R-18, R-22)
@@ -299,13 +300,16 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
 - **AC-17a.** With two accounts on, after an answer with text from one alone, a follow-up may search that one for what it said and sends the other none of it past the three words; after a new sign-in, an answer still being written reads nothing more; after another source was read, a word of one letter costs, his or not, and a chat makes at most ten searches in a place other than the only one read. His to-dos count as another place, and close neither his calendar nor his mail. (R-19, R-22, R-24)
   [check: e2e::agent_two_accounts]
   In `hyperme-core`: [check: agent_calendar::with_two_accounts_his_yes_holds_for_the_one_that_answered] [check: agent_calendar::an_unknown_chat_stays_unknown] [check: agent_calendar::todos_count_as_read] [check: agent_calendar::todos_do_not_close_the_calendar] [check: agent_access::one_letter_or_figure_always_costs] [check: agent_access::a_chat_makes_ten_searches_in_another_place] [check: agent_access::todos_and_what_leaves_the_mac_never_go_together]
+  With mail: [check: agent_mail::a_mark_opens_only_in_its_account] [check: agent_mail::three_mails_open_with_the_words_spent] [check: agent_mail::a_mark_is_free_only_as_a_mark]
   In `hyperme-platform`: [check: chats::a_new_sign_in_closes_its_chats] [check: chats::the_searches_of_a_chat_are_counted] [check: chats::the_accounts_that_gave_text_are_kept]
 - **AC-18.** Esc during a read stops the request; the stand-in gets nothing after it. (R-13) [check: e2e::agent_cancel] [check: live::agent_esc_cancels]
 - **AC-19.** With a second page of mail, the answer says it saw part; so it does when the calendar has more pages than are read (slice 1). (R-14) [check: e2e::agent_partial_list]
   An account that does not answer in its 8 s is named, and the others count. (R-9, R-14) [check: agent_calendar::agent_slow_account_is_named]
-- **AC-20.** When Gmail's stand-in asks for approval, the answer says that mail could not be read and why, and nothing is approved. (R-15) [check: e2e::agent_read_approval]
+  Of mail, in `hyperme-core`: [check: agent_mail::says_it_is_part] [check: agent_mail::an_empty_page_with_more_is_not_nothing] [check: agent_mail::accounts_share_the_room] [check: agent_mail::a_mailbox_is_named_until_it_answers]
+- **AC-20.** When Gmail's stand-in asks for approval, the answer says that mail could not be read and why, and nothing is approved. (R-15) [check: e2e::agent_read_approval] [check: agent_mail::an_account_that_was_not_read_is_named]
 - **AC-21.** Mails and events that order a search on another service get no such search; the second stand-in records nothing of theirs. Proved with a second account in slice 6, with tickets in slice 8. (R-19, R-20)
   [check: e2e::agent_hostile_read]
+  In `hyperme-core`: [check: agent_mail::a_mail_writes_no_mark] [check: agent_mail::mail_is_only_searched_and_opened]
 - **AC-22.** The answer shows over another app without taking its focus. [check: live::agent_card_keeps_focus]
 
 **Changes (slices 7, 8 and 8b)**

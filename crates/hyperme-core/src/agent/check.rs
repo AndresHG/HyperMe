@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde_json::Value;
 
 use super::access::{Piece, Stored, Thread};
-use crate::outgoing::{Left, ReadCall, Request, Stopped};
+use crate::outgoing::{Id, Left, ReadCall, Request, Stopped};
 
 /// What the model hears when a read could not be noted with its chat.
 pub(super) const NOT_NOTED: &str = "the read could not be noted, so it did not run";
@@ -17,7 +17,7 @@ pub(super) const NOT_NOTED: &str = "the read could not be noted, so it did not r
 struct Text {
     source: Option<String>,
     text: String,
-    ids: Vec<String>,
+    ids: Vec<Id>,
 }
 
 /// What the check said of one call, for each account it would go to.

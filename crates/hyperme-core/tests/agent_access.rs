@@ -1496,7 +1496,11 @@ fn an_id_goes_back_to_its_own_source() {
     let written = json!({"query": "Lucía Prado invoice", "number": 48213});
     let with_id = || {
         let mut request = after_mail(HIS);
-        request.read(Some("github"), "#48213 Crash at start", &["48213".into()]);
+        request.read(
+            Some("github"),
+            "#48213 Crash at start",
+            &[("number", "48213".into())],
+        );
         request
     };
     // As it came, whatever its letters.
@@ -1504,7 +1508,7 @@ fn an_id_goes_back_to_its_own_source() {
     request.read(
         Some("github"),
         "Acme/Web_Site-7",
-        &["Acme/Web_Site-7".into()],
+        &[("repo", "Acme/Web_Site-7".into())],
     );
     let place = json!({"query": "Lucía Prado invoice", "repo": "Acme/Web_Site-7"});
     let sent = check(&mut request, "github", &place).expect("an id of its own");
@@ -1944,7 +1948,8 @@ fn an_address_does_not_leave_with_other_marks() {
 #[test]
 fn an_earlier_answer_counts_for_every_source() {
     let mut request = Request::new(HIS);
-    request.read(None, MAIL, &["lucia.prado@example.org".into()]);
+    let address = ("query", "lucia.prado@example.org".into());
+    request.read(None, MAIL, &[address]);
     assert_eq!(
         ask(&mut request, "google", &query("lucia.prado@example.org")),
         Err(Stopped::Contact)

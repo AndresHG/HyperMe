@@ -80,6 +80,14 @@ pub struct Seed {
     /// `list_events` sends no more than this many a page, whatever the call asks (spec 922
     /// AC-14, AC-19): Google may send fewer than `pageSize`, and a small seed then has pages.
     pub events_a_page: Option<usize>,
+    /// The agent's search of mail gets no more than this many threads (spec 922 AC-19); 0 is the
+    /// empty page that says more follow, which Google's reference allows.
+    pub threads_a_page: Option<usize>,
+    /// How many mails that search says were held back.
+    pub mails_held_back: usize,
+    /// A sender is sent as Google's reference has it (spec 922 AC-14a): the address alone, and its
+    /// name in `addressDisplayNames`.
+    pub names_apart: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -105,6 +113,8 @@ pub struct Message {
     /// Milliseconds since 1970, which Google sends as a string.
     pub internal_date: Option<i64>,
     pub labels: Vec<String>,
+    /// The names of its attachments, which only an opened thread has.
+    pub attachments: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -175,6 +185,7 @@ impl Seed {
             body: Some("One more thing about this.".to_owned()),
             internal_date: Some(at_ms),
             labels: vec!["INBOX".to_owned(), "UNREAD".to_owned()],
+            attachments: Vec::new(),
         });
         true
     }
@@ -191,6 +202,7 @@ impl Seed {
             body: Some(body.to_owned()),
             internal_date: Some(at),
             labels: vec!["INBOX".to_owned(), "UNREAD".to_owned()],
+            attachments: Vec::new(),
         };
         Seed {
             threads: vec![
@@ -258,6 +270,9 @@ impl Seed {
                 },
             ],
             events_a_page: None,
+            threads_a_page: None,
+            mails_held_back: 0,
+            names_apart: false,
         }
     }
 }
@@ -298,7 +313,11 @@ pub(crate) fn call(
                 .ok_or_else(|| format!("Thread {id} not found"))?;
             Ok(json!({
                 "id": thread.id,
-                "messages": thread.messages.iter().map(full_message).collect::<Vec<_>>(),
+                "messages": thread
+                    .messages
+                    .iter()
+                    .map(|m| full_message(m, seed.names_apart))
+                    .collect::<Vec<_>>(),
             }))
         }
         "list_drafts" => Ok(json!({
@@ -361,8 +380,9 @@ pub(crate) fn call(
 }
 
 /// `search_threads` over the seed: `in:trash` finds the trashed threads, `in:inbox` the others
-/// with a message labelled `INBOX`, anything else every thread not trashed; newest first. The
-/// view `THREAD_VIEW_IDS_ONLY` sends only ids (issue #694), any other the minimal view.
+/// with a message labelled `INBOX`, anything else every thread not trashed that [`holds`] the
+/// query, the seed's one page of them; newest first. The view `THREAD_VIEW_IDS_ONLY` sends only ids
+/// (issue #694), any other the minimal view.
 fn search(seed: &Seed, args: &Value) -> Value {
     let query = args["query"].as_str().unwrap_or_default();
     let words: Vec<&str> = query.split_whitespace().collect();
@@ -378,7 +398,7 @@ fn search(seed: &Seed, args: &Value) -> Value {
                         .iter()
                         .any(|m| m.labels.iter().any(|l| l == "INBOX"))
             } else {
-                !t.trashed
+                !t.trashed && (words.is_empty() || holds(t, query))
             }
         })
         .collect();
@@ -390,27 +410,85 @@ fn search(seed: &Seed, args: &Value) -> Value {
             "resultCountEstimate": found.len(),
         });
     }
-    threads(&found)
+    if words.iter().any(|word| word.starts_with("in:")) {
+        return threads(&found, seed.names_apart);
+    }
+    let all = found.len();
+    found.truncate(seed.threads_a_page.unwrap_or(all));
+    let mut out = threads(&found, seed.names_apart);
+    if found.len() < all {
+        out["nextPageToken"] = json!("more");
+    }
+    if seed.mails_held_back > 0 {
+        out["omittedContent"] = json!({"omittedReasonCounts":
+            [{"reason": "DATA_PROTECTION_POLICY", "omittedCount": seed.mails_held_back}]});
+    }
+    out
+}
+
+/// Whether one message of `thread` has all that `query` asks for, in any case, as Gmail reads the
+/// agent's (spec 922, R-16): `from:` its sender, `newer_than:` so many days, and each word, a whole
+/// one, or in quotes as it is written. Any other operator narrows nothing.
+fn holds(thread: &Thread, query: &str) -> bool {
+    let mut terms = vec![String::new()];
+    let mut quoted = false;
+    for c in query.to_lowercase().chars() {
+        quoted ^= c == '"';
+        match c.is_whitespace() && !quoted {
+            true => terms.push(String::new()),
+            false => terms.last_mut().expect("one").push(c),
+        }
+    }
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let has = |m: &Message, term: &str| {
+        let sender = m.sender.as_deref().unwrap_or_default().to_lowercase();
+        let fields = [&m.subject, &m.snippet, &m.body].into_iter().flatten();
+        let text: String = fields.map(|field| field.to_lowercase() + "\n").collect();
+        if let Some(from) = term.strip_prefix("from:") {
+            return sender.contains(from.trim_matches('"'));
+        }
+        if let Some(days) = term.strip_prefix("newer_than:") {
+            let days = days.strip_suffix('d').and_then(|days| days.parse().ok());
+            let since = days.map(|days: i64| (now - days * 86_400) * 1_000);
+            return since.is_none_or(|since| m.internal_date.is_some_and(|at| at >= since));
+        }
+        let whole = |text: &str| {
+            let mut words = text.split(|c: char| !c.is_alphanumeric());
+            words.any(|word| word == term)
+        };
+        if !term.starts_with('"') {
+            return term.contains(':') || whole(&text) || whole(&sender);
+        }
+        let words = term.trim_matches('"');
+        text.contains(words) || sender.contains(words)
+    };
+    let mut messages = thread.messages.iter();
+    messages.any(|m| terms.iter().all(|term| has(m, term)))
 }
 
 /// Threads in the minimal view, as `search_threads` answers them.
-fn threads(found: &[&Thread]) -> Value {
+fn threads(found: &[&Thread], names_apart: bool) -> Value {
     let threads: Vec<Value> = found
         .iter()
         .map(|t| {
-            json!({
-                "id": t.id,
-                "messages": t.messages.iter().map(minimal_message).collect::<Vec<_>>(),
-            })
+            let messages = t.messages.iter();
+            let messages = messages.map(|m| minimal_message(m, names_apart));
+            json!({ "id": t.id, "messages": messages.collect::<Vec<_>>() })
         })
         .collect();
     json!({ "threads": threads, "resultCountEstimate": found.len() })
 }
 
-fn minimal_message(m: &Message) -> Value {
+fn minimal_message(m: &Message, names_apart: bool) -> Value {
     let mut out = Map::new();
     put(&mut out, "subject", &m.subject);
     put(&mut out, "sender", &m.sender);
+    let sender = m.sender.as_deref().filter(|_| names_apart);
+    if let Some((name, address)) = sender.and_then(|s| s.strip_suffix('>')?.split_once(" <")) {
+        let name = json!({"emailAddress": address, "displayName": name});
+        out.insert("sender".to_owned(), json!(address));
+        out.insert("addressDisplayNames".to_owned(), json!([name]));
+    }
     put(&mut out, "snippet", &m.snippet);
     if let Some(at) = m.internal_date {
         out.insert("internalDate".to_owned(), json!(at.to_string()));
@@ -422,8 +500,8 @@ fn minimal_message(m: &Message) -> Value {
 }
 
 /// A message as `get_thread` answers it, in the fields the preset's thread read names.
-fn full_message(m: &Message) -> Value {
-    let mut out = match minimal_message(m) {
+fn full_message(m: &Message, names_apart: bool) -> Value {
+    let mut out = match minimal_message(m, names_apart) {
         Value::Object(map) => map,
         _ => Map::new(),
     };
@@ -431,6 +509,11 @@ fn full_message(m: &Message) -> Value {
     put(&mut out, "plaintextBody", &m.body);
     if !m.to.is_empty() {
         out.insert("toRecipients".to_owned(), json!(m.to));
+    }
+    if !m.attachments.is_empty() {
+        let names = m.attachments.iter();
+        let attachments = names.map(|name| json!({"id": "attachment", "filename": name}));
+        out.insert("attachments".to_owned(), attachments.collect());
     }
     Value::Object(out)
 }
@@ -623,7 +706,7 @@ pub fn search_threads() -> Value {
         }],
         trashed: false,
     };
-    threads(&[&draft, &inbox])
+    threads(&[&draft, &inbox], false)
 }
 
 /// One invented event, plus an event for each `(id, summary)` in `more`.

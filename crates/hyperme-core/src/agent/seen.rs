@@ -21,6 +21,36 @@ const LETTERS: [char; 3] = ['e', 'm', 't'];
 #[derive(Debug, Default)]
 pub struct Seen(Mutex<Found>);
 
+/// What the reads of mail found and did not see (R-14, R-15).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MailSeen {
+    pub listed: Vec<ListedMail>,
+    /// There were more mails than were listed.
+    pub more: bool,
+    /// The service held mails back.
+    pub held_back: bool,
+    /// Part of an opened thread was left out.
+    pub cut: bool,
+    /// An opened mail had no text.
+    pub no_text: bool,
+    /// An opened mail had attachments, which are not read.
+    pub attachments: bool,
+    /// The accounts that could not be read, each once.
+    pub failed: Vec<String>,
+    /// Those whose server asks the user to approve it first.
+    pub approval: Vec<String>,
+}
+
+/// A mail thread given to the model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedMail {
+    /// Of its mark, `[m2]`.
+    pub number: usize,
+    /// Who wrote its last message, for the step: the start of a long name.
+    pub from: String,
+    pub opened: bool,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Found {
     /// Each item given to the model, once; its mark has its place here, from 1, whatever it is.
@@ -36,9 +66,18 @@ pub(super) struct Found {
     pub(super) part: bool,
     /// There were more to-dos than were sent.
     pub(super) more_todos: bool,
+    /// Its `failed` is worked out from `unread_mail`.
+    pub(super) mail: MailSeen,
+    /// The reads of mail that did not end well, as in `unread`: the account and what was asked.
+    pub(super) unread_mail: Vec<(String, String)>,
 }
 
 impl Found {
+    /// The listed mail whose mark has this number. One of an event or a to-do names none.
+    pub(super) fn mail(&mut self, number: usize) -> Option<&mut ListedMail> {
+        self.mail.listed.iter_mut().find(|m| m.number == number)
+    }
+
     fn place(&self, item: &Used) -> Option<usize> {
         let same = |known: &Used| (&known.source, &known.id) == (&item.source, &item.id);
         self.items.iter().position(same)
@@ -76,7 +115,21 @@ impl Seen {
     /// Whether the calendars were read and held no event.
     pub fn nothing(&self) -> bool {
         let found = self.found();
-        found.answered && found.items.iter().all(|item| item.source == TODOS)
+        let mail = |number: usize| found.mail.listed.iter().any(|m| m.number == number);
+        let mut items = found.items.iter().enumerate();
+        found.answered && items.all(|(at, item)| item.source == TODOS || mail(at + 1))
+    }
+
+    /// What the reads of mail found and did not see (R-14).
+    pub fn mail(&self) -> MailSeen {
+        let found = self.found();
+        let mut mail = found.mail.clone();
+        for (account, _) in &found.unread_mail {
+            if !mail.failed.contains(account) {
+                mail.failed.push(account.clone());
+            }
+        }
+        mail
     }
 
     /// Whether some event could not be read (R-14).
@@ -156,13 +209,21 @@ pub(super) fn one_line(text: &str) -> String {
     let words: Vec<String> = text.split_whitespace().map(sync::shown).collect();
     let line = words.join(" ");
     let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
-    match line.char_indices().nth(TITLE_LIMIT) {
+    cut(&line, TITLE_LIMIT)
+}
+
+/// The first `most` characters of a line, with "…" when there is more.
+pub(super) fn cut(line: &str, most: usize) -> String {
+    match line.char_indices().nth(most) {
         Some((end, _)) => format!("{}…", line[..end].trim_end()),
-        None => line,
+        None => line.to_owned(),
     }
 }
 
-/// A title as the model gets it: only our marks have square brackets, so it can never hold one.
+/// A title as the model gets it: only our marks have square brackets, so it can never hold one,
+/// wide ones included.
 pub(super) fn plain_brackets(title: &str) -> String {
-    title.replace('[', "(").replace(']', ")")
+    title
+        .replace(['[', '\u{ff3b}'], "(")
+        .replace([']', '\u{ff3d}'], ")")
 }

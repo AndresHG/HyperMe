@@ -10,6 +10,8 @@
 # more pages than the app reads (AC-19).
 
 events_a_page = 1
+# The senders as Google sends them to the agent: the address, and its name apart (AC-14a).
+names_apart = true
 
 [[threads]]
 id = "thread-t1"

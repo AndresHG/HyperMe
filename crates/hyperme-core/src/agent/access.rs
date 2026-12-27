@@ -25,7 +25,7 @@ use super::label::{Label, Mark};
 use super::todos::READ_TODOS;
 use crate::chat::ToolRunner;
 use crate::commands::tools::{Tool, ToolSource};
-use crate::outgoing::{Left, Stopped};
+use crate::outgoing::{Id, Left, Stopped};
 use crate::registry::{Connector, ToolAccess};
 use crate::sync::untrusted_text;
 
@@ -126,7 +126,7 @@ pub enum Piece {
         source: String,
         text: String,
         /// The ids and addresses the service gave in it, taken from the fields that hold them.
-        ids: Vec<String>,
+        ids: Vec<Id>,
     },
     /// A sentence of ours, which holds nothing that was read.
     Ours(&'static str),

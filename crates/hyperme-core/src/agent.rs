@@ -14,6 +14,7 @@ mod check;
 pub mod door;
 pub mod handoff;
 pub mod label;
+pub mod mail;
 pub mod request;
 pub mod seen;
 pub mod todos;

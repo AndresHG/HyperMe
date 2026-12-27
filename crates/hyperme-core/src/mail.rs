@@ -91,7 +91,7 @@ fn one_line(value: &str) -> String {
 
 /// One message as the model reads it: sender, recipients, date and subject, each on one line,
 /// then the body with its own line breaks.
-fn message_text(m: &ThreadMessage) -> String {
+pub(crate) fn message_text(m: &ThreadMessage) -> String {
     let mut text = format!("from: {}\n", one_line(&m.sender));
     if !m.to.is_empty() {
         text.push_str(&format!("to: {}\n", one_line(&m.to.join(", "))));
