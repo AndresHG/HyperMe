@@ -18,6 +18,10 @@ pub const TODAY_LINK: &str = "hyperme://home/today";
 /// How long Today may take to show once opened ([`Alerts::asks_when`]).
 const ASKS_FOR: Duration = Duration::from_secs(10);
 
+/// How long a press that opens Today counts ([`Alerts::opens`]). Longer than a slow Mac takes to
+/// show Home: after it, an alert that rose meanwhile would be let go.
+const OPENS_FOR: Duration = Duration::from_secs(60);
+
 /// The alerts of this run of the app, over the store's rows.
 pub struct Alerts {
     store: Arc<SqliteTaskStore>,
@@ -36,6 +40,8 @@ struct Kept {
     failing: bool,
     /// When Today was opened to ask when the alert's to-dos come back (R-25), until it shows.
     asks_when: Option<Instant>,
+    /// When the user asked for Today and what was up then, until it shows.
+    opening: Option<(Instant, Vec<String>)>,
     /// When [`Alerts::came_back`] was last asked, Unix ms.
     asked_ms: Option<i64>,
 }
@@ -208,15 +214,26 @@ impl Alerts {
         self.kept().asks_when = Some(Instant::now());
     }
 
-    /// The user opened Today: what the alert showed is let go (R-9). Returns whether any was.
+    /// The user asked for Today: the look that follows, once it is on screen, lets go only of what
+    /// is up now (R-9).
+    pub fn opens(&self) {
+        let mut kept = self.kept();
+        kept.opening = Some((Instant::now(), kept.speaker.shown().to_vec()));
+    }
+
+    /// Today is on screen, opened by the user: what the alert showed when they asked for it is let go
+    /// (R-9); with no [`Alerts::opens`] before, as from Home's own sidebar, what it shows now. Returns
+    /// whether any was.
     pub fn looked(&self, now: UtcDateTime) -> bool {
         let shown = {
             let mut kept = self.kept();
             let asks = kept.asks_when.take();
+            let opening = kept.opening.take();
             if asks.is_some_and(|at| at.elapsed() < ASKS_FOR) {
                 return false;
             }
-            kept.speaker.looked()
+            let opening = opening.filter(|(at, _)| at.elapsed() < OPENS_FOR);
+            kept.speaker.looked(opening.map(|(_, up)| up))
         };
         self.left(&shown, State::LetGo, now);
         !shown.is_empty()

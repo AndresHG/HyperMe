@@ -1315,6 +1315,43 @@ fn a_look_at_today_is_written_down() {
     assert!(alert_keys(&s, local(FRI, 15, 52)).is_empty());
 }
 
+/// Spec 1291, AC-11 (R-9): an alert that rises between the press that opens Today and Today on screen
+/// stays, alone or beside one that was up already.
+#[test]
+fn an_alert_that_rises_while_today_opens_stays() {
+    let store = store("alert_opening");
+    block_on(store.add(due_task("Send the numbers", 16, 0))).unwrap();
+    block_on(store.add(due_task("Call Ana", 16, 5))).unwrap();
+    store.plan_alerts(&FixedClock(local(FRI, 9, 0))).unwrap();
+    let mut s = setup(store, local(FRI, 15, 49), Feeds::default(), false);
+    block_on(s.runner.plan_alerts());
+    let alerts = &s.runner.alerts;
+
+    // Pressed with nothing up.
+    assert!(said(&s, &[], local(FRI, 15, 49)).alert.is_none());
+    alerts.opens();
+    let first = alert_keys(&s, local(FRI, 15, 51));
+    assert_eq!(first.len(), 1);
+    said(&s, &first, local(FRI, 15, 51));
+    assert!(!alerts.looked(local(FRI, 15, 51)));
+    assert_eq!(alert_keys(&s, local(FRI, 15, 51)), first);
+
+    // Pressed with the first up; the second joins its card.
+    said(&s, &first, local(FRI, 15, 52));
+    alerts.opens();
+    let both = said(&s, &first, local(FRI, 15, 56)).alert.unwrap().1.keys;
+    assert_eq!(both.len(), 2);
+    said(&s, &both, local(FRI, 15, 56));
+    assert!(alerts.looked(local(FRI, 15, 56)));
+    let left = said(&s, &both, local(FRI, 15, 56)).alert.unwrap().1.keys;
+    assert!(left.len() == 1 && left != first, "{left:?}");
+
+    // A look with no opening before it, as Home's own sidebar, lets go of what is up.
+    said(&s, &left, local(FRI, 15, 57));
+    assert!(alerts.looked(local(FRI, 15, 57)));
+    assert!(alert_keys(&s, local(FRI, 15, 57)).is_empty());
+}
+
 /// Spec 1291, AC-5, "When something fails": with the store failing, an alert planned before still
 /// rises with its title and time, an answer still silences the next one, and once the store works
 /// again the answer is written.

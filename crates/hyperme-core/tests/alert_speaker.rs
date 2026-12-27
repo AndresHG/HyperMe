@@ -569,7 +569,7 @@ fn a_look_at_today_lets_go_what_was_shown() {
         mac.set(|c| c.panel_open = true);
         assert!(mac.up.is_empty());
         if looks {
-            for key in mac.speaker.looked() {
+            for key in mac.speaker.looked(None) {
                 mac.rows = close(&mac.rows, &key, State::LetGo, mac.now);
             }
         }
@@ -582,7 +582,7 @@ fn a_look_at_today_lets_go_what_was_shown() {
             assert!(mac.up.is_empty());
         }
         assert!(
-            mac.speaker.looked().is_empty(),
+            mac.speaker.looked(None).is_empty(),
             "nothing it no longer shows"
         );
     }

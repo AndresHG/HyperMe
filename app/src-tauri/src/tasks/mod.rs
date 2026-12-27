@@ -450,6 +450,13 @@ pub(crate) fn today_seen(app: &tauri::AppHandle) {
     today_shown(app);
 }
 
+/// The user asked for Home's page that holds Today ([`Alerts::opens`]).
+pub(crate) fn today_opens(app: &tauri::AppHandle) {
+    if let Ok(tasks) = tasks_on(app) {
+        tasks.alerts.opens();
+    }
+}
+
 /// Today opens now for "Pick a day and time" on an alert ([`Alerts::asks_when`]).
 pub(crate) fn asks_when(app: &tauri::AppHandle) {
     if let Ok(tasks) = tasks_on(app) {
