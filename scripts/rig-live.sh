@@ -2189,13 +2189,14 @@ text = \"$cleaned\""; then
     "$gesture" move $point
     if done_by_keys $((at + 1802)) "$title"; then
       from=$(date +%s)
-      # The pointer is on this card too: its title is where the first one's was.
-      at=$(pill_point "document.querySelector('#card h1')")
+      # The pointer is on this card too: its title is where the first one's was, give or take the
+      # width of another time.
+      second=$(pill_point "document.querySelector('#card h1')")
       until_n 30 later_done_gone || true
-      if [ "$at" = "$point" ]; then
+      if echo "$second $point" | awk 'NF == 4 && ($1 - $3) ^ 2 <= 100 && ($2 - $4) ^ 2 <= 100 { ok = 1 } END { exit !ok }'; then
         echo $(($(date +%s) - from)) > "$d/still"
       else
-        say "#   run 2j: the second Done card's title is at $at, the pointer at $point"
+        say "#   run 2j: the second Done card's title is at '$second', the pointer at $point"
       fi
     fi
   else
