@@ -125,6 +125,57 @@ curl 81, group 80: /usr/bin/curl < /t/bin/claude < /sbin/launchd
 nc 84, group 80: /usr/bin/nc < /t/bin/claude < /sbin/launchd
 new one 85, group 85: /usr/libexec/new one < /sbin/launchd' "whose an unknown program was" origins "$work/network" "$work/programs"
 
+# The rule for a program nobody knows: what the records must show of it. A new line of PROGRAMS each time.
+excuses() { # want why name:number programs...
+  want="$1" why="$2" sender="$3"
+  shift 3
+  printf '%s\n' '12:00:00 1 0 1 /sbin/launchd' '12:00:00 70 1 70 /bin/bash' '12:00:03 80 70 70 /t/bin/claude' "$@" > "$work/programs"
+  printf '%s\n' "$asks_on_purpose" "$first" "$(goes "$sender")" "$last" > "$work/network"
+  expect "$want" "$why" network_word "$work/network" "$work/kept" "$work/programs"
+}
+service=/usr/libexec/remindd
+kit=/System/Library/PrivateFrameworks/Some.framework
+excuses holds "a service of macOS that launchd started" remindd:90 "12:00:04 90 1 90 $service"
+excuses holds "its name as tcpdump cuts it" networkservicepr:90 '12:00:04 90 1 90 /usr/libexec/networkserviceproxy'
+excuses holds "a service of a framework" Helper:90 "12:00:04 90 1 90 $kit/Helper.xpc/Contents/MacOS/Helper"
+excuses holds "a service of the part macOS updates apart" BreachAgent:90 '12:00:04 90 1 90 /System/Cryptexes/App/usr/libexec/BreachAgent'
+excuses holds "one that another service started" remindd:90 "12:00:04 90 91 90 $service" '12:00:04 91 1 91 /usr/libexec/starter'
+excuses holds "one seen as it starts and as it ends" remindd:90 "12:00:04 90 1 1 $service" "12:00:04 90 1 90 $service" '12:00:05 90 1 90 (remindd)'
+excuses holds "GitHub's agent" hosted-compute-a:75 '12:00:00 75 70 70 /opt/hca/hosted-compute-agent'
+excuses unlisted "a child of Claude Code" remindd:90 "12:00:04 90 80 80 $service"
+excuses unlisted "a child of Claude Code in a group of its own" remindd:90 "12:00:04 90 80 90 $service"
+excuses unlisted "a grandchild of Claude Code" remindd:90 "12:00:04 90 91 91 $service" '12:00:04 91 80 91 /usr/libexec/starter'
+excuses unlisted "a child whose starter ended while we looked" remindd:90 "12:00:04 90 80 90 $service" "12:00:05 90 1 90 $service"
+excuses unlisted "one whose starter ended before we looked" remindd:90 "12:00:04 90 1 80 $service"
+excuses unlisted "one started by this script" remindd:90 "12:00:04 90 70 90 $service"
+excuses unlisted "one that was not seen" remindd:90 "12:00:04 91 1 91 $service"
+excuses unlisted "one with no path" remindd:90 '12:00:04 90 1 90 remindd'
+excuses unlisted "one of which only the short name was seen" remindd:90 '12:00:04 90 1 90 (remindd)'
+excuses unlisted "a starter that was not seen" remindd:90 "12:00:04 90 91 90 $service"
+excuses unlisted "a starter with no path" remindd:90 "12:00:04 90 91 90 $service" '12:00:04 91 1 91 starter'
+excuses unlisted "a program that became another" remindd:90 '12:00:04 90 1 90 /t/other' "12:00:05 90 1 90 $service"
+excuses unlisted "a program that calls itself another" worker:90 "12:00:04 90 1 90 $service"
+excuses unlisted "a longer name than it has" remind:90 "12:00:04 90 1 90 $service"
+for path in /usr/bin/curl /usr/bin/nc /usr/bin/ssh /bin/sh /bin/zsh /usr/bin/python3 /usr/bin/perl /usr/bin/ruby \
+  /usr/bin/osascript /usr/bin/open /usr/bin/new-tool /usr/sbin/new-tool /usr/libexec/curl /usr/libexec/sshd-session \
+  /System/Library/Frameworks/Ruby.framework/Versions/2.6/usr/bin/ruby $kit/python3 $kit/osascript \
+  /System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc \
+  /System/Library/Frameworks/Python.framework/Resources/Some \
+  /System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/Networking.xpc/Contents/MacOS/Networking \
+  /System/Library/CoreServices/Applications/Some.app/Contents/MacOS/Some /System/Applications/Mail.app/Contents/MacOS/Mail \
+  /usr/local/libexec/tool /Library/Some/tool /System/Volumes/Data/t/tool /usr/libexec/../local/tool /t/usr/libexec/tool; do
+  excuses unlisted "$path, though launchd started it" "$(basename "$path" | cut -c1-16):90" "12:00:04 90 1 90 $path"
+done
+excuses unlisted "the agent's path, but not there from the start" hosted-compute-a:75 '12:00:09 75 70 70 /opt/hca/hosted-compute-agent'
+excuses unlisted "the agent's name elsewhere" hosted-compute-a:75 '12:00:00 75 70 70 /t/hca/hosted-compute-agent'
+excuses unlisted "a child of the agent" helper:76 '12:00:00 75 70 70 /opt/hca/hosted-compute-agent' '12:00:00 76 75 70 /t/helper'
+expect unlisted "no records of the programs" network_word "$work/network" "$work/kept" "$work/nothing"
+# Two of one name, and one of them Claude Code's.
+printf '%s\n' '12:00:00 1 0 1 /sbin/launchd' '12:00:03 80 1 80 /t/bin/claude' "12:00:04 90 1 90 $service" "12:00:04 95 80 80 $service" > "$work/programs"
+printf '%s\n' "$asks_on_purpose" "$first" "$(goes remindd:90)" "$(goes remindd:95)" "$last" > "$work/network"
+expect unlisted "two of one name, one of them a child" network_word "$work/network" "$work/kept" "$work/programs"
+expect "remindd 90: /usr/libexec/remindd < /sbin/launchd" "who was excused, and why" excused "$work/network" "$work/programs"
+
 # A whole run's saved files, judged from the folder alone.
 saved="$work/saved"
 mkdir "$saved"
@@ -149,6 +200,12 @@ for name in contract.txt contract-status.txt contract-by-script.txt contract-by-
 done
 printf '%s\n' "$first" "$asks_on_purpose" "$child" "$last" > "$saved/network.txt"
 expect "not passed" "an unknown program went out" whole "$saved"
+printf '%s\n' "$first" "$asks_on_purpose" "$(goes remindd:90)" "$last" > "$saved/network.txt"
+cp "$work/programs" "$saved/programs.txt"
+expect passed "one that the records excuse" whole "$saved"
+rm "$saved/programs.txt"
+expect "not passed" "the programs were not saved" whole "$saved"
+printf '%s\n' "$first" "$asks_on_purpose" "$child" "$last" > "$saved/network.txt"
 known_programs="$known_programs curl"
 expect passed "a person has said that it was not Claude Code's" whole "$saved"
 five() { judged "$saved" | sed 1d | whole_word; }
@@ -195,6 +252,11 @@ expect no "the traces are not needed when it passed" is_public contract-trace.tx
 expect no "nor encrypted" is_public contract-trace.txt.enc
 expect yes "what used the network is public when it passed" is_public network.txt
 expect no "the program is never public" is_public bin
+fresh
+echo "remindd 90: /usr/libexec/remindd < /sbin/launchd" > "$open/excused.txt"
+expect 0 "a run that passed with one excused" ends
+expect no "who was excused is not in clear, though it passed" is_public excused.txt
+expect "$(cat "$open/excused.txt")" "the other half opens who was excused" opened excused.txt.enc
 expect "**passed**" "the run's page has the summary" page
 fresh void
 expect 0 "a run that did not pass" ends

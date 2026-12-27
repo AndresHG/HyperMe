@@ -56,16 +56,18 @@ control_name=on-purpose.example.com
 towards() { echo "ANTHROPIC_BASE_URL=http://$1:9 HTTP_PROXY=http://$1:9 HTTPS_PROXY=http://$1:9"; }
 
 # Programs of macOS and of GitHub's runner that use the network by themselves, as tcpdump cuts
-# their names. One that is not here may be a program Claude Code started: a person has to look.
+# their names. One that is not here has to be excused by what the records say of it (`excuse`), or a
+# person has to look: it may be a program Claude Code started.
 known_programs='Runner.Listener Runner.Worker mDNSResponder apsd timed trustd nsurlsessiond syspolicyd
   AssetCacheLocato mobileassetd softwareupdated rapportd sharingd identityservices configd
   kernel_task cloudd parsecd netbiosd locationd geod remoted dhcp6d ntpd'
 
-# network_word FILE ERRORS: did Claude Code, or a program it may have started, send anything but to
-# this Mac? FILE is tcpdump's text with the names of the programs, ERRORS what it said at its end.
+# network_word FILE ERRORS PROGRAMS: did Claude Code, or a program it may have started, send anything but to
+# this Mac? FILE is tcpdump's text with the names of the programs, ERRORS what it said at its end,
+# PROGRAMS the programs that were there, as `origins` reads them.
 # Both connections made on purpose, before and after everything, and the question for the name must be in
 # FILE under Claude Code's name, and tcpdump must say that it lost nothing. `unlisted`: a program nobody
-# knows sent something.
+# knows, and that nothing excuses, sent something.
 network_word() {
   for control in "$control_first" "$control_last"; do
     if [ "$(of_claude "$1" | grep -cF "$control.")" = 0 ]; then echo void; return; fi
@@ -73,7 +75,7 @@ network_word() {
   if [ "$(of_claude "$1" | grep -cF "? $control_name.")" = 0 ]; then echo void; return; fi
   if ! grep -q '^0 packets dropped by kernel' "$2" 2> /dev/null; then echo void; return; fi
   if [ -n "$(leaks "$1")" ]; then echo broken
-  elif [ -n "$(unlisted "$1")" ]; then echo unlisted
+  elif [ -n "$(unlisted "$1" "${3:-/dev/null}")" ]; then echo unlisted
   else echo holds; fi
 }
 # What left this Mac: "(en0, proc curl:4001, eproc claude:80, svc BE, out) IP ...".
@@ -81,16 +83,79 @@ sent() { grep -E '^[^(]*\([^)]*, out[,)]' "$1" 2> /dev/null | grep -v '^[^(]*(lo
 of_claude() { sent "$1" | grep -E 'proc claude:[0-9]'; }
 # leaks FILE: what Claude Code sent, but for what was made on purpose.
 leaks() { of_claude "$1" | grep -vF -e "$control_first." -e "$control_last." -e "$control_name"; }
-# senders FILE: every program that sent something, or for which it was sent.
-senders() { sent "$1" | grep -oE 'proc [^:,)]+:[0-9]+' | sed 's/^proc //; s/:[0-9]*$//' | LC_ALL=C sort -u; }
-# unlisted FILE: those that are neither Claude Code nor known.
+# strangers FILE: "number name" of every program that sent something, or for which it was sent, and is
+# neither Claude Code nor known.
+strangers() {
+  sent "$1" | grep -oE 'proc [^:,)]+:[0-9]+' | sed 's/^proc \(.*\):\([0-9]*\)$/\2 \1/' | LC_ALL=C sort -u |
+    while read -r number program; do
+      case " claude $(echo "$known_programs" | tr -s ' \n' '  ') " in
+        *" $program "*) ;;
+        *) echo "$number $program" ;;
+      esac
+    done
+}
+# unlisted FILE [PROGRAMS]: the names of those that nothing in PROGRAMS excuses. One of two programs
+# with a name is enough.
 unlisted() {
-  senders "$1" | while read -r program; do
-    case " claude $(echo "$known_programs" | tr -s ' \n' '  ') " in
-      *" $program "*) ;;
-      *) echo "$program" ;;
-    esac
-  done
+  strangers "$1" | while read -r number program; do
+    [ -n "$(excuse "$number" "$program" "${2:-/dev/null}")" ] || echo "$program"
+  done | LC_ALL=C sort -u
+}
+# excused FILE PROGRAMS: the others, each with where it is and what started it.
+excused() {
+  strangers "$1" | while read -r number program; do excuse "$number" "$program" "$2"; done | LC_ALL=C sort -u
+}
+
+# excuse NUMBER NAME PROGRAMS: "remindd 457: /usr/libexec/remindd < /sbin/launchd" when the records show
+# that the program is not Claude Code's, and nothing when they do not (the coordinator's rule, 27 December
+# 2026). All of it must be seen, for the program and for each that started it, up to launchd:
+# - its whole path, in a folder of services that System Integrity Protection keeps, and the same all along.
+#   `ps` says the name a program gives itself, so it must end in the name the kernel told tcpdump;
+# - that it leads its own group: one that launchd has, but in another's group, was left by its starter;
+# - that it is no general tool, which goes where it is told.
+# Or it is GitHub's agent at its one path, there since the watch's first look.
+# Known limit: a program of macOS that Claude Code asked for through the system is started by launchd,
+# and so is one that let go of its starter between two looks. Neither can be told from macOS's own.
+excuse() {
+  [ -r "$3" ] || return 0
+  awk -v number="$1" -v name="$2" '
+    function base(path) { sub(/^.*\//, "", path); return path }
+    # The folders of services. Those of commands (/bin, /usr/bin) are not here, nor those of apps.
+    function kept(path) {
+      return path ~ /^(\/System\/Cryptexes\/[A-Za-z]+)?(\/usr\/libexec|\/System\/Library)\/./ &&
+        path !~ /\/(\.\.?)?\// && path !~ /\/(bin|sbin|Applications)\//
+    }
+    function general(path) {
+      path = tolower(path)
+      return path ~ /\/(python|ruby|perl|tcl|tk|javascriptcore|webkit|osakit|applescriptkit|automator)[^\/]*\// ||
+        base(path) ~ /^(sh|bash|zsh|csh|tcsh|ksh|dash|env|sudo|awk|expect|open|curl|nscurl|wget|nc|ncat|netcat|socat|telnet|ftp|tftp|scp|openssl|php|node|jsc|java|osascript|launchctl)$/ ||
+        base(path) ~ /^(ssh|sftp|rsync|python|perl|ruby|tcl|wish|git|swift|osa|applescript|automator|com\.apple\.webkit)/
+    }
+    {
+      if (NR == 1) first = $1
+      path = $0
+      sub(/^[^ ]+ +[0-9]+ +[0-9]+ +[0-9]+ +/, "", path)
+      n = $2
+      if (!(n in since)) { since[n] = $1; parent[n] = $3 }
+      if (parent[n] != $3) moved[n] = 1
+      # launchd starts a program in its own group, and one that ends has only its short name left.
+      if ($4 != n && $4 != 1) grouped[n] = 1
+      if (!(n in at)) at[n] = path
+      else if (path != at[n] && path != "(" substr(base(at[n]), 1, length(path) - 2) ")") moved[n] = 1
+    }
+    END {
+      if (!(number in at) || (number in moved) || length(name) < 15 && base(at[number]) != name ||
+        substr(base(at[number]), 1, length(name)) != name) exit
+      line = name " " number ": " at[number]
+      if (at[number] == "/opt/hca/hosted-compute-agent" && since[number] == first) { print line; exit }
+      for (step = 0; step < 20; step++) {
+        if (!(number in at) || (number in moved)) exit
+        if (number == 1) { if (step && at[1] == "/sbin/launchd" && parent[1] == 0) print line; exit }
+        if (!kept(at[number]) || general(at[number]) || (number in grouped)) exit
+        number = parent[number]
+        line = line " < " ((number in at) ? at[number] : "")
+      }
+    }' "$3"
 }
 
 # origins NETWORK PROGRAMS: for each unlisted program, where it is and what started it, up to the
@@ -136,7 +201,7 @@ judged() {
   echo "The same with the script the app will use ($(cat "$1/contract-by-script-seconds.txt") s)|$(contract_word "$(cat "$1/contract-by-script-status.txt")" "$1/contract-by-script.txt")"
   echo "Each start of the script got through|$(script_word "$1/contract-by-script.txt")"
   echo "A login of the person's stays away from the stand-in|$(login_word "$1/login-before.txt" "$1/login-after.txt" "$1/contract.txt" "$1/contract-by-script.txt")"
-  echo "Claude Code, and what it starts, connects to this Mac only|$(network_word "$1/network.txt" "$1/network-errors.txt")"
+  echo "Claude Code, and what it starts, connects to this Mac only|$(network_word "$1/network.txt" "$1/network-errors.txt" "$1/programs.txt")"
   echo "Nothing is left behind|$(left_word "$1/left-on-purpose.txt" "$1/left.txt")"
 }
 
@@ -187,7 +252,8 @@ encrypted() (
 # and the kind are said, and the run has not passed. When this cannot look, there is no such folder.
 # Of a run that did not pass only the summary, the answers and the rules with their results can be read;
 # all else is its records, encrypted for the certificate in RECORDS_FOR. When that fails, none of them
-# goes, and the log says so. Of a run that passed, the traces do not go at all.
+# goes, and the log says so. Of a run that passed, the traces do not go at all, and
+# excused.txt goes encrypted all the same.
 made_public() (
   out="$1"
   part="$out/public.part"
@@ -213,6 +279,7 @@ made_public() (
     to="$part"
     case "$word $name" in
       "passed "*-trace.txt) continue ;;
+      *" excused.txt") to="$records" ;;
       "passed "* | *" summary.md" | *" judged.txt") ;;
       *) to="$records" ;;
     esac

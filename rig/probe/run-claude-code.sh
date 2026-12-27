@@ -231,6 +231,7 @@ watch_ends
   echo "| --- | --- |"
 } > "$summary"
 judged "$out" > "$out/judged.txt"
+excused "$out/network.txt" "$out/programs.txt" > "$out/excused.txt"
 sed 's/^\(.*\)|\(.*\)$/| \1 | \2 |/' "$out/judged.txt" >> "$summary"
 verdict="$(whole_word < "$out/judged.txt")"
 
@@ -239,7 +240,9 @@ verdict="$(whole_word < "$out/judged.txt")"
   cat "$out/who-pays.md"
   echo
   echo "The name looked up on purpose was seen $(of_claude "$out/network.txt" | grep -cF "$control_name") times."
-  if [ -n "$(unlisted "$out/network.txt")" ]; then printf '\nA program not on the list used the network.\n'; fi
+  echo "Programs that are not on the list and were excused, by where they are and what started them: $(sed 's/.* \([0-9]*\): .*/\1/' "$out/excused.txt" | sort -u | grep -c .)."
+  echo "Known limit: a program of macOS that Claude Code asked for through the system would be among them."
+  if [ -n "$(unlisted "$out/network.txt" "$out/programs.txt")" ]; then printf '\nA program not on the list, and not excused, used the network.\n'; fi
   printf '\nVerdict: **%s**\n' "$verdict"
 } >> "$summary"
 echo "::$stop::"
