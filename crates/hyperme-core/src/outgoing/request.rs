@@ -1,6 +1,7 @@
 //! What Hyper's agent may put in the arguments of a read once it has read another source (spec 922,
-//! R-19): his own words, and at most three others in the whole request. The model's own text never
-//! leaves: [`Request::check`] writes it again, each word in one spelling, and returns that.
+//! R-19): in one call the words of one message of his, and at most three others in the whole chat. The
+//! model's own text never leaves: [`Request::check`] writes it again, each word in one spelling, and
+//! returns that.
 //!
 //! What it cannot catch:
 //! - Three words can matter: a name, a password nobody marked, a code of up to twelve figures, or part
@@ -8,10 +9,11 @@
 //! - Those words may be reworded, misspelled or backwards text, or several short words written as one: a
 //!   word is up to 16 letters, so up to 48 leave. From [`JOINED`] letters on, words
 //!   that were read are found when written as one.
-//! - Three words of a passage whose other words are his, when he said those and they go by themselves.
-//! - Which of his own words go, each as often as he said it, and their order (some 22 bits in a search
-//!   of ten), where the one pair of quotes stands (6 bits), and whether a word keeps its marks or its
-//!   operator, with which of `<`, `>`, `<=` and `>=`. The same of the others that have left already.
+//! - A passage in several calls, when all but three of its words, or fewer, are free: words of one message
+//!   of his in each call. When all are ("safe is", then "under the blue stone"), only their order is told.
+//! - Which of his own words go, each as often as he said it in one message, and their order (some 22 bits
+//!   in a search of ten, and more the more he has written in the chat), where the one pair of quotes
+//!   stands (6 bits), and whether a word keeps its marks or its operator, with which of `<`, `>`, `<=` and `>=`. The same of the others that have left already.
 //! - Which ids, fixed choices, switches and optional fields the model sends, the order of a list, and
 //!   how many calls it makes.
 //! - An address with letters added at its end (`ana@acme.comx`), as the words it has.
@@ -27,7 +29,7 @@
 //! twice, with its marks and without. What the request has sent before is looked for in the same passes: at
 //! most three calls add a word, and there are six orders of them, in two forms each. After ten full reads
 //! that took seconds in a build that is not optimised; `a_check_at_the_full_size` measures it in a release
-//! build. The caller (slice 6) must run `read` and `check` off the async worker, in `spawn_blocking`.
+//! build. The caller (`agent::check`) runs `read` and `check` off the async worker, in `spawn_blocking`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -36,8 +38,8 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::{Kept, Outgoing, decoded, emails, is_date, parts, phones, plain, unescaped, unseen};
 
-/// How many words he did not say may leave in one request.
-const OTHERS: usize = 3;
+/// How many words he did not say may leave in one chat.
+pub const OTHERS: usize = 3;
 /// How many letters and figures count as one word: more of them, joined, are several.
 const LETTERS: usize = 16;
 const FIGURES: usize = 4;
@@ -126,13 +128,37 @@ impl std::fmt::Debug for Allowed {
     }
 }
 
+/// One message he wrote. Its words are his (R-19).
+#[derive(Clone)]
+struct Said {
+    /// As he wrote it, [`clean`].
+    text: String,
+    /// Its words, and what he wrote with marks (`C++`), as they are compared: how he wrote each first,
+    /// and how often he said it.
+    words: HashMap<String, (String, usize)>,
+}
+
+impl Said {
+    fn new(message: &str) -> Self {
+        let text = clean(message);
+        let mut words: HashMap<String, (String, usize)> = HashMap::new();
+        for token in text.split_whitespace().map(bare) {
+            let whole = token
+                .contains(|c: char| !c.is_alphanumeric())
+                .then_some(token);
+            for word in runs(token).chain(whole) {
+                words.entry(folded(word)).or_insert((word.to_owned(), 0)).1 += 1;
+            }
+        }
+        Self { text, words }
+    }
+}
+
 /// One request of his: his words, what was read for it, and what has left. Its `Debug` holds none
 /// of it.
 pub struct Request {
-    said: String,
-    /// His words, and what he wrote with marks (`C++`), as they are compared: how he wrote each first,
-    /// and how often he said it.
-    his: HashMap<String, (String, usize)>,
+    /// The message being answered. Those of the whole chat are in `left`.
+    said: Said,
     /// None is a source nobody knows.
     read: Kept<Option<String>>,
     found: Vec<(Option<String>, Found)>,
@@ -143,19 +169,89 @@ pub struct Request {
     marked: HashMap<String, String>,
     /// Each id with the source that returned it.
     ids: HashSet<(String, String)>,
+    left: Left,
+}
+
+/// What has left. The caller can take it back: a call that passed counts only once it is noted with
+/// its chat ([`Request::set_left`]).
+#[derive(Clone)]
+pub struct Left {
+    /// Every question of the chat: their words are his, and their searches may have left.
+    said: Vec<Said>,
     /// What the checked calls sent, and the words of it he did not say.
     sent: Vec<String>,
     others: Vec<String>,
+    /// How many of those words may leave.
+    most: usize,
+    /// The email addresses and phone numbers that stand whole in one of the chat's questions.
+    asked: HashSet<String>,
     /// The words of each call that added one, at most [`OTHERS`] calls: all of them, and without those of
     /// the others that had left before.
     added: Vec<[String; 2]>,
+}
+
+impl Left {
+    /// What had left before this request: the words the chat keeps, `None` when that cannot be told,
+    /// which counts as all it may send; and every question of the chat, as he wrote them and never an
+    /// answer. Their words are his, and their searches may have left: an address made of them and new
+    /// ones is still found, unless it stands whole in one of them.
+    pub fn of_chat(words: Option<Vec<String>>, questions: Vec<String>) -> Self {
+        let mut left = Left {
+            said: Vec::new(),
+            sent: Vec::new(),
+            asked: HashSet::new(),
+            others: Vec::new(),
+            most: OTHERS,
+            added: Vec::new(),
+        };
+        left.reload(words, questions);
+        left
+    }
+
+    /// The words he did not say, in the order they left.
+    pub fn others(&self) -> &[String] {
+        &self.others
+    }
+
+    /// Takes what the chat keeps now: another answer of it may have sent words, and he may have asked
+    /// something, since. A chat only gains words: false, and nothing changes, when they do not begin with
+    /// those known.
+    pub fn reload(&mut self, words: Option<Vec<String>>, questions: Vec<String>) -> bool {
+        let most = if words.is_some() { OTHERS } else { 0 };
+        let words = words.unwrap_or_default();
+        let Some(new) = words.strip_prefix(self.others.as_slice()) else {
+            return false;
+        };
+        self.sent.extend_from_slice(new);
+        self.others = words;
+        self.most = most;
+        self.asked.clear();
+        self.said = questions
+            .iter()
+            .map(|question| Said::new(question))
+            .collect();
+        for question in &questions {
+            let found = Found::new(question);
+            self.asked
+                .extend(found.emails.into_iter().chain(found.phones));
+        }
+        true
+    }
+}
+
+impl std::fmt::Debug for Left {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Left")
+            .field("others", &self.others.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl std::fmt::Debug for Request {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Request")
             .field("read", &self.read.texts.len())
-            .field("others", &self.others.len())
+            .field("left", &self.left)
             .finish_non_exhaustive()
     }
 }
@@ -196,32 +292,29 @@ struct Sent {
 }
 
 impl Request {
-    /// `his` is what he said or typed in this request, and nothing else: no selected text, no earlier
-    /// turn.
+    /// `his` is the message being answered, as he said or typed it, and nothing else: no selected text.
+    /// His earlier ones come with [`Left`].
     pub fn new(his: &str) -> Self {
-        let said = clean(his);
-        let mut his: HashMap<String, (String, usize)> = HashMap::new();
-        for token in said.split_whitespace().map(bare) {
-            let whole = token
-                .contains(|c: char| !c.is_alphanumeric())
-                .then_some(token);
-            for word in runs(token).chain(whole) {
-                his.entry(folded(word)).or_insert((word.to_owned(), 0)).1 += 1;
-            }
-        }
         Self {
-            said,
-            his,
+            said: Said::new(his),
             read: Kept::default(),
             found: Vec::new(),
             sizes: Vec::new(),
             accented: HashMap::new(),
             marked: HashMap::new(),
             ids: HashSet::new(),
-            sent: Vec::new(),
-            others: Vec::new(),
-            added: Vec::new(),
+            left: Left::of_chat(Some(Vec::new()), Vec::new()),
         }
+    }
+
+    /// What has left so far.
+    pub fn left(&self) -> &Left {
+        &self.left
+    }
+
+    /// Sets what counts as having left.
+    pub fn set_left(&mut self, left: Left) {
+        self.left = left;
     }
 
     /// The model is given `text`, an error included. `source` is None when it cannot be told, as for
@@ -250,10 +343,7 @@ impl Request {
             self.found.push((source.clone(), Found::new(text)));
         }
         for token in clean(text).split_whitespace().map(bare) {
-            for run in runs(token).filter(|run| !run.is_ascii()) {
-                let first = self.accented.entry(folded(run));
-                first.or_insert_with(|| run.to_lowercase());
-            }
+            keep_accents(&mut self.accented, token);
             let mark = |c: char| MARKS.contains(c) || JOINS.contains(c);
             if token.contains(mark) && token.chars().all(|c| c.is_alphanumeric() || mark(c)) {
                 let first = self.marked.entry(key(&folded(token)));
@@ -286,9 +376,9 @@ impl Request {
             return Err(Stopped::Contact);
         }
         let (others, new) = self.others(&sent.words);
-        let fits = self.others.len() + others.len() <= OTHERS;
+        let fits = self.left.others.len() + others.len() <= self.left.most;
         let mut compared = vec![vec![text.clone()]];
-        let mut slices = self.added.clone();
+        let mut slices = self.left.added.clone();
         if fits && !others.is_empty() {
             // A copy may leave in slices too, the last one first. Each added a word, so they are few.
             slices.push([sent.words.join(" "), new]);
@@ -308,9 +398,9 @@ impl Request {
         if !fits {
             return Err(Stopped::TooManyWords);
         }
-        self.added = slices;
-        self.others.extend(others);
-        self.sent.push(text);
+        self.left.added = slices;
+        self.left.others.extend(others);
+        self.left.sent.push(text);
         Ok(Allowed(arguments))
     }
 
@@ -372,7 +462,8 @@ impl Request {
         let raw = Outgoing::of(&[text.to_owned()]).map_err(|_| Stopped::Unreadable)?;
         let mut keys = raw.marked_keys();
         keys.extend(raw.random());
-        if keys.iter().any(|key| !self.said.contains(key)) {
+        let wrote = |key: &str| self.messages().any(|said| said.text.contains(key));
+        if keys.iter().any(|key| !wrote(key)) {
             return Err(Stopped::Key);
         }
         let text = clean(&raw.texts.concat()).replace(['\u{201c}', '\u{201d}'], "\"");
@@ -406,13 +497,17 @@ impl Request {
     }
 
     /// What stands between two spaces, written again: as he wrote it first, or in small letters, with
-    /// accents only where it was read so. Its marks stay when he wrote it so, when it was read so, in a
-    /// date, and after an operator.
+    /// accents only where it was read so. Its marks stay when he wrote it so, when it was read so, in
+    /// a date, and after an operator.
     fn token(&self, token: &str, sent: &mut Sent) -> Result<String, Stopped> {
         let whole = folded(token);
-        if let Some((spelling, _)) = self.his.get(&whole) {
+        // Lone marks of another message: a row of them would be free, and a code.
+        if letters(&whole).is_empty() && !self.said.words.contains_key(&whole) {
+            return Ok(String::new());
+        }
+        if let Some(spelling) = self.his(&whole) {
             sent.words.push(whole);
-            return Ok(spelling.clone());
+            return Ok(spelling.to_owned());
         }
         if let Some((name, value)) = token.split_once(':') {
             let name = folded(name);
@@ -432,8 +527,8 @@ impl Request {
         }
         let (mut words, mut all_his) = (Vec::new(), true);
         for word in runs(token).map(folded) {
-            if let Some((spelling, _)) = self.his.get(&word) {
-                words.push(spelling.clone());
+            if let Some(spelling) = self.his(&word) {
+                words.push(spelling.to_owned());
             } else if word.is_ascii() {
                 words.push(self.accented.get(&word).unwrap_or(&word).clone());
                 all_his = false;
@@ -459,16 +554,39 @@ impl Request {
     }
 
     /// Those of a call's words that he did not say and that have not left yet, one for each time, and
-    /// the same with his between them. A word of his more often than he said it is not his: `the the a
-    /// the` could spell anything.
+    /// the same with his between them. His are the words of one message, the one that leaves the fewest
+    /// others: words gathered from several could put a passage together.
     fn others(&self, words: &[String]) -> (Vec<String>, String) {
+        let of_each = self.messages().map(|said| self.others_beside(words, said));
+        of_each
+            .min_by_key(|(others, _)| others.len())
+            .unwrap_or_default()
+    }
+
+    /// The same when his are the words of `said`. One more often than he said it there is not his: `the the
+    /// a the` could spell anything.
+    fn others_beside(&self, words: &[String], said: &Said) -> (Vec<String>, String) {
+        // What he wrote with marks in another message (`follow-up`, `#1234`) counts as its parts, but for a
+        // date, a name that ends in marks (`C++`) and lone marks. What was read with marks is one word.
+        let words = words.iter().flat_map(|word| {
+            let name = word.trim_end_matches(|c: char| MARKS.contains(c));
+            let named =
+                name.starts_with(char::is_alphabetic) && name.chars().all(char::is_alphanumeric);
+            let whole = said.words.contains_key(word) || named || date(word).is_some();
+            let parts: Vec<&str> = runs(word).collect();
+            if whole || parts.is_empty() || self.his(word).is_none() {
+                vec![word.as_str()]
+            } else {
+                parts
+            }
+        });
         let mut used: HashMap<&str, usize> = HashMap::new();
-        let mut before = self.others.clone();
+        let mut before = self.left.others.clone();
         let (mut others, mut new) = (Vec::new(), Vec::new());
         for word in words {
             let used = used.entry(word).or_default();
             *used += 1;
-            let mut added = self.his.get(word).is_some_and(|(_, said)| *used <= *said);
+            let mut added = said.words.get(word).is_some_and(|(_, said)| *used <= *said);
             let pieces = match date(word) {
                 _ if added => Vec::new(),
                 Some(date) => vec![date],
@@ -484,23 +602,37 @@ impl Request {
                 }
             }
             if added {
-                new.push(word.as_str());
+                new.push(word);
             }
         }
         (others, new.join(" "))
     }
 
-    fn is_his(&self, word: &str) -> bool {
-        self.his.contains_key(&folded(word))
+    /// Every message he wrote in the chat, the one being answered first.
+    fn messages(&self) -> impl Iterator<Item = &Said> {
+        std::iter::once(&self.said).chain(&self.left.said)
     }
 
-    /// Whether 20 characters in a row of a text of `groups` are a copy, but for his own words in that
-    /// group.
+    /// How he wrote a word, as it is compared, in the message being answered or, failing that, first in
+    /// the chat.
+    fn his(&self, word: &str) -> Option<&str> {
+        let wrote = self.messages().find_map(|said| said.words.get(word));
+        wrote.map(|(spelling, _)| spelling.as_str())
+    }
+
+    fn is_his(&self, word: &str) -> bool {
+        self.his(&folded(word)).is_some()
+    }
+
+    /// Whether 20 characters in a row of a text of `groups` are a copy, but for what is all words of one
+    /// message of his. Words gathered from several do not excuse it.
     fn copied(&self, source: &str, groups: &[Vec<String>]) -> bool {
         let mut ready: Vec<(Vec<Outgoing>, Vec<String>)> = Vec::new();
         for texts in groups {
-            let mut his: Vec<String> = texts.iter().flat_map(|text| self.his_parts(text)).collect();
-            his.push(latin(&self.said));
+            let mut his: Vec<String> = self.messages().map(|said| latin(&said.text)).collect();
+            for text in texts {
+                his.extend(self.messages().flat_map(|said| parts_of(text, said)));
+            }
             let texts = texts
                 .iter()
                 .map(|text| Outgoing::of(std::slice::from_ref(text)));
@@ -535,39 +667,59 @@ impl Request {
         read().any(|read| rows.iter().any(|row| read.joined.contains(row)))
     }
 
-    /// Whether `text`, with what left before, tells an email address or phone number that was read, its
-    /// parts in any order. One made of his own words alone may go.
+    /// Whether `text` carries a part of an email address or phone number that was read, and its parts, with
+    /// what left before and in any order, put it together. One made of words of the message being
+    /// answered alone may go, and so may one that stands whole in one of his questions. Words of several
+    /// messages are not enough: `acme.com` in one and `Marco` in the next are no address he wrote.
     fn contact(&self, source: &str, text: &str) -> bool {
-        let all = folded(&format!("{} {text}", self.sent.join(" ")));
-        let rows = |part: fn(&char) -> bool| -> HashSet<(String, bool)> {
-            let rows = all.split(|c: char| !part(&c));
-            rows.filter(|row| !row.is_empty())
-                .map(|row| (row.to_owned(), self.his.contains_key(row)))
+        let said = self.left.said.iter().map(|said| &said.text);
+        let sent: Vec<&str> = said.chain(&self.left.sent).map(String::as_str).collect();
+        let sent = folded(&sent.join(" "));
+        let text = folded(text);
+        let rows = |part: fn(&char) -> bool| -> HashSet<Row> {
+            let of = |all: &str, now: bool| -> Vec<Row> {
+                let rows = all.split(|c: char| !part(&c));
+                let rows = rows.filter(|row| !row.is_empty());
+                let row = |row: &str| Row {
+                    text: row.to_owned(),
+                    his: self.said.words.contains_key(row),
+                    now,
+                };
+                rows.map(row).collect()
+            };
+            of(&sent, false)
+                .into_iter()
+                .chain(of(&text, true))
                 .collect()
         };
         let words = rows(|c| c.is_alphanumeric());
         let figures = rows(char::is_ascii_digit);
-        let his: String = folded(&self.said);
+        let his: String = folded(&self.said.text);
         let his: String = his.chars().filter(char::is_ascii_digit).collect();
+        let whole = |contact: &String| self.left.asked.contains(contact);
         elsewhere(&self.found, source).any(|read| {
-            let mut phones = read.phones.iter().filter(|phone| !his.contains(*phone));
-            read.emails.iter().any(|email| spells(&words, email, false))
+            let mut emails = read.emails.iter().filter(|email| !whole(email));
+            let phones = read.phones.iter().filter(|phone| !whole(phone));
+            let mut phones = phones.filter(|phone| !his.contains(*phone));
+            emails.any(|email| spells(&words, email, false))
                 || phones.any(|phone| spells(&figures, phone, true))
         })
     }
+}
 
-    /// The stretches of a text that are all his words, in any order.
-    fn his_parts(&self, text: &str) -> Vec<String> {
-        let mut parts = vec![String::new()];
-        for piece in text.split_inclusive(|c: char| !c.is_alphanumeric()) {
-            let word = piece.trim_end_matches(|c: char| !c.is_alphanumeric());
-            match parts.last_mut() {
-                Some(part) if word.is_empty() || self.is_his(word) => part.push_str(piece),
-                _ => parts.push(String::new()),
+/// The stretches of a text that are all words of `said`, in any order.
+fn parts_of(text: &str, said: &Said) -> Vec<String> {
+    let mut parts = vec![String::new()];
+    for piece in text.split_inclusive(|c: char| !c.is_alphanumeric()) {
+        let word = piece.trim_end_matches(|c: char| !c.is_alphanumeric());
+        match parts.last_mut() {
+            Some(part) if word.is_empty() || said.words.contains_key(&folded(word)) => {
+                part.push_str(piece)
             }
+            _ => parts.push(String::new()),
         }
-        parts
     }
+    parts
 }
 
 /// What was read anywhere but in `source`.
@@ -605,6 +757,15 @@ fn bare(token: &str) -> &str {
 fn runs(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|run| !run.is_empty())
+}
+
+/// Adds the words of `text` with accents, in small letters: the first spelling of each stays.
+fn keep_accents(first: &mut HashMap<String, String>, text: &str) {
+    for run in runs(text).filter(|run| !run.is_ascii()) {
+        first
+            .entry(folded(run))
+            .or_insert_with(|| run.to_lowercase());
+    }
 }
 
 /// A date, with one mark between its parts.
@@ -688,32 +849,47 @@ fn merged(first: &str, second: &str) -> String {
     [&a[..], &b[shared.unwrap_or(0)..]].concat().join(" ")
 }
 
-/// Whether `rows`, each as often as needed, put `target` together, at least one of them not his (the
-/// flag of his is true). One that is not his may start before it, and end past it when `past`.
-fn spells(rows: &HashSet<(String, bool)>, target: &str, past: bool) -> bool {
-    // Up to where it can be put together, with his rows alone and with another.
-    let mut ends = vec![[false; 2]; target.len() + 1];
+/// A row of letters or figures that left, or is about to.
+#[derive(PartialEq, Eq, Hash)]
+struct Row {
+    text: String,
+    his: bool,
+    /// In the call being checked.
+    now: bool,
+}
+
+/// Whether `rows`, each as often as needed, put `target` together, at least one of them not his and at
+/// least one of them of this call. One that is not his may start before it, and end past it when `past`.
+fn spells(rows: &HashSet<Row>, target: &str, past: bool) -> bool {
+    // Up to where it can be put together: with none but his rows or with another (1), and with none
+    // of this call's or with one (2).
+    let mut ends = vec![[false; 4]; target.len() + 1];
     ends[0][0] = true;
     for (at, _) in target.char_indices() {
-        for other in [false, true] {
-            if !ends[at][usize::from(other)] {
+        for used in 0..4 {
+            if !ends[at][used] {
                 continue;
             }
             let rest = &target[at..];
-            for (row, his) in rows {
-                let starts = row.char_indices().map(|(start, _)| start);
-                let starts = starts.take(if at == 0 && !his { row.len() } else { 1 });
-                for row in starts.map(|start| &row[start..]) {
-                    if rest.starts_with(row) {
-                        ends[at + row.len()][usize::from(other || !his)] = true;
-                    } else if past && !his && row.starts_with(rest) {
+            for row in rows {
+                let used = used | usize::from(!row.his) | (usize::from(row.now) << 1);
+                let starts = row.text.char_indices().map(|(start, _)| start);
+                let starts = starts.take(if at == 0 && !row.his {
+                    row.text.len()
+                } else {
+                    1
+                });
+                for part in starts.map(|start| &row.text[start..]) {
+                    if rest.starts_with(part) {
+                        ends[at + part.len()][used] = true;
+                    } else if past && !row.his && used == 3 && part.starts_with(rest) {
                         return true;
                     }
                 }
             }
         }
     }
-    ends[target.len()][1]
+    ends[target.len()][3]
 }
 
 /// The words one row of letters and figures counts as.

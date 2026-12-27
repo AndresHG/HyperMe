@@ -893,6 +893,8 @@ fn a_thread_from_before_the_mark_is_private() {
         ("chat_threads", "agent"),
         ("chat_threads", "label"),
         ("chat_threads", "sources"),
+        ("chat_threads", "others"),
+        ("chat_threads", "left_words"),
         ("chat_turns", "used"),
         ("chat_turns", "note"),
     ] {
@@ -914,6 +916,182 @@ fn a_thread_from_before_the_mark_is_private() {
     };
     assert_eq!(store.mark(thread).unwrap(), before);
     assert!(store.read_from(thread, "google:personal").is_err());
+    assert_eq!(store.words_left(thread).unwrap(), None);
     assert_eq!(store.mark(thread).unwrap(), before);
     assert_eq!(store.turns(thread).unwrap().len(), 1);
+}
+
+fn words(words: &[&str]) -> Vec<String> {
+    words.iter().map(|word| (*word).to_owned()).collect()
+}
+
+/// Spec 922, R-19: the words of its own that a chat has searched for are counted before each search,
+/// three at most in its whole life: over follow-ups, an answer asked for again, and a restart.
+#[test]
+fn the_words_that_left_a_chat_are_kept() {
+    let dir = temp_dir("agent-words");
+    let open = || {
+        open_store(
+            &dir,
+            history(true, Retention::Days(30), 500),
+            chats(true, Retention::Days(30)),
+        )
+        .0
+    };
+    let mut store = open();
+    let (thread, turn) = store.ask(None, "When was my last lunch?", None).unwrap();
+    // Not the agent's yet: nothing may leave.
+    assert_eq!(store.words_left(thread).unwrap(), None);
+    assert!(!store.reserve_words(thread, &[], &words(&["ana"])).unwrap());
+    store.mark_agent(thread).unwrap();
+    assert_eq!(store.words_left(thread).unwrap(), Some(vec![]));
+    assert!(store.reserve_words(thread, &[], &words(&["ana"])).unwrap());
+    store.read_from(thread, "google:personal").unwrap();
+
+    // Regenerate asks again and takes the old turn away: the words stay counted.
+    store.answered(turn, "On 19 November.", None).unwrap();
+    let (_, again) = store
+        .ask(Some(thread), "When was my last lunch?", None)
+        .unwrap();
+    store.delete_turn(turn).unwrap();
+    store.turn_failed(again, "Cancelled").unwrap();
+    assert_eq!(store.words_left(thread).unwrap(), Some(words(&["ana"])));
+
+    drop(store);
+    let mut store = open();
+    let saw = words(&["ana"]);
+    let more = words(&["prado", "invoice", "march"]);
+    assert!(!store.reserve_words(thread, &saw, &more).unwrap(), "four");
+    assert!(store.reserve_words(thread, &saw, &more[..2]).unwrap());
+    let all = words(&["ana", "prado", "invoice"]);
+    assert_eq!(store.words_left(thread).unwrap(), Some(all.clone()));
+    assert!(!store.reserve_words(thread, &all, &more[2..]).unwrap());
+
+    // A new chat starts at zero.
+    let (other, _) = store.ask(None, "And my dentist?", None).unwrap();
+    store.mark_agent(other).unwrap();
+    assert_eq!(store.words_left(other).unwrap(), Some(vec![]));
+}
+
+/// Spec 922, R-19: two answers of one chat at the same time cannot both count from the same words:
+/// the second is told no, and has to look again.
+#[test]
+fn the_limit_holds_for_two_answers_at_once() {
+    let dir = temp_dir("agent-words-twice");
+    let (mut store, _) = open_store(
+        &dir,
+        history(true, Retention::Days(30), 500),
+        chats(true, Retention::Days(30)),
+    );
+    let (thread, _) = store.ask(None, "When was my last lunch?", None).unwrap();
+    store.mark_agent(thread).unwrap();
+    let (first, second) = (words(&["ana", "prado"]), words(&["marta", "soler"]));
+    assert!(store.reserve_words(thread, &[], &first).unwrap());
+    assert!(!store.reserve_words(thread, &[], &second[..1]).unwrap());
+    assert!(!store.reserve_words(thread, &first, &second).unwrap());
+    assert_eq!(store.words_left(thread).unwrap(), Some(first));
+}
+
+/// Spec 922, R-19: what cannot be told counts as spent, as in a chat from before the number.
+#[test]
+fn words_that_cannot_be_read_count_as_spent() {
+    let dir = temp_dir("agent-words-unknown");
+    let (mut store, _) = open_store(
+        &dir,
+        history(true, Retention::Days(30), 500),
+        chats(true, Retention::Days(30)),
+    );
+    let (thread, _) = store.ask(None, "When was my last lunch?", None).unwrap();
+    let db = rusqlite::Connection::open(dir.join("history.sqlite3")).unwrap();
+    for broken in [
+        "others = NULL, left_words = NULL",
+        "others = NULL",
+        "left_words = NULL",
+        "left_words = 'not a list'",
+        "others = 2",
+    ] {
+        store.mark_agent(thread).unwrap();
+        db.execute(
+            &format!("UPDATE chat_threads SET {broken} WHERE id = ?1"),
+            [thread],
+        )
+        .unwrap();
+        assert_eq!(store.words_left(thread).unwrap(), None, "{broken}");
+    }
+}
+
+/// Spec 922, R-19: the questions of a chat, those of failed and cancelled answers too, since their
+/// searches may have left.
+#[test]
+fn every_question_of_a_chat_is_told() {
+    let dir = temp_dir("agent-questions");
+    let (mut store, _) = open_store(
+        &dir,
+        history(true, Retention::Days(30), 500),
+        chats(true, Retention::Days(30)),
+    );
+    let (thread, first) = store.ask(None, "one", None).unwrap();
+    store.answered(first, "1", None).unwrap();
+    let (_, second) = store.ask(Some(thread), "two", None).unwrap();
+    store.turn_failed(second, "Cancelled").unwrap();
+    store.ask(Some(thread), "three", None).unwrap();
+    store.ask(None, "another chat", None).unwrap();
+    assert_eq!(store.questions(thread).unwrap(), ["one", "two", "three"]);
+}
+
+/// Spec 922, R-19, R-22: a sign-in under a label may be of another account, so the agent's chats that
+/// read that label can be read and not gone on with. A new chat can, and so can one of another
+/// account. Another account's disconnect leaves them; their own deletes them.
+#[test]
+fn a_new_sign_in_closes_its_chats() {
+    let dir = temp_dir("agent-signed-in-again");
+    let (mut store, _) = open_store(
+        &dir,
+        history(true, Retention::Days(30), 500),
+        chats(true, Retention::Days(30)),
+    );
+    let mut agents = |sources: &[&str]| {
+        let (thread, _) = store.ask(None, "When was my last lunch?", None).unwrap();
+        store.mark_agent(thread).unwrap();
+        for source in sources {
+            store.read_from(thread, source).unwrap();
+        }
+        thread
+    };
+    let read_it = agents(&["google:personal", "google:work"]);
+    let read_another = agents(&["google:personal"]);
+    let new = agents(&[]);
+    let broken = agents(&["google:work"]);
+    rusqlite::Connection::open(dir.join("history.sqlite3"))
+        .unwrap()
+        .execute(
+            "UPDATE chat_threads SET sources = 'not a list' WHERE id = ?1",
+            [broken],
+        )
+        .unwrap();
+
+    // Signed in twice more: the entry is there once.
+    store.signed_in_again("google:work").unwrap();
+    store.signed_in_again("google:work").unwrap();
+    let sources = store.mark(read_it).unwrap().sources.unwrap();
+    assert_eq!(
+        sources,
+        ["google:personal", "google:work", "google:work#earlier"]
+    );
+    let in_use = ["google:personal", "google:work"];
+    for (thread, goes_on) in [
+        (read_it, false),
+        (read_another, true),
+        (new, true),
+        (broken, false),
+    ] {
+        let mark = store.mark(thread).unwrap();
+        assert_eq!(mark.read_only_from(in_use), goes_on, "{:?}", mark.sources);
+    }
+
+    store.delete_account_threads("google:studio").unwrap();
+    assert!(store.mark(read_it).unwrap().agent, "it stays");
+    store.delete_account_threads("google:work").unwrap();
+    assert!(!store.mark(read_it).unwrap().agent, "it goes");
+    assert!(store.mark(read_another).unwrap().agent);
 }

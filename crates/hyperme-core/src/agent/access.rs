@@ -3,18 +3,25 @@
 //!
 //! The first read settles where the whole request, and its thread, may read from: one of HyperMe's
 //! connectors, one connector the user added, or the web. Every other source is taken away then and
-//! refused if called. Another of HyperMe's own connectors is refused too, until the check of what
-//! a read's arguments carry is in use (R-19, slice 6).
+//! refused if called. Each account of the connector is a source of its own (R-19): what one holds
+//! goes to another only as the check of a read's arguments lets it ([`super::check`]), and three
+//! words of it at most in the life of the chat.
+//!
+//! What is read is a [`Source`]. It gets [`Cleared`] places, which only this module makes, so no
+//! read can start without having gone through here: [`Access`] is the agent's one [`ToolRunner`].
 //!
 //! The app opens neither the web nor an added connector yet ([`Access::open_to`]).
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use futures_util::future::BoxFuture;
 use serde_json::Value;
 
+use super::check::{Check, Checked, NOT_NOTED};
 use super::label::{Label, Mark};
 use crate::chat::ToolRunner;
 use crate::commands::tools::{Tool, ToolSource};
+use crate::outgoing::{Left, Stopped};
 use crate::registry::{Connector, ToolAccess};
 use crate::sync::untrusted_text;
 
@@ -23,6 +30,14 @@ pub const READ_LIMIT: usize = 16_000;
 
 /// The one tool that reaches the web (R-27).
 pub const WEB_SEARCH: &str = "web_search";
+
+/// What the model hears of a read that did not run because of what it carried.
+const LIMIT: &str = "it did not run: this chat has searched for all the words it may that the \
+                     user did not write in it. Say that they have to give the words, \
+                     all in one message";
+const REFUSED: &str = "it did not run: it carried something you read somewhere else. Search with \
+                       the user's own words, or for a surname alone, or say what is missing";
+const LEFT_OUT: &str = "Some of the user's accounts were not searched.\n";
 
 /// Whether `tool` of `connector` only reads (R-17): HyperMe's own preset lists it as a read, no
 /// `[[actions]]` entry names it, and the user has not taken it away. His switch to Read makes no
@@ -51,6 +66,110 @@ impl Added<'_> {
     }
 }
 
+/// One thing the agent can read, such as the calendar.
+pub trait Source: Sync {
+    /// What the model is offered.
+    fn tool(&self) -> &Tool;
+
+    /// The accounts a read with `arguments` goes to, such as `google:personal`, or what is wrong
+    /// with them. It asks nobody anything.
+    fn goes_to(&self, arguments: &Value) -> Result<Vec<String>, &'static str>;
+
+    /// Reads from `places`, each with its own arguments, and gives what the model gets, in order.
+    /// What a service says of a failure stays out of it: only sentences of ours tell of one.
+    fn read(&self, places: Vec<Cleared>) -> BoxFuture<'_, Result<Vec<Piece>, &'static str>>;
+}
+
+/// An account a read may go to, and with what. Only [`Access`] makes one.
+pub struct Cleared {
+    source: String,
+    arguments: Value,
+}
+
+impl Cleared {
+    /// The account, such as `google:personal`.
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    /// The arguments to send, and to show in the step: never the ones the model wrote.
+    pub fn arguments(&self) -> &Value {
+        &self.arguments
+    }
+}
+
+impl std::fmt::Debug for Cleared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Cleared")
+            .field("source", &self.source)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A part of what a read gives the model.
+pub enum Piece {
+    /// Text that was read.
+    Read {
+        /// The account it came from.
+        source: String,
+        text: String,
+        /// The ids and addresses the service gave in it, taken from the fields that hold them.
+        ids: Vec<String>,
+    },
+    /// A sentence of ours, which holds nothing that was read.
+    Ours(&'static str),
+}
+
+impl Piece {
+    fn text(&self) -> &str {
+        match self {
+            Piece::Read { text, .. } => text,
+            Piece::Ours(text) => text,
+        }
+    }
+}
+
+impl std::fmt::Debug for Piece {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Piece::Read { source, .. } => f
+                .debug_struct("Read")
+                .field("source", source)
+                .finish_non_exhaustive(),
+            Piece::Ours(text) => f.debug_tuple("Ours").field(text).finish(),
+        }
+    }
+}
+
+/// What of a chat may have left. Its `Debug` holds none of it.
+pub struct Stored {
+    /// The words he did not say that the chat's searches have sent, `None` when that cannot be told.
+    pub words: Option<Vec<String>>,
+    /// Every question of the chat, as he wrote them, those of failed and cancelled answers too. Their
+    /// words are his.
+    pub questions: Vec<String>,
+}
+
+impl std::fmt::Debug for Stored {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Stored").finish_non_exhaustive()
+    }
+}
+
+/// The chat of a request, as it is stored. What cannot be stored before a read is not read.
+pub trait Thread: Sync {
+    fn mark(&self) -> Result<Mark, String>;
+
+    /// What the chat has sent and asked, both read at one moment.
+    fn left(&self) -> Result<Stored, String>;
+
+    /// Counts `new` words as sent, before they are. False when others than `saw` had left already.
+    fn reserve(&self, saw: &[String], new: &[String]) -> Result<bool, String>;
+
+    /// The chat holds something of `source` from here on (R-22).
+    fn read_from(&self, source: &str) -> Result<(), String>;
+}
+
 /// Where a read reads from.
 #[derive(Debug, Clone, Copy)]
 enum Place<'a> {
@@ -70,13 +189,6 @@ struct Held {
 }
 
 impl Held {
-    fn clean() -> Self {
-        Held {
-            label: Label::Clean,
-            connectors: Some(Vec::new()),
-        }
-    }
-
     /// What a thread holds, for a follow-up (R-25).
     fn stored(mark: &Mark) -> Self {
         let id = |source: &String| match source.split_once(':') {
@@ -124,48 +236,128 @@ impl Held {
     }
 }
 
+/// What HyperMe says of the reads the check did not let go, or not everywhere.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Unsent {
+    /// The chat has sent all the words it may.
+    pub limit: bool,
+    /// A read was not made for any other reason.
+    pub refused: bool,
+    /// The names of the accounts a read did not go to while it went to others.
+    pub left_out: Vec<String>,
+}
+
+impl Unsent {
+    /// Notes what the check said of one read. `Err` when it goes nowhere: what the model hears.
+    fn note(&mut self, checked: &Checked) -> Result<(), &'static str> {
+        if checked.passed.is_empty() {
+            let limit = |(_, why): &(String, Stopped)| *why == Stopped::TooManyWords;
+            if checked.refused.iter().any(limit) {
+                self.limit = true;
+                return Err(LIMIT);
+            }
+            self.refused = true;
+            return Err(REFUSED);
+        }
+        // One left out before and read now, as with fewer words, was not left out; the read it did
+        // not get was still not made.
+        let before = self.left_out.len();
+        self.left_out
+            .retain(|name| !checked.passed.iter().any(|(id, _)| name_of(id) == name));
+        self.refused |= self.left_out.len() < before;
+        for (account, _) in &checked.refused {
+            let name = name_of(account);
+            if !self.left_out.iter().any(|known| known == name) {
+                self.left_out.push(name.to_owned());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The name the user gave an account: `work` of `google:work`.
+fn name_of(account: &str) -> &str {
+    account.split_once(':').map_or(account, |(_, name)| name)
+}
+
 /// The reads of one request: what is offered, and the runner that runs nothing else, whatever was
 /// offered.
-#[derive(Debug)]
-pub struct Access<'a, R> {
+pub struct Access<'a> {
     connector: &'a Connector,
     added: &'a [Added<'a>],
     web: bool,
     held: Mutex<Held>,
-    tools: &'a [Tool],
-    /// Calls the connector. It gets the name the model used.
-    runner: &'a R,
+    sources: &'a [&'a dyn Source],
+    thread: &'a dyn Thread,
+    check: Check,
+    unsent: Mutex<Unsent>,
 }
 
-impl<'a, R> Access<'a, R> {
-    /// The reads of `connector` alone.
-    pub fn new(connector: &'a Connector, tools: &'a [Tool], runner: &'a R) -> Self {
+impl std::fmt::Debug for Access<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Access")
+            .field("sources", &self.sources.len())
+            .field("held", &self.held)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a> Access<'a> {
+    /// The reads of `connector` alone, out of `sources`, with what `thread` holds and has sent
+    /// (R-25). `his`: the message being answered. `earlier`: the answers the model is given again,
+    /// each with its account when that is known.
+    pub fn new(
+        connector: &'a Connector,
+        sources: &'a [&'a dyn Source],
+        thread: &'a dyn Thread,
+        his: &str,
+        earlier: Vec<(Option<String>, String)>,
+    ) -> Self {
+        // What cannot be read of the chat is taken the strict way: nothing more is read in it, or
+        // none but his words leave.
+        let held = thread.mark().map_or(
+            Held {
+                label: Label::Private,
+                connectors: None,
+            },
+            |mark| Held::stored(&mark),
+        );
+        let left = thread.left().map_or_else(
+            |_| Left::of_chat(None, Vec::new()),
+            |stored| Left::of_chat(stored.words, stored.questions),
+        );
         Access {
             connector,
             added: &[],
             web: false,
-            held: Mutex::new(Held::clean()),
-            tools,
-            runner,
+            held: Mutex::new(held),
+            sources,
+            thread,
+            check: Check::new(his, earlier, left),
+            unsent: Mutex::default(),
         }
     }
 
-    /// Opens the request to connectors the user added and to the web as well. It takes what the
-    /// thread holds, so that no follow-up is opened to them without it (R-25).
-    pub fn open_to(self, added: &'a [Added<'a>], web: bool, thread: &Mark) -> Self {
-        Access {
-            added,
-            web,
-            held: Mutex::new(Held::stored(thread)),
-            ..self
-        }
+    /// Opens the request to connectors the user added and to the web as well.
+    pub fn open_to(self, added: &'a [Added<'a>], web: bool) -> Self {
+        Access { added, web, ..self }
+    }
+
+    /// What HyperMe says of the reads that did not go, or not everywhere.
+    pub fn unsent(&self) -> Unsent {
+        self.notes().clone()
+    }
+
+    fn notes(&self) -> MutexGuard<'_, Unsent> {
+        self.unsent.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The tools to offer the model.
     pub fn offered(&self) -> Vec<&'a Tool> {
         let held = self.held();
-        self.tools
+        self.sources
             .iter()
+            .map(|source| source.tool())
             .filter(|tool| self.place(tool).is_some_and(|place| held.allows(place)))
             .collect()
     }
@@ -188,17 +380,81 @@ impl<'a, R> Access<'a, R> {
             ToolSource::BuiltIn => (self.web && tool.name == WEB_SEARCH).then_some(Place::Web),
         }
     }
+
+    /// The source whose tool the model calls `name`, and its place.
+    fn named(&self, name: &str) -> Option<(&'a dyn Source, Place<'a>)> {
+        let source = *self.sources.iter().find(|s| s.tool().name == name)?;
+        Some((source, self.place(source.tool())?))
+    }
+
+    /// Asked again at each call, not taken from what was offered. The label is set before the read
+    /// starts, so one that fails counts too.
+    fn enter(&self, name: &str) -> Result<(&'a dyn Source, Place<'a>), &'static str> {
+        let (source, place) = self
+            .named(name)
+            .ok_or("it is not a read, so it did not run")?;
+        let mut held = self.held();
+        if !held.allows(place) {
+            return Err(
+                "it did not run: this request already reads from somewhere else, and the two \
+                 never go together. Say what you found and what is missing",
+            );
+        }
+        held.take(place);
+        Ok((source, place))
+    }
+
+    /// The accounts a read may go to, each with the arguments to send, stored with the chat before
+    /// anything is asked of them. An added connector and the web are not checked: a request reads
+    /// one of them and nothing else.
+    async fn clear(
+        &self,
+        source: &dyn Source,
+        place: Place<'_>,
+        arguments: &Value,
+    ) -> Result<(Vec<Cleared>, bool), &'static str> {
+        let accounts = source.goes_to(arguments)?;
+        let checked = match place {
+            Place::Own(_) => {
+                let schema = &source.tool().schema;
+                let ask = self.check.ask(self.thread, &accounts, schema, arguments);
+                ask.await?
+            }
+            Place::Added(_) | Place::Web => Checked {
+                passed: accounts
+                    .into_iter()
+                    .map(|account| (account, arguments.clone()))
+                    .collect(),
+                refused: Vec::new(),
+            },
+        };
+        self.notes().note(&checked)?;
+        let mut places = Vec::new();
+        for (source, arguments) in checked.passed {
+            self.thread.read_from(&source).map_err(|_| NOT_NOTED)?;
+            places.push(Cleared { source, arguments });
+        }
+        Ok((places, !checked.refused.is_empty()))
+    }
 }
 
-impl<R: ToolRunner + Sync> ToolRunner for Access<'_, R> {
-    /// Runs a read. What it returns, an error's words included, comes from outside: it is cut to
-    /// [`READ_LIMIT`] and fenced as data (R-20).
+impl ToolRunner for Access<'_> {
+    /// Runs a read. What it returns comes from outside: it is cut to [`READ_LIMIT`] and fenced as
+    /// data (R-20). A failure is told in a sentence of ours.
     async fn run(&self, tool: &str, arguments: &Value) -> Result<String, String> {
-        let from = self.enter(tool)?;
-        match self.runner.run(tool, arguments).await {
-            Ok(content) => Ok(fenced(from, &content)),
-            Err(why) => Err(fenced(from, &why)),
+        let (source, place) = self.enter(tool)?;
+        let (places, left_out) = self.clear(source, place, arguments).await?;
+        let mut pieces = source.read(places).await?;
+        if left_out {
+            pieces.push(Piece::Ours(LEFT_OUT));
         }
+        self.check.gave(&pieces);
+        let text: String = pieces.iter().map(Piece::text).collect();
+        let from = match place {
+            Place::Own(connector) | Place::Added(connector) => connector.name.as_str(),
+            Place::Web => "the web",
+        };
+        Ok(fenced(from, &text))
     }
 
     fn closed(&self, tool: &Tool) -> bool {
@@ -207,9 +463,11 @@ impl<R: ToolRunner + Sync> ToolRunner for Access<'_, R> {
     }
 
     /// The private reads go before the web, whatever their order in the reply (R-24), and a source
-    /// with a label before one without.
+    /// with a label before one without. What the last reads gave counts as read from here on.
     fn together(&self, tools: &[&str]) {
-        let places: Vec<Place<'_>> = tools.iter().filter_map(|tool| self.named(tool)).collect();
+        self.check.next_reply();
+        let places = tools.iter().filter_map(|tool| self.named(tool));
+        let places: Vec<Place<'_>> = places.map(|(_, place)| place).collect();
         let own = places.iter().find(|p| matches!(p, Place::Own(_)));
         let first = own.or_else(|| places.iter().find(|p| matches!(p, Place::Added(_))));
         if let Some(place) = first {
@@ -218,34 +476,6 @@ impl<R: ToolRunner + Sync> ToolRunner for Access<'_, R> {
                 held.take(*place);
             }
         }
-    }
-}
-
-impl<'a, R> Access<'a, R> {
-    /// The place of the tool the model calls `name`.
-    fn named(&self, name: &str) -> Option<Place<'a>> {
-        self.place(self.tools.iter().find(|tool| tool.name == name)?)
-    }
-
-    /// Asked again at each call, not taken from what was offered. The label is set before the read
-    /// starts, so one that fails counts too. Gives the name of the place read.
-    fn enter(&self, name: &str) -> Result<&'a str, String> {
-        let place = self
-            .named(name)
-            .ok_or("it is not a read, so it did not run")?;
-        let mut held = self.held();
-        if !held.allows(place) {
-            return Err(
-                "it did not run: this request already reads from somewhere else, and the two \
-                 never go together. Say what you found and what is missing"
-                    .to_owned(),
-            );
-        }
-        held.take(place);
-        Ok(match place {
-            Place::Own(connector) | Place::Added(connector) => &connector.name,
-            Place::Web => "the web",
-        })
     }
 }
 

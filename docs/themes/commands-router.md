@@ -158,8 +158,15 @@ Not here: the tools a command calls on a connector
   R-17): HyperMe's own preset lists the tool as a read, no `[[actions]]` entry names it, and the user has not taken it away. A switch to Read
   or a server's own word never makes a read. The first read settles where the request and its follow-ups may read from: one of HyperMe's connectors, one
   the user added, or the web (R-24 to R-26). `access` holds that label, takes the other tools out of the next requests and refuses the call itself. The app opens
-  neither the web nor an added connector yet; `Access::open_to`, which does, cannot be called without the thread's stored mark. A second connector of
-  HyperMe's own is refused too, until slice 6 connects the check of R-19.
+  neither the web nor an added connector yet; `Access` takes the thread's mark itself. A second connector of HyperMe's own is refused too.
+- What the agent reads is an `access::Source`, and `Access` is its only `ToolRunner`: a source gets `Cleared` places, which only `Access` makes, so no
+  read skips the check of R-19 (`agent::check`, with the rules in `outgoing::Request`). Each account is a source. Every message the user wrote in the chat
+  gives words of theirs, an answer never; an address only when it is whole in one message, or all its parts are in the one being answered (a default
+  the owner can veto). In one search the free words are of one message. While the chat has read one account alone, a read of that account is not checked (`Check::ask` asks the stored chat each time). The question reaches the agent as `HisWords` (`his_words.rs`), made only from what holds one: a new way in needs its own constructor there. The words the user did not write
+  are three for the whole chat, stored with it before they are sent (`SqliteHistory::reserve_words`).
+- Signing in to an account again adds `<account>#earlier` to the sources of the chats that read it, before the token is saved (`connectors::SignInKeyStore`): they
+  can be read, not gone on with. It is Google's alone, the one connector the agent reads: a new way to sign in to one it reads must save its token through that
+  keychain. `setup::sign_in_account` takes only a `SignInStore`, which the plain Keychain store is not. `take_new_token` closes them once more after the token is saved and before the settings are, and both stop the agent's answers, never Chat's (`chats::cancel_agent_answers`).
 - Whether a request goes to Claude Code or Codex is `hyperme_core::agent::handoff::decide` (spec 922, R-36 to R-39, R-44): signals in, an ordered list of small rules.
   Only his own words, opening the request right after the name with a phrase of `PHRASES` and followed by one task with no pause in it, open it without asking. Everything else proposes, asks
   him something or stays with Hyper; an order in doubt never opens. A command that fits keeps its request (spec 922, R-36). The

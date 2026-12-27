@@ -53,7 +53,8 @@ pub struct Mark {
 
 impl Mark {
     /// Whether all that was read in the thread is known to come from `accounts` (R-19). An account
-    /// is told by the name the user gave it: signing in to another one under that name is not seen.
+    /// is told by the name the user gave it. Signing in again under that name adds `<account>#earlier`
+    /// to the thread's sources, which is never one of `accounts`.
     pub fn read_only_from<'a>(&self, accounts: impl IntoIterator<Item = &'a str>) -> bool {
         let accounts: Vec<&str> = accounts.into_iter().collect();
         self.sources

@@ -565,7 +565,7 @@ The slowest starts are `dayturn` (3.9 min), `tabturn` (3.0) and `chat` (2.9); se
 take about 4 minutes in each job. A new start goes in the half with less time.
 Part 3 holds `cards` (0.4's alerts) and `websheet`, whose Google account gives the end check a record.
 Part 1 took 28 minutes with `deep` and `giveway` (0.4's row 4, 27 December 2026).
-Part 2 also has `agent` (spec 922), not timed in it yet.
+Part 2 also has `agent` and `agenttwo` (spec 922), not timed in it yet.
 
 What read the whole run is read in each part: its Google record, its Keychain count, its packets and
 the tools the app started. The first part's check is `the_first_half_saw_nothing_forbidden`, the

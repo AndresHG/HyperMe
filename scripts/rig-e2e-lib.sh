@@ -71,6 +71,8 @@ tests="$tests agent_switch_model_refused"
 tests="$tests agent_door_closed agent_follow_up_refused_when_off agent_answers_from_calendar agent_cancel"
 tests="$tests agent_first_answer_kept_when_replaced agent_door_typed agent_data_path"
 tests="$tests agent_partial_list agent_whole_day_question_asks_no_model agent_needs_model"
+# Spec 922 (slice 6): the same with the calendar of two accounts, in a start of its own (`agenttwo`).
+tests="$tests agent_two_accounts agent_chat_of_an_account_turned_off agent_chat_after_a_new_sign_in"
 # Issue #1036: the cleanup model at its limit (429), with a cleanup fallback (`limit`) and without
 # one (`limitraw`), each in a start of its own.
 tests="$tests a_limit_is_cleaned_by_the_fallback a_limit_without_fallback_says_so"
@@ -8517,17 +8519,23 @@ agent_switch_model_refused() {
 # The `agent` start (scripts/rig-e2e.sh). Its account's name, and what is said, a transcript a press,
 # in the tests' order.
 AGENT_LABEL=diary
+# The other account of the `agenttwo` start, with the same calendar.
+# shellcheck disable=SC2034 # read by scripts/rig-e2e.sh too
+AGENT_SECOND=studio
 AGENT_ASK="Hyper, when did I last meet Lucía Prado?"
 # shellcheck disable=SC2034 # read by scripts/rig-e2e.sh, scenario
 AGENT_SPOKEN='["Hyper, when did I last meet Lucía Prado?", "Hyper, when did I last meet Lucía Prado?", "Hyper, what is a leap year?", "Hyper, how deep is the harbour?", "Hyper, when was my last dentist visit?", "Hyper, when did I see the dentist?", "Hyper, what is a leap year?", "Hyper, what is on today?", "Hyper, sort out the thing with the boxes"]'
-# Two years back, as the agent's model is told to start; days that only a search reaches.
-AGENT_FROM=$(python3 -c 'import datetime as d; print(d.date.today() - d.timedelta(730))')
 AGENT_STEP="Looking at your calendar: Lucía Prado"
 AGENT_A="You last had lunch with Lucía Prado in October."
 AGENT_BEFORE_A="Nothing earlier than that lunch."
 AGENT_DENTIST_A="You saw the dentist in September."
 AGENT_RUNS_A="You went for a morning run most days."
 AGENT_OTHER_A="Your calendar does not say."
+AGENT_TWO_ASK="Hyper, how long was the lunch with Lucía Prado?"
+AGENT_TWO_A="That lunch lasted an hour."
+# Four words nobody said, for a second look: one more than may go from one account to another.
+AGENT_TWO_MORE="Budget planning drawings figures"
+AGENT_LIMIT="I have reached the limit of words of my own"
 CHAT_LUCIA_A="I cannot see your past days."
 CHAT_HARBOUR_A="About twelve metres."
 AGENT_USED="Lunch with Lucía"
@@ -8552,21 +8560,23 @@ $AGENT_LABEL"
 # fits answers, so a follow-up's comes before its question's, and a draft's, whose request holds
 # the chat's earlier turns, before all.
 agent_script() {
-  local when words
-  for when in "meet Lucía" "dentist" "morning run"; do
+  local after when words
+  for when in "meet Lucía" "how long was" "dentist" "morning run"; do
     printf '[[commands]]\nwhen = "%s"\ntool = "work_it_out"\narguments = "{}"\n' "$when"
   done
   for when in "leap year" "the boxes"; do
     printf '[[commands]]\nwhen = "%s"\ntool = "just_dictation"\narguments = "{}"\n' "$when"
   done
-  while IFS='|' read -r when words; do
-    printf '[[commands]]\nwhen = "%s"\ntool = "read_calendar"\nafter = 0\n' "$when"
-    printf "arguments = '{\"words\":\"%s\",\"from\":\"%s\",\"to\":\"now\"}'\n" "$words" "$AGENT_FROM"
-  done << 'EOF'
-before that|Lucía Prado
-meet Lucía|Lucía Prado
-dentist|dentist
-morning run|Morning run
+  while IFS='|' read -r after when words; do
+    printf '[[commands]]\nwhen = "%s"\ntool = "read_calendar"\nafter = %s\n' "$when" "$after"
+    printf "arguments = '{\"words\":\"%s\",\"period\":\"past_2_years\"}'\n" "$words"
+  done << EOF
+0|before that|Lucía Prado
+0|meet Lucía|Lucía Prado
+0|how long was|Lucía Prado
+1|how long was|$AGENT_TWO_MORE
+0|dentist|dentist
+0|morning run|Morning run
 EOF
   printf '[[cleanup.replies]]\nsaid_has = "make it shorter"\ntext = "%s"\n' "$AGENT_DRAFT"
   # Only the agent's rules hold these words, so Chat's answer to the same question differs.
@@ -8577,6 +8587,7 @@ leap year|$AGENT_OTHER_A
 before that|${AGENT_BEFORE_A%.} [e2].
 morning run|${AGENT_RUNS_A%.} [e1].
 dentist|${AGENT_DENTIST_A%.} [e1].
+how long was|${AGENT_TWO_A%.} [e2].
 meet Lucía|${AGENT_A%.} [e2].
 EOF
   while IFS='|' read -r when words; do
@@ -8595,16 +8606,24 @@ bodies_of() { rig_get /rig/said | jq -c --arg m "$1" --argjson n "${2:-0}" '[.[]
 # tools_offered <model>: the names of the tools its last request offered, one a line.
 tools_offered() { bodies_of "$1" | tail -1 | jq -r 'fromjson | .tools[]?.function.name' 2> /dev/null; }
 # agent_searches <n> <words>: the calendar's searches for those words after the record's first <n>
-# lines, their arguments as JSON lines.
+# lines, their arguments as JSON lines. In either case of letters: once something was read, the check
+# writes a word he did not say in small ones (R-19).
 agent_searches() {
   record | tail -n +"$(($1 + 1))" | jq -c --arg w "$2" \
-    'select(.rpc == "tools/call" and .tool == "list_events" and .arguments.fullText == $w) | .arguments' 2> /dev/null
+    'select(.rpc == "tools/call" and .tool == "list_events" and (.arguments.fullText // "" | ascii_downcase) == ($w | ascii_downcase)) | .arguments' 2> /dev/null
 }
 # only_searches <words> <n>: the calls read, {tool, arguments} a line, are <n> searches of the
 # calendar for exactly those words, with no argument but the ones a search has.
 only_searches() {
-  jq -se --arg w "$1" --argjson n "$2" 'length == $n and all(.[]; .tool == "list_events" and .arguments.fullText == $w
+  jq -se --arg w "$1" --argjson n "$2" 'length == $n and all(.[]; .tool == "list_events"
+    and (.arguments.fullText // "" | ascii_downcase) == ($w | ascii_downcase)
     and (.arguments | keys - ["endTime", "fullText", "orderBy", "pageSize", "pageToken", "startTime"]) == [])' > /dev/null 2>&1
+}
+# searched_in <n>: how many pages of searches each account was asked for after the record's first <n>
+# lines, "<account> <words>:<pages>", in order. The app's own reads carry no words.
+searched_in() {
+  record | tail -n +"$(($1 + 1))" | jq -r 'select(.rpc == "tools/call" and .arguments.fullText != null)
+    | "\(.account) \(.arguments.fullText)"' 2> /dev/null | sort | uniq -c | awk '{ n = $1; $1 = ""; print substr($0, 2) ":" n }' | paste -sd '|' -
 }
 # turn_of <words>: the newest turn whose question holds them, "<thread> <the agent's: 0 or 1>
 # <state>:<message>".
@@ -9001,6 +9020,119 @@ agent_needs_model() {
   shot pill agent-needs-model
   clear_pill
   report agent_needs_model "$why"
+}
+
+# R-14, R-19 (slice 6): with the calendar of two accounts on, a question looks in both, each for two
+# pages. A second look with four words he did not say, which could carry what one account holds to the
+# other, asks neither: the answer comes with HyperMe's line on the limit. The model hears no account's
+# name.
+agent_two_accounts() {
+  local mark agent thread bodies searched part why=""
+  agent_opened || why="the switch was not saved"
+  mark=$(record_count)
+  agent=$(asked_of rig-agent)
+  thread=$(chat_asks two null "$AGENT_TWO_ASK")
+  if [ -z "$why" ] && ! is_number "$thread"; then
+    why="no chat of the agent's: $(answer two)"
+  elif [ -z "$why" ]; then
+    chat_page two_page "$thread"
+    bodies=$(bodies_of rig-agent "${agent:-0}")
+    searched=$(searched_in "$mark")
+    if ! until_n 15 page_has home "$AGENT_TWO_A"; then
+      why="Chat does not show the answer: $(home_words)"
+    elif ! page_has home "$AGENT_LIMIT"; then
+      why="Chat does not say \"$AGENT_LIMIT\": $(home_words)"
+    elif [ "$searched" != "$AGENT_LABEL Lucía Prado:2|$AGENT_SECOND Lucía Prado:2" ]; then
+      why="the calendars were searched so: $searched"
+    elif [ "$(grep -c . <<< "$bodies")" != 3 ]; then
+      why="the agent's model got $(grep -c . <<< "$bodies") requests, not three"
+    fi
+    for part in "$AGENT_LABEL" "$AGENT_SECOND"; do
+      if [ -z "$why" ] && grep -qF "$part" <<< "$bodies"; then why="the agent's model got \"$part\""; fi
+    done
+    shot home agent-two-accounts
+    gone_home
+  fi
+  report agent_two_accounts "$why"
+}
+
+# R-19, R-22 (slice 6): a chat that read one account, whose account then goes off while the other's goes
+# on: a follow-up is refused and says why, and neither the agent's model nor a calendar is asked.
+agent_chat_of_an_account_turned_off() {
+  local mark agent thread searched turns why=""
+  account_on() { # <slot> <label> <true|false>
+    invoke "$1" connectors_set_enabled "{\"account\":\"google:$2\",\"enabled\":$3}"
+    [ "$(answer "$1" | jq -r 'has("ok")' 2> /dev/null)" = true ] || why=${why:-"google:$2 was not set to $3: $(answer "$1")"}
+  }
+  agent_opened || why="the switch was not saved"
+  account_on off1 "$AGENT_SECOND" false
+  mark=$(record_count)
+  thread=$(chat_asks off2 null "$AGENT_ASK")
+  searched=$(searched_in "$mark")
+  if [ -z "$why" ] && ! is_number "$thread"; then
+    why="no chat of the agent's: $(answer off2)"
+  elif [ -z "$why" ] && [ "$searched" != "$AGENT_LABEL Lucía Prado:2" ]; then
+    why="with one account on, the calendars were searched so: $searched"
+  fi
+  account_on off3 "$AGENT_SECOND" true
+  account_on off4 "$AGENT_LABEL" false
+  if [ -z "$why" ]; then
+    mark=$(record_count)
+    agent=$(asked_of rig-agent)
+    invoke off5 chat_ask "{\"thread\":$thread,\"text\":\"And before that?\"}"
+    answer off5 > /dev/null
+    turns=$(turns_of "$thread")
+    searched=$(searched_in "$mark")
+    case "$turns" in
+      "answered:|failed:"*"a calendar it read is not on now"*) ;;
+      *) why="the chat's turns: $turns" ;;
+    esac
+    if [ -z "$why" ] && [ -n "$searched" ]; then
+      why="a calendar was searched: $searched"
+    elif [ -z "$why" ] && { ! is_number "$agent" || [ "$(asked_of rig-agent)" != "$agent" ]; }; then
+      why="the agent's model was asked: ${agent:-not read} requests before, $(asked_of rig-agent) after"
+    fi
+  fi
+  account_on off6 "$AGENT_LABEL" true
+  report agent_chat_of_an_account_turned_off "$why"
+}
+
+# R-19 (slice 6): one of the accounts a chat read is signed in again, through the sheet's own command and
+# the rig browser: a follow-up is refused and says why, and neither the agent's model nor a calendar is
+# asked. That the token goes through `SignInKeyStore` is held by a type (`setup::SignInStore`), not here.
+agent_chat_after_a_new_sign_in() {
+  local mark agent thread searched signed turns why=""
+  agent_opened || why="the switch was not saved"
+  mark=$(record_count)
+  thread=$(chat_asks again1 null "$AGENT_ASK")
+  searched=$(searched_in "$mark")
+  if [ -z "$why" ] && ! is_number "$thread"; then
+    why="no chat of the agent's: $(answer again1)"
+  elif [ -z "$why" ] && [ "$searched" != "$AGENT_LABEL Lucía Prado:2|$AGENT_SECOND Lucía Prado:2" ]; then
+    why="the calendars were searched so: $searched"
+  fi
+  if [ -z "$why" ]; then
+    signed=$(sign_in "$AGENT_SECOND" calendar)
+    echo "$signed" | jq -e 'has("ok")' > /dev/null 2>&1 || why="the sign-in through the rig browser answered: $signed"
+  fi
+  if [ -z "$why" ]; then
+    mark=$(record_count)
+    agent=$(asked_of rig-agent)
+    invoke again2 chat_ask "{\"thread\":$thread,\"text\":\"And before that?\"}"
+    answer again2 > /dev/null
+    turns=$(turns_of "$thread")
+    searched=$(searched_in "$mark")
+    case "$turns" in
+      "answered:|failed:"*"was signed in again"*) ;;
+      *) why="the chat's turns: $turns" ;;
+    esac
+    if [ -z "$why" ] && [ -n "$searched" ]; then
+      why="a calendar was searched: $searched"
+    elif [ -z "$why" ] && { ! is_number "$agent" || [ "$(asked_of rig-agent)" != "$agent" ]; }; then
+      why="the agent's model was asked: ${agent:-not read} requests before, $(asked_of rig-agent) after"
+    fi
+  fi
+  report agent_chat_after_a_new_sign_in "$why"
 }
 
 # These tests run in three starts of the app (scripts/rig-e2e.sh, start_of): the main one, `slow`
@@ -10972,6 +11104,8 @@ start_of() {
     agent_door_closed | agent_follow_up_refused_when_off | agent_answers_from_calendar | agent_cancel) echo agent ;;
     agent_first_answer_kept_when_replaced | agent_door_typed | agent_data_path) echo agent ;;
     agent_partial_list | agent_whole_day_question_asks_no_model | agent_needs_model) echo agent ;;
+    agent_two_accounts | agent_chat_of_an_account_turned_off) echo agenttwo ;;
+    agent_chat_after_a_new_sign_in) echo agenttwo ;;
     the_languages_switch_reaches_the_next_dictation) echo languages ;;
     the_apps_tools_are_the_systems | the_reopen_script_opens_a_bundle) echo "" ;;
     a_link_opens_in_the_browser | show_in_finder_opens_the_folder) echo "" ;;
@@ -10993,7 +11127,7 @@ half_of_start() {
     paragraphs | auto | nokey | keysave | panel | dayturn) echo 1 ;;
     # Named ahead of their tests, so that the branches of 0.4 don't each change this list.
     meetings | giveway | deep) echo 1 ;;
-    rebuild | selected | deepred | agent) echo 2 ;;
+    rebuild | selected | deepred | agent | agenttwo) echo 2 ;;
     tabturn | panel-twelve | panel-http | empty | historyoff | dictations | chat) echo 2 ;;
     idle | size | update | hidden | countdown | stall) echo 2 ;;
     # The alerts take 24 minutes. They have no Google account, and the end check needs a record of one.
