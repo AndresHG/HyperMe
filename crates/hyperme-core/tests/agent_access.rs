@@ -1665,7 +1665,7 @@ fn one_letter_or_figure_always_costs() {
     assert_eq!(spend("C++"), (true, spent(&["b", "c++"])));
     assert_eq!(spend("plan B C++"), (true, spent(&["b", "c++"])), "again");
     assert_eq!(spend("7"), (true, spent(&["b", "c++", "7"])));
-    assert_eq!(spend("B B").0, false, "twice in one call");
+    assert!(!spend("B B").0, "twice in one call");
     // Before another source was read nothing costs.
     let mut request = Request::new(his);
     assert!(ask(&mut request, "github", &query("B B 7 C++")).is_ok());
