@@ -88,8 +88,8 @@ def whose(path, heard, heard_rate, at_ms, kept):
     _, tone, first, theirs, _ = look(other, heard_rate)
     if not tone or first:
         return "unknown"
-    ours = [mark(pcm, rate, h) for h in holes]
-    theirs = [mark(other, heard_rate, h) for h in theirs]
+    ours = [mark(pcm, rate, h, n) for h, n in zip(holes, holes[1:] + [None])]
+    theirs = [mark(other, heard_rate, h, n) for h, n in zip(theirs, theirs[1:] + [None])]
     print(f"  (ms, silence in ms, jump) here {ours}, there {theirs}", file=sys.stderr)
     # The two clocks are apart by one amount for the whole recording: the one that pairs most of the holes.
     apart = [t[0] - o[0] for o in ours for t in theirs if abs(t[0] - o[0] - before) <= SAME_MS]
@@ -126,17 +126,19 @@ def alike(ours, theirs, apart):
     return abs(math.remainder(theirs[2] - ours[2], 2 * math.pi)) <= ALIKE_RADIANS
 
 
-def mark(pcm, rate, hole):
+def mark(pcm, rate, hole, following=None):
     """A hole's place in ms, its silence in ms, and how far the wave jumps over it, from its own samples.
 
     Holes a few ms apart are one to `look`: the silence is the sum of theirs, so that one more shows.
+    It is looked for up to where the `following` hole's begins, so that none is counted twice.
     """
     hop = rate * HOP_MS // 1000
     begin, end = max(0, (hole[0] - WINDOW_HOPS - 1) * hop), min(len(pcm), (hole[1] + WINDOW_HOPS) * hop)
+    until = min(end, max(hole[1] + 1, following[0] - WINDOW_HOPS - 1) * hop) if following else end
     silent = run = 0
     at = None
-    for i in range(begin, end + 1):
-        if i < end and abs(pcm[i]) < QUIET:
+    for i in range(begin, until + 1):
+        if i < until and abs(pcm[i]) < QUIET:
             run += 1
             continue
         if run * 1000 >= QUIET_MS * rate:
