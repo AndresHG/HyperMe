@@ -54,8 +54,8 @@ const CODE: [&str; 11] = [
     "code", "codigo", "pin", "otp", "clave", "token", "secret", "pass", "key", "cvv", "cvc",
 ];
 /// Of those, the ones that say little: "key customers", "the date pass 2027". Only a value right
-/// beside them counts, or one with letters and digits.
-const WEAK: [&str; 3] = ["key", "pass", "clave"];
+/// beside them counts, one with letters and digits, or a long number written in one piece.
+const WEAK: [&str; 2] = ["key", "pass"];
 const ACCOUNT: [&str; 6] = ["account", "acct", "cuenta", "card", "tarjeta", "ssn"];
 
 /// The text without its secrets.
@@ -91,6 +91,7 @@ pub fn cut(text: &str) -> String {
         out.push(words(&without_code(
             line,
             of_code || code,
+            code,
             of_account || account,
         )));
         account = of_account;
@@ -123,8 +124,9 @@ fn digits(word: &str) -> usize {
     word.chars().filter(char::is_ascii_digit).count()
 }
 
-/// The line without the codes and account numbers it names.
-fn without_code(line: &str, code: bool, account: bool) -> String {
+/// The line without the codes and account numbers it names. `begins`: the line before ended by naming
+/// a code, so this one may begin with it.
+fn without_code(line: &str, code: bool, begins: bool, account: bool) -> String {
     let all = split(line);
     // "Clave de acceso: tulipan", "token=x".
     for (n, (space, word)) in all.iter().enumerate() {
@@ -142,7 +144,7 @@ fn without_code(line: &str, code: bool, account: bool) -> String {
         if more && !value.starts_with("//") && says {
             let before = all[..n].iter().flat_map(|(s, w)| [*s, *w]);
             let sign = &word[name.len()..=name.len()];
-            let before = without_code(&before.collect::<String>(), true, account);
+            let before = without_code(&before.collect::<String>(), true, begins, account);
             return format!("{before}{space}{name}{sign} {CUT}");
         }
     }
@@ -185,16 +187,22 @@ fn without_code(line: &str, code: bool, account: bool) -> String {
         let is = |at: usize| all.get(at).is_some_and(|w| matches!(w.1, "is" | "es"));
         // "We pass 12500 units" gives none.
         let named = |w: &str| has(w, &CODE) && (n + 1 == all.len() || !has(w, &WEAK));
-        let given = n > 0 && (is(n - 1) || named(all[n - 1].1)) || digits(word) > 3 && is(n + 1);
+        let letters = word.contains(char::is_alphabetic);
+        let given = n > 0 && (is(n - 1) || named(all[n - 1].1))
+            || digits(word) > 3 && is(n + 1)
+            || begins && n == 0 && (letters || digits(word) > 2);
         let bare = word.trim_matches(|c: char| !c.is_alphanumeric());
         let year = bare.len() == 4 && (bare.starts_with("19") || bare.starts_with("20"));
         let alone = strong && !phone && !year;
         let time = word.contains(':');
-        let mixed = word.contains(char::is_alphabetic) && word.len() > 5;
+        // "K7P2" is one, and "4th" is none.
+        let capital = strong && bare.len() > 3 && bare.contains(char::is_uppercase);
+        let mixed = letters && (word.len() > 5 || capital);
+        let whole = bare.len() > 5 && bare.chars().all(|c| c.is_ascii_digit()) && !phone;
         digits(word) > 0
             && !ordinary(word)
             && !time
-            && (given || mixed || alone && digits(word) > 3)
+            && (given || mixed || whole || alone && digits(word) > 3)
             || alone && number(word) && run > 3
     })
 }
@@ -272,10 +280,10 @@ fn plain(word: &str) -> String {
     let bare = inside.trim_start_matches('/');
     if let Some((site, path)) = bare.split_once(['/', '?', '#']) {
         // "link:acme.test:8443/…"
-        let port = |c: char| c.is_ascii_digit() || c == ':';
-        let host = site
-            .split_once(':')
-            .map_or(site, |_| site.trim_end_matches(port));
+        let host = match site.rsplit_once(':') {
+            Some((host, port)) if port.chars().all(|c| c.is_ascii_digit()) => host,
+            _ => site,
+        };
         let last = host.rsplit('.').next().unwrap_or(host);
         let named =
             host.contains('.') && last.len() > 1 && last.chars().all(|c| c.is_ascii_alphabetic());
