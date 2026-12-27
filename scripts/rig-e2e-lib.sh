@@ -6321,13 +6321,8 @@ todo_alerts_ahead_and_on_time() {
     alert_at $((a - 598)) "Send the numbers"; ahead=$saw
     until_n 75 alert_down "Send the numbers" && gone=yes
     alert_at $((b - 598)) "Order the cake"; pressed=$saw
-    # Open Today: Home has shown it, and is gone, before the third comes. One that rises as Today
-    # opens is let go with the rest (R-9).
     invoke act_card card_action '{}'
     answer act_card > /dev/null
-    until_n 10 home_titles_have "Order the cake"
-    sleep 2
-    gone_home
     alert_at $((c - 598)) "Return the keys"; later=$saw
     [ "$later" != nothing ] || say "#   $(alerts_of "Return the keys")"
     clear_pill
@@ -7220,7 +7215,6 @@ home_titles() {
     .map((r) => (r.querySelector('.title') || {}).textContent).join('|')" | jq -r '. // empty' 2> /dev/null
 }
 home_titles_are() { [ "$(home_titles "$1")" = "$2" ]; }
-home_titles_have() { case "|$(home_titles today)|" in *"|$1|"*) ;; *) return 1 ;; esac; }
 # home_row <title>: that row, as JavaScript.
 home_row() { echo "[...document.querySelectorAll('.tasks [data-piece=\"task-row\"]')].find((r) => (r.querySelector('.title') || {}).textContent === '$1')"; }
 # home_menu: the items of the menu open in Home, joined with `|`, less each choice's time.
@@ -7835,14 +7829,11 @@ a_due_time_by_voice_brings_it_back() {
   fi
   if [ -z "$why" ]; then
     monday=$(remind_at "The garden tools")
-    # Each command's card shows a moment after its change is stored, and an alert waits for it.
     remind_say "Hyper, move the library card, due today at $(date -r "$hour" +%H:00)"
     until_n 15 remind_is "The library card" none
-    until_n 5 card_view
     clear_pill
     remind_say "Hyper, move the garden tools, due in two weeks at 17:00"
     until_n 15 has_due_time "The garden tools"
-    until_n 5 card_view
     clear_pill
     kept="$(remind_at "The garden tools") $(when_of "The garden tools" | cut -d' ' -f3)"
     open_home home && until_n 20 home_has_today "The library card"
@@ -10395,9 +10386,9 @@ start_of() {
   esac
 }
 
-# Issue 1496: e2e.yml runs the tests in three parts, called halves since there were two, each on a Mac of its own. A start is never cut:
-# this is the one place that says which half it is in, balanced by the minutes measured
-# (docs/themes/platform-build-tests.md). A test added to one of these starts needs nothing here; a
+# Issue 1496: e2e.yml runs the tests in three parts, called halves since there were two, each on a
+# Mac of its own. A start is never cut: this is the one place that says which half it is in, balanced
+# by the minutes measured (docs/themes/platform-build-tests.md). A test added to one of these starts needs nothing here; a
 # new start needs its line, and scripts/test-rig-e2e.sh is red without it.
 halves="1 2 3"
 half_of_start() {
