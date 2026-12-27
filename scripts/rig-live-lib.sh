@@ -1210,6 +1210,11 @@ later_elsewhere_verdict() {
   local d=$1 bad=0
   [ -r "$d/started" ] || { echo "not measured: the app did not start for the alerts"; return 3; }
   if ! grep -q "In 1 hour" "$d/opened.txt" 2> /dev/null; then echo "a real ⌘K did not open the choices: '$(head -c 200 "$d/opened.txt" 2> /dev/null)'"; bad=1; fi
+  # Without it the choices rightly stay, and what follows would say nothing of the app.
+  if [ "$(cat "$d/clicked" 2> /dev/null)" != yes ]; then
+    echo "the check made no click into the fixture: $(cat "$d/clicked" 2> /dev/null)"
+    return 1
+  fi
   if grep -q "In 1 hour" "$d/after.txt" 2> /dev/null; then echo "the choices are still open after the click"; bad=1; fi
   alert_keys_kept "$d" after || bad=1
   if [ "$(cat "$d/kept" 2> /dev/null)" != yes ]; then echo "the click put the to-do off"; bad=1; fi
@@ -1910,6 +1915,12 @@ report_check() {
   local name=$1 why status=0
   shift
   why=$("$@") || status=$?
+  # Whatever the verdict read, green too: it may rest on a click that never was.
+  if [ -s "${missed_clicks:-}" ]; then
+    status=1
+    why="a click was asked for and not made: $(tr '\n' ';' < "$missed_clicks") $why"
+    : > "$missed_clicks.told"
+  fi
   # #1221: a click that left the button down is named with every check of that start of the app
   # that is not green: a run clicks first and reports its checks after.
   if [ "$status" -ne 0 ] && [ -s "${stuck_clicks:-}" ]; then why="#1221, $(tr '\n' ';' < "$stuck_clicks") $why"; fi
@@ -1917,6 +1928,23 @@ report_check() {
   # scripts/rig-live.sh notes the screen after each check (where the desktop prompt and the
   # fixture are); the offline tests define no such hook.
   if declare -F live_after_check > /dev/null; then live_after_check "$name"; fi
+}
+
+# missed_click <why>: a click, double-click or drag that a check asked for and that was not made (a window
+# over its spot, no point for it, or the gesture failed). Every check reported next is red with it, until the
+# app's next start: a check once went on without its click and its verdict spoke of the app (runs
+# 52054337583, 52064110191). In files, since some callers run in a subshell; not on stdout, which they keep.
+missed_click() {
+  if [ -n "${missed_clicks:-}" ]; then
+    forget_told_clicks
+    echo "$1" >> "$missed_clicks"
+  fi
+  echo "#   a click was asked for and not made: $1" | tee -a "$tap" >&2
+}
+# forget_told_clicks: the missed clicks that a check has already reported are gone; one not reported yet
+# stays, over a start of the app too, since a run of several starts reports its checks at its end.
+forget_told_clicks() {
+  if [ -e "$missed_clicks.told" ]; then rm -f "$missed_clicks.told"; : > "$missed_clicks"; fi
 }
 
 # #1221: the left button, `up` or `down`, as the window server has it; empty when it cannot be read.
@@ -1955,7 +1983,7 @@ start_click_word() {
 # clicked. A button that cannot be let go stays in <stuck file>.
 start_click() {
   if ! until_n 3 fixture_under "$1" "$2"; then
-    say "#   #1221: no click in the app's start: the fixture is not under $1 $2"
+    missed_click "in the app's start (#1221): the fixture is not under $1 $2"
     return
   fi
   say "#   #1221: the click in the app's start comes $(($(now_ms) - ${app_started_ms:-0})) ms after it"
