@@ -429,7 +429,7 @@ pub async fn check(
 
     // Over every run.
     let runs = [
-        &main, &open, &failing, &silent, &mention, &slash, &part, &gone, &stopped,
+        &main, &open, &theirs, &failing, &silent, &mention, &slash, &part, &gone, &stopped,
     ];
     let runs = runs.into_iter().chain(&unread).chain(&refused);
     let runs: Vec<&Ran> = runs.collect();
