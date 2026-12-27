@@ -134,6 +134,9 @@ enum OffscreenRender {
     /// by this measure rather than by its bytes (CARenderer's bytes vary from run to run).
     static func compared(_ render: String, with reference: String, difference: Double) {
         print("look-render: \(render) \(reference) \(difference)")
+        // At once, line by line: into a pipe the output leaves 16,384 bytes at a time, in the middle of a
+        // line, where XCTest's own messages then come in, and that render reads as not made.
+        fflush(stdout)
     }
 
     static func reference(_ name: String) throws -> CGImage {
