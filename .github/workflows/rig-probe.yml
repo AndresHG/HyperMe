@@ -100,26 +100,27 @@ jobs:
     env:
       RECORDS_FOR: |
         -----BEGIN CERTIFICATE-----
-        MIIDoDCCAggCCQDBnzgMolxoIDANBgkqhkiG9w0BAQsFADASMRAwDgYDVQQDDAdv
-        bmUtcnVuMB4XDTI2MTIyNzE5NDEyOFoXDTI3MDMyNzE5NDEyOFowEjEQMA4GA1UE
-        AwwHb25lLXJ1bjCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBALj3QSqo
-        nmODI+nWgHZTJaHWeNscP1EfWnjp7vTcoTF4a0u1irGIMEk7v+r2zgxLKWB10vuX
-        Y9JI7dINSzNhSXOmg8Syoevdq16sMb1DId2ZQveurI117gECdZhjlxvFm5b8kB66
-        fHFQymXqVBbU06cFP3nlEFA06M//GoeTwxlIib42PqktNZQ+EWI4vEbLq4KtIroO
-        wAmPjiBxhIH86VJCIHhuw/xWDpUD0FTq5hFYHOTu3Q+iQ27JI15XrLLYRi94STv0
-        GKklv+JxVAUtMlT2gM50+DMkXjVhWsW2FU5KFuXy4nT45t7uWBVD1eCB0gINwO2h
-        A4Z60e8CXJC4gmn9vAdl+efOWRMZsEi/jkWJO34hjB6UQ+M6SA+qB1PPZ5HeJE/6
-        jBO+HajlyyVCbxkAt2byC89h43Qy4pdvqS5cYfgEcAGbWhClVuMNLRT8Ab6z0G4Q
-        USsCf5x1wVomUw7KRkAr4dfhPlDSi4rMcM5YTz39Jots9M/AGQ67O8HNfQIDAQAB
-        MA0GCSqGSIb3DQEBCwUAA4IBgQB+qshViZ9BU5GvYx2yuuFPQjqeBgBhdY1drcpO
-        E9cK3QFeycUt3Nr9A7HhuLf3SRoXcdZNfuAJSoGLK4BYUnpF358bgnGWTTiEjteH
-        OUlk11mFIOGHty+2woFcFwnyPEBh4kzNaVD8w1C17tLntReAwws0idicUxhTAAWC
-        12HpZ35Tlo8L5vYPlifgE3bN8Ugp42WDIlFzBQeqari5m7y+BsKYSs/i235COWfM
-        f32gPBKLNhM81023wfI5cY1DaWtuDr8WlJDDtJ0XcODuZMe8kpMhUFdzLy88BbvW
-        hKyXVkdKjgnhx2mKfYzmZwJonGPakfnPFzc2fEnnRbF/UaMvV3hiEd9PFonSKsog
-        qMWn5jsxj/09O6dKEagNJhUTR960dmvsQ00BFSGLWibVeh5wbVEO3X+60qJOgWVX
-        w+npFDIoeN4bn+/fyigXGXmf2ScH2F+GxnGKes2Mhb0dtW31asl24Se4kcQHS3Tl
-        4UeYCQiGHIRiR6Bc8nU4enz/rU0=
+        MIID5DCCAkygAwIBAgIUbxbf2TtrB6qgnjzXUPQ11aOsZaEwDQYJKoZIhvcNAQEL
+        BQAwEjEQMA4GA1UEAwwHb25lLXJ1bjAeFw0yNjEyMjcyMjIxMTBaFw0yNzAzMjcy
+        MjIxMTBaMBIxEDAOBgNVBAMMB29uZS1ydW4wggGiMA0GCSqGSIb3DQEBAQUAA4IB
+        jwAwggGKAoIBgQCTNEIXcKP59gdPw9BrFXUn4k4qaGQPyDAPQI+auoJ0fOsW4qel
+        gy7lt4u7RyflwoNCGRZPNzjwzKGxM0F0DgXzU+P0z4HmwLqVaPysNdLAs0SGOc+g
+        fES5UjlTbJPD5pOK7qtxXmDKFlsMgFQQ4GoUCHvQSISUNQhreb8Sgd8lgz1h6hvy
+        jpfbvLfrSjLyL9Cv7bEnfIRvTpXsymFqrJqw4ne/B7hssqZiXqePKGtgFvQkCwoF
+        zzHosfurp7rrkiIaNA4xwBgqlji+for0SnK0YyJY58DLy0mTbY41+ExNQt/eJuI1
+        Bfg7YboBASWGYcS+ApEWpIPYs1LyjM5FKzQ5C/BUuJ9HYJ7Tix6VRdLtQ59D50hV
+        KAW0u6gGn7+mFO9S0iumr5rqw+rQMAg8zXt0suFVUA3rfgyhGEnrEhfKUbf9uw4s
+        aBOvgZuSRsV3tyWDugLSHn0Ooiu0u/IwaFVxOKsYwSHUc90PqEWb6tiw+PuuIS/d
+        jH6sR44GVGR5ZPkCAwEAAaMyMDAwHQYDVR0OBBYEFIMdxH7GYPJePEteiSfj6tZS
+        ycq9MA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggGBACoawiQ+IPNV
+        54LulYwhPFtfS+6CzA8J39B1yDyRP+HMbyflOwK6KXxYAOWWveGFlDPjElYVOvfP
+        34GnYmyZ71CRb2amhBi9rmvAKLbaT2nEIkHfAIVRNXHbFSYgamz14StNmDUXG/TV
+        k0IHXQAxOHrLTh9S6T2XP3UX6UaH8o/FGiBJRFsPeesAcLWHGRXHAcH97goDgplu
+        aqajiUUO/3Nc4y2DYiCmIrzHFULYKICWbQb3fD7ZYukyQDr3MsjoW9tCDxMxz1LP
+        ApewTmx5uF5DHR2NtdeXbMwDffuabbftgj9wc70V8nqi0VKqoZTrhw7ATGcKZFVc
+        AgGTaqG0vmo/Cg854XypiC/2iBFnNnAkhOYlKE3FyKMSzCKWxbNg19A85aJBEALB
+        23FrhovwUXFFP9SQYv4hO84+Wv8uoDni5KRWdfR8WJVQwyqmUAWe4vRgsKcv5J7l
+        ow+r+5XPOflzl1b8WThLz0FNA3B5leclcxRscojnNessLil8QK7o4w==
         -----END CERTIFICATE-----
     steps:
       # The job's token does not stay on the disk of a Mac where another maker's program runs.

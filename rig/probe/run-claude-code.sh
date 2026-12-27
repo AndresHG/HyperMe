@@ -95,10 +95,11 @@ who() { clean HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 perl 
 
 # on_purpose HOST: Claude Code itself tries to connect to a place where nobody is.
 mkdir -p "$out/empty-home"
+# shellcheck disable=SC2046 # three variables, and no space in any
 on_purpose() {
   within 20 env -i HOME="$out/empty-home" USER="$user" LANG=en_US.UTF-8 TMPDIR="$TMPDIR" PATH=/usr/bin:/bin \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_AUTOUPDATER=1 ANTHROPIC_API_KEY=made-up \
-    ANTHROPIC_BASE_URL="http://$1:9" HTTPS_PROXY="http://$control_first:9" "$claude" -p hello \
+    $(towards "$1") "$claude" -p hello \
     < /dev/null > /dev/null 2>&1
 }
 

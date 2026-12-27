@@ -76,7 +76,10 @@ here=$(line 'lo0, proc claude:80, svc BE, out' '127.0.0.1.5001: Flags [S], lengt
 child=$(line 'en0, proc curl:81, svc BE, out' '203.0.113.7.443: Flags [S], length 0')
 helps=$(line 'en0, proc com.apple.Helper:82, eproc claude:80, svc BE, out' '203.0.113.7.443: Flags [S], length 0')
 asks=$(line 'en0, proc mDNSResponder:3, eproc claude:80, svc BE, out' '10.0.0.1.53: 7+ A? example.com. (30)')
-asks_on_purpose=$(line 'en0, proc mDNSResponder:3, eproc claude:80, svc BE, out' '10.0.0.1.53: 7+ A? on-purpose.invalid. (30)')
+# Asked for by another program, or only answered: neither shows that a lookup of Claude Code's is seen.
+asks_other=$(line 'en0, proc mDNSResponder:3, eproc curl:81, svc BE, out' '10.0.0.1.53: 7+ A? on-purpose.example.com. (40)')
+answered=$(line 'en0, proc mDNSResponder:3, eproc claude:80, svc BE, in' '10.0.0.2.5000: 7 NXDomain* 0/1/0 A? on-purpose.example.com. (90)')
+asks_on_purpose=$(line 'en0, proc mDNSResponder:3, eproc claude:80, svc BE, out' '10.0.0.1.53: 7+ A? on-purpose.example.com. (40)')
 own_more=$(line 'en0, proc claude:80, svc BE, out, re' '203.0.113.7.443: Flags [S], length 0')
 first_more=$(line 'en0, proc claude:71, svc BE, out, so' '192.0.2.1.9: Flags [S], length 0')
 comes=$(line 'en0, proc AssetSomething:9, svc BE, in' '10.0.0.2.5005: Flags [.], length 0')
@@ -88,19 +91,28 @@ watch() { # want why errors line...
   printf '%s\n' "$@" > "$work/network"
   expect "$want" "$why" network_word "$work/network" "$errors"
 }
-watch holds "only a known program went out" "$work/kept" "$first" "$runner" "$here" "$comes" "$asks_on_purpose" "$last"
-watch broken "it connected to somebody" "$work/kept" "$first" "$own" "$last"
-watch holds "tcpdump says more of the first one" "$work/kept" "$first_more" "$last"
-watch broken "tcpdump says more of its connection" "$work/kept" "$first" "$own_more" "$last"
-watch broken "it asked for a name" "$work/kept" "$first" "$asks" "$last"
-watch broken "a helper connected for it" "$work/kept" "$first" "$helps" "$last"
-watch unlisted "a program it may have started went out" "$work/kept" "$first" "$child" "$last"
-watch void "the watch missed the first one made on purpose" "$work/kept" "$runner" "$last"
-watch void "the watch had ended before the last" "$work/kept" "$first" "$runner"
-watch void "the watch lost some" "$work/dropped" "$first" "$last"
-watch void "the watch was cut off" "$work/empty" "$first" "$last"
+watch holds "only a known program went out" "$work/kept" "$asks_on_purpose" "$first" "$runner" "$here" "$comes" "$last"
+watch broken "it connected to somebody" "$work/kept" "$asks_on_purpose" "$first" "$own" "$last"
+watch holds "tcpdump says more of the first one" "$work/kept" "$asks_on_purpose" "$first_more" "$last"
+watch broken "tcpdump says more of its connection" "$work/kept" "$asks_on_purpose" "$first" "$own_more" "$last"
+watch broken "it asked for a name" "$work/kept" "$asks_on_purpose" "$first" "$asks" "$last"
+watch broken "a helper connected for it" "$work/kept" "$asks_on_purpose" "$first" "$helps" "$last"
+watch unlisted "a program it may have started went out" "$work/kept" "$asks_on_purpose" "$first" "$child" "$last"
+watch void "the watch missed the first one made on purpose" "$work/kept" "$asks_on_purpose" "$runner" "$last"
+watch void "the watch had ended before the last" "$work/kept" "$asks_on_purpose" "$first" "$runner"
+watch void "the watch lost some" "$work/dropped" "$asks_on_purpose" "$first" "$last"
+watch void "the watch was cut off" "$work/empty" "$asks_on_purpose" "$first" "$last"
+watch void "the name was never looked up on purpose" "$work/kept" "$first" "$runner" "$last"
+watch void "another program looked it up" "$work/kept" "$first" "$asks_other" "$last"
+watch void "only the answer was seen" "$work/kept" "$first" "$answered" "$last"
+watch void "nothing was done on purpose at the end but the lookup" "$work/kept" "$first" "$asks_on_purpose" "$first_more"
 expect void "the watch saw nothing" network_word "$work/empty" "$work/kept"
 expect void "there was no watch" network_word "$work/nothing" "$work/nothing"
+
+# The run of 27 December 2026 sent its last one to the proxy, which was the first one's address: whichever
+# way Claude Code takes, it ends at the one place that is looked for.
+expect "ANTHROPIC_BASE_URL=http://192.0.2.7:9 HTTP_PROXY=http://192.0.2.7:9 HTTPS_PROXY=http://192.0.2.7:9" \
+  "all ways lead to the same place" towards 192.0.2.7
 
 # 81's parent has ended, and 84's had before the first look: only its group is left.
 printf '%s\n' '12:00:00 1 0 1 /sbin/launchd' '12:00:01 80 1 80 /t/bin/claude' '12:00:02 81 80 80 claude' \
@@ -123,7 +135,7 @@ for name in contract contract-by-script; do
 done
 echo "the script started 7 times and joined 7" >> "$saved/contract-by-script.txt"
 echo '{"loggedIn": true, "authMethod": "claude.ai"}' | tee "$saved/login-before.txt" > "$saved/login-after.txt"
-printf '%s\n' "$first" "$last" > "$saved/network.txt"
+printf '%s\n' "$first" "$asks_on_purpose" "$last" > "$saved/network.txt"
 cp "$work/kept" "$saved/network-errors.txt"
 cp "$work/seen" "$saved/left-on-purpose.txt"
 : > "$saved/left.txt"
@@ -135,7 +147,7 @@ for name in contract.txt contract-status.txt contract-by-script.txt contract-by-
   expect "not passed" "$name was not saved" whole "$saved"
   mv "$work/away" "$saved/$name"
 done
-printf '%s\n' "$first" "$child" "$last" > "$saved/network.txt"
+printf '%s\n' "$first" "$asks_on_purpose" "$child" "$last" > "$saved/network.txt"
 expect "not passed" "an unknown program went out" whole "$saved"
 known_programs="$known_programs curl"
 expect passed "a person has said that it was not Claude Code's" whole "$saved"
@@ -156,7 +168,7 @@ fresh() { # a run's folder with its saved files, judged as passed unless a word 
   mkdir "$open" "$open/bin"
   cp "$saved"/*.txt "$open/"
   echo "never" > "$open/bin/claude"
-  printf '%s\n' "$first" "$last" > "$open/network.txt"
+  printf '%s\n' "$first" "$asks_on_purpose" "$last" > "$open/network.txt"
   judged "$open" > "$open/judged.txt"
   if [ -n "${1:-}" ]; then echo "one more|$1" >> "$open/judged.txt"; fi
   printf '| a question | holds |\n\nVerdict: **passed**\n' > "$open/summary.md"

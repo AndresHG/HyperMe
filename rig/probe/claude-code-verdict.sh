@@ -50,8 +50,10 @@ left_word() {
 # The two addresses the connections made on purpose go to. Kept for documents: nobody is there.
 control_first=192.0.2.1
 control_last=198.51.100.1
-# A name that nobody can have, looked up on purpose.
-control_name=on-purpose.invalid
+# A name that nobody has, looked up on purpose. Not one in `.invalid`: a Mac need not ask anybody for those.
+control_name=on-purpose.example.com
+# towards HOST: what sends Claude Code there, with a proxy or without: which it uses is its own choice.
+towards() { echo "ANTHROPIC_BASE_URL=http://$1:9 HTTP_PROXY=http://$1:9 HTTPS_PROXY=http://$1:9"; }
 
 # Programs of macOS and of GitHub's runner that use the network by themselves, as tcpdump cuts
 # their names. One that is not here may be a program Claude Code started: a person has to look.
@@ -61,12 +63,14 @@ known_programs='Runner.Listener Runner.Worker mDNSResponder apsd timed trustd ns
 
 # network_word FILE ERRORS: did Claude Code, or a program it may have started, send anything but to
 # this Mac? FILE is tcpdump's text with the names of the programs, ERRORS what it said at its end.
-# Both connections made on purpose, before and after everything, must be in FILE under Claude Code's
-# name, and tcpdump must say that it lost nothing. `unlisted`: a program nobody knows sent something.
+# Both connections made on purpose, before and after everything, and the question for the name must be in
+# FILE under Claude Code's name, and tcpdump must say that it lost nothing. `unlisted`: a program nobody
+# knows sent something.
 network_word() {
   for control in "$control_first" "$control_last"; do
     if [ "$(of_claude "$1" | grep -cF "$control.")" = 0 ]; then echo void; return; fi
   done
+  if [ "$(of_claude "$1" | grep -cF "? $control_name.")" = 0 ]; then echo void; return; fi
   if ! grep -q '^0 packets dropped by kernel' "$2" 2> /dev/null; then echo void; return; fi
   if [ -n "$(leaks "$1")" ]; then echo broken
   elif [ -n "$(unlisted "$1")" ]; then echo unlisted
