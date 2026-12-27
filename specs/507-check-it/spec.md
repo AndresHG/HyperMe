@@ -294,7 +294,7 @@ check". The non-goal "running the contract check from the app". "Before 0.4 give
 - **AC-15.** Every night, on a hosted Mac, the newest Claude Code there is passes the whole check, outside any sandbox, with an invented login in that Mac's
   Keychain. The stand-in saw no key but the made-up one; a watch on the network from outside saw no connection of its programs but on the Mac itself; both are shown to work first, with the login found from its real home and one
   connection made on purpose; no process and no folder of ours is left. A program the job does not know counts as macOS's or GitHub's own only when the records show its path among macOS's services, or GitHub's agent's, and what started it; the result says
-  how many. Known limit: a program of macOS that Claude Code asked for through the system is started by macOS, and would be among them. A red night opens an issue with the
+  how many. Known limit: a program of macOS that Claude Code asked for through the system is started by macOS, and would be among them, and so would one it started itself that let go of it between two looks (0.2 s). A red night opens an issue with the
   version and the rows, and holds a release until somebody has read it. (R-20, R-23) [job: deep-check-real.yml]
 - **AC-15a.** The same job runs the check with each of R-24's keys and with all that hold together: none is open, and each gives the result (holds or closed) that is written down for it.
   For each closed one, a real task's start with it gives the result written down for it; only a refusal before the mail counts as safe by login. Another address for the model is not one of these: it is R-24's question for the coordinator. (R-24) [job: deep-check-real.yml]
