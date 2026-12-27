@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use hyperme_core::config::{
-    Config, DEFAULT_CONFIG, FolderRefused, Role, add_deep_folder, choose_provider,
+    Config, DEFAULT_CONFIG, FolderRefused, Role, add_deep_folder, choose_provider, deep_folder,
     remove_deep_project, set_deep_runs, set_value,
 };
 use hyperme_core::config_file::{ConfigFile, Migrated, migrate_models_at};
@@ -114,6 +114,39 @@ fn a_folder_that_must_not_be_read_is_refused() {
         &home.at("home/work/sample"),
     );
     assert!(matches!(holds_ours, Err(FolderRefused::Ours)));
+}
+
+/// AC-12b: a folder that was fine when it was added is judged by what stands there now, and the path
+/// that comes back is the one judged.
+#[cfg(unix)]
+#[test]
+fn a_folder_is_judged_by_what_is_there_now() {
+    let home = Home::new("now");
+    let judged = |path: &str| deep_folder(&home.at(path), &home.at("home"), &home.at("home/data"));
+    assert_eq!(
+        judged("home/work/sample").unwrap(),
+        home.at("home/work/sample")
+    );
+    std::fs::remove_dir(home.at("home/work/sample")).unwrap();
+    let put = |to: &str| {
+        let _ = std::fs::remove_file(home.at("home/work/sample"));
+        std::os::unix::fs::symlink(home.at(to), home.at("home/work/sample")).unwrap();
+    };
+    put("home");
+    assert!(matches!(
+        judged("home/work/sample"),
+        Err(FolderRefused::Home)
+    ));
+    put("home/Library/Mail");
+    assert!(matches!(
+        judged("home/work/sample"),
+        Err(FolderRefused::Library)
+    ));
+    put("home/other/sample");
+    assert_eq!(
+        judged("home/work/sample").unwrap(),
+        home.at("home/other/sample")
+    );
 }
 
 /// AC-12: the home folder has a second path on macOS, below `/System/Volumes/Data`.

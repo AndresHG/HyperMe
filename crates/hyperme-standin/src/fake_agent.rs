@@ -11,7 +11,8 @@
 //! folder and the task, and `told` one JSON line for each call: its name and what came of it. A call
 //! with `withdraw_ms` takes its permission request back after that long. A call of a server nobody
 //! started is answered as if it ran. A file `sign_in_ms` beside it says how long the question of who is signed in
-//! takes.
+//! takes, a file `sign_in` the kind it answers, and a file `account` who pays as the start of a run
+//! says it.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -36,7 +37,8 @@ pub fn run() {
         let wait = Path::new(&args[0]).with_file_name("sign_in_ms");
         let wait = std::fs::read_to_string(wait).unwrap_or_default();
         std::thread::sleep(Duration::from_millis(wait.trim().parse().unwrap_or(0)));
-        println!("{}", json!({"loggedIn": true, "authMethod": "claude.ai"}));
+        let kind = std::fs::read_to_string(beside("sign_in")).unwrap_or("claude.ai".to_owned());
+        println!("{}", json!({"loggedIn": true, "authMethod": kind.trim()}));
         return;
     }
     let beside = Path::new(&args[0]).with_file_name("fault");
@@ -116,6 +118,18 @@ fn say(line: &Value) {
     let _ = writeln!(out, "{line}").and_then(|()| out.flush());
 }
 
+/// Who pays, as Claude Code 2.1.358 says it: the key it was given, else a plan.
+fn account() -> Value {
+    if let Ok(account) = std::fs::read_to_string(beside("account")) {
+        return serde_json::from_str(&account).unwrap();
+    }
+    if std::env::var_os("ANTHROPIC_API_KEY").is_some() {
+        return json!({"tokenSource": "none", "apiKeySource": "ANTHROPIC_API_KEY",
+            "apiProvider": "firstParty"});
+    }
+    json!({"subscriptionType": "max", "apiProvider": "firstParty"})
+}
+
 struct Agent {
     fault: String,
     folder: PathBuf,
@@ -163,6 +177,7 @@ impl Agent {
             "subtype": "success", "request_id": line["request_id"], "response": {
                 "claude_code_version": VERSION, "current_permission_mode": "default",
                 "hooks_applied": true, "hook_on_failure_supported": true,
+                "account": account(),
             },
         }}));
     }

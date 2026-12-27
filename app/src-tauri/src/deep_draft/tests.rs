@@ -63,6 +63,38 @@ fn the_start_card_says_what_a_run_is() {
     assert_eq!(view.lines.len(), 3);
 }
 
+/// AC-18b of spec 507-check-it (R-3a): a task that would use another account says which.
+#[test]
+fn another_account_is_said_by_name() {
+    use SignIn::{Key, Nobody, Plan, Unknown};
+    for (told, uses, words) in [
+        (
+            Key,
+            Plan,
+            "Claude Code would use your Claude plan, not your API key",
+        ),
+        (
+            Plan,
+            Key,
+            "Claude Code would use your API key, not your Claude plan",
+        ),
+        (Unknown, Plan, "Claude Code would use your Claude plan"),
+        (
+            Key,
+            Nobody,
+            "Claude Code has no account it can use for a deep task",
+        ),
+        (
+            Plan,
+            Unknown,
+            "HyperMe does not know which account Claude Code would use",
+        ),
+    ] {
+        let line = format!("{words}. Nothing was sent to it.");
+        assert_eq!(other_account(told, uses), line);
+    }
+}
+
 /// AC-65 (R-4a): with several projects the card lists them with the first chosen, a digit chooses
 /// another and starts nothing, and with one there is nothing to choose.
 #[test]
@@ -76,6 +108,7 @@ fn the_start_card_lists_the_projects() {
     let mut told = Told {
         projects: vec![named("One"), named("Two\u{202e}"), named("Three")],
         chosen: 0,
+        asked: SignIn::Plan,
         sign_in: SignIn::Plan,
         servers: vec![],
     };

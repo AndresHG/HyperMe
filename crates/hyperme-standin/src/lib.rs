@@ -15,6 +15,8 @@ pub mod fake_agent;
 pub mod github;
 pub mod google;
 #[cfg(all(unix, feature = "contract"))]
+pub mod judged;
+#[cfg(all(unix, feature = "contract"))]
 pub mod mcp_program;
 #[cfg(all(unix, feature = "contract"))]
 pub mod model;

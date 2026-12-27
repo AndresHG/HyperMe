@@ -201,7 +201,16 @@ async fn ran_with(
         asked: &asked,
         servers: None,
     };
-    let went = drive(spec, words, &project(), &folder.0, card, &mut heard).await;
+    let went = drive(
+        spec,
+        SignIn::Key,
+        words,
+        &project(),
+        &folder.0,
+        card,
+        &mut heard,
+    )
+    .await;
     assert!(presses.lock().unwrap().next().is_none(), "every ask came");
     assert!(
         !folder.0.join(RUNNING).exists(),
@@ -331,7 +340,16 @@ async fn an_update_during_the_wait_starts_nothing() {
     let watch = Mutex::new(Watch::new("Sample"));
     let (_say, mut heard) = mpsc::channel(32);
     let project = project();
-    let went = drive(spec, None, &project, &folder.0, unasked(&watch), &mut heard).await;
+    let went = drive(
+        spec,
+        SignIn::Key,
+        None,
+        &project,
+        &folder.0,
+        unasked(&watch),
+        &mut heard,
+    )
+    .await;
     assert!(matches!(went, Err(Not::Changed(_))), "{went:?}");
     assert!(!folder.0.join("pid").exists());
 }
@@ -367,7 +385,15 @@ async fn a_run_let_go_of_is_stopped() {
         }
         drop(say);
     };
-    let run = drive(spec, None, &project, &folder.0, unasked(&watch), &mut heard);
+    let run = drive(
+        spec,
+        SignIn::Key,
+        None,
+        &project,
+        &folder.0,
+        unasked(&watch),
+        &mut heard,
+    );
     let (went, ()) = tokio::join!(run, stop);
     assert!(matches!(went, Err(Not::Stopped)), "{went:?}");
     assert!(!alive(&pid));
@@ -418,7 +444,15 @@ async fn a_quit_ends_the_run() {
             .unwrap();
         assert!(!alive(&pid));
     };
-    let run = drive(spec, None, &project, &folder.0, unasked(&watch), &mut heard);
+    let run = drive(
+        spec,
+        SignIn::Key,
+        None,
+        &project,
+        &folder.0,
+        unasked(&watch),
+        &mut heard,
+    );
     let (went, ()) = tokio::join!(run, quit);
     assert!(went.is_err());
     std::fs::remove_file(folder.0.join("pid")).unwrap();
@@ -560,6 +594,7 @@ async fn a_change_after_the_start_card_starts_nothing() {
     let told = |sign_in| Told {
         projects: vec![project()],
         chosen: 0,
+        asked: sign_in,
         sign_in,
         servers: vec![],
     };
@@ -588,6 +623,59 @@ async fn a_change_after_the_start_card_starts_nothing() {
     let update = || claude.update("2.1.353");
     changed(start(&project(), &told(SignIn::Plan), &update).await);
     changed(start(&project(), &told(SignIn::Plan), &never).await);
+}
+
+/// AC-18b of spec 507-check-it (R-3a): a Claude Code that would use another account than the card
+/// said is stopped before the mail is given, and which account it is comes back.
+#[tokio::test]
+async fn another_account_gets_nothing_of_the_mail() {
+    for told in [SignIn::Plan, SignIn::Unknown] {
+        let folder = Folder::new("pays");
+        let spec = spec(&folder.0, program(&folder.0, &[vec![]], ""));
+        let watch = Mutex::new(Watch::new("Sample"));
+        let (_say, mut heard) = mpsc::channel(32);
+        let card = unasked(&watch);
+        let went = drive(spec, told, None, &project(), &folder.0, card, &mut heard).await;
+        assert!(matches!(went, Err(Not::Pays(SignIn::Key))), "{went:?}");
+        let said = std::fs::read_to_string(folder.0.join("heard")).unwrap();
+        assert_eq!(
+            said.lines().count(),
+            1,
+            "its start and nothing else: {said}"
+        );
+        assert!(!said.contains("When does the export open?"));
+    }
+}
+
+/// AC-18b of spec 507-check-it: the card after it says the account the start named, and starts
+/// with it while Claude Code answers as it did. Another answer is a card of its own.
+#[tokio::test]
+async fn what_a_start_said_is_on_the_next_card() {
+    use SignIn::{Key, Nobody, Plan};
+    let learned = Some((Key, Plan));
+    assert_eq!(as_learned(&Ready::Yes(Key), learned), Ready::Yes(Plan));
+    assert_eq!(as_learned(&Ready::Yes(Nobody), learned), Ready::Yes(Nobody));
+    assert_eq!(as_learned(&Ready::Yes(Key), None), Ready::Yes(Key));
+    assert_eq!(as_learned(&Ready::Missing, learned), Ready::Missing);
+    let claude = Installed::new("learned");
+    claude.passes();
+    let start = async |asked| {
+        let told = Told {
+            projects: vec![project()],
+            chosen: 0,
+            asked,
+            sign_in: Key,
+            servers: vec![],
+        };
+        let given = claude.program.to_str();
+        as_told(&claude.record, &claude.account, given, &project(), &told).await
+    };
+    assert!(start(Plan).await.is_ok());
+    let went = start(Key).await;
+    assert!(
+        matches!(went, Err(Not::Changed(Ready::Yes(Plan)))),
+        "{went:?}"
+    );
 }
 
 /// AC-1: with the switch off there is no project to run in, though the config has one.
@@ -702,7 +790,7 @@ fn the_command_line_holds_nothing_of_the_mail() {
         input: deep::parts(&read(), Some("keep it saffron"), today),
         ..spec(&folder.0, folder.0.join("claude"))
     };
-    let (command, lines) = Claude::new(spec).unwrap().open();
+    let (command, lines) = Claude::new(spec, SignIn::Key).unwrap().open();
     let told = format!("{:?} {:?} {}", command.args, command.env, lines.join(" "));
     for private in [
         "quillfeather",
@@ -820,7 +908,16 @@ async fn the_servers_file_goes_once_they_started() {
             servers: Some(file),
             ..unasked(&watch)
         };
-        let went = drive(spec, None, &project(), &folder.0, card, &mut heard).await;
+        let went = drive(
+            spec,
+            SignIn::Key,
+            None,
+            &project(),
+            &folder.0,
+            card,
+            &mut heard,
+        )
+        .await;
         assert_eq!(went.is_err(), gives_up);
         let mode = std::fs::read_to_string(folder.0.join("mode")).unwrap();
         assert_eq!(mode.trim(), "600");

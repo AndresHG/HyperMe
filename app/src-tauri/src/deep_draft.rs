@@ -183,6 +183,9 @@ pub struct Told {
     /// The config's, and which of them runs (R-4a).
     pub projects: Vec<DeepProject>,
     pub chosen: usize,
+    /// What Claude Code answered when it was asked who is signed in.
+    pub asked: SignIn,
+    /// Who pays, as the card says: that answer, or what an earlier start said instead.
     pub sign_in: SignIn,
     /// What each project configured, in the same order.
     pub servers: Vec<servers::Found>,
@@ -283,6 +286,29 @@ pub fn start_view(projects: &[DeepProject], chosen: usize, ready: &Ready) -> Com
         chosen: several.then_some(chosen as u8 + 1),
         ..notice(&title, lines, Some("Start"))
     }
+}
+
+/// How to go on when a task has no account to use. A key in Claude Code's settings opens it with no
+/// question, so to run it is not enough.
+const SIGN_IN_THERE: &str = "Open Terminal, run claude, type /login there and sign in";
+
+/// The line when a task would have used the account `uses`, and the card had said `told` (spec
+/// 507-check-it, R-3a).
+fn other_account(told: SignIn, uses: SignIn) -> String {
+    let name = |account| match account {
+        SignIn::Plan => Some("your Claude plan"),
+        SignIn::Key => Some("your API key"),
+        SignIn::Nobody | SignIn::Unknown => None,
+    };
+    let why = match (name(uses), name(told)) {
+        (Some(uses), Some(told)) => format!("Claude Code would use {uses}, not {told}"),
+        (Some(uses), None) => format!("Claude Code would use {uses}"),
+        (None, _) if uses == SignIn::Nobody => {
+            "Claude Code has no account it can use for a deep task".to_owned()
+        }
+        (None, _) => "HyperMe does not know which account Claude Code would use".to_owned(),
+    };
+    format!("{why}. Nothing was sent to it.")
 }
 
 fn title(project: &str) -> String {

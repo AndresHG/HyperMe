@@ -23,7 +23,7 @@
 :where(.settings) .row .what small { display: block; color: var(--color-label-secondary); margin-top: var(--space-1); }
 :where(.settings) .state { font-size: var(--text-callout); }
 :where(.settings) .ok { color: var(--color-green-text); }
-:where(.settings) .bad { color: var(--color-red-text); }
+:where(.settings) .bad, :where(.settings) .row .what small.bad { color: var(--color-red-text); }
 :where(.settings) .warn { color: var(--color-orange-text); }
 :where(.settings) .hidden, :where(.settings) .miss { display: none !important; }
 :where(.settings) code { font-size: var(--text-callout); }

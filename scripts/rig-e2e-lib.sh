@@ -135,7 +135,7 @@ tests="$tests deep_draft_says_why_it_failed deep_draft_no_reply_needed deep_draf
 tests="$tests deep_draft_survives_a_dictation deep_draft_failure_during_a_dictation"
 tests="$tests deep_draft_reply_during_a_dictation"
 tests="$tests drafts_off_ends_a_deep_draft drafts_off_before_the_start_card deep_draft_closed_before_the_start_card"
-tests="$tests deep_draft_dictation_before_the_start_card"
+tests="$tests deep_draft_dictation_before_the_start_card deep_draft_says_the_account_that_pays"
 tests="$tests deep_draft_picks_the_second_project deep_draft_another_draft_shows_the_run"
 # Slice 7: the question card.
 tests="$tests deep_ask_question_reaches_the_agent deep_ask_three_questions_together deep_ask_several_choices"
@@ -9778,6 +9778,45 @@ deep_draft_says_why_it_failed() {
   done
   [ -n "$why" ] || why=$(deep_unsaved "$mark")
   report deep_draft_says_why_it_failed "$why"
+}
+
+# AC-18b of spec 507-check-it: a key is what Claude Code answers, and a plan what a task would use:
+# Start gives it nothing and the card names the plan. Start there runs it, and the next card is right
+# from the start. With no account to use it only says so.
+deep_draft_says_the_account_that_pays() {
+  local why before
+  before=$(deep_runs)
+  echo api_key > "$(deep_agent)/sign_in"
+  why=$(deep_run "[$deep_reply]")
+  if [ -z "$why" ] && ! until_n 30 page_has pill "Claude Code would use your Claude plan, not your API key"; then why="no word of the other account: $(pill_text)"; fi
+  if [ -z "$why" ] && ! page_has pill "Counts against your Claude plan"; then why="the card after it does not say the plan: $(pill_text)"; fi
+  if [ -z "$why" ] && [ "$(deep_runs)" != "$before" ]; then why="the agent was given the mail"; fi
+  shot pill deep-draft-another-account
+  if [ -z "$why" ]; then
+    press_pill "Start"
+    until_n 30 deep_landed || why="no Draft after the second Start: $(pill_text)"
+  fi
+  if [ -z "$why" ] && [ "$(deep_runs)" != $((before + 1)) ]; then why="$(deep_runs) runs, not one more than $before"; fi
+  deep_clear
+  [ -n "$why" ] || why=$(deep_card "Counts against your Claude plan")
+  if [ -z "$why" ] && page_has pill "Claude Code would use"; then why="the next card still says it: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    echo '{"tokenSource":"none","apiProvider":"firstParty"}' > "$(deep_agent)/account"
+    press_pill "Start"
+    until_n 30 page_has pill "Claude Code has no account it can use for a deep task" || why="no word that nobody pays: $(pill_text)"
+  fi
+  if [ -z "$why" ] && ! page_has pill "type /login there"; then why="no way on with no account: $(pill_text)"; fi
+  if [ -z "$why" ] && pill_button "Start"; then why="the card with no account offers Start"; fi
+  deep_clear
+  if [ -z "$why" ]; then
+    echo '{"subscriptionType":"max","apiProvider":"bedrock"}' > "$(deep_agent)/account"
+    why=$(deep_run "[$deep_reply]")
+    [ -n "$why" ] || until_n 30 page_has pill "HyperMe does not know which account Claude Code would use" || why="no word of an account it does not know: $(pill_text)"
+  fi
+  if [ -z "$why" ] && [ "$(deep_runs)" != $((before + 1)) ]; then why="the agent was given the mail with no account, or one HyperMe does not know"; fi
+  rm -f "$(deep_agent)/sign_in" "$(deep_agent)/account"
+  deep_clear
+  report deep_draft_says_the_account_that_pays "$why"
 }
 
 # AC-61: the agent says that the mail needs no reply: the card says so with its reason and saves

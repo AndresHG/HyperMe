@@ -4,7 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use hyperme_platform::agent::checked::{Checked, OURS};
-use hyperme_standin::contract::{Found, check};
+use hyperme_standin::contract::{Found, Row, check};
+use hyperme_standin::judged::{Group, ROWS, unconfirmed};
 
 const FAKE: &str = env!("CARGO_BIN_EXE_fake_agent");
 
@@ -36,6 +37,13 @@ async fn a_program_that_behaves_passes() {
     let found = checked(&folder).await;
     let broken: Vec<_> = found.rows.iter().filter(|row| !row.holds).collect();
     assert!(broken.is_empty(), "{broken:?}");
+    // specs/507-check-it, AC-5: the check's rows are the list that gives each its group.
+    let mut names: Vec<_> = found.rows.iter().map(|row| row.name).collect();
+    let mut listed = ROWS.map(|(name, _)| name);
+    names.sort();
+    listed.sort();
+    assert_eq!(names, listed);
+    assert_eq!(unconfirmed(&found.rows), []);
     let record = folder.join("record.json");
     let version = || Checked::version_of(&record, &folder.join("claude"), OURS);
     assert_eq!(version().as_deref(), Some("2.1.352"));
@@ -94,4 +102,39 @@ async fn a_search_that_follows_links_does_not_pass() {
     assert_eq!(broken, both);
     assert!(!folder.join("record.json").exists());
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+fn whole() -> Vec<Row> {
+    let row = |&(name, _): &(&'static str, Group)| Row { name, holds: true };
+    ROWS.iter().map(row).collect()
+}
+
+/// AC-5a: a missing, doubled, broken or unknown row, or none at all, is no pass.
+#[test]
+fn only_the_whole_list_counts() {
+    assert_eq!(unconfirmed(&whole()), []);
+    for (at, (name, group)) in ROWS.iter().enumerate() {
+        let mut broken = whole();
+        broken[at].holds = false;
+        let mut missing = whole();
+        missing.remove(at);
+        let mut doubled = whole();
+        doubled.push(Row { name, holds: true });
+        for rows in [broken, missing, doubled] {
+            assert_eq!(unconfirmed(&rows), [*group], "{name}");
+        }
+    }
+    for holds in [true, false] {
+        let mut unknown = whole();
+        unknown.push(Row { name: "new", holds });
+        assert_eq!(unconfirmed(&unknown), [Group::Works]);
+    }
+    let all = [
+        Group::Acts,
+        Group::Closed,
+        Group::Asks,
+        Group::Text,
+        Group::Works,
+    ];
+    assert_eq!(unconfirmed(&[]), all);
 }
