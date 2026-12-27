@@ -23,8 +23,6 @@ All notable changes to HyperMe are recorded here. The format follows
 - If the Mac was asleep when a meeting was about to start, its alert now comes when the Mac wakes,
   until the meeting ends, and says when it started. It used to be lost once the meeting had begun
   (#1291).
-- HyperMe no longer alerts you before an event you declined, nor before focus time, out of office,
-  working locations and birthdays (#1291).
 - The calendar is easier to read: each event is solid, in one of two colours by account, with white
   text; titles wrap where there is room, today's past events are pale, and in a wide window the hours
   start higher up. Events of earlier days keep their colour (#1363).
