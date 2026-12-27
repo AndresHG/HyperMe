@@ -243,7 +243,7 @@ async fn run(args: &[String]) -> Result<(), String> {
     };
     let start = Seen::default();
     let agent = Watched {
-        agent: Claude::new(spec).map_err(|error| error.to_string())?,
+        agent: Claude::new(spec, card).map_err(|error| error.to_string())?,
         model,
         given,
         start: Arc::clone(&start),
