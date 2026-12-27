@@ -126,6 +126,10 @@ live::digits_reach_the_app
 live::click_on_a_choice_puts_off
 # After ⌘K a click in the fixture's field closes the choices and puts its caret there; nothing is put off.
 live::click_elsewhere_closes_the_choices
+# #1361 AC-3, AC-4, AC-4a: a real pointer moved onto the Done card of a put-off holds it and stops its
+# line; after 10 s a real ⌘Z is the fixture's and undoes nothing; the pointer off, the card leaves; one
+# that rises under a pointer that rests there leaves in its 10 s.
+live::pointer_holds_the_done_card
 # Spec 1049 AC-10, #1107 (slice 5): a real click in the ask box gives it the cursor; real letters
 # land in it, not in the fixture; ⌘2 shows Chat with the text and cursor kept; Tab and ⌘4 do
 # nothing; Esc lets the box go with its text kept; a second Esc closes; after three closes and

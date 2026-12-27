@@ -27,7 +27,7 @@
 #      (spec 1037, R-9);
 #   2i. a card that left the selected text out: a real ⇧↵ includes it (#1567);
 #   2j. alerts, with the fixture in front: whose key ↵, Esc and the digits are, and a click on a
-#      choice of Later or elsewhere (spec 1291);
+#      choice of Later or elsewhere (spec 1291); a real pointer on the Done card (#1361);
 #   2k. a deep draft's question card: no key is its own until it is clicked (spec 507);
 #   3. the soak (AC-8b-1): 30 scripted dictations a minute apart, the app's memory after the 5th
 #      and the 30th, the crash files of the whole job; then idle (design 9) and the budget report
@@ -2150,8 +2150,11 @@ report_check ending_pastes_nothing ending_pastes_nothing_verdict "$ending" "$cle
 #               (letter); on another alert ⌘K, Esc, ⌘K and 2 are the alert's (taken)
 #   pick/       the same with the mouse: ⌘K, then a click on a choice puts the to-do off
 #   elsewhere/  ⌘K, then a click in the fixture's field closes the choices and reaches the field
+#   pointer/    the Done card of a put-off (#1361): with the pointer moved onto it, it is up 13 s later,
+#               its line stopped, and ⌘Z is the fixture's; the pointer off, it leaves. Another one, that
+#               rises under a pointer that rests there, leaves in its 10 s
 alert_keys="$work/alert-keys"
-mkdir -p "$alert_keys"/{first,dictation,later,pick,elsewhere}
+mkdir -p "$alert_keys"/{first,dictation,later,pick,elsewhere,pointer}
 data_dir="$work/alert-keys/data"
 # alert_press <folder> <moment> <key…>: those real keys, the fixture's log of them and the alert's
 # words after them. 3 s first and last: a card that rises as somebody types holds no keys.
@@ -2168,16 +2171,29 @@ alert_press() {
   tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$d/$n-keys.txt" || true
   sleep 3
 }
-# choice_point <words>: the global point at the middle of that choice of Later. The pill's page fills
-# its window, which has no title strip.
-choice_point() {
+# pill_point <script expression>: the global point at the middle of that element of the pill's page,
+# which fills its window (no title strip).
+pill_point() {
   local list="$work/choice-windows.tsv" number at
   rw list > "$list" 2> /dev/null
   number=$(panel_window "$list" "$pid") || return 1
-  at=$(js pill "const b = [...document.querySelectorAll('.task.pick')].find((b) => b.innerText.includes('$1'))?.getBoundingClientRect(); return b ? [b.left + b.width / 2, b.top + b.height / 2].join(' ') : ''" | jq -r '. // empty')
+  at=$(js pill "const b = $1?.getBoundingClientRect(); return b ? [b.left + b.width / 2, b.top + b.height / 2].join(' ') : ''" | jq -r '. // empty')
   [ -n "$at" ] || return 1
   awk -F'\t' -v n="$number" -v at="$at" '$1 == n { split(at, p, " "); printf "%d %d\n", $6 + p[1], $7 + p[2] }' "$list"
 }
+# choice_point <words>: the same, of that choice of Later.
+choice_point() { pill_point "[...document.querySelectorAll('.task.pick')].find((b) => b.innerText.includes('$1'))"; }
+# done_by_keys <due s> <title>: that to-do's alert, put off by a real ⌘K and 2; fails with no Done card.
+done_by_keys() {
+  alert_at "$1" "$2"
+  sleep 3
+  "$gesture" key cmd_k hid
+  sleep 1
+  "$gesture" key 2 hid
+  until_n 5 later_done || { say "#   run 2j: no Done card after ⌘K and 2 on $2: $(pill_text | tr '\n' ' ')"; return 1; }
+}
+# shellcheck disable=SC2329 # called through until_n
+later_done_gone() { ! later_done; }
 if HYPERME_NO_WALKTHROUGH=1 start_app alert-keys "data_dir = \"$data_dir\"
 logs_dir = \"$work/alert-keys/logs\"
 [speech]
@@ -2242,11 +2258,11 @@ text = \"$cleaned\""; then
   d="$alert_keys/later"
   front
   at=$(alert_due 3)
-  said=$(for n in 0 1 2 3 4; do alert_put_off "Task $n" $((at + n * 300)); done)
+  said=$(for n in 0 1 2 3 4 5 6; do alert_put_off "Task $n" $((at + n * 300)); done)
   if [ -n "$said" ]; then
     say "#   run 2j: $said"
   else
-    echo yes | tee "$d/started" "$alert_keys/pick/started" > "$alert_keys/elsewhere/started"
+    echo yes | tee "$d/started" "$alert_keys/pick/started" "$alert_keys/pointer/started" > "$alert_keys/elsewhere/started"
   fi
   title="Task 0"
   alert_at $((at + 2)) "$title"
@@ -2302,6 +2318,47 @@ text = \"$cleaned\""; then
   fixture_state "$d" after
   if remind_is "$title" $((at + 1200)); then echo yes > "$d/kept"; fi
   clear_pill
+  # #1361, AC-3, AC-4, AC-4a: the pointer on the Done card.
+  d="$alert_keys/pointer"
+  title="Task 5"
+  "$gesture" move 5 5
+  if done_by_keys $((at + 1502)) "$title" && point=$(pill_point "document.querySelector('#card h1')"); then
+    put_off_by=$(remind_at "$title")
+    if until_n 3 keys_on_card; then echo yes > "$d/held"; fi
+    # shellcheck disable=SC2086 # the point's "x y"
+    "$gesture" move $point
+    sleep 13
+    pill_text > "$d/on.txt"
+    if line_stopped; then echo yes > "$d/stopped"; fi
+    from=$(wc -l < "$flog")
+    "$gesture" key cmd_z hid
+    sleep 1
+    tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$d/on-keys.txt" || true
+    if remind_is "$title" "$put_off_by"; then echo yes > "$d/kept"; fi
+    if later_done; then echo yes > "$d/up"; fi
+    "$gesture" move 5 5
+    if until_n 15 later_done_gone; then echo yes > "$d/left"; fi
+    clear_pill
+    title="Task 6"
+    # shellcheck disable=SC2086 # the point's "x y"
+    "$gesture" move $point
+    if done_by_keys $((at + 1802)) "$title"; then
+      from=$(date +%s)
+      # The pointer is on this card too: its title is where the first one's was, give or take the
+      # width of another time.
+      second=$(pill_point "document.querySelector('#card h1')")
+      until_n 30 later_done_gone || true
+      if echo "$second $point" | awk 'NF == 4 && ($1 - $3) ^ 2 <= 100 && ($2 - $4) ^ 2 <= 100 { ok = 1 } END { exit !ok }'; then
+        echo $(($(date +%s) - from)) > "$d/still"
+      else
+        say "#   run 2j: the second Done card's title is at '$second', the pointer at $point"
+      fi
+    fi
+  else
+    say "#   run 2j: no Done card, or no point on it"
+  fi
+  "$gesture" move 5 5
+  clear_pill
   stop
 else
   stop
@@ -2314,6 +2371,7 @@ report_check enter_after_a_dictation_goes_to_the_app enter_after_dictation_verdi
 report_check digits_reach_the_app later_digits_verdict "$alert_keys/later"
 report_check click_on_a_choice_puts_off later_pick_verdict "$alert_keys/pick"
 report_check click_elsewhere_closes_the_choices later_elsewhere_verdict "$alert_keys/elsewhere"
+report_check pointer_holds_the_done_card done_card_held_verdict "$alert_keys/pointer"
 
 # --- Run 2k: the question card and real keys (spec 507 slice 7, AC-33, AC-34, AC-75) -------------
 
