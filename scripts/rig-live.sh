@@ -106,6 +106,8 @@ after_checks="$work/after-checks.tsv"
 # #1221: the clicks since the app's last start that left the button down (name_stuck_click); each
 # check of that start that is not green says so by that number.
 stuck_clicks="$work/stuck-clicks.txt"
+missed_clicks="$work/missed-clicks.txt"
+: > "$missed_clicks"
 : > "$stuck_clicks"
 printf 'ms\tafter check\tgesture\tfront app\twindow at the start\twindow at the end\tprompt before\tprompt after\n' > "$clicks"
 printf 'ms\tcheck\tfront app\tprompt\tfixture frame\n' > "$after_checks"
@@ -132,6 +134,7 @@ logged_gesture() {
   sed -n "s|^gesture: #1221: \(.*\)|#   #1221: \1: $*|p" "$work/gesture-said.txt" >> "$tap"
   cat "$work/gesture-said.txt" >&2
   name_stuck_click "$stuck_clicks" "$*"
+  if [ "$status" -ne 0 ]; then missed_click "$* ended with $status: $(tail -1 "$work/gesture-said.txt")"; fi
   [ -n "$out" ] && printf '%s\n' "$out"
   case "$1" in
     title | dock | minimise) read -r x y <<< "$(printf '%s\n' "$out" | tail -1)" ;;
@@ -299,6 +302,7 @@ trap stop_all EXIT
 # session; fails when the driver did not answer in 60 s.
 start_app() {
   : > "$stuck_clicks"
+  forget_told_clicks
   # shellcheck disable=SC2034 # read by start_click
   app_started_ms=$(now_ms)
   echo "$2" > "$work/$1.toml"
@@ -328,6 +332,21 @@ field_centre() {
   sed -n 's/^ready .* field=\([0-9-]*\),\([0-9-]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p' "$flog" | head -1 \
     | awk '{ print $1 + int($3 / 2), $2 + int($4 / 2) }'
 }
+# click_beside <file> <from>: a real click in a free part of the fixture's field, for a card that covers its
+# middle: the first one from <from> points right of its left edge. "yes" in <file> only once it was made.
+click_beside() {
+  local x y w h at
+  read -r x y w h < <(sed -n 's/^ready .* field=\([0-9-]*\),\([0-9-]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p' "$flog" | head -1)
+  for ((at = x + $2; at < x + w; at += 20)); do
+    if fixture_under "$at" "$((y + h / 2))"; then
+      if "$gesture" click "$at" "$((y + h / 2))"; then echo yes; else echo "the click at $at failed"; fi > "$1"
+      sleep 1
+      return
+    fi
+  done
+  echo "no part of the fixture's field is free" > "$1"
+  missed_click "no part of the fixture's field is free from $2 points in; over its start is $(window_at "$work/front-windows.tsv" "$((x + $2))" "$((y + h / 2))")"
+}
 # fixture_state <folder> <name>: the fixture's state line, kept as <folder>/<name>.state.
 fixture_state() {
   local tag="$2-$RANDOM"
@@ -352,7 +371,9 @@ front() {
   if until_n 3 fixture_under "$1" "$2"; then
     "$gesture" click "$1" "$2"
   else
-    say "#   front: no click; under the fixture's field at $1 $2 is $(window_at "$work/front-windows.tsv" "$1" "$2"), not the fixture's window"
+    # A card over the middle of the field (a Draft, an alert's choices): beside it.
+    say "#   front: over the middle of the fixture's field is $(window_at "$work/front-windows.tsv" "$1" "$2"); the click goes beside it" >&2
+    click_beside "$work/front-click.txt" 4
   fi
   sleep 1
   fx "focus text"
@@ -624,7 +645,7 @@ click_hyper() {
   mkdir -p "$kept"
   if ! until_n 5 hyper_rests; then
     cp "$work/windows-later.tsv" "$kept/$hyper_clicks-later.tsv" 2> /dev/null
-    say "#   $1: Hyper not at rest on screen in about 10 s (no single bubble, or it kept moving; hyper-clicks/$hyper_clicks-later.tsv); no click"
+    missed_click "$1: Hyper not at rest on screen in about 10 s (no single bubble, or it kept moving; hyper-clicks/$hyper_clicks-later.tsv)"
     return 1
   fi
   cp "$work/windows.tsv" "$kept/$hyper_clicks-rest.tsv" 2> /dev/null
@@ -744,6 +765,8 @@ if [ -n "${bubble:-}" ] && [ -n "${RIG_READER:-}" ]; then
       # shellcheck disable=SC2086 # the tab's "x y"
       "$gesture" click $at
       sleep 1
+    else
+      missed_click "no point for the tab $tab"
     fi
     panel_read
     cp "$work/panel/tree.jsonl" "$tabs/$tab.jsonl" 2> /dev/null
@@ -774,6 +797,8 @@ dictations_tab() {
     # shellcheck disable=SC2086 # the tab's "x y"
     "$gesture" click $at
     sleep 1
+  else
+    missed_click "no point for the tab Dictations"
   fi
   panel_read && cp "$work/panel/tree.jsonl" "$1/dictations.jsonl"
 }
@@ -820,6 +845,8 @@ if [ -n "${bubble:-}" ] && [ -n "${RIG_READER:-}" ]; then
       until_n 10 home_is_open && until_n 10 home_at "#history/$id"
       home_hash > "$double_click/hash.txt"
       until_n 5 panel_gone && echo yes > "$double_click/gone.txt"
+    else
+      missed_click "no point for the newest dictation's row"
     fi
     if home_is_open; then gone_home; fi
     panel_gone || { "$gesture" key escape hid; until_n 5 panel_gone; }
@@ -1475,7 +1502,7 @@ click_outside() {
   field=$(sed -n 's/^ready .* field=\([0-9-]*\),\([0-9-]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p' "$flog" | head -1)
   read -r x y _ h <<< "$field"
   if ! until_n 3 fixture_under $((x + 4)) $((y + h / 2)); then
-    say "#   $1: another window lies over the fixture's field; no click"
+    missed_click "$1: another window lies over the start of the fixture's field"
     rm -f "$1/opened.jsonl"
     return
   fi
@@ -1639,8 +1666,12 @@ title = \"Water the plants\""; then
           sleep 0.5
           "$gesture" key escape hid
           until_n 5 panel_gone
+        else
+          missed_click "run 2e: no panel, or no point for its ask box (round $n)"
         fi
       done
+    else
+      missed_click "run 2e: no panel, or no point for its ask box"
     fi
     close_panel
 
@@ -2294,29 +2325,23 @@ text = \"$cleaned\""; then
     # shellcheck disable=SC2086 # the point's "x y"
     "$gesture" click $point
   else
-    say "#   run 2j: no point for the choice In 1 hour"
+    missed_click "run 2j: no point for the choice In 1 hour"
   fi
   until_n 10 remind_is_not "$title" $((at + 900)) || say "#   run 2j: $title not put off 10 s after the click"
   fixture_state "$d" after
   put_off_by=$(remind_at "$title")
   if is_number "$put_off_by"; then echo $((put_off_by - from)) > "$d/moved"; fi
   clear_pill
-  # The field has at least the letter and the digits of above: a click in its middle moves the caret.
+  # The field has at least the letter and the digits of above: a click inside them moves the caret.
   d="$alert_keys/elsewhere"
   title="Task 4"
   fx "select 0 0"
   alert_at $((at + 1202)) "$title"
   alert_press "$d" opened cmd_k
   fixture_state "$d" before
-  point=$(field_centre)
-  # shellcheck disable=SC2086 # the point's "x y"
-  if fixture_under $point; then
-    "$gesture" click $point
-  else
-    say "#   run 2j: under the fixture's field at $point is $(window_at "$work/front-windows.tsv" $point), not the fixture's window"
-  fi
+  # Inside the text, not at its left edge, where the caret already is.
+  click_beside "$d/clicked" 44
   # Well before the 15 s that close the choices by themselves, which leave the alert its keys.
-  sleep 1
   up_now "$title" > "$d/after.txt"
   fixture_state "$d" after
   if remind_is "$title" $((at + 1200)); then echo yes > "$d/kept"; fi
@@ -2434,26 +2459,13 @@ features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
   ask_real_click() {
     local window at
     rw list > "$ask_keys/windows.tsv" 2> /dev/null
-    window=$(panel_window "$ask_keys/windows.tsv" "$pid") || { echo "no one window of the card" > "$ask_keys/$1"; return; }
+    window=$(panel_window "$ask_keys/windows.tsv" "$pid") || { echo "no one window of the card" > "$ask_keys/$1"; missed_click "run 2i: no one window of the question card ($1)"; return; }
     at=$(js pill "const r = document.querySelector('#draft-panel .title').getBoundingClientRect();
       return Math.round(r.x + r.width / 2) + ' ' + Math.round(r.y + r.height / 2)" | jq -r '. // empty')
     at=$(awk -F'\t' -v id="$window" -v at="$at" '$1 == id { split(at, p, " "); print int($6 + p[1]), int($7 + p[2]) }' "$ask_keys/windows.tsv")
     # shellcheck disable=SC2086 # the title's "x y"
     "$gesture" click $at
     if until_n 5 ask_held; then echo yes > "$ask_keys/$1"; else echo "a click at $at" > "$ask_keys/$1"; fi
-  }
-  # ask_click_back <name>: a real click in the fixture's field beside the card, which covers its middle.
-  ask_click_back() {
-    local x y w h at
-    read -r x y w h < <(sed -n 's/^ready .* field=\([0-9-]*\),\([0-9-]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p' "$flog" | head -1)
-    echo "no part of the fixture's field is free" > "$ask_keys/$1"
-    for ((at = x + 4; at < x + w; at += 20)); do
-      if fixture_under "$at" "$((y + h / 2))"; then
-        if "$gesture" click "$at" "$((y + h / 2))"; then echo yes; else echo "the click at $at failed"; fi > "$ask_keys/$1"
-        sleep 1
-        return
-      fi
-    done
   }
   # esc_check <check>: it, with the fixture in front, and what the fixture received meanwhile.
   esc_check() {
@@ -2499,7 +2511,7 @@ features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
       ask_at next
       ask_real_click clicked-2
       # A click back into the fixture: the card lets go, and the letter is the fixture's.
-      ask_click_back clicked-back
+      click_beside "$ask_keys/clicked-back" 4
       ask_at back
       "$gesture" type a hid
       sleep 1
