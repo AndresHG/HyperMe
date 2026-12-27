@@ -3,9 +3,10 @@
 use std::path::{Path, PathBuf};
 
 use hyperme_core::config::{
-    Config, DEFAULT_CONFIG, FolderRefused, add_deep_folder, remove_deep_project, set_deep_runs,
-    set_value,
+    Config, DEFAULT_CONFIG, FolderRefused, Role, add_deep_folder, choose_provider,
+    remove_deep_project, set_deep_runs, set_value,
 };
+use hyperme_core::config_file::ConfigFile;
 
 /// An invented home with a few folders, gone at the end of the test.
 struct Home(PathBuf);
@@ -82,6 +83,7 @@ fn a_folder_that_must_not_be_read_is_refused() {
     std::os::unix::fs::symlink(home.at("home"), home.at("home/work/link")).unwrap();
     std::fs::create_dir(home.at("home/work/odd*name")).unwrap();
     std::fs::write(home.at("home/work/file"), "").unwrap();
+    std::fs::create_dir_all(home.at("home/.config/tool")).unwrap();
     let refused = |path: &str| home.add(DEFAULT_CONFIG, path).unwrap_err();
     assert!(matches!(refused("home"), FolderRefused::Home));
     assert!(matches!(refused("home/work/.."), FolderRefused::Home));
@@ -97,6 +99,11 @@ fn a_folder_that_must_not_be_read_is_refused() {
     assert!(matches!(
         refused("home/work/odd*name"),
         FolderRefused::Unguarded
+    ));
+    assert!(matches!(refused("home/.config"), FolderRefused::Hidden));
+    assert!(matches!(
+        refused("home/.config/tool"),
+        FolderRefused::Hidden
     ));
     assert!(matches!(refused("home/work/file"), FolderRefused::Missing));
     assert!(matches!(refused("home/work/none"), FolderRefused::Missing));
@@ -181,51 +188,78 @@ fn a_project_written_by_hand_is_removed_whole() {
     assert!(remove_deep_project(&text, "Third").is_err());
 }
 
-/// AC-12: the same in the other way to write projects, and the last one turns the switch off.
+/// AC-12: the same in the other way to write projects: only the project goes.
 #[test]
-fn a_project_in_a_list_is_removed_and_the_last_turns_it_off() {
-    let list = "[deep_runs]\nenabled = true # on\nprojects = [{ name = \"One\", folders = [\"/one\"] }, { name = \"Two\", folders = [\"/two\"] }]";
-    let text = with(list);
+fn a_project_in_a_list_is_removed_and_its_comments_stay() {
+    let text = with(
+        "[deep_runs]\nenabled = true # on\nprojects = [\n  # mine\n  \
+         { name = \"One\", folders = [\"/one\"] }, # about one\n  \
+         # { name = \"Old\", folders = [\"/old\"] },\n  \
+         { name = \"Two\", folders = [\"/two\"] } # about, two\n]",
+    );
     let one = remove_deep_project(&text, "One").unwrap();
-    assert_eq!(names(&one), ["Two"]);
-    let on = |text: &str| {
-        let config = Config::parse(text, Path::new("config.toml")).unwrap();
-        config.deep_runs.enabled
-    };
-    assert!(on(&one));
-    let none = remove_deep_project(&one, "Two").unwrap();
-    assert!(names(&none).is_empty() && !on(&none));
-    // All that is not the section is as it was.
-    let after = |text: &str| text[text.find("# claude_path").unwrap()..].to_owned();
-    assert_eq!(after(&none), after(&text));
+    let gone = "{ name = \"One\", folders = [\"/one\"] },";
+    assert_eq!(one, text.replacen(gone, "", 1));
+    let two = remove_deep_project(&text, "Two").unwrap();
+    let gone = "{ name = \"Two\", folders = [\"/two\"] }";
+    assert_eq!(two, text.replacen(gone, "", 1));
 }
 
-/// AC-3: the switch needs a folder, and only its own function writes it.
+/// AC-12, AC-3: without a project left the switch goes off, however the section is written, and
+/// every other byte stays, line ends included.
 #[test]
-fn the_switch_needs_a_folder_and_its_own_way() {
+fn the_last_project_removed_turns_the_switch_off() {
+    let list = "projects = [{ name = \"One\", folders = [\"/one\"] }]";
+    for (section, after) in [
+        (
+            format!("[deep_runs]\nenabled = true # on\n{list}"),
+            "[deep_runs]\nenabled = false # on\nprojects = []",
+        ),
+        (
+            format!("[ deep_runs ]\n\"enabled\" = true\n{list}"),
+            "[ deep_runs ]\n\"enabled\" = false\nprojects = []",
+        ),
+        (
+            format!("[deep_runs]\r\nenabled = true\r\n{list}\r"),
+            "[deep_runs]\r\nenabled = false\r\nprojects = []\r",
+        ),
+    ] {
+        let off = remove_deep_project(&with(&section), "One").unwrap();
+        assert_eq!(off, with(after));
+    }
+}
+
+/// AC-12: a folder joins a list where the user keeps one, and nothing else moves.
+#[test]
+fn a_folder_joins_a_list_in_its_place() {
+    let home = Home::new("list");
+    let folder = home.at("home/work/sample").display().to_string();
+    let new = format!("{{ name = \"sample\", folders = [\"{folder}\"] }}");
+    let one = "{ name = \"One\", folders = [\"/one\"] }";
+    for (before, after) in [
+        ("[]".to_owned(), format!("[{new}]")),
+        (format!("[{one}]"), format!("[{one}, {new}]")),
+        (
+            format!("[\n  {one} # about, one\n]"),
+            format!("[\n  {one}, # about, one\n  {new},\n]"),
+        ),
+        (
+            format!("[\n  {one},\n  # last\n]"),
+            format!("[\n  {one},\n  # last\n  {new},\n]"),
+        ),
+    ] {
+        let list = |list: &str| with(&format!("[deep_runs]\nenabled = false\nprojects = {list}"));
+        let added = home.add(&list(&before), "home/work/sample").unwrap();
+        assert_eq!(added, list(&after));
+    }
+}
+
+/// AC-3: the switch needs a folder.
+#[test]
+fn the_switch_needs_a_folder() {
     let home = Home::new("switch");
     assert!(set_deep_runs(DEFAULT_CONFIG, true).is_err());
     let text = home.add(DEFAULT_CONFIG, "home/work/sample").unwrap();
-    for section in [
-        "deep_runs",
-        "\"deep_runs\"",
-        " deep_runs ",
-        "answers]\n[deep_runs",
-    ] {
-        assert!(
-            set_value(&text, section, "enabled", "true").is_err(),
-            "{section}"
-        );
-    }
-    assert!(
-        set_value(
-            &text,
-            "answers",
-            "deadline_ms",
-            "5000\n[deep_runs]\nenabled = true"
-        )
-        .is_err()
-    );
     let on = set_deep_runs(&text, true).unwrap();
     assert_eq!(
         on,
@@ -236,6 +270,53 @@ fn the_switch_needs_a_folder_and_its_own_way() {
         )
     );
     assert_eq!(set_deep_runs(&on, false).unwrap(), text);
-    // Every other setting is written as before.
-    assert!(set_value(&on, "answers", "deadline_ms", "5000").is_ok());
+}
+
+/// AC-3: no other edit of the file changes deep tasks, however it is asked, also in a file from
+/// before the section existed; and the edits that are about something else still work.
+#[test]
+fn only_its_own_way_writes_the_section() {
+    let home = Home::new("only");
+    let start = DEFAULT_CONFIG.find("[deep_runs]").unwrap();
+    let end = DEFAULT_CONFIG[start + 1..]
+        .find("\n[")
+        .map_or(DEFAULT_CONFIG.len(), |i| start + i + 2);
+    let older = format!("{}{}", &DEFAULT_CONFIG[..start], &DEFAULT_CONFIG[end..]);
+    let on = "enabled = true\n[[deep_runs.projects]]\nname = 'p'\nfolders = ['/p']";
+    for (n, text) in [DEFAULT_CONFIG, &older].into_iter().enumerate() {
+        let path = home.at(&format!("{n}.toml"));
+        std::fs::write(&path, text).unwrap();
+        let file = ConfigFile::new(path);
+        let value = format!("6000\n[deep_runs]\n{on}");
+        let key = format!("deadline_ms = 6000\n[deep_runs]\n{on}\n#");
+        for (section, key, value) in [
+            ("deep_runs", "enabled", "true"),
+            (
+                "deep_runs",
+                "projects",
+                "[{ name = 'p', folders = ['/p'] }]",
+            ),
+            ("answers", "deadline_ms", value.as_str()),
+            ("answers", key.as_str(), "1"),
+            ("answers]\n[deep_runs", "enabled", "true"),
+        ] {
+            let set = file.rewrite(|text| set_value(text, section, key, value));
+            assert!(set.is_err(), "{section} {key} {value}");
+        }
+        // A model's name over several lines, whose rest the next edit would leave as settings.
+        let model = format!("# a\n[deep_runs]\n{on}\n[later]\n# ");
+        for model in [model.as_str(), "plain", "plain"] {
+            let _ = file.rewrite(|text| choose_provider(text, Role::Cleanup, "groq", model));
+            assert!(!file.load().unwrap().deep_runs.enabled);
+        }
+        assert_eq!(file.load().unwrap().cleanup.model, "plain");
+        let folder = |text: &str| Ok(home.add(text, "home/work/sample").unwrap());
+        file.rewrite_deep_runs(folder).unwrap();
+        file.rewrite_deep_runs(|text| set_deep_runs(text, true))
+            .unwrap();
+        assert!(file.load().unwrap().deep_runs.enabled);
+        file.rewrite(|text| set_value(text, "answers", "deadline_ms", "5000"))
+            .unwrap();
+        assert!(file.load().unwrap().deep_runs.enabled);
+    }
 }

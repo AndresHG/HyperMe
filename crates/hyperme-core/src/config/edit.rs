@@ -29,28 +29,6 @@ pub fn clear_value(text: &str, section: &str, key: &str) -> Result<String, Confi
 }
 
 pub fn set_value(text: &str, section: &str, key: &str, value: &str) -> Result<String, ConfigError> {
-    let out = put_value(text, section, key, value)?;
-    // Deep tasks are turned on only after a check of Claude Code (specs/507-check-it, R-10), by
-    // `set_deep_runs`: whatever else would change that section is refused, however it is asked.
-    let deep_runs = |text: &str| {
-        let table = text.parse::<toml::Table>().ok();
-        table.and_then(|table| table.get("deep_runs").cloned())
-    };
-    if deep_runs(text) != deep_runs(&out) {
-        return Err(ConfigError::Parse {
-            path: "config.toml".into(),
-            message: format!("{section}.{key} is not a setting to write here"),
-        });
-    }
-    Ok(out)
-}
-
-pub(super) fn put_value(
-    text: &str,
-    section: &str,
-    key: &str,
-    value: &str,
-) -> Result<String, ConfigError> {
     let path = Path::new("config.toml");
     let full = format!("{section}.{key}");
     if looks_like_secret(key) {
@@ -136,9 +114,12 @@ const PROVIDER_OVERRIDES: &[&str] = &[
     "free_credit_usd",
 ];
 
-/// A TOML string, quoted and escaped.
+/// A TOML string, quoted and escaped, on one line whatever it holds: these edits go line by line,
+/// so the rest of a string over several lines would be read as settings after the next edit. A
+/// JSON string is a TOML one; the character TOML wants escaped and JSON does not (DEL) is refused
+/// when the result is parsed.
 pub(super) fn quoted(value: &str) -> String {
-    toml::Value::String(value.to_owned()).to_string()
+    serde_json::Value::from(value).to_string()
 }
 
 /// The body of `[section]`: the first line after the header and the line after the last.

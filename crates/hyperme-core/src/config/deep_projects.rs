@@ -1,11 +1,10 @@
 //! The folders and the switch of deep tasks in the config's text (specs/507-check-it, R-8 to
-//! R-10). What the user wrote by hand stays, comments and order included: adding writes at the
-//! end, removing takes out the project's own lines, and a text that would not read afterwards is
-//! refused.
+//! R-10). What the user wrote by hand stays byte for byte, comments included: the text is parsed
+//! only to know where each part is written, and a result that would not read as meant is refused.
 
 use std::ops::Range;
 
-use toml_edit::{Document, DocumentMut, InlineTable, Item, Table};
+use toml_edit::{Array, Document, Item, Table};
 
 use super::sections::MOST_PROJECTS;
 use super::*;
@@ -20,6 +19,8 @@ pub enum FolderRefused {
     Library,
     Ours,
     System,
+    /// It is hidden, or in a hidden folder.
+    Hidden,
     /// The name of the project that has it.
     Already(String),
     Full,
@@ -37,6 +38,7 @@ impl std::fmt::Display for FolderRefused {
             Self::Library => "Your Library holds passwords and mail. Pick a project's folder.",
             Self::Ours => "HyperMe keeps its own data there. Pick a project's folder.",
             Self::System => "That folder is macOS's own. Pick a project's folder.",
+            Self::Hidden => "Hidden folders often hold passwords. Pick a project's folder.",
             Self::Already(name) => return write!(f, "That folder is already there, as {name}."),
             Self::Full => return write!(f, "At most {MOST_PROJECTS} folders."),
             Self::Unguarded => "HyperMe can't guard a folder with that name. Rename it first.",
@@ -86,6 +88,14 @@ pub fn add_deep_folder(
     if real.starts_with("/System") {
         return Err(FolderRefused::System);
     }
+    // The names of secret files are matched below the folder: inside `~/.docker` the rule for
+    // `.docker/config.json` no longer says anything.
+    if real
+        .iter()
+        .any(|part| part.to_string_lossy().starts_with('.'))
+    {
+        return Err(FolderRefused::Hidden);
+    }
     let whole = |path: &String| match path.strip_prefix("~/") {
         Some(rest) => home.join(rest),
         None => Path::new(path).to_owned(),
@@ -113,18 +123,12 @@ pub fn add_deep_folder(
         })
         .find(|name| projects.iter().all(|project| project.name != *name))
         .expect("some name is free");
-    let out = match in_a_list(text)? {
-        Some(mut document) => {
-            let mut project = InlineTable::new();
-            project.insert("name", name.as_str().into());
-            project.insert(
-                "folders",
-                std::iter::once(path).collect::<toml_edit::Array>().into(),
-            );
-            if let Some(list) = list_of(&mut document) {
-                list.push(project);
-            }
-            document.to_string()
+    let (named, folders) = (edit::quoted(&name), edit::quoted(path));
+    let document = Document::parse(text).map_err(unread)?;
+    let out = match projects_in(&document).and_then(Item::as_array) {
+        Some(list) => {
+            let project = format!("{{ name = {named}, folders = [{folders}] }}");
+            added_to(text, list, &project)?
         }
         None => {
             let gap = if text.is_empty() || text.ends_with('\n') {
@@ -132,11 +136,7 @@ pub fn add_deep_folder(
             } else {
                 "\n"
             };
-            format!(
-                "{text}{gap}\n[[deep_runs.projects]]\nname = {}\nfolders = [{}]\n",
-                edit::quoted(&name),
-                edit::quoted(path)
-            )
+            format!("{text}{gap}\n[[deep_runs.projects]]\nname = {named}\nfolders = [{folders}]\n")
         }
     };
     let after = Config::parse(&out, Path::new("config.toml"))?;
@@ -157,17 +157,9 @@ pub fn remove_deep_project(text: &str, name: &str) -> Result<String, ConfigError
     let at = left.iter().position(|project| project.name == name);
     let at = at.ok_or_else(|| not_a_change("deep_runs.projects"))?;
     left.remove(at);
-    let mut out = match in_a_list(text)? {
-        Some(mut document) => {
-            if let Some(list) = list_of(&mut document) {
-                list.remove(at);
-            }
-            document.to_string()
-        }
-        None => without(text, at)?,
-    };
+    let mut out = without(text, at)?;
     if left.is_empty() && before.deep_runs.enabled {
-        out = edit::put_value(&out, "deep_runs", "enabled", "false")?;
+        out = switched(&out, false)?;
     }
     let after = Config::parse(&out, Path::new("config.toml"))?;
     if after.deep_runs.projects != left {
@@ -187,12 +179,10 @@ pub fn set_deep_runs(text: &str, on: bool) -> Result<String, ConfigError> {
             message: "needs a folder first".to_owned(),
         });
     }
-    let out = edit::put_value(
-        text,
-        "deep_runs",
-        "enabled",
-        if on { "true" } else { "false" },
-    )?;
+    if config.deep_runs.enabled == on {
+        return Ok(text.to_owned());
+    }
+    let out = switched(text, on)?;
     if Config::parse(&out, Path::new("config.toml"))?
         .deep_runs
         .enabled
@@ -218,29 +208,93 @@ fn unread(error: toml_edit::TomlError) -> ConfigError {
     }
 }
 
-/// The document, when the projects are written as one list: `projects = [{ ... }]`.
-fn in_a_list(text: &str) -> Result<Option<DocumentMut>, ConfigError> {
-    let mut document: DocumentMut = text.parse().map_err(unread)?;
-    Ok(list_of(&mut document).is_some().then_some(document))
+fn projects_in<'a>(document: &'a Document<&str>) -> Option<&'a Item> {
+    let section = document.as_table().get("deep_runs")?;
+    section.as_table_like()?.get("projects")
 }
 
-fn list_of(document: &mut DocumentMut) -> Option<&mut toml_edit::Array> {
-    let section = document.get_mut("deep_runs")?.as_table_like_mut()?;
-    section.get_mut("projects")?.as_array_mut()
-}
-
-/// The text without the lines of the project at `at`, each written as `[[deep_runs.projects]]`.
-/// Comments above its header and after its last value stay: they may be about something else.
-fn without(text: &str, at: usize) -> Result<String, ConfigError> {
+/// The text with the switch at `on`: its value in place, else a line for it.
+fn switched(text: &str, on: bool) -> Result<String, ConfigError> {
     let document = Document::parse(text).map_err(unread)?;
-    let project = document
+    let section = document
         .as_table()
         .get("deep_runs")
-        .and_then(Item::as_table_like)
-        .and_then(|section| section.get("projects"))
-        .and_then(Item::as_array_of_tables)
-        .and_then(|projects| projects.get(at))
-        .ok_or_else(|| not_a_change("deep_runs.projects"))?;
+        .and_then(Item::as_table_like);
+    let value = section.and_then(|section| section.get("enabled")?.span());
+    match value {
+        Some(value) => Ok(format!(
+            "{}{on}{}",
+            &text[..value.start],
+            &text[value.end..]
+        )),
+        None => set_value(text, "deep_runs", "enabled", &on.to_string()),
+    }
+}
+
+/// The text with `project` as the last of `projects = [...]`.
+fn added_to(text: &str, list: &Array, project: &str) -> Result<String, ConfigError> {
+    let lost = || not_a_change("deep_runs.projects");
+    let close = list.span().ok_or_else(lost)?.end - 1;
+    let mut out = text[..close].to_owned();
+    if let Some(last) = list.iter().last() {
+        let last = last.span().ok_or_else(lost)?.end;
+        if comma(text, last).is_none() {
+            out.insert(last, ',');
+        }
+    }
+    // On a line of its own when the bracket has one.
+    let own_line = out.trim_end_matches([' ', '\t']).ends_with('\n');
+    match own_line {
+        true => out.push_str(&format!("  {project},\n")),
+        false if list.is_empty() => out.push_str(project),
+        false => out.push_str(&format!(" {project}")),
+    }
+    out.push_str(&text[close..]);
+    Ok(out)
+}
+
+/// The comma after the value that ends at `from`, past spaces and comments.
+fn comma(text: &str, from: usize) -> Option<usize> {
+    let mut comment = false;
+    for (i, c) in text[from..].char_indices() {
+        match c {
+            '\n' => comment = false,
+            _ if comment => {}
+            '#' => comment = true,
+            ',' => return Some(from + i),
+            c if c.is_whitespace() => {}
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// The text without the project at `at`. Comments around it stay: they may be about something
+/// else.
+fn without(text: &str, at: usize) -> Result<String, ConfigError> {
+    let lost = || not_a_change("deep_runs.projects");
+    let document = Document::parse(text).map_err(unread)?;
+    let projects = projects_in(&document).ok_or_else(lost)?;
+    if let Some(list) = projects.as_array() {
+        let own = list.get(at).and_then(|project| project.span());
+        let own = own.ok_or_else(lost)?;
+        let mut out = text.to_owned();
+        if let Some(comma) = comma(text, own.end) {
+            out.remove(comma);
+        }
+        out.replace_range(own.clone(), "");
+        // Its line, when nothing else is on it.
+        let start = out[..own.start].rfind('\n').map_or(0, |i| i + 1);
+        let end = out[own.start..].find('\n').map(|i| own.start + i + 1);
+        if let Some(end) = end.filter(|end| start > 0 && out[start..*end].trim().is_empty()) {
+            out.replace_range(start..end, "");
+        }
+        return Ok(out);
+    }
+    let project = projects
+        .as_array_of_tables()
+        .and_then(|projects| projects.get(at));
+    let project = project.ok_or_else(lost)?;
     let mut parts = Vec::new();
     parts_of(project, &mut parts);
     let mut lines: Vec<Range<usize>> = parts
