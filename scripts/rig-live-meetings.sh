@@ -127,6 +127,8 @@ after_hang_up_verdict() {
 }
 
 # AC-9 (R-16): killed while it records, no stream from 2 s on; with its loop held, none from 7 s on.
+# Only the half with the loop held can be shown red on a Mac: no fault in the app keeps a stream open once
+# macOS has killed it, so the other half is shown red offline alone (scripts/test-rig-live.sh).
 killed_recording_verdict() {
   local d=$1 bad=0 n got
   live_recorded "$d" || return $?
