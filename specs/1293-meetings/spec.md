@@ -544,10 +544,10 @@ Test names are the ones to write; none exists yet. All voices and meetings are i
 
 **What the live checks of AC-3, 6, 8, 9, 14, 15 and 35 prove, and what they don't** (#1630). They run on GitHub's hosted Macs, with macOS's own streams, virtual sound devices and a tone for each side. They prove the streams, the events and the files. They do not prove:
 
-- macOS's questions for the microphone and system sound, nor a refusal: those are seen with the owner.
+- macOS's questions for the microphone and system sound, nor a refusal: those are seen with the owner. For these runs alone HyperMe is started in a bundle of its own, whose permissions are written into the hosted Mac's records beforehand (`scripts/rig-live-bundle.sh`, which refuses any other Mac). Without them, or with a question of macOS on the screen, the check is not measured.
 - Real words or Apple's recognizer, which does not run there. AC-14's words are `e2e::dictated_words_stay_out`'s; AC-15 is without Apple's share, without live text open and not while a meeting is being read.
 - The absolute key-down of a user's Mac: AC-15 compares with and without a meeting in one run, by hand (`meeting_budgets` in `live.yml`).
-- A real sleep: AC-8's live check is a real lock, last of all in the job, since nobody can unlock that Mac. `meeting::tests::sleep_closes` has the rule.
+- A real sleep: not automated yet (#1630), since a hosted Mac refuses to sleep. AC-8's live check is a real lock, last of all in the job, since nobody can unlock that Mac. `meeting::tests::sleep_closes` has the rule.
 - AC-9 with HyperMe killed: the live check looks, but no fault in the app can turn that half red on a Mac, since macOS closes a killed program's streams. It is shown red offline only; the half with the loop held can be on a Mac.
 - AC-15's check, `live::meeting_budgets`, was not seen red on a Mac: each of its limits is shown red offline only.
 

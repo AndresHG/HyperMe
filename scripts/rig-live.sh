@@ -322,8 +322,11 @@ start_app() {
   # `native_panel` is 0 (run 2g).
   unset HYPERME_NATIVE_PANEL
   if [ "${native_panel:-1}" = 0 ]; then export HYPERME_NATIVE_PANEL=0; fi
-  HYPERME_DEV_KEYS=1 HYPERME_RIG="$work/$1.toml" TAURI_WEBDRIVER_PORT=$port "$binary" > "$work/app-$1.out" 2>&1 &
-  pid=$!
+  # #1630: the meetings with macOS's own streams start it in a bundle, and no other run does.
+  if [ -n "$live_app" ]; then live_launch "$1" || return 1; else
+    HYPERME_DEV_KEYS=1 HYPERME_RIG="$work/$1.toml" TAURI_WEBDRIVER_PORT=$port "$binary" > "$work/app-$1.out" 2>&1 &
+    pid=$!
+  fi
   # shellcheck disable=SC2329 # called through until_n
   ready() { wd GET /status | jq -e '.value.ready == true' > /dev/null 2>&1; }
   until_n 60 ready || return 1

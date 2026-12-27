@@ -1415,6 +1415,8 @@ s5_secure() { printf 'state t active=1 key=1 front=1 responder=secure sel=none t
 # live_side <440 by the second> <880 by the second>: what tones.py says of a file of 33 s.
 live_side() { echo "{\"seconds\":33.0,\"with\":{\"880\":\"$2\",\"440\":\"$1\",\"1320\":\"000000000000000000000000000000000\",\"660\":\"000000000000000000000000000000000\"},\"other\":\"000000000000000000000000000000000\"}"; }
 live_ten() { for _ in 1 2 3 4 5 6 7 8 9 10; do echo "$1"; done; } # <ms>: ten dictations of it
+# live_folder <folder>: a run that had its permissions to the end.
+live_folder() { echo yes > "$1/bundle.txt"; printf 'ready none\nstarted none\nend none\n' > "$1/looks.txt"; }
 good_folder() {
   local d=$2 n
   rm -rf "$d"
@@ -1437,7 +1439,7 @@ good_folder() {
       printf 'keydown code=36\nkeydown code=53\n' > "$d/ended-keys.txt"
       echo '{"state":"Idle","card":null,"recording":false,"open":false,"meeting":null}' > "$d/ended-closed.json" ;;
     streams)
-      echo yes > "$d/started"
+      live_folder "$d"; echo yes > "$d/started"
       : > "$d/own-sound"; : > "$d/ended-card"
       for n in alone closed; do : > "$d/$n-card"; : > "$d/$n-gone"; echo "0 0" > "$d/$n-kept"; done
       for n in alone closed after-32 killed-after held-after; do echo '{"open": 0.0, "others": ["com.brave.Browser"]}' > "$d/$n.json"; done
@@ -1455,14 +1457,14 @@ good_folder() {
       echo 2 > "$d/late-tones"
       ;;
     reallock)
-      echo yes > "$d/started"; echo yes > "$d/locked"; echo 1 > "$d/rows"
+      live_folder "$d"; echo yes > "$d/started"; echo yes > "$d/locked"; echo 1 > "$d/rows"
       echo '{"open": 11.2, "others": ["com.brave.Browser"]}' > "$d/recording.json"
       echo '{"open": 1.0, "others": ["com.brave.Browser"]}' > "$d/lock-before.json"
       echo '{"open": 0.0, "others": ["com.brave.Browser"]}' > "$d/after-lock.json"
       echo '{"recording":false,"meeting":null}' > "$d/ended.json"
       ;;
     realbudgets)
-      echo yes > "$d/started"; echo yes > "$d/whole"
+      live_folder "$d"; echo yes > "$d/started"; echo yes > "$d/whole"
       echo '{"open": 1199.0, "others": ["com.brave.Browser"]}' > "$d/recording.json"
       for n in before inside after; do live_ten 40 > "$d/$n-key.txt"; live_ten 300 > "$d/$n-text.txt"; done
       printf 'idle 90000\nminute-5 100000\nminute-20 104000\nafter 92000\n' > "$d/memory.txt"
@@ -1655,6 +1657,23 @@ s5_case 1 "1293 AC-4: no Call ended is red" meetcard meeting_return_verdict 'cp 
 s5_case 1 "1293 AC-4: a meeting that never closed is red" meetcard meeting_return_verdict 'cp yes-after.json ended-closed.json'
 
 # #1630: the meetings with real streams, on the files of a run that went well, and with each fault.
+# Each check without its permissions, or with macOS asking on the screen: not measured.
+while read -r folder verdict; do
+  s5_case 3 "#1630: no bundle is not measured ($verdict)" "$folder" "$verdict" 'rm bundle.txt'
+  s5_case 3 "#1630: a bundle that did not hear is not measured ($verdict)" "$folder" "$verdict" 'echo "440 Hz was not heard" > bundle.txt'
+  s5_case 3 "#1630: a question on the screen is not measured ($verdict)" "$folder" "$verdict" 'printf "started macOS asks for a permission: 1 questions, 0 warnings\nend none\n" > looks.txt'
+  s5_case 3 "#1630: a screen that could not be read is not measured ($verdict)" "$folder" "$verdict" "printf \"started none\nend could not be read: '' and ''\n\" > looks.txt"
+  s5_case 3 "#1630: nobody looked at the end is not measured ($verdict)" "$folder" "$verdict" 'echo "started none" > looks.txt'
+  s5_case 3 "#1630: nobody looked at all is not measured ($verdict)" "$folder" "$verdict" 'rm looks.txt'
+done << 'LIST'
+streams nothing_before_yes_verdict
+streams own_file_verdict
+streams dictation_inside_verdict
+streams after_hang_up_verdict
+streams killed_recording_verdict
+reallock lock_ends_verdict
+realbudgets meeting_budgets_verdict
+LIST
 s5_case 0 "1293 AC-3: nothing before the yes" streams nothing_before_yes_verdict
 s5_case 3 "1293 AC-3: an app that did not start is not measured" streams nothing_before_yes_verdict 'rm started'
 s5_case 1 "1293 AC-3: a recording the witness did not see is red" streams nothing_before_yes_verdict 'echo "{\"open\": 0.0, \"others\": [\"com.brave.Browser\"]}" > recording.json'
@@ -1785,6 +1804,136 @@ alone_defined() {
   [ -z "$late" ] || { echo "defined too late:$late"; return 1; }
 }
 expect 0 "#1630: what the lock and the 20 minutes use is there when they run" alone_defined
+# The permissions of the bundle (#1630). The costly mistake: writing them on a person's Mac. Nothing real can run:
+# `sudo` here only notes what it was asked, the path is made up, and PATH has no program at all.
+allow_as() ( # <user> <model> <databases> [VAR=value…]
+  local user=$1 model=$2 databases=$3
+  shift 3
+  unset GITHUB_ACTIONS RUNNER_ENVIRONMENT ImageOS
+  # shellcheck disable=SC2163 # each is VAR=value
+  [ $# -eq 0 ] || export "$@"
+  : > "$scratch/sudo-asked"
+  # shellcheck disable=SC2123 # on purpose
+  PATH=/nonexistent
+  id() { echo "$user"; }
+  sysctl() { echo "$model"; }
+  sudo() { echo "$*" >> "$scratch/sudo-asked"; }
+  # shellcheck disable=SC2086 # one argument per database
+  live_allow $databases
+)
+hosted_env="GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=macos26"
+refuses_to_allow() { # as allow_as: refused, said so, nothing asked of sudo and nothing at the path
+  local said status=0
+  said=$(allow_as "$1" "$2" "$scratch/made-up/TCC.db" "${@:3}") || status=$?
+  [ "$status" = 2 ] && [[ "$said" == REFUSED:* ]] && [ ! -s "$scratch/sudo-asked" ] && [ ! -e "$scratch/made-up" ]
+}
+# shellcheck disable=SC2086 # one argument per variable
+{
+  expect 0 "#1630: no permission is written with no variables" refuses_to_allow runner VirtualMac2,1
+  expect 0 "#1630: nor for another user" refuses_to_allow owner VirtualMac2,1 $hosted_env
+  expect 0 "#1630: nor on a real Mac that has the variables and the user" refuses_to_allow runner Mac16,1 $hosted_env
+  expect 0 "#1630: nor when the machine does not say what it is" refuses_to_allow runner "" $hosted_env
+  expect 0 "#1630: nor on a self-hosted runner" refuses_to_allow runner VirtualMac2,1 GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=self-hosted ImageOS=macos26
+  expect 0 "#1630: nor on another image" refuses_to_allow runner VirtualMac2,1 GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=ubuntu24
+}
+# On a hosted Mac: these five, for this identifier alone, in each database.
+allows_five() {
+  local service db
+  # shellcheck disable=SC2086
+  allow_as runner VirtualMac2,1 "$scratch/made-up/a.db $scratch/made-up/b.db" $hosted_env || return 1
+  [ "$(grep -c . "$scratch/sudo-asked")" = 10 ] && [ "$(grep -cF "', 'org.hyperme.rig.meetings', 0, 2, " "$scratch/sudo-asked")" = 10 ] || return 1
+  for db in a b; do
+    for service in Microphone AudioCapture Accessibility PostEvent ListenEvent; do
+      [ "$(grep -F "made-up/$db.db" "$scratch/sudo-asked" | grep -cF "values ('kTCCService$service', ")" = 1 ] || return 1
+    done
+  done
+  [ ! -e "$scratch/made-up" ]
+}
+expect 0 "#1630: a hosted Mac gets the five, for the bundle's identifier alone" allows_five
+# Asked before each write, not once: a guard that says no from the third on leaves two.
+allow_asks_each_time() (
+  asked=0
+  : > "$scratch/sudo-asked"
+  live_hosted() { asked=$((asked + 1)); [ "$asked" -le 2 ]; }
+  sudo() { echo "$*" >> "$scratch/sudo-asked"; }
+  ! live_allow "$scratch/made-up/TCC.db" && [ "$(grep -c . "$scratch/sudo-asked")" = 2 ]
+)
+expect 0 "#1630: the guard is asked before each write" allow_asks_each_time
+# live_allowed: one that is missing, refused or cannot be read is a missing permission.
+allowed_with() ( # <what the record of system sound says>
+  answer=$1
+  live_hosted() { return 0; }
+  sudo() { case "$*" in *kTCCServiceAudioCapture*) echo "$answer" ;; *) echo 2 ;; esac; }
+  live_allowed "$scratch/made-up/TCC.db"
+)
+expect 0 "#1630: the five are there" allowed_with 2
+expect 1 "#1630: one that is not there is missing" allowed_with ""
+expect 1 "#1630: one refused is missing" allowed_with 0
+expect 1 "#1630: records that cannot be read are missing" allowed_with "Error: unable to open database file"
+# What the bundle heard before the app starts.
+ear_log() { # <times the call's tone> <its dB> <times the user's> <its dB>
+  local n
+  for n in $(seq 1 "$1"); do echo "{\"ev\":\"tones\",\"side\":\"system\",\"db\":{\"440\":$2,\"880\":-160}}"; done
+  for n in $(seq 1 "$3"); do echo "{\"ev\":\"tones\",\"side\":\"mic\",\"db\":{\"440\":-160,\"880\":$4}}"; done
+  echo '{"ev":"end"}'
+}
+heard_with() { ear_log "$@" > "$scratch/ear.jsonl"; live_heard "$scratch/ear.jsonl"; }
+expect 0 "#1630: both sides heard" heard_with 5 -32 5 -38
+expect 1 "#1630: the probe's answer, no system sound at all, is not heard" heard_with 0 0 26 -32
+expect 1 "#1630: a refusal's zeros are not heard" heard_with 5 -160 5 -38
+expect 1 "#1630: two seconds are too few" heard_with 2 -32 5 -38
+expect 1 "#1630: a microphone that hears nothing" heard_with 5 -32 5 -90
+expect 1 "#1630: no log of what it heard" live_heard "$scratch/no-such-ear.jsonl"
+# What macOS shows.
+asking_is() { [ "$(live_asking "$1" "$2")" = "$3" ]; }
+expect 0 "#1630: nothing on the screen" asking_is 0 0 none
+expect 1 "#1630: a question is told" asking_is 1 0 none
+expect 1 "#1630: a warning is told" asking_is 0 1 none
+expect 1 "#1630: an error of System Events is not none" asking_is "execution error: not allowed (-1743)" 0 none
+expect 1 "#1630: no answer of System Events is not none" asking_is "" 0 none
+expect 1 "#1630: no window list is not none" asking_is 0 "" none
+warnings_are() { [ "$(printf '%b' "$1" | live_warnings)" = "$2" ]; }
+expect 0 "#1630: a window of macOS's question counts" warnings_are '9\t4\tUserNotificationCenter\t8\t1\t380\t118\t260\t208\t\n8\t5\tFinder\t0\t1\t0\t0\t9\t9\t\n' 1
+expect 0 "#1630: so does its Accessibility window (#855)" warnings_are '9\t4\tuniversalAccessAuthWarn\t8\t1\t380\t118\t260\t208\tKeystroke Receiving\n' 1
+expect 0 "#1630: one that is off the screen does not" warnings_are '9\t4\tUserNotificationCenter\t8\t0\t380\t118\t260\t208\t\n' 0
+expect 0 "#1630: no window list gives no number" warnings_are '' ''
+# live_launch: what `open` is told, with nothing started.
+# shellcheck disable=SC2329 # called by live_launch
+opened_with() (
+  work="$scratch" port=4444 binary=/x/target/debug/hyperme live_app="$scratch/made-up/HyperMe Rig.app"
+  export GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=macos26
+  live_gone() { return 0; }
+  start_find_pid() { [ "$1" = "$live_app/Contents/MacOS/hyperme" ] && echo 77; }
+  open() { printf '%s\n' "$@" > "$scratch/opened"; }
+  live_launch real-streams && [ "$pid" = 77 ] && [ "$(tail -1 "$scratch/opened")" = "$live_app" ] || return 1
+  for n in HYPERME_REQUIRE_TEST_COPY=1 "HYPERME_RIG=$scratch/real-streams.toml" TAURI_WEBDRIVER_PORT=4444 GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=macos26; do
+    grep -A1 -xF -- --env "$scratch/opened" | grep -qxF -- "$n" || return 1
+  done
+)
+expect 0 "#1630: the bundle gets the scenario, the port and GitHub's variables" opened_with
+# shellcheck disable=SC2329 # called by live_launch
+not_opened() (
+  RIG_E2E_TICK=0 tick=0 work="$scratch" binary=/x/hyperme live_app="$scratch/made-up/HyperMe Rig.app"
+  rm -f "$scratch/opened"
+  live_gone() { return 1; }
+  open() { : > "$scratch/opened"; }
+  ! live_launch again && [ ! -e "$scratch/opened" ]
+)
+expect 0 "#1630: no second start while the first has not ended" not_opened
+# The files are read into one shell: a name defined twice would quietly be another function.
+names_once() {
+  local twice
+  twice=$(sed -nE 's/^([a-z_]+)\(\).*/\1/p' "$here"/scripts/rig-{e2e-lib,live-lib,live,live-meetings,live-bundle}.sh "$here/rig/probe/start-lib.sh" | sort | uniq -d | grep -E '^(live|start)_')
+  [ -z "$twice" ] || { echo "defined twice: $twice"; return 1; }
+}
+expect 0 "#1630: no function of the meetings' runs is defined twice" names_once
+# The bundle is for the meetings alone, and the writing for the one place behind the guard.
+bundle_alone() {
+  [ "$(grep -c 'live_app' "$here/scripts/rig-live.sh")" = 1 ] \
+    && [ "$(grep -rlE 'live_(allow|ready) ' "$here/scripts" "$here/rig" "$here/.github" | grep -v test-rig-live.sh | sed 's|.*/||' | sort | tr '\n' ' ')" = "rig-live-bundle.sh rig-live-meetings.sh " ] \
+    && [ "$(grep -c '^ *live_begin ' "$here/scripts/rig-live-meetings.sh")" = 3 ] && ! grep -q 'live_begin' "$here/scripts/rig-live.sh"
+}
+expect 0 "#1630: only the three runs of meetings use the bundle" bundle_alone
 # No sound among the evidence: neither the data folder nor a .wav of any run.
 no_sound_kept() { ! sed -n "/Keep the run's evidence/,/retention-days/p" "$wf" | grep -E '^ *\$' | grep -E 'wav|/data|/real-(streams|lock|budgets)(/\*)?$'; }
 expect 0 "#1630: no sound goes out with the evidence" no_sound_kept

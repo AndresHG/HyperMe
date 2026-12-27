@@ -272,6 +272,7 @@ jobs:
             ${{ runner.temp }}/live/real-budgets/*.json*
             ${{ runner.temp }}/live/real-budgets/*.txt
             ${{ runner.temp }}/live-lock/live.tap
+            ${{ runner.temp }}/live-lock/*.out
             ${{ runner.temp }}/live-lock/real-lock/*.json*
             ${{ runner.temp }}/live-lock/real-lock/*.txt
             ${{ runner.temp }}/live/menu-keys

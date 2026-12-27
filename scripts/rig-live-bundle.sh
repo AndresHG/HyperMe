@@ -1,0 +1,167 @@
+#!/bin/bash
+# shellcheck disable=SC2154 # the caller sets the run's variables (root, work, binary, port, live_dir)
+# Issue 1630: HyperMe in a bundle of its own, for the meetings with macOS's own streams and for nothing else
+# (scripts/rig-live-meetings.sh). A program of the job's shell gets no system sound: macOS asks for the
+# runner's own agent, and nobody answers. A bundle started with `open` answers for itself, and inherits none
+# of what the image allows the shell.
+#
+# live_allow writes macOS's permission records, for this one identifier. Only on a GitHub-hosted Mac, which is
+# asked right before each write; NEVER on a person's Mac. What passes with it says nothing of macOS's questions.
+#
+# Its decisions are proven offline by scripts/test-rig-live.sh, with a made-up path and no real program.
+export HYPERME_REQUIRE_TEST_COPY=1
+# shellcheck source=rig/probe/guard.sh
+. "$root/rig/probe/guard.sh"
+# shellcheck source=rig/probe/start-lib.sh
+. "$root/rig/probe/start-lib.sh"
+
+LIVE_BUNDLE_ID=org.hyperme.rig.meetings
+# Both sides; the paste (AC-14, AC-15); and the keys, or macOS puts a window of its own over the run (#855).
+LIVE_SERVICES="kTCCServiceMicrophone kTCCServiceAudioCapture kTCCServiceAccessibility kTCCServicePostEvent kTCCServiceListenEvent"
+# The bundle that start_app opens, instead of the program itself; empty for every other run.
+live_app=""
+
+# live_hosted: whether this is a GitHub-hosted Mac, by the variables, the user and the machine itself.
+live_hosted() {
+  rig_hosted_check "$(id -un)" || return 1
+  case "$(sysctl -n hw.model 2> /dev/null)" in VirtualMac*) return 0 ;; *) return 1 ;; esac
+}
+
+# live_allow <database…>: LIVE_SERVICES for LIVE_BUNDLE_ID, in each.
+live_allow() {
+  local db service
+  for db in "$@"; do
+    for service in $LIVE_SERVICES; do
+      live_hosted || { echo "REFUSED: permissions are written only on a GitHub-hosted Mac"; return 2; }
+      sudo sqlite3 "$db" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) values ('$service', '$LIVE_BUNDLE_ID', 0, 2, 4, 1, 'UNUSED', 0, strftime('%s', 'now'));" 2>&1 || return 1
+    done
+  done
+}
+# live_allowed <database…>: each of them is there, as macOS will read it.
+live_allowed() {
+  local db service
+  live_hosted || { echo "REFUSED: permissions are read only on a GitHub-hosted Mac"; return 2; }
+  for db in "$@"; do
+    for service in $LIVE_SERVICES; do
+      [ "$(sudo sqlite3 -readonly "$db" "select auth_value from access where service = '$service' and client = '$LIVE_BUNDLE_ID' and client_type = 0;" 2>&1)" = 2 ] \
+        || { echo "$service is not in $db"; return 1; }
+    done
+  done
+}
+
+# live_bundle <folder> <name> <program>: <folder>/<name>.app with that program, under LIVE_BUNDLE_ID.
+live_bundle() {
+  local app="$1/$2.app" name
+  name=$(basename "$3")
+  rm -rf "$app"
+  mkdir -p "$app/Contents/MacOS" && cp "$3" "$app/Contents/MacOS/$name" || return 1
+  cat > "$app/Contents/Info.plist" << PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>$LIVE_BUNDLE_ID</string>
+<key>CFBundleExecutable</key><string>$name</string>
+<key>CFBundleName</key><string>$2</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSUIElement</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>HyperMe's test rig</string>
+<key>NSAudioCaptureUsageDescription</key><string>HyperMe's test rig</string>
+</dict></plist>
+PLIST
+  codesign --force --sign - "$app" 2>&1
+}
+
+# live_gone <program>: no process runs it.
+live_gone() { ! grep -qxF -- "$1" <<< "$(ps -axo comm=)"; }
+# live_launch <name>: starts live_app outside the shell's process tree, as start_app starts the program; `pid`
+# is the app's own. `open` hands over none of the shell's variables: without the three of GitHub's the app
+# opens no stream. The app before it must have ended, since it is found by its path.
+live_launch() {
+  local exe
+  exe="$live_app/Contents/MacOS/$(basename "$binary")"
+  pid=""
+  until_n 10 live_gone "$exe" || { say "#   the app before $1 has not ended"; return 1; }
+  open -g -n --stdout "$work/app-$1.out" --stderr "$work/app-$1-err.out" --env HYPERME_REQUIRE_TEST_COPY=1 --env HYPERME_NO_WALKTHROUGH=1 --env "HYPERME_RIG=$work/$1.toml" --env "TAURI_WEBDRIVER_PORT=$port" --env "GITHUB_ACTIONS=$GITHUB_ACTIONS" --env "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" --env "ImageOS=$ImageOS" "$live_app" || return 1
+  pid=$(start_find_pid "$exe")
+  [ -n "$pid" ]
+}
+
+# live_heard <log of `meet record`>: whether that program heard the call's tone in the Mac's sound and the
+# user's in the microphone, 3 seconds of each at least, at -50 dB as tones.py has it.
+live_heard() {
+  local side hz n
+  while read -r side hz; do
+    n=$(jq -s --arg s "$side" --arg hz "$hz" '[.[] | select(.ev == "tones" and .side == $s and ((.db[$hz] // -160) > -50))] | length' "$1" 2> /dev/null)
+    [ "${n:-0}" -ge 3 ] 2> /dev/null || { echo "$hz Hz was heard on the side '$side' in ${n:-no known number of} seconds, not 3"; return 1; }
+  done << SIDES
+system $LIVE_THEM
+mic $LIVE_ME
+SIDES
+}
+
+# live_look <moment>: one line in looks.txt, `<moment> none` when macOS asks for no permission on the screen.
+# A question stays there until somebody answers it, also when its program has ended.
+live_look() {
+  local asked shown
+  asked=$(osascript -e 'tell application "System Events"' -e 'if not (exists process "UserNotificationCenter") then return 0' \
+    -e 'return count of windows of process "UserNotificationCenter"' -e 'end tell' 2>&1 | tr '\n' ' ' | sed 's/ $//')
+  shown=$(rw list 2> /dev/null | live_warnings)
+  echo "$1 $(live_asking "$asked" "$shown")" >> "$live_dir/looks.txt"
+}
+# live_warnings: of a window list, how many are macOS's own about a permission; nothing without a list.
+live_warnings() { awk -F'\t' '($3 == "UserNotificationCenter" || $3 == "universalAccessAuthWarn") && $5 == 1 && $8 > 1 && $9 > 1 { n++ } END { if (NR) print n + 0 }'; }
+live_asking() { # <questions> <warnings>
+  case "$1:$2" in
+    0:0) echo none ;;
+    *[!0-9:]* | :* | *:) echo "could not be read: '$1' and '$2'" ;;
+    *) echo "macOS asks for a permission: $1 questions, $2 warnings" ;;
+  esac
+}
+
+# live_ready: the two bundles, the permissions and a first listen. bundle.txt says yes, or why not.
+live_ready() {
+  if live_prepare > "$live_dir/prepare.txt" 2>&1; then echo yes > "$live_dir/bundle.txt"; else
+    tail -1 "$live_dir/prepare.txt" > "$live_dir/bundle.txt"
+    say "#   no meeting with real streams: $(cat "$live_dir/bundle.txt")"
+    return 1
+  fi
+  live_app="$work/bundle/HyperMe Rig.app"
+}
+live_prepare() {
+  local ear="$work/bundle/HyperMe Rig Ear.app" tcc="Library/Application Support/com.apple.TCC/TCC.db"
+  live_hosted || { echo "REFUSED: not a GitHub-hosted Mac"; return 1; }
+  live_bundle "$work/bundle" "HyperMe Rig" "$binary" || { echo "no bundle of HyperMe"; return 1; }
+  # The same identifier, so what it may hear HyperMe may too.
+  live_bundle "$work/bundle" "HyperMe Rig Ear" "$live_dir/meet" || { echo "no bundle to listen with"; return 1; }
+  live_allow "/$tcc" "$HOME/$tcc" || { echo "the permissions were not written"; return 1; }
+  live_allowed "/$tcc" "$HOME/$tcc" || return 1
+  live_speak "$LIVE_ME"
+  live_call_on
+  sleep 1
+  open -g -n --env "GITHUB_ACTIONS=$GITHUB_ACTIONS" --env "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" --env "ImageOS=$ImageOS" "$ear" --args record --secs 6 --mic --tap --listen "$LIVE_ME,$LIVE_THEM" --log "$live_dir/ear.jsonl"
+  until_n 30 grep -qs '"ev":"end"' "$live_dir/ear.jsonl"
+  live_look ready
+  # With a question on the screen it never ends by itself.
+  local left
+  left=$(ps -axo pid=,comm= | awk -v exe="$ear/Contents/MacOS/meet" '{ p = $1; $1 = ""; sub(/^ /, ""); if ($0 == exe) print p }')
+  # shellcheck disable=SC2086 # one argument per pid
+  [ -z "$left" ] || kill $left
+  live_call_off
+  live_speak
+  live_heard "$live_dir/ear.jsonl"
+}
+
+# live_permitted <folder>: whether the run had its permissions from its start to its end; not measured if not.
+live_permitted() {
+  local why
+  if [ "$(cat "$1/bundle.txt" 2> /dev/null)" != yes ]; then
+    echo "not measured: HyperMe's bundle could not hear both sides: '$(head -c 300 "$1/bundle.txt" 2> /dev/null)'"
+    return 3
+  fi
+  why=$(grep -v ' none$' "$1/looks.txt" 2> /dev/null | head -1)
+  if [ -n "$why" ]; then echo "not measured: $why"; return 3; fi
+  if ! grep -qx 'end none' "$1/looks.txt" 2> /dev/null; then
+    echo "not measured: nobody looked at the end for a question of macOS on the screen"
+    return 3
+  fi
+}

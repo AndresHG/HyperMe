@@ -9,7 +9,10 @@
 #   nothing_before_yes_verdict, own_file_verdict, dictation_inside_verdict, after_hang_up_verdict,
 #   killed_recording_verdict
 #
-# A check whose instrument did not work is not measured (3), which is not green.
+# A check whose instrument did not work is not measured (3), which is not green. So is one without its
+# permissions, or with a question of macOS on the screen (scripts/rig-live-bundle.sh).
+# shellcheck source=scripts/rig-live-bundle.sh
+. "$root/scripts/rig-live-bundle.sh"
 
 LIVE_ME=880
 LIVE_THEM=440
@@ -33,8 +36,10 @@ live_none() {
 # live_tone <file> <hz|other>: one digit for each second of that side, 1 with the tone.
 live_tone() { jq -er --arg t "$2" 'if $t == "other" then .other else .with[$t] end' "$1" 2> /dev/null; }
 # live_recorded <folder>: whether the recording itself worked, without which nothing is proven by an absence.
+# Every verdict asks it first.
 live_recorded() {
   local got
+  live_permitted "$1" || return $?
   [ -r "$1/started" ] || { echo "not measured: the app did not start for the meetings with real streams"; return 3; }
   got=$(jq -er .open "$1/recording.json" 2> /dev/null)
   if ! awk -v g="${got:-0}" 'BEGIN { exit !(g > 10) }'; then echo "the witness saw no recording after the yes: '$(head -c 200 "$1/recording.json" 2> /dev/null)'"; return 1; fi
@@ -330,6 +335,8 @@ PLIST
   fi
   "$live_dir/meet" witness --secs "$2" > "$live_dir/witness.jsonl" 2>> "$live_dir/tools.txt" &
   live_witness=$!
+  # Without its permissions nothing here would be measured: it stops before the app starts.
+  live_ready || { live_end; return 1; }
 }
 # live_end: the tones, the witness and the devices as they were.
 live_end() {
@@ -337,7 +344,7 @@ live_end() {
   live_speak
   kill "$live_witness" 2> /dev/null
   [ -n "${live_input:-}" ] && SwitchAudioSource -t input -s "$live_input" > /dev/null 2>&1
-  data_dir=""
+  data_dir="" live_app=""
 }
 
 # meetings_with_real_streams: AC-3, AC-35, AC-14, AC-6 and AC-9 in two starts, about 5 minutes. Last in
@@ -348,6 +355,7 @@ meetings_with_real_streams() {
   front
   if HYPERME_NO_WALKTHROUGH=1 start_app real-streams "$(live_scenario)"; then
     sleep "$SETTLED_S" # #1221
+    live_look started
     presence key || true
     front
     live_speak "$LIVE_ME"
@@ -446,6 +454,7 @@ meetings_with_real_streams() {
   else
     say "#   real streams: the rig build's driver did not answer in 60 s"
   fi
+  live_look end
   stop
   live_end
 }
@@ -467,6 +476,8 @@ meeting_ends_at_a_lock() {
     sleep 12
     live_stretch recording "$from"
     live_last_second lock-before
+    # Here, since nothing can be asked of a locked screen; the lock ends the run.
+    live_look end
     osascript -e 'tell application "System Events" to key code 12 using {control down, command down}' >> "$live_dir/tools.txt" 2>&1
     if until_n 10 live_locked; then echo yes; else echo "macOS does not say so"; fi > "$live_dir/locked"
     from=$(live_now)
@@ -571,6 +582,7 @@ meeting_within_budgets() {
     say "#   real budgets: the rig build's driver did not answer in 60 s"
   fi
   unset RIG_GESTURE
+  live_look end
   stop
   live_end
 }
