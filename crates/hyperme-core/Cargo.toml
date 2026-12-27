@@ -15,6 +15,10 @@ time = { workspace = true, features = ["parsing", "formatting", "serde"] }
 serde_json.workspace = true
 serde.workspace = true
 toml.workspace = true
+# Deep tasks' projects in the config: a whole table is added or taken out and the user's comments
+# and order stay, in both ways TOML writes a list of tables (specs/507-check-it, section 8). By
+# the authors of `toml`, already in the lockfile; MIT OR Apache-2.0.
+toml_edit = "0.25.21"
 # The config's unknown keys (#327): which keys a struct ignored, so a file written by a newer
 # build loads with a warning instead of failing. Small, by serde's author, MIT OR Apache-2.0.
 serde_ignored = "0.1.14"
