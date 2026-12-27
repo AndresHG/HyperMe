@@ -210,6 +210,14 @@ live::deep_draft_esc_after_another_card_leaves_the_run
 live::deep_ask_esc_key_answers_only_the_ask
 # R-20, R-31a: Esc while the user dictates cancels the dictation, not the question that waits.
 live::deep_ask_during_a_dictation_leaves_its_esc
+# Spec 1293 AC-4 (R-3, R-52): a real ↵ pressed again and again as Transcribe? rises, right after a
+# dictation, and by who comes back to the Mac reaches the fixture and records nothing, while another card
+# takes a real ↵ as its yes; with "Call ended" up ↵ and Esc reach the fixture and change nothing.
+live::meeting_card_takes_no_stray_return
+# Spec 1293 AC-5 (R-7, R-8): with Hyper hidden, the red sign and the red icon show on the screen over the
+# fixture's window and over it in full screen, from the yes to the end; a real click opens the sign and the
+# fixture keeps the focus; a real Esc is the fixture's and does not stop the recording.
+live::recording_sign_is_always_there
 # #1498 AC-3, AC-4: a dictation still being written when HyperMe ends is neither pasted nor copied,
 # and the next start has it in History as failed.
 live::ending_pastes_nothing

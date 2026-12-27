@@ -15,6 +15,7 @@
 //   secure len=<n>           the secure field changed: its length only, never its text
 //   state <tag> active=<0|1> key=<0|1> front=<pid> responder=<text|secure|none> sel=<loc>,<len>
 //         text=<n> secure=<n> secureinput=<0|1>   (whether macOS keeps keys from listeners now)
+//   fullscreen on|off        its window has gone into its full-screen space, or has left it (#1630)
 //   mark <word>              written as asked, so the job can say which stretch it watches
 //   slow-paste sent=<n> read=<n>  a held ⌘V (below): the clipboard's change count when the key came
 //                                 and when the field was let read it
@@ -32,6 +33,7 @@
 //   slow-paste <ms>              holds the next ⌘V that long, as a busy app does (#1390)
 //   quit-app <pid>               asks that app to quit, as Quit in the Dock does
 //   mark <word>                  writes `mark <word>`
+//   fullscreen on|off            its window in a full-screen space of its own, or back (#1630)
 //   quit
 //
 //   swiftc -O rig/fixture/Fixture.swift -o fixture && ./fixture LOG CONTROL
@@ -121,6 +123,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
     func applicationDidResignActive(_ notification: Notification) { write("inactive") }
     func windowDidBecomeKey(_ notification: Notification) { write("key") }
     func windowDidResignKey(_ notification: Notification) { write("unkey") }
+    func windowDidEnterFullScreen(_ notification: Notification) { write("fullscreen on") }
+    func windowDidExitFullScreen(_ notification: Notification) { write("fullscreen off") }
 
     func controlTextDidChange(_ obj: Notification) {
         if (obj.object as? NSTextField) === secure {
@@ -181,6 +185,11 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
             slowPaste = Int(rest) ?? 0
         case "quit-app":
             Int32(rest).flatMap { NSRunningApplication(processIdentifier: $0) }?.terminate()
+        case "fullscreen":
+            // Only a window that can be resized has a full-screen space.
+            window.styleMask.insert(.resizable)
+            window.collectionBehavior.insert(.fullScreenPrimary)
+            if window.styleMask.contains(.fullScreen) != (rest == "on") { window.toggleFullScreen(nil) }
         case "mark":
             write("mark \(rest)")
         case "quit":

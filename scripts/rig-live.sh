@@ -2424,6 +2424,207 @@ report_check click_elsewhere_closes_the_choices later_elsewhere_verdict "$alert_
 report_check pointer_holds_the_done_card done_card_held_verdict "$alert_keys/pointer"
 report_check undo_key_after_a_dictation_goes_to_the_app undo_after_dictation_verdict "$alert_keys/undo"
 
+# --- Run 2l: a meeting's card, its red sign and the app in front (spec 1293, AC-4, AC-5) ----------
+
+# Two starts, the fixture in front, every ↵, Esc and click real (HID). The streams are the rig's made-up
+# ones and nobody speaks: what is seen here is macOS's keys, windows and focus.
+#   card/  Transcribe? as ↵ is pressed again and again (typed); right after a dictation (dictated); one
+#          that comes by itself for a call in Brave with nobody at the Mac, and the ↵ of who comes back
+#          (returned); one that may take ↵ (yes); and "Call ended" (ended)
+#   sign/  the sign and the red icon with Hyper hidden, over the fixture and over it in full screen
+meet_dir="$work/meeting"
+# The end-to-end run's helpers click the sign through this one.
+RIG_GESTURE=$gesture
+mkdir -p "$meet_dir"/{card,sign}
+# meet_keep <folder> <moment>: what the app says of the meeting now.
+meet_keep() { rig_get /rig/meeting > "$1/$2.json"; }
+# meet_keys <folder> <moment> <key…>: those real keys between two looks at the app, and the fixture's log.
+meet_keys() {
+  local d=$1 n=$2 from k sent=0
+  shift 2
+  from=$(wc -l < "$flog")
+  meet_keep "$d" "$n-before"
+  for k in "$@"; do
+    if "$gesture" key "$k" hid; then sent=$((sent + 1)); else missed_click "$n: the key $k was not sent"; fi
+    sleep 1
+  done
+  echo "$sent" > "$d/$n-sent"
+  sleep 1
+  meet_keep "$d" "$n-after"
+  tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$d/$n-keys.txt" || true
+}
+# shellcheck disable=SC2329 # called through until_n
+meet_no_card() { meet_is '.card == null'; }
+meet_scenario() { # <name> [more]
+  echo "data_dir = \"$meet_dir/$1/data\"
+logs_dir = \"$meet_dir/$1/logs\"
+meetings = true
+${2:-}
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\""
+}
+
+data_dir="$meet_dir/card/data"
+front
+if HYPERME_NO_WALKTHROUGH=1 start_app meeting-card "$(meet_scenario card)"; then
+  d="$meet_dir/card"
+  echo yes > "$d/started"
+  sleep "$SETTLED_S" # #1221
+  "$gesture" move 5 5
+  front
+
+  # As it rises: ↵ from before "Start meeting" until 2 s after the card is up. Two in a row are never
+  # 500 ms apart, which is when the app takes the typing as over.
+  from=$(wc -l < "$flog")
+  : > "$d/typing"
+  ( while [ -e "$d/typing" ]; do "$gesture" key return hid && now_ms; done > "$d/typed-list" ) &
+  typist=$!
+  sleep 1
+  meet start > /dev/null || say "#   run 2l: Start meeting was refused"
+  until_n 10 meet_card_up || say "#   run 2l: no card while ↵ is pressed"
+  meet_keep "$d" typed-before
+  sleep 2
+  rm -f "$d/typing"
+  wait "$typist" || true
+  grep -c . "$d/typed-list" > "$d/typed-sent" || true
+  say "#   run 2l: ↵ sent $(cat "$d/typed-sent") times, $(awk 'NR > 1 && $1 - last > most { most = $1 - last } { last = $1 } END { print most + 0 }' "$d/typed-list") ms apart at most"
+  sleep 1
+  meet_keep "$d" typed-after
+  tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$d/typed-keys.txt" || true
+  clear_pill
+  until_n 5 meet_no_card || say "#   run 2l: the first card did not close"
+
+  # Right after a dictation, into the same field.
+  front
+  fx "clear"
+  done_before=$(done_count)
+  rig_post /rig/press > "$d/press.json"
+  # shellcheck disable=SC2329 # called through until_n
+  meet_dictated() { [ "$(done_count)" -gt "${done_before:-0}" ] 2> /dev/null && newest_traced; }
+  until_n 20 meet_dictated || say "#   run 2l: no dictation 20 s after the press"
+  outcome_of_newest > "$d/outcome.txt" 2>&1 || true
+  meet start > /dev/null || say "#   run 2l: Start meeting was refused after the dictation"
+  until_n 10 meet_card_up || say "#   run 2l: no card after the dictation"
+  sleep 2
+  meet_keys "$d" dictated return
+  clear_pill
+  until_n 5 meet_no_card || say "#   run 2l: the second card did not close"
+
+  # Nobody at the Mac, a call in Brave, and the ↵ of who comes back.
+  presence nobody || say "#   run 2l: the rig did not say that nobody is there"
+  meet call "$MEET_BRAVE" > /dev/null
+  until_n 15 meet_card_up || say "#   run 2l: a call in Brave brings no card"
+  sleep 2
+  presence key || say "#   run 2l: the rig did not say that somebody is back"
+  meet_keys "$d" returned return
+  meet hang-up "$MEET_BRAVE" > /dev/null
+  clear_pill
+  until_n 5 meet_no_card || say "#   run 2l: the third card did not close"
+
+  # A card that may take ↵: 40 s after the dictation, nothing typed as it rises. In a call, to hang up.
+  sleep 25
+  meet call > /dev/null
+  meet start > /dev/null || say "#   run 2l: Start meeting was refused for the yes"
+  until_n 10 meet_card_up || say "#   run 2l: no card for the yes"
+  sleep 2
+  meet_keys "$d" yes return
+  sleep 3
+  meet hang-up > /dev/null
+  until_n 8 meet_is '.card == "CallEnded"' || say "#   run 2l: no Call ended after the hang-up"
+  meet_keys "$d" ended return escape
+  until_n 40 meet_closed || say "#   run 2l: the meeting is open 40 s after the keys"
+  meet_keep "$d" ended-closed
+else
+  say "#   run 2l: the rig build's driver did not answer in 60 s"
+fi
+stop
+report_check meeting_card_takes_no_stray_return meeting_return_verdict "$meet_dir/card"
+
+data_dir="$meet_dir/sign/data"
+front
+if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app meeting-sign "$(meet_scenario sign "hide_hyper = true")"; then
+  d="$meet_dir/sign"
+  echo yes > "$d/started"
+  sleep "$SETTLED_S" # #1221
+  "$gesture" move 5 5
+  front
+  if meet_sign_gone; then echo yes > "$d/sign-none"; fi
+  until_n 5 meet_icon icon-before || say "#   run 2l: no picture of the menu-bar icon"
+  # The sign with its window's place in the list, front to back, before the fixture's.
+  # shellcheck disable=SC2329 # called through until_n
+  sign_over() {
+    local sign
+    meet_sign_up || return 1
+    sign=$(meet_sign_row | cut -d' ' -f1)
+    awk -F'\t' -v s="$sign" -v f="$fixture_pid" '$1 == s && $5 == 1 { over = NR } $2 == f && $5 == 1 && !app { app = NR } END { exit !(over && app && over < app) }' "$work/panel/meet-windows.tsv"
+  }
+  # sign_seen <moment>: the sign, the icon, the focus, a real click on the sign and a real Esc.
+  sign_seen() {
+    local n=$1 x y w h from
+    meet_keep "$d" "$n"
+    if until_n 5 sign_over; then
+      echo yes > "$d/$n-over"
+      read -r _ x y w h <<< "$(meet_sign_row)"
+      # The screen itself, so what covers the sign is in the picture.
+      screencapture -x -R"$x,$y,$w,$h" "$d/$n.png" 2> /dev/null && rw reds "$d/$n.png" > "$d/$n-reds" 2> /dev/null
+    fi
+    fixture_state "$d" "$n"
+    # In full screen the menu bar comes down for a pointer at the top.
+    "$gesture" move 400 0
+    sleep 2
+    if until_n 5 meet_icon_red icon-before; then echo red > "$d/$n-icon"; fi
+    cp "$work/panel/icon-now.png" "$d/$n-icon.png" 2> /dev/null || true
+    "$gesture" move 5 400
+    sleep 1
+    if meet_sign_open Stop; then echo yes > "$d/$n-opened"; else missed_click "run 2l: the sign did not open ($n)"; fi
+    fixture_state "$d" "$n-clicked"
+    from=$(wc -l < "$flog")
+    "$gesture" key escape hid || missed_click "run 2l: Esc was not sent ($n)"
+    sleep 2
+    tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$d/$n-keys.txt" || true
+    meet_keep "$d" "$n-after"
+    # Closed again, as it was, for the next time.
+    if read -r _ x y w h <<< "$(meet_sign_row)"; then "$gesture" click $((x + w / 2)) $((y + 8)); fi
+    sleep 1
+  }
+  if id=$(meet_begin) && [ -n "$id" ]; then
+    front
+    rw list > "$work/windows.tsv" 2> /dev/null
+    if [ -s "$work/windows.tsv" ] && ! bubble_centre "$work/windows.tsv" "$pid" > /dev/null; then echo hidden > "$d/hyper"; fi
+    sign_seen window
+    front
+    from=$(wc -l < "$flog")
+    fx "fullscreen on"
+    # shellcheck disable=SC2329 # called through until_n
+    fixture_fills() { tail -n +$((from + 1)) "$flog" | grep -x 'fullscreen on' > "$d/fullscreen.txt"; }
+    until_n 10 fixture_fills || say "#   run 2l: the fixture is not in full screen after 10 s"
+    sleep 2
+    fx "focus text"
+    sign_seen full
+    from=$(wc -l < "$flog")
+    fx "fullscreen off"
+    # shellcheck disable=SC2329 # called through until_n
+    fixture_back() { grep -qx 'fullscreen off' <<< "$(tail -n +$((from + 1)) "$flog")"; }
+    until_n 10 fixture_back || say "#   run 2l: the fixture is still in full screen 10 s later"
+    sleep 2
+    invoke meet_sign_end meetings_stop "{\"id\":\"$id\",\"asks\":false}"
+    until_n 10 meet_closed || say "#   run 2l: Stop did not close the meeting"
+    meet_keep "$d" end
+    if until_n 5 meet_sign_gone; then echo yes > "$d/sign-gone"; fi
+    if until_n 5 meet_icon_as icon-before; then echo yes > "$d/icon-gone"; fi
+  else
+    say "#   run 2l: no meeting began: $(rig_get /rig/meeting)"
+  fi
+else
+  say "#   run 2l: no accessibility reader, or the rig build's driver did not answer in 60 s"
+fi
+stop
+report_check recording_sign_is_always_there recording_sign_verdict "$meet_dir/sign"
+data_dir=""
+
 # --- Run 2k: the question card and real keys (spec 507 slice 7, AC-33, AC-34, AC-75) -------------
 
 # A start of its own: Gmail's stand-in with one mail, the stand-in for Claude Code, the fixture in

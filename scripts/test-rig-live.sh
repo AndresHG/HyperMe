@@ -1416,6 +1416,34 @@ good_folder() {
   mkdir -p "$d"
   printf '{"id":"tab:todo","value":1,"frame":[0,0,60,20]}\n{"id":"ask","role":"AXTextField","value":"","frame":[0,300,300,30]}\n' > "$d/opened.jsonl"
   case "$1" in
+    meetcard)
+      echo yes > "$d/started"
+      for n in typed dictated returned; do
+        echo '{"state":"Asked","card":"Transcribe","recording":false,"open":false,"asked":4}' | tee "$d/$n-before.json" > "$d/$n-after.json"
+        echo 1 > "$d/$n-sent"
+        echo 'keydown code=36' > "$d/$n-keys.txt"
+      done
+      echo 2 > "$d/typed-sent"
+      printf 'keydown code=36\nkeydown code=36\n' > "$d/typed-keys.txt"
+      echo pasted > "$d/outcome.txt"
+      echo '{"state":"Recording","card":null,"recording":true,"open":true,"asked":6}' > "$d/yes-after.json"
+      : > "$d/yes-keys.txt"
+      echo '{"state":"Closing","card":"CallEnded","recording":true,"open":true,"asked":6}' | tee "$d/ended-before.json" > "$d/ended-after.json"
+      printf 'keydown code=36\nkeydown code=53\n' > "$d/ended-keys.txt"
+      echo '{"state":"Idle","card":null,"recording":false,"open":false,"meeting":null}' > "$d/ended-closed.json" ;;
+    meetsign)
+      echo yes | tee "$d/started" "$d/sign-none" "$d/sign-gone" "$d/icon-gone" > "$d/window-over"
+      echo hidden > "$d/hyper"
+      echo "fullscreen on" > "$d/fullscreen.txt"
+      for n in window full; do
+        echo '{"state":"Recording","recording":true,"open":true}' | tee "$d/$n.json" > "$d/$n-after.json"
+        echo yes | tee "$d/$n-over" > "$d/$n-opened"
+        echo 400 > "$d/$n-reds"
+        echo red > "$d/$n-icon"
+        echo 'keydown code=53' > "$d/$n-keys.txt"
+        s5_state 1 1 4,0 4 | tee "$d/$n.state" > "$d/$n-clicked.state"
+      done
+      echo '{"state":"Idle","recording":false,"open":false}' > "$d/end.json" ;;
     asks)
       : > "$d/asked"
       echo yes > "$d/clicked-1"
@@ -1569,6 +1597,45 @@ s5_case 1 "AC-9: a ↵ that reached the fixture is red" focus panel_focus_stays_
 s5_case 1 "AC-9: an Esc that reached the fixture is red" focus panel_focus_stays_verdict "echo 'keydown code=53' > keys.txt"
 s5_case 1 "AC-9: no log of the fixture's keys is red" focus panel_focus_stays_verdict 'rm keys.txt'
 s5_case 1 "AC-9: no state line before is red" focus panel_focus_stays_verdict ': > before.state'
+
+s5_case 0 "1293 AC-4: each stray ↵ reached the fixture and the card's own did not" meetcard meeting_return_verdict
+s5_case 3 "1293 AC-4: an app that did not start is not measured" meetcard meeting_return_verdict 'rm started'
+for n in typed dictated returned; do
+  s5_case 1 "1293 AC-4: a ↵ that the card kept is red ($n)" meetcard meeting_return_verdict ": > $n-keys.txt"
+  s5_case 1 "1293 AC-4: a ↵ that began a meeting is red ($n)" meetcard meeting_return_verdict "cp yes-after.json $n-after.json"
+  s5_case 1 "1293 AC-4: a stream asked for and let go is red ($n)" meetcard meeting_return_verdict "sed -i.b s/:4}/:6}/ $n-after.json"
+  s5_case 1 "1293 AC-4: a ↵ with no card up is red ($n)" meetcard meeting_return_verdict "cp ended-closed.json $n-before.json"
+  s5_case 1 "1293 AC-4: no ↵ sent is red ($n)" meetcard meeting_return_verdict "echo 0 > $n-sent; : > $n-keys.txt"
+  s5_case 1 "1293 AC-4: nothing read is red ($n)" meetcard meeting_return_verdict "rm $n-before.json $n-after.json"
+done
+s5_case 1 "1293 AC-4: a dictation that was not pasted is red" meetcard meeting_return_verdict 'echo copied > outcome.txt'
+s5_case 1 "1293 AC-4: a card that takes no ↵ at all is red, since the rest then proves nothing" meetcard meeting_return_verdict 'cp typed-after.json yes-after.json'
+s5_case 1 "1293 AC-4: the card's own ↵ in the fixture too is red" meetcard meeting_return_verdict 'cp typed-keys.txt yes-keys.txt'
+s5_case 1 "1293 AC-4: Call ended kept its ↵ is red" meetcard meeting_return_verdict "echo 'keydown code=53' > ended-keys.txt"
+s5_case 1 "1293 AC-4: Call ended kept its Esc is red" meetcard meeting_return_verdict "echo 'keydown code=36' > ended-keys.txt"
+s5_case 1 "1293 AC-4: a ↵ that kept the recording going is red" meetcard meeting_return_verdict 'cp yes-after.json ended-after.json'
+s5_case 1 "1293 AC-4: no Call ended is red" meetcard meeting_return_verdict 'cp yes-after.json ended-before.json'
+s5_case 1 "1293 AC-4: a meeting that never closed is red" meetcard meeting_return_verdict 'cp yes-after.json ended-closed.json'
+
+s5_case 0 "1293 AC-5: the sign and the icon are red over the fixture and in full screen" meetsign recording_sign_verdict
+s5_case 3 "1293 AC-5: an app that did not start is not measured" meetsign recording_sign_verdict 'rm started'
+s5_case 1 "1293 AC-5: a Hyper that shows is red" meetsign recording_sign_verdict 'rm hyper'
+s5_case 1 "1293 AC-5: a sign before the yes is red" meetsign recording_sign_verdict 'rm sign-none'
+s5_case 1 "1293 AC-5: no full screen is red" meetsign recording_sign_verdict 'rm fullscreen.txt'
+for n in window full; do
+  s5_case 1 "1293 AC-5: nothing recorded is red ($n)" meetsign recording_sign_verdict "cp end.json $n.json"
+  s5_case 1 "1293 AC-5: a sign that is not over the fixture is red ($n)" meetsign recording_sign_verdict "rm $n-over"
+  s5_case 1 "1293 AC-5: a sign with no red is red ($n)" meetsign recording_sign_verdict "echo 3 > $n-reds"
+  s5_case 1 "1293 AC-5: no picture of the sign is red ($n)" meetsign recording_sign_verdict "rm $n-reds"
+  s5_case 1 "1293 AC-5: an icon that is not red is red ($n)" meetsign recording_sign_verdict "rm $n-icon"
+  s5_case 1 "1293 AC-5: a sign that a click does not open is red ($n)" meetsign recording_sign_verdict "rm $n-opened"
+  s5_case 1 "1293 AC-5: an Esc kept from the fixture is red ($n)" meetsign recording_sign_verdict ": > $n-keys.txt"
+  s5_case 1 "1293 AC-5: an Esc that stops it is red ($n)" meetsign recording_sign_verdict "cp end.json $n-after.json"
+  s5_case 1 "1293 AC-5: a focus lost to the sign is red ($n)" meetsign recording_sign_verdict "s5_state 0 1 4,0 4 > $n.state"
+  s5_case 1 "1293 AC-5: a focus lost to the click is red ($n)" meetsign recording_sign_verdict "s5_state 1 0 4,0 4 > $n-clicked.state"
+done
+s5_case 1 "1293 AC-5: a sign that stays after the end is red" meetsign recording_sign_verdict 'rm sign-gone'
+s5_case 1 "1293 AC-5: an icon red after the end is red" meetsign recording_sign_verdict 'rm icon-gone'
 
 s5_case 0 "507 AC-75: the card's keys answer only after a click, and the letters reach the fixture" asks ask_keys_verdict
 s5_case 3 "507 AC-75: no question card is not measured" asks ask_keys_verdict 'rm asked'
@@ -2184,6 +2251,8 @@ verdict_for() {
     panel_focus_stays) echo panel_focus_stays_verdict ;;
     panel_keys_release) echo panel_keys_release_verdict ;;
     first_key_goes_to_the_app) echo first_key_verdict ;;
+    meeting_card_takes_no_stray_return) echo meeting_return_verdict ;;
+    recording_sign_is_always_there) echo recording_sign_verdict ;;
     enter_after_a_dictation_goes_to_the_app) echo enter_after_dictation_verdict ;;
     digits_reach_the_app) echo later_digits_verdict ;;
     click_on_a_choice_puts_off) echo later_pick_verdict ;;

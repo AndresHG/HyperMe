@@ -1135,6 +1135,90 @@ alert_key_taken() {
   if [ "$(cat "$d/joined" 2> /dev/null)" != 1 ]; then echo "the ↵ for the alert joined '$(cat "$d/joined" 2> /dev/null)' meetings, not 1"; bad=1; fi
   return "$bad"
 }
+# meet_state <folder> <moment> <jq condition>: what the rig said of the meeting at that moment holds it.
+meet_state() { [ -s "$1/$2.json" ] && jq -e "$3" "$1/$2.json" > /dev/null 2>&1; }
+# got_keys <keys.txt> <code>: how many times the fixture received that virtual key.
+got_keys() { [ -r "$1" ] || { echo none; return; }; grep -cx "keydown code=$2" "$1"; }
+# meeting_return_verdict <folder>: spec 1293 AC-4 (R-3, R-52). In each of typed (↵ again and again while
+# the card rises), dictated (right after a dictation) and returned (a card that came by itself with nobody
+# at the Mac), every real ↵ sent reached the fixture, no stream was asked for and the card was still up.
+# yes: another card, with none of that, takes a real ↵ and records, so the others could have. ended: with
+# "Call ended" up a real ↵ and Esc reached the fixture, the card stayed, and the meeting closed by itself.
+# Says each fault.
+meeting_return_verdict() {
+  local d=$1 bad=0 n sent got
+  [ -r "$d/started" ] || { echo "not measured: the app did not start for the meeting's card"; return 3; }
+  for n in typed dictated returned; do
+    if ! meet_state "$d" "$n-before" '.card == "Transcribe" and .recording == false'; then
+      echo "$n: no Transcribe? was up as the ↵ came: '$(head -c 200 "$d/$n-before.json" 2> /dev/null)'"
+      bad=1
+    fi
+    if ! meet_state "$d" "$n-after" '.card == "Transcribe" and .recording == false and .open == false'; then
+      echo "$n: after the ↵ the card is not as it was: '$(head -c 200 "$d/$n-after.json" 2> /dev/null)'"
+      bad=1
+    fi
+    if [ "$(jq -r .asked "$d/$n-before.json" 2> /dev/null)" != "$(jq -r .asked "$d/$n-after.json" 2> /dev/null)" ]; then
+      echo "$n: the ↵ asked for a stream"
+      bad=1
+    fi
+    sent=$(cat "$d/$n-sent" 2> /dev/null)
+    got=$(got_keys "$d/$n-keys.txt" 36)
+    if ! [ "${sent:-0}" -gt 0 ] 2> /dev/null; then echo "$n: no ↵ was sent"; bad=1; fi
+    if [ "$got" != "${sent:-0}" ]; then echo "$n: the fixture received $got of ${sent:-no} ↵"; bad=1; fi
+  done
+  if ! grep -qx pasted "$d/outcome.txt" 2> /dev/null; then echo "dictated: the dictation was not pasted: '$(cat "$d/outcome.txt" 2> /dev/null)'"; bad=1; fi
+  if ! meet_state "$d" yes-after '.recording and .open'; then
+    echo "yes: a real ↵ on a card that may take it began nothing, so the others prove nothing: '$(head -c 200 "$d/yes-after.json" 2> /dev/null)'"
+    bad=1
+  fi
+  if [ "$(got_keys "$d/yes-keys.txt" 36)" != 0 ]; then echo "yes: the ↵ for the card reached the fixture"; bad=1; fi
+  for n in ended-before ended-after; do
+    if ! meet_state "$d" "$n" '.card == "CallEnded" and .state == "Closing"'; then
+      echo "$n: Call ended is not up: '$(head -c 200 "$d/$n.json" 2> /dev/null)'"
+      bad=1
+    fi
+  done
+  for n in 36 53; do
+    if [ "$(got_keys "$d/ended-keys.txt" "$n")" != 1 ]; then echo "ended: the key $n did not reach the fixture once"; bad=1; fi
+  done
+  if ! meet_state "$d" ended-closed '.open == false and .recording == false and .meeting == null'; then
+    echo "ended: the meeting did not close by itself after those keys: '$(head -c 200 "$d/ended-closed.json" 2> /dev/null)'"
+    bad=1
+  fi
+  return "$bad"
+}
+# recording_sign_verdict <folder>: spec 1293 AC-5 (R-7, R-8), with Hyper hidden: before the yes no sign
+# (sign-none); then, over the fixture's window (window) and over it in full screen (full), the sign is on
+# the screen, over the fixture and red in a picture of the screen, and the menu-bar icon is red; in both the
+# fixture stays active and key, after a real click on the sign too, which opens it (opened). A real Esc is
+# the fixture's and the recording goes on. After the end there is neither (sign-gone, icon-gone).
+recording_sign_verdict() {
+  local d=$1 bad=0 n reds
+  [ -r "$d/started" ] || { echo "not measured: the app did not start for the red sign"; return 3; }
+  if [ "$(cat "$d/hyper" 2> /dev/null)" != hidden ]; then echo "Hyper was not hidden, so the sign was not seen without it"; bad=1; fi
+  if [ "$(cat "$d/sign-none" 2> /dev/null)" != yes ]; then echo "a sign before the yes, or no list of the windows"; bad=1; fi
+  if ! grep -qx "fullscreen on" "$d/fullscreen.txt" 2> /dev/null; then echo "the fixture did not go into full screen"; bad=1; fi
+  for n in window full; do
+    if ! meet_state "$d" "$n" '.recording and .open'; then echo "$n: nothing was recorded: '$(head -c 200 "$d/$n.json" 2> /dev/null)'"; bad=1; fi
+    if [ "$(cat "$d/$n-over" 2> /dev/null)" != yes ]; then echo "$n: the sign is not on the screen, over the fixture"; bad=1; fi
+    reds=$(cat "$d/$n-reds" 2> /dev/null)
+    if ! [ "${reds:-0}" -ge 60 ] 2> /dev/null; then echo "$n: the screen shows ${reds:-no picture} red where the sign is"; bad=1; fi
+    if [ "$(cat "$d/$n-icon" 2> /dev/null)" != red ]; then echo "$n: the menu-bar icon is not red"; bad=1; fi
+    if [ "$(cat "$d/$n-opened" 2> /dev/null)" != yes ]; then echo "$n: a real click did not open the sign"; bad=1; fi
+    if [ "$(got_keys "$d/$n-keys.txt" 53)" != 1 ]; then echo "$n: the real Esc did not reach the fixture once"; bad=1; fi
+    if ! meet_state "$d" "$n-after" '.recording and .open and .state == "Recording"'; then
+      echo "$n: after the click and Esc it does not record: '$(head -c 200 "$d/$n-after.json" 2> /dev/null)'"
+      bad=1
+    fi
+    for reds in "$n" "$n-clicked"; do
+      if ! in_front "$d/$reds.state"; then echo "$reds: the fixture lost the focus: $(cat "$d/$reds.state" 2> /dev/null)"; bad=1; fi
+    done
+  done
+  if ! meet_state "$d" end '.open == false and .recording == false'; then echo "it was not stopped"; bad=1; fi
+  if [ "$(cat "$d/sign-gone" 2> /dev/null)" != yes ]; then echo "the sign stays after the end"; bad=1; fi
+  if [ "$(cat "$d/icon-gone" 2> /dev/null)" != yes ]; then echo "the icon stays red after the end"; bad=1; fi
+  return "$bad"
+}
 # first_key_verdict <folder>: spec 1291 AC-7 (R-13): with nobody there, a real ↵ and Esc reach the
 # fixture and leave the alert up (alone); once a key was the first touch, ↵ still does (keyed); after
 # a pointer first, ↵ is the alert's. No meeting is joined before that (early). Says each fault.
