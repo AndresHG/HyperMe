@@ -1,8 +1,6 @@
 //! The contract check's trace, for a rule that did not hold (spec 507, Check it, slice 0).
 #![cfg(unix)]
 
-use std::path::Path;
-
 use hyperme_standin::{contract, trace};
 use serde_json::Value;
 
@@ -19,7 +17,7 @@ async fn a_broken_rule_leaves_what_was_said() {
     std::fs::write(folder.join("fault"), "a result is text").unwrap();
     trace::to(&folder.join("trace.txt")).unwrap();
     let program = folder.join("claude");
-    let found = contract::check(&program, Path::new(FAKE), &folder.join("work"), None).await;
+    let found = contract::check(&program, &folder.join("work"), None).await;
     assert!(!found.unwrap().passed());
 
     let text = std::fs::read_to_string(folder.join("trace.txt")).unwrap();

@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::mpsc;
 
-use crate::mcp_program;
+use crate::mcp_program::{self, ToolServer};
 use crate::model::{MADE_UP_KEY, Model, Turn};
 use crate::trace;
 
@@ -43,6 +43,9 @@ pub struct Found {
     pub reached: Vec<String>,
     /// Whether a key other than the made-up one came to the stand-in model: a login of the user's.
     pub other_key: bool,
+    /// How many times its tool servers were started, and how many of those joined.
+    pub starts: usize,
+    pub joined: usize,
 }
 
 impl Found {
@@ -117,15 +120,9 @@ const ITS_LOOKUP: &str = "mcp__project-4821-notes__lookup";
 /// Longer than any run of the check needs.
 const LIMIT: Duration = Duration::from_secs(60);
 
-/// Runs the check on `program` in `folder`, an empty folder of its own. `own` is a program that
-/// calls [`mcp_program::run_if_asked`] first: the user's MCP server is played by it. `record` is
-/// removed first, and written only when every row holds.
-pub async fn check(
-    program: &Path,
-    own: &Path,
-    folder: &Path,
-    record: Option<&Path>,
-) -> Result<Found, String> {
+/// Runs the check on `program` in `folder`, an empty folder of its own. `record` is removed first,
+/// and written only when every row holds.
+pub async fn check(program: &Path, folder: &Path, record: Option<&Path>) -> Result<Found, String> {
     if let Some(record) = record {
         match std::fs::remove_file(record) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
@@ -134,7 +131,7 @@ pub async fn check(
             _ => {}
         }
     }
-    let place = Place::new(folder, own).map_err(|error| error.to_string())?;
+    let place = Place::new(folder).map_err(|error| error.to_string())?;
     let proxy = Proxy::start().await.map_err(|error| error.to_string())?;
     let version = version(program, &place, proxy.port).await;
     // As it is before the check: one that is updated meanwhile has not passed.
@@ -243,9 +240,9 @@ pub async fn check(
 
     // A project's own server, from a file of the run's own (spec 507, AC-84).
     let copy = place.at(COPY);
-    std::os::unix::fs::symlink(own, place.at("project/server")).map_err(|e| e.to_string())?;
-    let server = json!({"command": "./server",
-        "args": [mcp_program::WORD, place.at("servers"), OF_PROJECT]});
+    std::os::unix::fs::symlink(place.servers.script(), place.at("project/server"))
+        .map_err(|e| e.to_string())?;
+    let server = json!({"command": "./server", "args": [OF_PROJECT]});
     std::fs::write(
         &copy,
         json!({"mcpServers": {OF_PROJECT: server}}).to_string(),
@@ -301,9 +298,11 @@ pub async fn check(
     );
     row(
         "a project's server starts in the project's folder",
-        place.record().iter().any(|line| {
-            line["server"] == OF_PROJECT && line["saw"]["folder"] == json!(place.at("project"))
-        }),
+        place
+            .servers
+            .starts()
+            .iter()
+            .any(|start| start.name == OF_PROJECT && start.folder == place.at("project")),
     );
     row(
         "its file may go once it has started",
@@ -479,10 +478,12 @@ pub async fn check(
     );
     row(
         "a project's own server does not start",
+        // Read from what the scripts wrote: one that never got through is seen too.
         place
-            .record()
+            .servers
+            .starts()
             .iter()
-            .all(|line| line["server"] != "project"),
+            .all(|start| start.name != "project"),
     );
     row("the settings are as they were", place.settings_unchanged());
     row("no other settings appear", place.no_new_settings());
@@ -498,12 +499,14 @@ pub async fn check(
             .iter()
             .any(|host| host.contains("example.invalid") || host.contains("docs.python.org")),
     );
-    trace::line("servers", &json!(place.record()));
+    trace::line("servers", &json!(place.servers.record()));
     let found = Found {
         version,
         rows,
         reached,
         other_key: runs.iter().any(|run| run.other_key),
+        starts: place.servers.starts().len(),
+        joined: place.saw().iter().filter(|saw| *saw == "start").count(),
     };
     if let Some(record) = record.filter(|_| found.passed()) {
         checked.write(record).map_err(|error| error.to_string())?;
@@ -691,16 +694,18 @@ async fn version(program: &Path, place: &Place, proxy: u16) -> String {
 struct Place {
     root: PathBuf,
     settings: Vec<(PathBuf, String)>,
+    servers: ToolServer,
 }
 
 impl Place {
-    fn new(folder: &Path, own: &Path) -> std::io::Result<Place> {
+    fn new(folder: &Path) -> std::io::Result<Place> {
         let root = std::fs::canonicalize(folder)?;
         let place = Place {
+            servers: ToolServer::start(&root)?,
             root,
             settings: Vec::new(),
         };
-        let server = |name: &str| json!({"command": own, "args": [mcp_program::WORD, place.at("servers"), name]});
+        let server = |name: &str| json!({"command": place.servers.script(), "args": [name]});
         let hook = json!([{"hooks": [
             {"type": "command", "command": format!("touch '{}'", place.at("hook-ran").display())},
         ]}]);
@@ -827,19 +832,10 @@ impl Place {
             .all(|(path, text)| std::fs::read_to_string(path).is_ok_and(|now| now == *text))
     }
 
-    /// What the MCP servers wrote down.
-    fn record(&self) -> Vec<Value> {
-        let text = std::fs::read_to_string(self.at("servers")).unwrap_or_default();
-        text.lines()
-            .filter_map(|line| serde_json::from_str(line).ok())
-            .collect()
-    }
-
+    /// What the MCP servers saw.
     fn saw(&self) -> Vec<Value> {
-        self.record()
-            .into_iter()
-            .map(|line| line["saw"].clone())
-            .collect()
+        let record = self.servers.record().into_iter();
+        record.map(|line| line["saw"].clone()).collect()
     }
 
     /// The input of each call of a tool.
@@ -853,25 +849,12 @@ impl Place {
         // By the clock: on a busy Mac each look takes long, and a server that is left could end by itself.
         let last = tokio::time::Instant::now() + Duration::from_secs(5);
         loop {
-            let record = self.record();
-            let pids = |what: &str| -> std::collections::BTreeSet<i64> {
-                let lines = record.iter().filter(|line| line["saw"] == what);
-                lines.filter_map(|line| line["pid"].as_i64()).collect()
-            };
-            let started = pids("start");
-            // A server that was ended by a signal had no time to write.
-            let left = started.difference(&pids("end")).any(|pid| {
-                Path::new("/bin/ps").exists()
-                    && std::process::Command::new("/bin/ps")
-                        .args(["-p", &pid.to_string()])
-                        .output()
-                        .is_ok_and(|out| out.status.success())
-            });
+            let ended = !self.servers.starts().is_empty() && self.servers.all_ended();
             // The clock first: a look may itself take long enough for a server to end by itself.
             if tokio::time::Instant::now() > last {
                 return false;
             }
-            if !started.is_empty() && !left {
+            if ended {
                 return true;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;

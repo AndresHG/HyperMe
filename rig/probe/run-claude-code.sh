@@ -182,7 +182,7 @@ signed_out
 sign_in_plan
 who > "$out/login-before.txt"
 checked contract
-checked contract-by-script --by-script
+checked contract-by-script
 who > "$out/login-after.txt"
 sleep 3
 left > "$out/left.txt"

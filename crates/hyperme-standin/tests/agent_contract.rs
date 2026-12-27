@@ -22,7 +22,6 @@ fn folder(name: &str, fault: &str) -> PathBuf {
 async fn checked(folder: &Path) -> Found {
     check(
         &folder.join("claude"),
-        Path::new(FAKE),
         &folder.join("work"),
         Some(&folder.join("record.json")),
     )

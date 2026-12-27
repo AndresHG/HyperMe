@@ -177,22 +177,23 @@ What has to ship: the check, the stand-in model, and a small tool server that Cl
 
 | Option for the tool server | For | Against |
 | --- | --- | --- |
-| **A. The server stays inside HyperMe; what Claude Code starts is a four-line script that joins it to the server with macOS's own `sh`, `cat` and `nc` (chosen)** | HyperMe's program gets no new way to be started. Nothing more to sign or update. No download mark in the way | Relies on `nc` with a local socket, which macOS has |
+| **A. The server stays inside HyperMe; what Claude Code starts is a three-line script that joins it to the server with macOS's own `sh` and `nc` (chosen)** | HyperMe's program gets no new way to be started. Nothing more to sign or update. No download mark in the way | Relies on `nc` with a local socket, which macOS has |
 | B. HyperMe's own program plays it, started with a word of its own | What the terminal check does today | HyperMe's releases are not notarised and carry macOS's mark. Claude Code, let go, would start it by its path: the case in which macOS asks. It might never pass on a downloaded copy, and no build made here would show it. HyperMe's program with its permissions gets a word that writes to a file |
 | C. A second program in the bundle | HyperMe's own stays as it is | The same mark; another signed file; bundle, update and release scripts change |
 | D. A script that is the whole server | No socket | No Python or Node on a Mac; the server written twice |
 | E. The MCP project's "everything" test server | Not ours to keep | Needs Node; writes down nothing the rows ask |
 
 **Tried on 27 December 2026** (this Mac, invented text, no Claude Code): 20 starts, each answered in at most 0.3 s, a line of 300,000 characters each way, the script's process number and folder told
-first, and each ended within a few ms of its input closing.
+first, and each ended within a few ms of its input closing. **Tried again on 28 December 2026** without `cat`: the script becomes `nc`, so a server is one process with one number from its start to its end, and macOS tells
+HyperMe which process joined. 20 of 20 starts had the right number and name, the long line came through whole, and the script ended whichever side closed first.
 
 - **R-25.** The three files of the check move from `hyperme-standin` to a crate of their own, `hyperme-deep-check`. The
   release keeps its rule that `hyperme-standin` and the server half of `rmcp` are not in it (`no_rig_in_a_release`, `release-symbols.sh`): switching the
-  old crate on would bring both. The stand-in for Claude Code itself, `fake_agent`, stays behind and is in no release. No new outside crate for the check: `hyper`,
-  `hyper-util` and `http-body-util` are in the app already; `hyper`'s server part, MIT, is new in a release. The lists that guard what the app starts (`tool_starts_tests.rs`) take the new crate in.
+  old crate on would bring both. The stand-in for Claude Code itself, `fake_agent`, stays behind and is in no release. No outside crate that the repository did not have: `hyper`,
+  `hyper-util` and `http-body-util` are in the app already; `hyper`'s server part, MIT, is new in a release, and brings `httpdate` with it (MIT OR Apache-2.0). The lists that guard what the app starts (`tool_starts_tests.rs`) take the new crate in.
 - **R-26.** The script and the socket are in the check's folder, for this user alone. The script first writes its process number, its real folder and its name to a file there, and only then joins the server, so
   one that starts and never gets through is still seen. That file is what the row "a project's own server does not start" reads. A server has ended only when its processes are gone, never because its socket closed.
-  The rows over all runs are judged when every connection is closed and read. The script names `sh`, `cat` and `nc` by their whole paths, and a line the server reads has a longest length.
+  The rows over all runs are judged when every connection is closed and read. The script names `sh` and `nc` by their whole paths, HyperMe answers only a process that wrote down its start, and a line the server reads has a longest length.
 - **R-27.** **What an attacker gains.** The stand-in model and the server listen only during a check, the model on this Mac's own address with a changing port, the server on a socket only
   this user can open. Both answer with invented text and touch no file outside the check's folder. A program that disturbs them makes the check fail.
 - **R-28.** **Budgets.** App size: at most 1 MB more (50 MB today); measured in slice 1, before the rest, and brought back if it is more.
