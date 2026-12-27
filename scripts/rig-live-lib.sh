@@ -1184,6 +1184,12 @@ ask_keys_verdict() {
   for f in clicked-1 clicked-2 clicked-3; do
     if [ "$(cat "$d/$f" 2> /dev/null)" != yes ]; then echo "a real click did not give the card the keyboard ($f)"; bad=1; fi
   done
+  # Without it the card rightly keeps the keyboard, and what follows would say nothing of the app.
+  if [ "$(cat "$d/clicked-back" 2> /dev/null)" != yes ]; then
+    echo "the check made no click back into the fixture: $(cat "$d/clicked-back" 2> /dev/null)"
+    return 1
+  fi
+  if ! in_front "$d/back.state"; then echo "the card kept the keyboard after a real click in the fixture: $(cat "$d/back.state" 2> /dev/null)"; bad=1; fi
   was=$(state_of "$d/start.state" text)
   # <moment>:<letters in the fixture by then>
   for want in unclicked:2 answered:2 next:3 left:4 after:5; do

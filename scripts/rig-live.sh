@@ -2287,6 +2287,19 @@ features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
     "$gesture" click $at
     if until_n 5 ask_held; then echo yes > "$ask_keys/$1"; else echo "a click at $at" > "$ask_keys/$1"; fi
   }
+  # ask_click_back <name>: a real click in the fixture's field beside the card, which covers its middle.
+  ask_click_back() {
+    local x y w h at
+    read -r x y w h < <(sed -n 's/^ready .* field=\([0-9-]*\),\([0-9-]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3 \4/p' "$flog" | head -1)
+    echo "no part of the fixture's field is free" > "$ask_keys/$1"
+    for ((at = x + 4; at < x + w; at += 20)); do
+      if fixture_under "$at" "$((y + h / 2))"; then
+        if "$gesture" click "$at" "$((y + h / 2))"; then echo yes; else echo "the click at $at failed"; fi > "$ask_keys/$1"
+        sleep 1
+        return
+      fi
+    done
+  }
   # esc_check <check>: it, with the fixture in front, and what the fixture received meanwhile.
   esc_check() {
     local d="$ask_keys/$1" from
@@ -2331,7 +2344,8 @@ features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
       ask_at next
       ask_real_click clicked-2
       # A click back into the fixture: the card lets go, and the letter is the fixture's.
-      front
+      ask_click_back clicked-back
+      ask_at back
       "$gesture" type a hid
       sleep 1
       ask_at left
