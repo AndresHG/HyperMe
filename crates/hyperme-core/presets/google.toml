@@ -99,7 +99,11 @@ off = ["trash_*", "mark_*_spam", "label_*", "unlabel_*", "apply_sensitive_*", "c
 # R-16, R-19) and the sync must refresh it too; {today_plus_7} is the end of the 7th day after
 # today. Pages (issue #554): pageSize is 100 by default and 250 at most, and nextPageToken is
 # left out on the last page (Google's list_events reference, read 6 December 2026); every page
-# is read, up to 10, or nothing changes.
+# is read, up to 10, or nothing changes. Reminders (specs/1291-alerts, R-50): defaultReminders
+# [{method, minutes}] is beside the events, on each page; an Event has useDefaultReminders,
+# overrideReminders (the same shape), eventType and its attendees' self and responseStatus (the same
+# reference, read 24 December 2026; not yet seen in a real answer). An answer without them: no
+# calendar reminders.
 [[pull]]
 server = "calendar"
 tool = "list_events"
@@ -107,9 +111,11 @@ args = { startTime = "{yesterday_start}", endTime = "{today_plus_7}" }
 cursor = { arg = "pageToken", next = "nextPageToken" }
 page_size = { pageSize = 250 }
 keep = ["id", "summary", "start", "end", "conferenceUrl", "htmlLink", "status", "organizer.email",
-        "organizer.displayName", "attendees[].email", "attendees[].displayName", "attendees[].resource"]
+        "organizer.displayName", "attendees[].email", "attendees[].displayName", "attendees[].resource",
+        "attendees[].self", "attendees[].responseStatus", "eventType", "useDefaultReminders",
+        "overrideReminders[].method", "overrideReminders[].minutes"]
 list = "events"
-fields = { id = "id", title = "summary", start = "start.dateTime|start.date", end = "end.dateTime|end.date", url = "conferenceUrl|htmlLink", status = "status", calendar = "organizer.email", organizer_address = "organizer.email", organizer_name = "organizer.displayName", attendees = "attendees", attendee_address = "email", attendee_name = "displayName", attendee_resource = "resource" }
+fields = { id = "id", title = "summary", start = "start.dateTime|start.date", end = "end.dateTime|end.date", url = "conferenceUrl|htmlLink", status = "status", calendar = "organizer.email", organizer_address = "organizer.email", organizer_name = "organizer.displayName", attendees = "attendees", attendee_address = "email", attendee_name = "displayName", attendee_resource = "resource", attendee_self = "self", attendee_response = "responseStatus", kind = "eventType", default_reminders = "defaultReminders", default_reminders_used = "useDefaultReminders", reminders = "overrideReminders", reminder_method = "method", reminder_minutes = "minutes" }
 into = "events"
 
 # The inbox of the last 7 days outside Gmail's four categories (R-26). Threads to answer are

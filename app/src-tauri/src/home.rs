@@ -404,14 +404,12 @@ mod window {
     use std::path::PathBuf;
     use std::sync::{Mutex, PoisonError};
 
-    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     use hyperme_core::geometry::{Display, Rect, fit_window};
-    use hyperme_core::traits::{DictationId, Dictionary, History, Inserter};
-    use hyperme_platform::history::{Item, Stats};
-    use hyperme_platform::paste::macos::{self as mac, CmdV, MacPasteboard};
-    use hyperme_platform::paste::{ClipboardInserter, RESTORE_AFTER};
+    use hyperme_core::traits::{DictationId, Dictionary, Error, History, Inserter};
+    use hyperme_platform::history::{Item, SqliteHistory, Stats};
+    use hyperme_platform::paste::macos as mac;
     use serde::{Deserialize, Serialize};
     use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
     use tauri_specta::Event as _;
@@ -584,6 +582,11 @@ mod window {
 
     /// Opens Home at a resolved hash, or brings it to the front there.
     fn open_at(app: &AppHandle, resolved: String) {
+        // Home's own page holds Today: an alert that rises before it shows is not let go
+        // (specs/1291-alerts, R-9).
+        if resolved.split('/').next() == Some("home") {
+            crate::tasks::today_opens(app);
+        }
         if let Some(window) = app.get_webview_window(HOME) {
             // Already in front: the app in front is Home itself, so keep the one recorded.
             if !window.is_focused().unwrap_or(false) {
@@ -718,8 +721,12 @@ mod window {
             self.exit(0);
         }
 
+        /// Not `AppHandle::restart`: on the main thread, where Settings' Restart runs, Tauri then
+        /// starts the new copy without raising `RunEvent::Exit`, so what `main` does there never
+        /// ran (#1465). This ends as Quit does; Tauri opens the new copy after Exit has run, which also
+        /// puts the user's clipboard back (#1390 AC-6).
         fn restart(&self) {
-            AppHandle::restart(self);
+            self.request_restart();
         }
     }
 
@@ -943,6 +950,18 @@ mod window {
             .map(StatsView::from)
     }
 
+    /// One page of History's list, as the page draws it.
+    fn page_of(
+        app: &AppHandle,
+        read: impl FnOnce(&SqliteHistory) -> Result<Vec<Item>, Error>,
+    ) -> Result<Vec<ItemView>, String> {
+        let items = crate::runtime::with_history(app, read);
+        // #1455: a rig build may keep this answer back, with the store free again.
+        #[cfg(feature = "rig")]
+        crate::rig::hold_history_page();
+        items.map(|items| views(app, items))
+    }
+
     /// A page of History or Recent (R-8, R-10): items older than `before`, `[started_ms, id]`
     /// of the last item shown.
     #[tauri::command(async)]
@@ -952,8 +971,7 @@ mod window {
         before: Option<(i64, i64)>,
         limit: usize,
     ) -> Result<Vec<ItemView>, String> {
-        crate::runtime::with_history(&app, |h| h.page(before, limit.min(MAX_LIMIT)))
-            .map(|items| views(&app, items))
+        page_of(&app, |h| h.page(before, limit.min(MAX_LIMIT)))
     }
 
     /// History's search (R-12).
@@ -965,8 +983,7 @@ mod window {
         before: Option<(i64, i64)>,
         limit: usize,
     ) -> Result<Vec<ItemView>, String> {
-        crate::runtime::with_history(&app, |h| h.search(&query, before, limit.min(MAX_LIMIT)))
-            .map(|items| views(&app, items))
+        page_of(&app, |h| h.search(&query, before, limit.min(MAX_LIMIT)))
     }
 
     /// What the page needs to know once (R-19, R-21).
@@ -996,11 +1013,16 @@ mod window {
         }
     }
 
-    /// History while history is off: the failed dictations still waiting for a retry (R-19).
+    /// History while history is off (R-19): a page of the failed dictations still waiting for a
+    /// retry, older than `before` as in `home_page` (#1333).
     #[tauri::command(async)]
     #[specta::specta]
-    pub fn home_failed(app: AppHandle) -> Result<Vec<ItemView>, String> {
-        crate::runtime::with_history(&app, |h| h.failed_with_audio()).map(|i| views(&app, i))
+    pub fn home_failed(
+        app: AppHandle,
+        before: Option<(i64, i64)>,
+        limit: usize,
+    ) -> Result<Vec<ItemView>, String> {
+        page_of(&app, |h| h.failed_with_audio(before, limit.min(MAX_LIMIT)))
     }
 
     /// One item again, after an action changed it.
@@ -1021,14 +1043,10 @@ mod window {
         }
     }
 
-    fn inserter() -> ClipboardInserter<MacPasteboard, CmdV> {
-        ClipboardInserter::new(Arc::new(MacPasteboard), CmdV, RESTORE_AFTER)
-    }
-
     /// Puts `text` on the clipboard as Copy does (`home_copy`'s path): the quick panel's Chat
     /// copies a finished answer with it (spec 1049 5.7).
     pub async fn copy_text(text: &str) -> Result<(), String> {
-        inserter().copy(text).await.map_err(|e| e.message)
+        mac::inserter().copy(text).await.map_err(|e| e.message)
     }
 
     /// Copy (R-14).
@@ -1036,7 +1054,7 @@ mod window {
     #[specta::specta]
     pub async fn home_copy(app: AppHandle, id: DictationId) -> Result<(), String> {
         let (text, _) = text_of(&app, id)?;
-        inserter().copy(&text).await.map_err(|e| e.message)
+        mac::inserter().copy(&text).await.map_err(|e| e.message)
     }
 
     /// Copy original: the selection a voice edit replaced (spec 151, R-28).
@@ -1050,7 +1068,7 @@ mod window {
             .map(|e| e.original)
             .filter(|o| !o.is_empty())
             .ok_or_else(|| "This is not an edit".to_owned())?;
-        inserter().copy(&original).await.map_err(|e| e.message)
+        mac::inserter().copy(&original).await.map_err(|e| e.message)
     }
 
     /// Brings an app forward and waits, at most [`FRONT_WAIT`], until it is in front.
@@ -1106,7 +1124,7 @@ mod window {
     ) -> Result<PasteOutcome, String> {
         let (text, _) = text_of(app, id)?;
         paste_again(
-            &mut inserter(),
+            &mut mac::inserter(),
             &MacFocuser,
             target.as_ref(),
             own_pid(),
@@ -1335,6 +1353,17 @@ mod window {
             let _forced = crate::install::forced::test_copy(false);
             assert_eq!(ended(End::Restart), ["restart"]);
             assert_eq!(ended(End::Quit), ["quit"]);
+        }
+
+        /// #1465 AC-1: the app's own restart goes through Exit. Read from the source, since
+        /// Tauri's mock runtime has no exit request and a real restart would end this test;
+        /// `e2e::a_settings_restart_opens_hyperme_again` runs it.
+        #[test]
+        fn a_restart_goes_through_exit() {
+            let home = include_str!("home.rs");
+            let real = &home[home.find("impl Ender for AppHandle {").unwrap()..];
+            let real = &real[..real.find("\n    }\n").unwrap()];
+            assert!(real.contains("self.request_restart();"), "{real}");
         }
 
         /// #849 AC-3: Home's title names the dev app "HyperMe Dev"; the installed app and a test

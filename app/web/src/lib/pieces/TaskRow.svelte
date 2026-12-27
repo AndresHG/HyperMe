@@ -12,19 +12,24 @@
   // focus it grows and shows its actions on a line under the text (Reply, Draft, ⋯), so no button
   // ever covers or moves the text. No Rename button (owner, 6 December 2026): double-click
   // renames, and Enter on the focused title.
+  //
+  // "Remind me later" (specs/1291-alerts, R-20, R-21, R-26, R-31) is in ⋯: its choices open where ⋯
+  // was, and "Pick a day and time" a field under the text. A row below the thin line (`line.back`)
+  // is quieter, says at its end when it returns, and a click on it opens those choices.
   import { tick } from 'svelte';
-  import type { LineRow, TaskAction } from '../ipc';
-  import Menu from '../ui/Menu.svelte';
+  import { commands, type LineRow, type RemindChoice, type TaskAction } from '../ipc';
+  import Menu, { type MenuItem } from '../ui/Menu.svelte';
   // Home's icon set; the source icons live there with the rest, drawn once.
   import Icon from '../../home/Icon.svelte';
 
-  type Row = Omit<LineRow, 'reply' | 'source' | 'sender' | 'link'> & Partial<Pick<LineRow, 'reply' | 'source' | 'sender' | 'link'>>;
+  type Extra = 'reply' | 'source' | 'sender' | 'link' | 'returned' | 'back';
+  type Row = Omit<LineRow, Extra> & Partial<Pick<LineRow, Extra>>;
 
   let {
     line,
     act,
     selected = false,
-    actions = ['done', 'tomorrow', 'rename', 'drop'],
+    actions = ['done', 'remind', 'rename', 'drop'],
     reply = null,
     draft = null,
     open = null,
@@ -32,7 +37,8 @@
   }: {
     /** Calendar's task rows carry no `reply`, `source` or `sender`; only Today's lines do. */
     line: Row;
-    act: (action: TaskAction, value?: string) => void;
+    /** Runs an action; resolves to why it was refused, or nothing. */
+    act: (action: TaskAction, value?: string) => Promise<string | void> | void;
     selected?: boolean;
     /** What the row offers besides its check; Home offers them all. */
     actions?: TaskAction[];
@@ -51,7 +57,7 @@
 
   const can = (action: TaskAction) => actions.includes(action);
   const TOOLS: { id: TaskAction; label: string }[] = [
-    { id: 'tomorrow', label: 'Tomorrow' },
+    { id: 'remind', label: 'Remind me later' },
     { id: 'drop', label: 'Drop' },
   ];
   const tools = $derived(TOOLS.filter((t) => can(t.id)));
@@ -68,6 +74,24 @@
   let done = false;
   let menu = $state(false);
   let at = $state({ x: 0, y: 0, above: 0 });
+  /** The choices the menu shows, each with its time; none while it shows the row's tools. */
+  let choices = $state<RemindChoice[] | null>(null);
+  /** The field of "Pick a day and time" shows, and what it says of the last try. */
+  let picking = $state(false);
+  let words = $state('');
+  let refused = $state('');
+  let field = $state<HTMLInputElement>();
+
+  const items = $derived<MenuItem[]>(
+    choices
+      ? [
+          ...(line.back ? [{ id: 'bring_back', label: 'Bring back now' }] : []),
+          ...choices.map((c) => ({ id: `${c.key}`, digit: `${c.key}`, label: c.label, key: c.at })),
+          { id: 'pick', digit: '6', label: 'Pick a day and time' },
+          ...(line.back ? [{ id: 'rename', label: 'Rename' }, { id: 'drop', label: 'Drop' }] : []),
+        ]
+      : tools.map((t) => ({ id: t.id, label: t.label })),
+  );
 
   async function rename() {
     if (!can('rename')) return;
@@ -86,19 +110,65 @@
     if (save && name.trim() && name.trim() !== line.title) act('rename', name);
   }
 
-  function openMenu(e: MouseEvent) {
+  function openMenu(e: Event) {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     // Under its button, from its left edge, as Chat's and the Dictionary's menus open; Menu keeps
     // it inside the window. 200 px left of the button fell over the sidebar (#1099).
     at = { x: r.left, y: r.bottom + 4, above: r.top };
+    if (line.back) {
+      openChoices();
+      return;
+    }
+    choices = null;
     menu = true;
+  }
+
+  /** Opens "Remind me later" where the menu was, with the times as they are now. Without them the
+   *  field still takes any time. */
+  async function openChoices() {
+    choices = await commands.tasksRemindChoices().catch(() => []);
+    menu = true;
+  }
+
+  async function onpick(id: string) {
+    if (id === 'remind') {
+      openChoices();
+    } else if (id === 'pick') {
+      words = refused = '';
+      picking = true;
+      await tick();
+      field?.focus();
+    } else if (id === 'rename') {
+      rename();
+    } else if (choices?.some((c) => `${c.key}` === id)) {
+      act('remind', id);
+    } else {
+      act(id as TaskAction);
+    }
+  }
+
+  async function remindOn(action: 'remind_words' | 'remind_day', value: string) {
+    if (!value) return;
+    refused = (await act(action, value)) || '';
+    if (!refused) picking = false;
+  }
+
+  /** Esc closes the field, and no page's key hears it. */
+  function pickKeys(e: KeyboardEvent) {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    picking = false;
   }
 
   const tone = (mark: string) => (mark === 'new' ? 'new' : mark === 'overdue' || mark.startsWith('due') ? 'warn' : '');
 </script>
 
-<div class="task" class:sel={selected} class:open={menu} class:compact class:plain={!line.source} data-piece="task-row" data-source={line.source?.key}>
-  <div class="line">
+<div class="task" class:sel={selected} class:open={menu || picking} class:quiet={!!line.back} class:compact class:plain={!line.source} data-piece="task-row" data-source={line.source?.key}>
+  <!-- A row below the line opens its choices on a click anywhere but its check (R-31); from the
+       keyboard its title does. -->
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="line" onclick={(e) => line.back && !(e.target as HTMLElement).closest('button, input') && openMenu(e)}>
     <button class="check" aria-label="Done: {line.title}" onclick={() => act('done')}></button>
     {#if line.source}
       <span class="source {line.source.key in ICONS ? line.source.key : 'other'}" title="From {line.source.label}"
@@ -125,7 +195,24 @@
     {:else}
       <span class="text">
         {#if line.sender}<span class="sender">{line.sender}</span><span class="dot" aria-hidden="true">·</span>{/if}
-        {#if can('rename')}
+        {#if line.back}
+          <span
+            class="title"
+            role="button"
+            tabindex="0"
+            aria-haspopup="menu"
+            aria-label="{line.sender ? `${line.sender}: ` : ''}{line.title}: comes back {line.back}. Press Enter for the choices"
+            onkeydown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                openMenu(e);
+              } else if (e.key === 'F2') {
+                e.preventDefault();
+                rename();
+              }
+            }}>{line.title}</span
+          >
+        {:else if can('rename')}
           <span
             class="title"
             role="button"
@@ -146,8 +233,36 @@
       </span>
     {/if}
     {#each line.marks as mark, i (i)}<span class="tag {tone(mark)}">{mark}</span>{/each}
+    {#if line.back}<span class="back">{line.back}</span>{/if}
   </div>
-  {#if opens || answers || tools.length}
+  {#if picking}
+    <form
+      class="when"
+      onsubmit={(e) => {
+        e.preventDefault();
+        remindOn('remind_words', words.trim());
+      }}
+    >
+      <input
+        class="words"
+        bind:this={field}
+        bind:value={words}
+        placeholder="Thursday at 5, in 2 days"
+        aria-label="When to remind you of {line.title}"
+        aria-invalid={!!refused}
+        onkeydown={pickKeys}
+      />
+      <input
+        type="date"
+        aria-label="Day to remind you of {line.title}"
+        onkeydown={pickKeys}
+        onchange={(e) => remindOn('remind_day', e.currentTarget.value)}
+      />
+      <button class="act" type="submit">Remind me</button>
+      <button class="act overflow" type="button" onclick={() => (picking = false)}>Cancel</button>
+      {#if refused}<span class="refused" role="alert">{refused}</span>{/if}
+    </form>
+  {:else if opens || answers || tools.length}
     <span class="actions">
       {#if opens}<button class="act" title="Open in {line.source?.label}" aria-label="Open in {line.source?.label}: {line.title}" onclick={open}>Open</button>{/if}
       {#if line.reply && reply}<button class="act" onclick={reply}>Reply</button>{/if}
@@ -160,7 +275,7 @@
 </div>
 
 {#if tools.length}
-  <Menu bind:open={menu} x={at.x} y={at.y} above={at.above} label="Actions: {line.title}" items={tools.map((t) => ({ id: t.id, label: t.label }))} onpick={(id) => act(id as TaskAction)} />
+  <Menu bind:open={menu} x={at.x} y={at.y} above={at.above} label={choices ? `Remind me later: ${line.title}` : `Actions: ${line.title}`} {items} {onpick} />
 {/if}
 
 <style>
@@ -220,6 +335,17 @@
   .tag.new { background: var(--color-accent-selected); color: var(--color-accent-text); }
   .tag.warn { background: var(--color-orange-soft); color: var(--color-orange-text); }
 
+  /* Below the thin line: the text in the second label colour, and when it returns at the end. */
+  .quiet .title { color: var(--color-label-secondary); }
+  .back { flex: none; font-size: var(--text-callout); color: var(--color-label-secondary); font-variant-numeric: tabular-nums; }
+
+  /* "Pick a day and time": the field, a day and the two buttons where the actions are. */
+  .when { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); padding-left: calc(var(--text-start) - var(--space-1)); }
+  .when input { flex: none; font-size: var(--text-callout); border-color: var(--color-separator); }
+  .when input:focus { border-color: var(--color-accent); }
+  .when .words { flex: 1 1 160px; min-width: 0; }
+  .refused { flex-basis: 100%; padding: 0 var(--space-1); font-size: var(--text-callout); color: var(--color-red-text); }
+
   /* The actions: folded to no height at rest, yet still in the tab order and VoiceOver's tree, so
      focusing one opens the row; on hover, keyboard focus inside the row (`:focus-visible`, so a
      click that focuses the title does not hold the row open and move what lies below), or an
@@ -237,7 +363,7 @@
   @container (max-width: 200px) {
     .source { position: absolute; }
     .source > :global(svg) { display: none; }
-    .line, .actions, .task::before { --text-start: calc(var(--check-size) + var(--space-3)); }
+    .line, .actions, .when, .task::before { --text-start: calc(var(--check-size) + var(--space-3)); }
     .text { min-width: calc(var(--space-8) + var(--space-3)); }
     .title { min-width: var(--space-8); }
   }

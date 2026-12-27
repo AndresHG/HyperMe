@@ -151,6 +151,9 @@ fn known_people_come_from_the_caches() {
             mailbox(Some("host@example.test"), Some("Host Person")),
             mailbox(Some("guest@example.test"), None),
         ],
+        popups: None,
+        response: None,
+        kind: None,
     };
     assert_eq!(
         people::known(&[thread], &[event]),

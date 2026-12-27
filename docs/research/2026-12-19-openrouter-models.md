@@ -22,6 +22,7 @@ The owner decided on 18 December 2026 that commands run as one joined call on Ha
   - Eight models: gpt-oss-20b, gpt-oss-120b, Gemma 4 26b A4B, Qwen4 35b A3B, GLM 5.3 Flash,
     DeepSeek v4.1 Flash, Mistral 5 Flash and Gemini 3.5 Flash-Lite. Haiku 5.5 runs both through
     OpenRouter and directly.
+  - Haiku was also paid through OpenRouter here; since 24 December 2026 this isn't done any more (`CLAUDE.md`, "Working rules").
   - Each was chosen from OpenRouter's own model list on 18 December 2026: cheap, fast, able to
     call tools with `tool_choice: required`, and able to handle Spanish and English.
   - Names, prices and hosts were read from `openrouter.ai/api/v1/models/<id>/endpoints` on

@@ -81,7 +81,7 @@ waits**. What cannot be shown now keeps waiting, and nothing replaces anything.
 ### What it has to say
 
 - R-1. When an open to-do has a due time, HyperMe shall plan two moments: *ahead*, 10 minutes before, and *on time*.
-- R-2. While a moment of that to-do was answered inside the lead before its due time (its *ahead*, or a reminder), *on time* shall not be planned.
+- R-2. Once *ahead* is answered, *on time* shall not be planned. A reminder answered inside the lead before the due time shall answer *on time* with it, there and then, so a zone change alters neither (#1405).
 - R-3. When a due time is set with less than the lead to go, only *on time* shall alert (R-14).
 - R-4. A put-off to-do shall have one more moment, its *reminder*. A to-do with neither a due time nor a reminder shall have none.
 - R-5. While a to-do is put off, its due moments before the reminder shall not be planned; those after it are. The lead in R-1 to R-3 is the one of the setting (R-62); with "at the
@@ -96,7 +96,8 @@ waits**. What cannot be shown now keeps waiting, and nothing replaces anything.
   - the user asked Hyper for something and it is working on it, or its answer, preview or question is up;
   - the quick panel is open, a Draft or any other card holds the place (R-12 for the morning card), or R-25's field is open. Two limits win over every hold by a card in this list:
     - a card other than a Draft, a preview or an edited text among them, that has stood 2 minutes untouched shall give its place to the alert and come back after it as it was;
-    - a Draft that has stood 2 minutes untouched with its Edit form closed, or that is parked, shall give its place to a meeting's *join* only, and come back after it as spec 577 restores one (R-8a to R-8c). To-dos and calendar reminders keep waiting. Text the user typed
+    - a Draft that has stood 2 minutes untouched with its Edit form closed, or that is parked, shall give its place to a meeting's *join* only, and come back after it as spec 577 restores one (R-8a to R-8c). The card of a deep draft that runs
+      (spec 507 R-45) is such a Draft, unless its question has the keyboard: the run goes on, and its card comes back as it does after a dictation. To-dos and calendar reminders keep waiting. Text the user typed
       shall never be lost or changed by this.
 
     Untouched is no key, no click and no pointer on the card. A card or a Draft that comes back holds no keys.
@@ -108,7 +109,8 @@ waits**. What cannot be shown now keeps waiting, and nothing replaces anything.
   them start together, and in any other case, ↵ shall be Open Today, where each meeting has its own Join.
 - R-9. Each moment has 60 seconds on screen with someone there, which add up when the alert is cut short and comes back. When they are used, the moment shall be let go and leave its mark; the alert goes with the last of them. An alert cut
   short lets nothing go before that. One exception: opening Today, or To do in the quick panel, while an alert is up, or while only a call holds it,
-  lets go what it showed or would show, since the user is looking at it. Whenever what ↵ would do changes, the keys are held anew, as on a new alert, so
+  lets go what it showed or would show, since the user is looking at it. That is only what was up, or waited behind that call, when the user asked for Today,
+  whichever way they did: an alert that rises after the press, while Today is still opening, stays as any other (coordinator, 27 December 2026). Whenever what ↵ would do changes, the keys are held anew, as on a new alert, so
   a press, or a second one, meant for what was there before does not act.
 - R-10. The words: a meeting comes first, the one ↵ joins or else the next to start, and the rest under "Also"; to-dos alone read as in section 3. "While you were away" is the title of several to-dos that waited for a return. No alert shall make a sound, take the
   focus, or be a macOS notification.
@@ -143,7 +145,7 @@ waits**. What cannot be shown now keeps waiting, and nothing replaces anything.
 - R-22. A day with no hour shall mean 9:00.
 - R-23. The due time never moves. A to-do that has a day takes the reminder's day, so its roll-overs start again; one with no day keeps none. When the user gives a to-do a day or a new
   reminder, that clears the reminder it had, ahead or past. A due time the user gives clears it only when it falls before the reminder (a due day with no hour counts to the end of that day): "the budget is due today at 5" brings back one put off to Monday, and
-  "due Friday at 5" leaves Monday's reminder as it is. A tracker's change clears nothing. ⌘Z undoes all of it: in a list, like a tick; from an alert, on the Done card that voice commands already show for 5 seconds ("Put off to 16:50 · ⌘Z"), after which a meeting that was up comes back with the time it had left.
+  "due Friday at 5" leaves Monday's reminder as it is. A tracker's change clears nothing. ⌘Z undoes all of it: in a list, like a tick; from an alert, on the Done card that voice commands already show for 10 seconds (owner, 24 December 2026, #1361) ("Put off to 16:50 · ⌘Z"), after which a meeting that was up comes back with the time it had left.
 - R-24. On an alert, ⌘K or a click on Later shall open the choices in the alert; a digit or a click picks one, and Esc shall go back. Digits are
   held only while the choices are open, and the 60 seconds stop and nothing joins the alert meanwhile. Any other key, a click elsewhere, or 15 seconds with no choice shall close the choices and let the digits go; that key or click also reaches the app it was meant for.
 - R-25. Pick a day and time needs a field, and an alert never takes the focus. So on an alert it shall open the quick panel on that to-do with the field ready ("Put off 3 to-dos" when there are several), or Home's Today where there is
@@ -234,14 +236,14 @@ Everything is in `hyperme.sqlite3`; no new data leaves the Mac.
   `nudge_card` and, for these alerts, `held_rises`. Local time to instant is `sync::local_midnight`'s method, made general and used by both.
 - The scheduler keeps its one timer, set for the next open row. It stops dropping: a moment whose time has come, late or not, only asks for the view again. So does everything that changes a condition: `Woke`, `Unlocked`, `Launched`, `ClockChanged`,
   `ZoneChanged` (these plan again first), the end of a dictation with nothing asked of Hyper, of a drag, a call or a pause, the quick panel, a Draft or a card letting the place go, an answer, and the end of the 60 seconds. One function decides what is up, from the rows and what is true now, whatever asked. The same timer also serves the end of a held hour, of a pause and of a row's `until`.
-- **Alerts before syncs.** Today the loop awaits each job, so a slow sync on waking holds up the alerts. Slice 2 runs the syncs beside the loop, one at a time.
+- **Alerts before syncs.** Today the loop awaits each job, so a slow sync on waking holds up the alerts. Slice 2 runs the syncs beside the loop, one at a time, and ends one that has not finished in 5 minutes (D-11).
 - One writer: planning, putting off, answering and letting go each are one transaction, one after another, so an older plan never lands on a newer one. The runtime reports how an alert left (pressed, ran out, cut short) with **the keys it showed**; only those rows change.
   A moment that joined as the press landed stays open.
 - `rise_on_its_own` keeps its order of who may show, for these alerts and for the other cards that rise on their own. It no longer holds a queue of these: refused, or replaced by another kind of card, their rows are still open, and the next free place asks for the view.
 - Whether the user is away is spec 1276 slice 1's presence stream (it adds display-off). Nothing new is observed.
 - `CallSense`, a trait in core with a macOS side in `hyperme-platform`, over Core Audio's process objects (`kAudioProcessPropertyIsRunningInput`), which say
-  *which* process is using a microphone, so HyperMe's own use is left out. They need a newer macOS than our minimum of 13.0 (14.2 as far as we know; slice 8 checks it first);
-  on an older one nothing is held. The simpler device-wide flag (`kAudioDevicePropertyDeviceIsRunningSomewhere`) was rejected: it cannot leave HyperMe out, and on a headset with sound and microphone in one device, music may
+  *which* process is using a microphone, so HyperMe's own use is left out. They need a newer macOS than 13; our minimum of 14.2 (#1477) has them as far as we know, and slice 8 checks it first.
+  If it finds they need a newer one, nothing is held below it. The simpler device-wide flag (`kAudioDevicePropertyDeviceIsRunningSomewhere`) was rejected: it cannot leave HyperMe out, and on a headset with sound and microphone in one device, music may
   look like a call. Listeners, no poll, nothing recorded. The meetings version needs the same sense for its "Transcribe?" question and shall use this one.
 - `dates.rs` gains a third reading, for reminders, and an answer that is a length; the readings of due times and events do not change.
 
@@ -366,9 +368,9 @@ A clause that needs a later slice is proved in that slice, by the same test grow
 
 **Slice 4**
 
-- AC-20 (R-20, R-24, R-25): on an alert, ⌘K and 2 put it off one hour, with and without "0 At 16:00" in the list; Esc from the choices goes back, Esc again closes it and it does not return; a letter closes the choices and reaches the app, and so does the next digit; 15 s close them; before ⌘K a typed digit reaches the app in front. 6 opens the quick panel on that to-do with the cursor in the field: "jueves" puts it off; the panel closed without a day brings the alert back. [check: e2e::later_on_an_alert, e2e::pick_a_day_from_an_alert, live::digits_reach_the_app]
+- AC-20 (R-20, R-24, R-25): on an alert, ⌘K and 2 put it off one hour, with and without "0 At 16:00" in the list; Esc from the choices goes back, Esc again closes it and it does not return; a letter closes the choices and reaches the app, and so does the next digit; 15 s close them; before ⌘K a typed digit reaches the app in front. 6 opens the quick panel on that to-do with the cursor in the field: "jueves" puts it off; the panel closed without a day brings the alert back. [check: e2e::later_on_an_alert, e2e::pick_a_day_from_an_alert, live::digits_reach_the_app, live::click_on_a_choice_puts_off, live::click_elsewhere_closes_the_choices]
 - AC-21 (R-20): on the alert ahead, "At 16:00" is first, is 0, and alerts at 16:00. [check: e2e::later_at_its_time]
-- AC-22 (R-7): Later on an alert of three puts off the three, and ⌘Z on the Done card brings back the three; with a meeting in it, the meeting is back after the card with the time it had left. The card running out leaves the three put off; a dictation started during its 5 seconds neither undoes it nor loses the meeting, which is back after both. [check: e2e::later_done_card, e2e::later_on_several]
+- AC-22 (R-7): Later on an alert of three puts off the three, and ⌘Z on the Done card brings back the three; with a meeting in it, the meeting is back after the card with the time it had left. The card running out leaves the three put off; a dictation started during its 10 seconds neither undoes it nor loses the meeting, which is back after both. [check: e2e::later_done_card, e2e::later_on_several]
 
 **Slice 5**
 
@@ -443,6 +445,7 @@ D-5 to D-10 come from one question that named the six recommendations; he answer
 | D-8 | What was missed while away comes as one alert on return; in the morning, the morning card with it first (Q-4). Not taken: only the mark | Owner, 23 December 2026, by button. The clause about the morning card was not in the button's question: it was on his page and in the coordinator's message to him |
 | D-9 | During a call to-dos wait until it ends, one hour at most (R-60), and meetings do not (Q-5). Not taken: everything shows | Owner, 23 December 2026, by button. The hour was not in the button's question: it was on his page |
 | D-10 | "Thursday" with no hour alerts at 9:00; for someone who arrives after 9:00, that day's morning card is the alert (Q-6). Not taken: only that day's morning card | Owner, 23 December 2026, by button. The clause about arriving later was not in the button's question; it was on his page and in the coordinator's message to him. That 9:00 also alerts when the morning card came earlier is taken here, his to overrule |
+| D-11 | A sync that has not ended after 5 minutes counts as failed, and the next one runs | the session that built slice 2, 24 December 2026; not asked of the owner. The calls to a server have no limit of their own, so one that never answers would hold up every later sync. 5 minutes is well over an ordinary first read (about ten pages) and well under the 30 minutes between syncs. An estimate, not a measurement: several very full mailboxes in one sync could pass it |
 
 ## 12. Design review
 

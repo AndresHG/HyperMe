@@ -45,6 +45,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 pub mod browser;
+pub(crate) mod clock;
 pub mod github;
 pub mod google;
 
@@ -101,6 +102,10 @@ pub struct Scenario {
     /// #1233 AC-7: the first config has the length limit as HyperMe wrote it up to 0.3.2.
     #[serde(default)]
     pub old_max_length: bool,
+    /// #1498 AC-4: how long the app's end takes, as when it has traces to send or a meeting to
+    /// close ([`hold_exit`]).
+    #[serde(default)]
+    pub exit_ms: u64,
 }
 
 /// Spec 1049 AC-7: a task a scenario puts in the task store at its first start (`[[tasks]]`),
@@ -468,6 +473,10 @@ pub enum PanelNote {
     },
     /// Hyper let go after a drag with the panel open.
     DragEnded,
+    /// Hyper was sent to another place with the panel open, which follows once the glide is over.
+    HyperMoved,
+    /// Where the first card of a Draft that took the panel's place opened, in top-left points.
+    Draft { x: f64, y: f64, w: f64, h: f64 },
     /// The panel closed, for any cause.
     Closed,
 }
@@ -579,6 +588,21 @@ pub fn hold_main_now() {
     });
 }
 
+/// #1485: how long the next block of sound holds the recording loop on its way to History, in ms
+/// (`POST /rig/hold-loop/<ms>`), as a disk that does not answer would; 0 for not at all.
+static HOLD_LOOP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The longest hold of the loop a test may ask for.
+const HOLD_LOOP_MAX_MS: u64 = 60_000;
+
+/// A block goes to History (`runtime::SharedHistory`): the loop waits as long as the test asked, once.
+pub fn hold_loop_now() {
+    let ms = HOLD_LOOP.swap(0, std::sync::atomic::Ordering::SeqCst);
+    if ms > 0 {
+        std::thread::sleep(Duration::from_millis(ms));
+    }
+}
+
 /// #1266 AC-4: how much longer the next paste counts as on its way after it is over, in ms
 /// (`POST /rig/keep-pasting/<ms>`), taken once; 0 for not at all.
 static KEEP_PASTING: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -591,10 +615,57 @@ pub fn keep_pasting() -> Duration {
     Duration::from_millis(KEEP_PASTING.swap(0, std::sync::atomic::Ordering::SeqCst))
 }
 
+/// #1455: one page of History kept back after it was read, as a slow store would
+/// (`POST /rig/hold-history/on`, `/off`): 0 not asked for, 1 the next page will be held, 2 one is
+/// held. So a test does something while the page is on its way.
+static HOLD_HISTORY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The longest a page is held when a test never lets it go.
+const HOLD_HISTORY_MAX: Duration = Duration::from_secs(60);
+
+/// A page of History was read (`home::window::page_of`): waits here until the test lets it go, when
+/// one asked for that ([`HOLD_HISTORY`]). One page only; the others go through meanwhile.
+/// The quick panel's Dictations and the web sheet read through there too: a test that opens one
+/// while the hold is on may have it take the hold, and the panel would wait with it.
+pub fn hold_history_page() {
+    hold_while(&HOLD_HISTORY, HOLD_HISTORY_MAX);
+}
+
+/// Takes `hold` if it is asked for (1), says so (2), and waits until it is 0 or `most` passed.
+fn hold_while(hold: &std::sync::atomic::AtomicU8, most: Duration) {
+    use std::sync::atomic::Ordering::SeqCst;
+    if hold.compare_exchange(1, 2, SeqCst, SeqCst).is_err() {
+        return;
+    }
+    let since = std::time::Instant::now();
+    while hold.load(SeqCst) == 2 && since.elapsed() < most {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = hold.compare_exchange(2, 0, SeqCst, SeqCst);
+}
+
 /// Spec 1049 AC-7: while on, the speech stand-in answers a forced end of utterance with
 /// Speechmatics' `Error` instead of the transcript (`POST /rig/speech-fault/on`, `/off`), so a
 /// dictation fails with its audio kept, and Retry, after the fault is cleared, succeeds.
 static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// #1486: while on, the speech stand-in keeps a forced end of utterance waiting
+/// (`POST /rig/speech-hold/on`, `/off`), so a test can press Esc while the words are on their way.
+static SPEECH_HOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// How many of them wait now: the key is up and the app waits for its words.
+static SPEECH_HELD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// #1481: while on, the speech stand-in reads nothing more of a session once its first audio came,
+/// and keeps the connection open (`POST /rig/speech-stall/on`, `/off`), as a stalled network looks
+/// to the app: the system's buffers fill, and then a send waits.
+static SPEECH_STALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// #1511: how long the speech stand-in rests after each message of audio it reads, in ms
+/// (`POST /rig/speech-pace/<ms>`), as a network that only trickles would; 0 for not at all.
+static SPEECH_PACE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The longest rest a test may ask for.
+const SPEECH_PACE_MAX_MS: u64 = 5_000;
 
 /// Spec 1049, slice 1: how end to end tests drive the native quick panel without a pointer, on
 /// the cleanup stand-in's port. `None` for any other request.
@@ -604,6 +675,9 @@ static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 ///   AppKit, or AppKit answers again ([`PANELS_KEY`], issue 561). 202, `{"panels_key": …}`.
 /// - `POST /rig/hold-main/<ms>` (#1266): the next paste holds the app's main thread that long, once
 ///   ([`hold_main_now`]). 202, `{"hold_main_ms": <ms>}`; 400 for no whole number up to 5000.
+/// - `POST /rig/hold-loop/<ms>` (#1485): the next block of a dictation's sound holds the recording
+///   loop that long, once ([`hold_loop_now`]). 202, `{"hold_loop_ms": <ms>}`; 400 for no whole
+///   number up to 60000.
 /// - `POST /rig/keep-pasting/<ms>` (#1266): the next paste counts as on its way that much longer
 ///   after it is over, once ([`keep_pasting`]). 202, `{"keep_pasting_ms": <ms>}`; 400 for no whole
 ///   number up to 15000.
@@ -615,8 +689,22 @@ static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 ///   paste makes; asking may settle the claims. 200; 503 with no answer.
 /// - `POST /rig/chat-read-fault/<on|off>`: the quick panel's reads of Chat fail, or read
 ///   again ([`CHAT_READ_FAULT`], spec 1049 AC-7). 202, `{"chat_read_fails": …}`.
+/// - `POST /rig/hold-history/<on|off>` (#1455): the next page of History, searched or not, is kept
+///   back once read, or let go ([`HOLD_HISTORY`]). 202, `{"hold_history": …}`.
+/// - `GET /rig/hold-history` (#1455): `held`, whether a page is kept back now. 200.
 /// - `POST /rig/speech-fault/<on|off>`: the speech stand-in fails its sessions, or answers
 ///   again ([`SPEECH_FAULT`], spec 1049 AC-7). 202, `{"speech_fails": …}`.
+/// - `POST /rig/speech-hold/<on|off>` (#1486): the speech stand-in keeps its answers waiting, or
+///   gives them ([`SPEECH_HOLD`]). 202, `{"speech_held": <how many wait now>}`; `GET
+///   /rig/speech-hold` says the same, 200.
+/// - `POST /rig/esc` (#1486): an Esc for the dictation, sent where the key listener sends it. 202
+///   once sent; 503 before the app listens.
+/// - `POST /rig/speech-stall/<on|off>`: the speech stand-in stops reading its sessions, or reads
+///   again ([`SPEECH_STALL`], #1481). 202, `{"speech_stalls": …}`.
+/// - `POST /rig/speech-pace/<ms>` (#1511): the speech stand-in rests that long after each message
+///   of audio, until it is 0 again ([`SPEECH_PACE`]). 202, `{"speech_pace_ms": <ms>}`; 400 for no
+///   whole number up to 5000.
+/// - `POST /rig/press/<ms>` (#1481): `/rig/press` with the key held that long, up to a minute.
 /// - `POST /rig/bubble-click`: a click on Hyper, through the bubble's own handler
 ///   (`native_bubble::mac::rig_click`), as Swift's callback reports one. 202 once handed over;
 ///   503 until `setup` kept the app's handle.
@@ -640,6 +728,7 @@ static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 ///   many milliseconds ahead of the real one, as a Mac that slept sees it on waking, while the
 ///   timers' own clock does not move; 0 sets it back. 200, `{"ahead": <ms>}`; 400 when `<ms>` is
 ///   not a whole number of milliseconds up to a day.
+/// - `POST /rig/clock/<ms>` and the other routes of spec 1291: [`clock::request`].
 /// - `GET /rig/panel-selection` (spec 1049 AC-10a, Q-8): the open native panel's selected row
 ///   (`quick_panel::mac::rig_selection`), from which ⌘↑ picks its place: that row's own place for a
 ///   task, a mail thread, a waiting item or a dictation, the page for the event line: 200, `{"open": true, "selected": <row id
@@ -649,10 +738,20 @@ static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'static str, String)> {
     use serde_json::json;
     let line = request.lines().next().unwrap_or("");
+    if let Some(answer) = clock::request(line, app) {
+        return Some(answer);
+    }
     // Spec 1037 AC-10: a press of the dictation key when the test asks, as a scenario's timed
     // presses are sent (`runtime::rig_press`): 202 once sent, 503 before the app listens.
-    if line.starts_with("POST /rig/press ") {
-        let sent = app.is_some_and(|app| crate::runtime::rig_press(app, PRESS_HOLD));
+    // `/rig/press/<ms>` holds it that long.
+    let hold = line
+        .strip_prefix("POST /rig/press/")
+        .and_then(|rest| rest.split(' ').next()?.parse().ok())
+        .filter(|ms| (1..=60_000).contains(ms))
+        .map(Duration::from_millis)
+        .or_else(|| line.starts_with("POST /rig/press ").then_some(PRESS_HOLD));
+    if let Some(hold) = hold {
+        let sent = app.is_some_and(|app| crate::runtime::rig_press(app, hold));
         return Some(if sent {
             ("202 Accepted", json!({"sent": "press"}).to_string())
         } else {
@@ -661,6 +760,37 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
                 json!({"why": "no app yet"}).to_string(),
             )
         });
+    }
+    // #1486: Esc, while the words are on their way.
+    if line.starts_with("POST /rig/esc ") {
+        let sent = app.is_some_and(crate::runtime::rig_esc);
+        return Some(if sent {
+            ("202 Accepted", json!({"sent": "esc"}).to_string())
+        } else {
+            (
+                "503 Service Unavailable",
+                json!({"why": "no app yet"}).to_string(),
+            )
+        });
+    }
+    // #1486: the speech stand-in's answers wait from now on, or come ([`SPEECH_HOLD`]).
+    let held = || {
+        json!({"speech_held": SPEECH_HELD.load(std::sync::atomic::Ordering::SeqCst)}).to_string()
+    };
+    if line.starts_with("GET /rig/speech-hold ") {
+        return Some(("200 OK", held()));
+    }
+    if let Some(on) = line
+        .strip_prefix("POST /rig/speech-hold/")
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|state| match state {
+            "on" => Some(true),
+            "off" => Some(false),
+            _ => None,
+        })
+    {
+        SPEECH_HOLD.store(on, std::sync::atomic::Ordering::SeqCst);
+        return Some(("202 Accepted", held()));
     }
     // #1086: one account's key unreadable from now on, as a locked keychain would leave it
     // (`keychain::fail_reads_of`), so a test reaches "Commands could not start". 202 once set.
@@ -709,6 +839,22 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             _ => (
                 "400 Bad Request",
                 json!({"why": "not a whole number of ms up to 5000"}).to_string(),
+            ),
+        });
+    }
+    // #1485: the next block of sound holds the recording loop ([`hold_loop_now`]).
+    if let Some(ms) = line
+        .strip_prefix("POST /rig/hold-loop/")
+        .and_then(|rest| rest.split(' ').next())
+    {
+        return Some(match ms.parse::<u64>() {
+            Ok(ms) if ms <= HOLD_LOOP_MAX_MS => {
+                HOLD_LOOP.store(ms, std::sync::atomic::Ordering::SeqCst);
+                ("202 Accepted", json!({"hold_loop_ms": ms}).to_string())
+            }
+            _ => (
+                "400 Bad Request",
+                json!({"why": "not a whole number of ms up to 60000"}).to_string(),
             ),
         });
     }
@@ -772,6 +918,23 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
         CHAT_READ_FAULT.store(on, std::sync::atomic::Ordering::SeqCst);
         return Some(("202 Accepted", json!({"chat_read_fails": on}).to_string()));
     }
+    // #1455: the next page of History is kept back, or let go ([`HOLD_HISTORY`]).
+    if let Some(on) = line
+        .strip_prefix("POST /rig/hold-history/")
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|state| match state {
+            "on" => Some(true),
+            "off" => Some(false),
+            _ => None,
+        })
+    {
+        HOLD_HISTORY.store(u8::from(on), std::sync::atomic::Ordering::SeqCst);
+        return Some(("202 Accepted", json!({"hold_history": on}).to_string()));
+    }
+    if line.starts_with("GET /rig/hold-history ") {
+        let held = HOLD_HISTORY.load(std::sync::atomic::Ordering::SeqCst) == 2;
+        return Some(("200 OK", json!({"held": held}).to_string()));
+    }
     // Spec 1049 AC-7: the speech stand-in fails its sessions from now on, or answers again
     // ([`SPEECH_FAULT`]).
     if let Some(on) = line
@@ -785,6 +948,35 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
     {
         SPEECH_FAULT.store(on, std::sync::atomic::Ordering::SeqCst);
         return Some(("202 Accepted", json!({"speech_fails": on}).to_string()));
+    }
+    // #1481: the speech stand-in stops reading, or reads again ([`SPEECH_STALL`]).
+    if let Some(on) = line
+        .strip_prefix("POST /rig/speech-stall/")
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|state| match state {
+            "on" => Some(true),
+            "off" => Some(false),
+            _ => None,
+        })
+    {
+        SPEECH_STALL.store(on, std::sync::atomic::Ordering::SeqCst);
+        return Some(("202 Accepted", json!({"speech_stalls": on}).to_string()));
+    }
+    // #1511: the speech stand-in reads slowly, or at full speed again ([`SPEECH_PACE`]).
+    if let Some(ms) = line
+        .strip_prefix("POST /rig/speech-pace/")
+        .and_then(|rest| rest.split(' ').next())
+    {
+        return Some(match ms.parse::<u64>() {
+            Ok(ms) if ms <= SPEECH_PACE_MAX_MS => {
+                SPEECH_PACE.store(ms, std::sync::atomic::Ordering::SeqCst);
+                ("202 Accepted", json!({"speech_pace_ms": ms}).to_string())
+            }
+            _ => (
+                "400 Bad Request",
+                json!({"why": "not a whole number of ms up to 5000"}).to_string(),
+            ),
+        });
     }
     // Spec 1049 AC-8: a new reply on a seeded thread while the app runs (`google::add_reply`),
     // seen at the app's next pull. 202 with how many accounts' seeds took it; 404 when none did.
@@ -913,7 +1105,7 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             "400 Bad Request",
             json!({"error": "the kind is not a byte"}).to_string(),
         ),
-        Ok(kind) => match crate::quick_panel::decode(kind, body.as_bytes()) {
+        Ok(kind) => match crate::quick_panel::decode(kind, on_the_box_now(kind, body).as_bytes()) {
             Err(why) => (
                 "400 Bad Request",
                 json!({"error": why.to_string()}).to_string(),
@@ -934,6 +1126,24 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             },
         },
     })
+}
+
+/// An event of the ask box (an edit, ↵) with what Swift adds to it, the text it was made on, when
+/// the test did not say: the box as it is now.
+fn on_the_box_now(kind: u8, body: &str) -> String {
+    let edit = kind == crate::quick_panel::kind::ASK_EDITED;
+    if !edit && kind != crate::quick_panel::kind::ASK_SUBMIT {
+        return body.to_owned();
+    }
+    let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str(body) else {
+        return body.to_owned();
+    };
+    let (rev, seen) = crate::quick_panel::mac::ask_at();
+    fields.entry("rev").or_insert(rev.into());
+    if edit {
+        fields.entry("n").or_insert(seen.into());
+    }
+    serde_json::Value::Object(fields).to_string()
 }
 
 /// The keys of `POST /rig/key/<names>`, in order: `up`, `down`, `return`, `cmd-return`,
@@ -1075,6 +1285,7 @@ pub fn begin() {
         &home,
     )
     .and_then(|scenario| {
+        note_run(&scenario.logs_dir, "start");
         prepare(&scenario)?;
         Ok(scenario)
     });
@@ -1089,6 +1300,36 @@ pub fn begin() {
             eprintln!("REFUSED: HyperMe rig: {why}");
             std::process::exit(REFUSED_EXIT);
         }
+    }
+}
+
+/// Called in `RunEvent::Exit`, on the main thread: the scenario's `exit_ms`.
+pub fn hold_exit() {
+    if let Some(scenario) = scenario() {
+        std::thread::sleep(Duration::from_millis(scenario.exit_ms));
+    }
+}
+
+/// #1465 AC-1, AC-2: adds `<what> <pid>` to `runs.txt` in the scenario's log folder: `start`
+/// before a copy opens any other file of the run, `exit` once `RunEvent::Exit` has done its work.
+/// The order of the lines says whether a copy ended by its normal way before the next one began,
+/// and how many began.
+fn note_run(logs: &Path, what: &str) {
+    use std::io::Write;
+    let _ = std::fs::create_dir_all(logs);
+    let runs = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(logs.join("runs.txt"));
+    if let Ok(mut runs) = runs {
+        let _ = runs.write_all(format!("{what} {}\n", std::process::id()).as_bytes());
+    }
+}
+
+/// Called last in `RunEvent::Exit`: this copy's `exit` line, under a scenario only.
+pub fn note_exit() {
+    if let Some(scenario) = scenario() {
+        note_run(&scenario.logs_dir, "exit");
     }
 }
 
@@ -1366,8 +1607,26 @@ mod stand_ins {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
     use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
     use super::Scenario;
+
+    /// What a speech session reads from its socket at a time (#1511): less than one message of
+    /// audio, so that a paced session takes the sound in small steps. By default it is 128 KB,
+    /// 2.7 s of sound, and a slow session would look stalled between two reads.
+    const SPEECH_READ_BYTES: usize = 4096;
+
+    /// `tcp`, of a session that opens while a pace is set (#1511), with its receive buffer set to the
+    /// size it already has. It looks like nothing, but without it a paced session looks stalled:
+    /// measured on a Mac on 25 December 2026, one send then waited 10 s, also with a size from 64 to
+    /// 256 KB set before the connection opened, and with it 5.5 s at most (the table is in pull
+    /// request 1540; why is not known). A socket's options are its copies' too, so a copy sets it.
+    fn paced(tcp: TcpStream) -> std::io::Result<TcpStream> {
+        let tcp = tcp.into_std()?;
+        let copy = tokio::net::TcpSocket::from_std_stream(tcp.try_clone()?);
+        copy.set_recv_buffer_size(copy.recv_buffer_size()?)?;
+        TcpStream::from_std(tcp)
+    }
 
     /// Serves both stand-ins on the app's async runtime, for as long as the process lives.
     pub fn start(
@@ -1418,14 +1677,23 @@ mod stand_ins {
             let speech = speech.clone();
             let spoken = std::sync::Arc::clone(&spoken);
             tokio::spawn(async move {
+                let tcp = if super::SPEECH_PACE.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+                    let Ok(tcp) = paced(tcp) else {
+                        return;
+                    };
+                    tcp
+                } else {
+                    tcp
+                };
                 let mut uri = String::new();
-                let accepted = tokio_tungstenite::accept_hdr_async(
+                let accepted = tokio_tungstenite::accept_hdr_async_with_config(
                     tcp,
                     |request: &tokio_tungstenite::tungstenite::handshake::server::Request,
                      response| {
                         uri = request.uri().to_string();
                         Ok(response)
                     },
+                    Some(WebSocketConfig::default().read_buffer_size(SPEECH_READ_BYTES)),
                 )
                 .await;
                 let Ok(mut socket) = accepted else {
@@ -1437,6 +1705,15 @@ mod stand_ins {
                 }
                 while let Some(Ok(message)) = socket.next().await {
                     let Message::Text(text) = message else {
+                        // #1481: audio, and the stall is on: nothing more is read until it is off.
+                        while super::SPEECH_STALL.load(std::sync::atomic::Ordering::SeqCst) {
+                            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                        }
+                        // #1511: a rest after each message of audio, while a pace is set.
+                        let pace = super::SPEECH_PACE.load(std::sync::atomic::Ordering::SeqCst);
+                        if pace > 0 {
+                            tokio::time::sleep(std::time::Duration::from_millis(pace)).await;
+                        }
                         continue;
                     };
                     let Ok(got) = serde_json::from_str::<Value>(text.as_str()) else {
@@ -1553,6 +1830,14 @@ mod stand_ins {
             }
             Some("ForceEndOfUtterance") => {
                 tokio::time::sleep(std::time::Duration::from_millis(speech.delay_ms)).await;
+                // #1486: until the test lets the words come.
+                if super::SPEECH_HOLD.load(std::sync::atomic::Ordering::SeqCst) {
+                    super::SPEECH_HELD.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    while super::SPEECH_HOLD.load(std::sync::atomic::Ordering::SeqCst) {
+                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    }
+                    super::SPEECH_HELD.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                }
                 if fault.load(std::sync::atomic::Ordering::SeqCst) {
                     return vec![json!({"message": "Error", "type": "internal_error",
                         "reason": "the rig's speech fault is on"})];
@@ -1981,6 +2266,7 @@ mod tests {
             day_start: None,
             max_length_s: None,
             old_max_length: false,
+            exit_ms: 0,
         }
     }
 
@@ -2941,6 +3227,95 @@ reasoning = ["off"]
         assert!(panel_request(&post("/rig/speech-fault/maybe"), None).is_none());
     }
 
+    /// #1486: `POST /rig/speech-hold/on` and `/off`, and how many answers wait; Esc needs the app.
+    #[test]
+    fn the_rig_holds_speech_until_let_go() {
+        let ask = |line: &str| {
+            panel_request(
+                &format!("{line} HTTP/1.1\r\ncontent-length: 0\r\n\r\n"),
+                None,
+            )
+        };
+        let (status, body) = ask("POST /rig/speech-hold/on").unwrap();
+        assert!(SPEECH_HOLD.load(std::sync::atomic::Ordering::SeqCst));
+        ask("POST /rig/speech-hold/off").unwrap();
+        assert!(!SPEECH_HOLD.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(status, "202 Accepted");
+        assert!(body.contains("speech_held"), "{body}");
+        assert_eq!(ask("GET /rig/speech-hold").unwrap().0, "200 OK");
+        assert!(ask("POST /rig/speech-hold/maybe").is_none());
+        assert_eq!(ask("POST /rig/esc").unwrap().0, "503 Service Unavailable");
+    }
+
+    /// #1481: `POST /rig/speech-stall/on` stops the speech stand-in's reading and `/off` lets it
+    /// read again; a press takes a hold of 1 ms to a minute, and nothing else.
+    #[test]
+    fn the_rig_stalls_speech_and_holds_a_press() {
+        let post = |path: &str| format!("POST {path} HTTP/1.1\r\ncontent-length: 0\r\n\r\n");
+        let (status, body) = panel_request(&post("/rig/speech-stall/on"), None).unwrap();
+        assert_eq!(
+            (status, body.as_str()),
+            ("202 Accepted", r#"{"speech_stalls":true}"#)
+        );
+        let (_, body) = panel_request(&post("/rig/speech-stall/off"), None).unwrap();
+        assert_eq!(body, r#"{"speech_stalls":false}"#);
+        assert!(!SPEECH_STALL.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(panel_request(&post("/rig/speech-stall/maybe"), None).is_none());
+        // With no app there is nothing to press: the request is still the press's.
+        let (status, _) = panel_request(&post("/rig/press/9000"), None).unwrap();
+        assert_eq!(status, "503 Service Unavailable");
+        for bad in ["0", "60001", "long"] {
+            assert!(panel_request(&post(&format!("/rig/press/{bad}")), None).is_none());
+        }
+    }
+
+    /// #1511: `POST /rig/speech-pace/<ms>` takes a whole number of ms up to 5 s; through the app's
+    /// own Speechmatics client, a paced session reads every message with a rest after each, and
+    /// still answers.
+    #[test]
+    fn the_rig_paces_speech_and_it_still_answers() {
+        use hyperme_core::traits::{LiveSession, SpeechProvider};
+        static FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let post = |path: &str| format!("POST {path} HTTP/1.1\r\ncontent-length: 0\r\n\r\n");
+        for bad in ["5001", "-1", "slow", ""] {
+            let (status, _) =
+                panel_request(&post(&format!("/rig/speech-pace/{bad}")), None).unwrap();
+            assert_eq!(status, "400 Bad Request", "{bad}");
+        }
+        let (status, body) = panel_request(&post("/rig/speech-pace/20"), None).unwrap();
+        assert_eq!(
+            (status, body.as_str()),
+            ("202 Accepted", r#"{"speech_pace_ms":20}"#)
+        );
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let speech = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let text = config_text(speech.local_addr().unwrap().port(), 9).unwrap();
+            let mut scenario = scenario_in("/a".into(), "/b".into());
+            scenario.speech.transcript = "slow words".into();
+            tokio::spawn(stand_ins::serve_speech(
+                speech,
+                scenario.speech.clone(),
+                &FAULT,
+            ));
+            let config =
+                hyperme_core::config::Config::parse(&text, Path::new("config.toml")).unwrap();
+            let keys = hyperme_platform::keychain::KeychainStore::in_memory("HyperMe");
+            let providers = hyperme_providers::any::resolve(&config, &keys).unwrap();
+            let mut session = providers.speech.open().await.unwrap();
+            let began = std::time::Instant::now();
+            // 3 s of sound: 30 messages of 100 ms.
+            session.send_audio(&[0; 72_000]).await.unwrap();
+            assert_eq!(session.finish().await.unwrap().text, "slow words");
+            assert!(began.elapsed() >= Duration::from_millis(600));
+        });
+        let (_, body) = panel_request(&post("/rig/speech-pace/0"), None).unwrap();
+        assert_eq!(body, r#"{"speech_pace_ms":0}"#);
+    }
+
     /// Spec 1049 AC-7, through the app's own Speechmatics client: the stand-in answers its
     /// `transcripts` one a session, in turn, then `transcript`; while its fault is on a session
     /// fails, with no transcript used up, and once cleared the next session gets the next one
@@ -3001,6 +3376,26 @@ reasoning = ["off"]
         assert!(panel_request(&post("/rig/todo-read-fault/maybe"), None).is_none());
     }
 
+    /// #1485: `POST /rig/hold-loop/<ms>` takes a whole number of ms up to a minute, and one block of
+    /// sound is held for it.
+    #[test]
+    fn the_rig_takes_a_hold_of_the_recording_loop() {
+        let post = |path: &str| format!("POST {path} HTTP/1.1\r\ncontent-length: 0\r\n\r\n");
+        for bad in ["60001", "-1", "soon"] {
+            let (status, _) = panel_request(&post(&format!("/rig/hold-loop/{bad}")), None).unwrap();
+            assert_eq!(status, "400 Bad Request", "{bad}");
+        }
+        let (status, body) = panel_request(&post("/rig/hold-loop/50"), None).unwrap();
+        assert_eq!(
+            (status, body.as_str()),
+            ("202 Accepted", r#"{"hold_loop_ms":50}"#)
+        );
+        let started = std::time::Instant::now();
+        hold_loop_now();
+        assert!(started.elapsed() >= Duration::from_millis(50));
+        assert_eq!(HOLD_LOOP.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
     /// #1266: `POST /rig/hold-main/<ms>` takes a whole number of ms up to 5000 and nothing else, and
     /// with no app there is no key state to tell. `POST /rig/keep-pasting/<ms>` is taken by one paste.
     #[test]
@@ -3050,6 +3445,44 @@ reasoning = ["off"]
         assert_eq!(panels_key(), None);
     }
 
+    /// #1455: `POST /rig/hold-history/on` keeps the next page of History back, one page only, until
+    /// `/off`; `GET /rig/hold-history` says when it is held. Never let go, it ends by itself.
+    #[test]
+    fn the_rig_holds_one_page_of_history_until_let_go() {
+        let post = |path: &str| format!("POST {path} HTTP/1.1\r\ncontent-length: 0\r\n\r\n");
+        let held = || {
+            panel_request("GET /rig/hold-history HTTP/1.1\r\n\r\n", None)
+                .unwrap()
+                .1
+        };
+        hold_history_page(); // Not asked for: it does not wait.
+        let (status, body) = panel_request(&post("/rig/hold-history/on"), None).unwrap();
+        assert_eq!(
+            (status, body.as_str()),
+            ("202 Accepted", r#"{"hold_history":true}"#)
+        );
+        assert_eq!(held(), r#"{"held":false}"#);
+        let page = std::thread::spawn(hold_history_page);
+        for _ in 0..500 {
+            if held() == r#"{"held":true}"# {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(held(), r#"{"held":true}"#);
+        hold_history_page(); // Another page meanwhile goes through.
+        assert!(!page.is_finished());
+        let (_, body) = panel_request(&post("/rig/hold-history/off"), None).unwrap();
+        assert_eq!(body, r#"{"hold_history":false}"#);
+        page.join().unwrap();
+        assert_eq!(held(), r#"{"held":false}"#);
+        assert!(panel_request(&post("/rig/hold-history/maybe"), None).is_none());
+
+        let hold = std::sync::atomic::AtomicU8::new(1);
+        hold_while(&hold, Duration::from_millis(40));
+        assert_eq!(hold.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
     /// Spec 1049 AC-7 (slice 5): `POST /rig/chat-read-fault/on` makes Chat's reads fail and
     /// `/off` lets them through again; any other state is not the fault's.
     #[test]
@@ -3088,6 +3521,14 @@ reasoning = ["off"]
         );
         let (status, _) = panel_request(&post("/rig/panel/12", ""), None).unwrap();
         assert_eq!(status, "409 Conflict");
+        // #1176: a test's edit and ↵ need not say which text of the box they are made on.
+        for (path, body) in [
+            ("/rig/panel/3", r#"{"text":"hi","caret":2}"#),
+            ("/rig/panel/4", r#"{"text":"hi","repeat":false}"#),
+        ] {
+            let (status, _) = panel_request(&post(path, body), None).unwrap();
+            assert_eq!(status, "409 Conflict", "{path} {body}");
+        }
         for (path, body) in [
             ("/rig/panel/2", r#"{"n":7}"#),
             ("/rig/panel/99", "{}"),
@@ -3112,10 +3553,10 @@ reasoning = ["off"]
 
     /// #1142: `POST /rig/clock-ahead/<ms>` moves the app's wall clock ahead by that much and 0
     /// sets it back; anything but a whole number of milliseconds up to a day is refused. The clock
-    /// is the process's own: nextest gives each test its process, and no other test of the `rig`
-    /// feature reads `unix_ms` against the real time (review of #1175).
+    /// is the process's own, so a test that moves it holds `clock::MOVING` (review of #1322).
     #[test]
     fn the_rig_sets_the_wall_clock_ahead() {
+        let _moving = clock::MOVING.lock().unwrap_or_else(|p| p.into_inner());
         let before = crate::runtime::unix_ms();
         let (status, body) =
             panel_request("POST /rig/clock-ahead/3600000 HTTP/1.1\r\n\r\n", None).unwrap();
@@ -3167,14 +3608,29 @@ reasoning = ["off"]
             hop: true,
         });
         note_panel(PanelNote::DragEnded);
+        note_panel(PanelNote::HyperMoved);
         note_panel(PanelNote::Closed);
+        note_panel(PanelNote::Draft {
+            x: 302.0,
+            y: 100.0,
+            w: 420.0,
+            h: 520.0,
+        });
         let (status, body) = panel_request("GET /rig/panel-log HTTP/1.1\r\n\r\n", None).unwrap();
         assert_eq!(status, "200 OK");
         let notes: Vec<serde_json::Value> = serde_json::from_str(&body).unwrap();
         let whats: Vec<&str> = notes.iter().map(|n| n["what"].as_str().unwrap()).collect();
         assert_eq!(
             whats,
-            ["placed", "hyper_side", "place", "drag_ended", "closed"],
+            [
+                "placed",
+                "hyper_side",
+                "place",
+                "drag_ended",
+                "hyper_moved",
+                "closed",
+                "draft"
+            ],
             "no scenario: the first close is not kept"
         );
         assert_eq!(notes[0]["side"], "up_right");
@@ -3183,6 +3639,10 @@ reasoning = ["off"]
         assert_eq!(notes[1]["side"], "up_right");
         assert_eq!(notes[2]["w"], 420.0);
         assert_eq!(notes[2]["hop"], true);
+        assert_eq!(
+            (&notes[6]["x"], &notes[6]["w"]),
+            (&302.0.into(), &420.0.into())
+        );
         let at: Vec<u64> = notes.iter().map(|n| n["at"].as_u64().unwrap()).collect();
         assert!(at.windows(2).all(|w| w[0] <= w[1]), "{at:?}");
         assert!(at[0] > 1_700_000_000_000, "Unix ms: {}", at[0]);

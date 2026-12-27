@@ -10,6 +10,7 @@ use time::{Date, Time};
 use super::dates::{CheckedDate, DateCheck};
 use super::tools::ValidCall;
 use crate::dictionary;
+use crate::schedule::Zone;
 use crate::tasks::{
     DayRules, Due, Finish, NewTask, RevertStep, Source, Task, TaskError, TaskGuard, TaskId,
     TaskStore, TaskUpdate,
@@ -129,7 +130,7 @@ pub enum Undo {
         before: TaskUpdate,
         unblock: Option<TaskId>,
         /// A blocker the update added as a new task.
-        remove: Option<TaskGuard>,
+        remove: Option<Box<TaskGuard>>,
     },
     /// Open a finished task again: the task created at `created_at` and finished at
     /// `finished_at`, not a later one with its id or one finished again since.
@@ -196,6 +197,7 @@ pub fn plan(call: &ValidCall, dates: &[CheckedDate], open: &[Task]) -> Result<Pl
                 notes: text(args, "notes").map(Some),
                 day: date(dates, "", "day").map(|(d, _)| Some(d)),
                 due: date(dates, "", "due").map(|(date, time)| Some(Due { date, time })),
+                ..TaskUpdate::default()
             };
             let after = text(args, "after")
                 .map(|said| blocker(Slot::After(None), &said, open, &mut questions))
@@ -271,6 +273,7 @@ pub async fn apply<S: TaskStore + Sync>(
     store: &S,
     now_ms: i64,
     today: Date,
+    zone: &(dyn Zone + Sync),
     rules: &DayRules,
 ) -> Result<Applied, TaskError> {
     if !plan.questions.is_empty() {
@@ -373,12 +376,8 @@ pub async fn apply<S: TaskStore + Sync>(
                     return Err(TaskError::Cycle(path));
                 }
             }
-            let restore = TaskUpdate {
-                title: update.title.as_ref().map(|_| before.title.clone()),
-                notes: update.notes.as_ref().map(|_| before.notes.clone()),
-                day: update.day.map(|_| before.day),
-                due: update.due.map(|_| before.due),
-            };
+            let update = update.given_for(before, zone, rules);
+            let restore = before.before(&update);
             let had = before.blocked_by.clone();
             let mut new_blocker = None;
             let mut updated = false;
@@ -419,8 +418,9 @@ pub async fn apply<S: TaskStore + Sync>(
                 .find(|t| t.id == id)
                 .map(TaskGuard::of)
                 .ok_or(TaskError::NotFound(id))?;
-            let remove =
-                new_blocker.and_then(|b| open.iter().find(|t| t.id == b).map(TaskGuard::of));
+            let remove = new_blocker
+                .and_then(|b| open.iter().find(|t| t.id == b).map(TaskGuard::of))
+                .map(Box::new);
             Ok(Applied {
                 ids: vec![id],
                 undo: Undo::Restore {
@@ -452,21 +452,41 @@ pub async fn apply<S: TaskStore + Sync>(
 /// Reverses an [`apply`] (R-15), once: it takes the [`Undo`] by value. When a task was changed
 /// since the command, nothing is changed and the answer is [`UndoError::EditedSince`].
 pub async fn undo<S: TaskStore + Sync>(undo: Undo, store: &S) -> Result<(), UndoError> {
-    reverse(undo, store, false).await
+    reverse(vec![undo], store, false).await
+}
+
+/// As [`undo`] for several at once: all of them, or none when one was changed since
+/// (specs/1291-alerts, R-23).
+pub async fn undo_all<S: TaskStore + Sync>(undos: Vec<Undo>, store: &S) -> Result<(), UndoError> {
+    reverse(undos, store, false).await
 }
 
 /// As [`undo`], over an edit made since: "Edited since. Undo anyway?" answered yes on the
 /// Commands page (#231, AC-5). A task already gone is skipped.
 pub async fn undo_anyway<S: TaskStore + Sync>(undo: Undo, store: &S) -> Result<(), UndoError> {
-    reverse(undo, store, true).await
+    reverse(vec![undo], store, true).await
 }
 
-/// One implementation for ⌘Z on the card and Undo on the Commands page: the undo becomes
+/// One implementation for ⌘Z on the card and Undo on the Commands page: the undos become
 /// [`RevertStep`]s that the store checks and runs in one transaction, so a failure part way
 /// leaves nothing half undone and a task that reused an id or was finished since is never
 /// touched.
-async fn reverse<S: TaskStore + Sync>(undo: Undo, store: &S, force: bool) -> Result<(), UndoError> {
-    let steps = match undo {
+async fn reverse<S: TaskStore + Sync>(
+    undos: Vec<Undo>,
+    store: &S,
+    force: bool,
+) -> Result<(), UndoError> {
+    let steps = undos.into_iter().flat_map(steps).collect();
+    match store.revert(steps, force).await {
+        Ok(0) => Err(UndoError::NothingLeft),
+        Ok(_) => Ok(()),
+        Err(TaskError::Changed(_)) => Err(UndoError::EditedSince),
+        Err(other) => Err(UndoError::Store(other)),
+    }
+}
+
+fn steps(undo: Undo) -> Vec<RevertStep> {
+    match undo {
         Undo::Remove(written) => written.into_iter().map(RevertStep::Remove).collect(),
         Undo::Restore {
             written,
@@ -479,7 +499,7 @@ async fn reverse<S: TaskStore + Sync>(undo: Undo, store: &S, force: bool) -> Res
                 before,
                 unblock,
             }];
-            steps.extend(remove.map(RevertStep::Remove));
+            steps.extend(remove.map(|g| RevertStep::Remove(*g)));
             steps
         }
         Undo::Reopen {
@@ -491,13 +511,8 @@ async fn reverse<S: TaskStore + Sync>(undo: Undo, store: &S, force: bool) -> Res
             created_at,
             finished_at,
         }],
-        Undo::Remembered(_) => return Err(UndoError::NothingLeft),
-    };
-    match store.revert(steps, force).await {
-        Ok(0) => Err(UndoError::NothingLeft),
-        Ok(_) => Ok(()),
-        Err(TaskError::Changed(_)) => Err(UndoError::EditedSince),
-        Err(other) => Err(UndoError::Store(other)),
+        // Not a task: the knowledge folder undoes it.
+        Undo::Remembered(_) => vec![],
     }
 }
 

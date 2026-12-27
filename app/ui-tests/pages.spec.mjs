@@ -125,7 +125,7 @@ test('home-today-and-hints', async ({ page }) => {
 // default size (900 × 600). A mail task reads "Sender · Subject" with no "Reply:", every row says
 // its source, and at rest every row is one line of the same height with no button but its check.
 // On hover, or keyboard focus inside the row, Reply, Draft and "⋯" show on a line under the text:
-// the text never moves and nothing covers it. "⋯" holds Tomorrow and Drop; there is no Rename
+// the text never moves and nothing covers it. "⋯" holds Remind me later and Drop; there is no Rename
 // button, and Enter on the focused title renames.
 // A row's actions line is open (it folds to no height at rest, its buttons still reachable).
 const opened = (row) => row.locator('.actions').evaluate((a) => a.clientHeight > 0);
@@ -144,6 +144,10 @@ const hoverOpen = async (page, row) => {
     await expect.poll(() => opened(row), { timeout: 2000 }).toBe(true);
   }).toPass({ timeout: 15000 });
 };
+
+// Linux's WebKit gives a clicked button the focus, and a key pressed then makes it visible, which holds
+// its row open, as for anyone on the keyboard. The Mac's does not. Before going to a row again, let it go.
+const letFocusGo = (page) => page.evaluate(() => document.activeElement?.blur());
 
 test('home-today-rows', async ({ page }) => {
   await open(page, 'home.html#home');
@@ -195,12 +199,13 @@ test('home-today-rows', async ({ page }) => {
   await page.evaluate(() => document.activeElement.blur());
   expect(await opened(mail)).toBe(false);
 
-  // AC-7: the "⋯" menu holds Tomorrow and Drop, and they act on the row.
+  // AC-7: the "⋯" menu holds Remind me later (specs/1291-alerts AC-12, R-26: in Tomorrow's place)
+  // and Drop, and they act on the row.
   await mail.hover();
   await more.click();
-  await expect(page.getByRole('menuitem')).toHaveText(['Tomorrow', 'Drop']);
-  await page.getByRole('menuitem', { name: 'Tomorrow' }).click();
-  await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 4, action: 'tomorrow', value: null });
+  await expect(page.getByRole('menuitem')).toHaveText(['Remind me later', 'Drop']);
+  await page.getByRole('menuitem', { name: 'Drop' }).click();
+  await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 4, action: 'drop', value: null });
 
   // AC-8: the title renames from the keyboard.
   await rows.nth(2).locator('.title').focus();
@@ -296,63 +301,230 @@ test('home-today-rows-wide-and-small', async ({ page }) => {
   expect(inSheet).toBeLessThan(inHome);
 });
 
-// #531 AC-1, AC-3, AC-5, AC-6: Later lists the tasks dated after today under their days'
-// labels, folded to three rows with "Show n more"; a Later row is Home's task row, and Done,
-// Drop and Rename go through tasks_act and read the day again. With nothing later there is no
-// group (home.png).
-test('home-today-later', async ({ page }) => {
-  // Tall enough that Later needs no scroll: when a row folds under load, Playwright's retries
+// Specs/1291-alerts AC-12, AC-13 (R-20, R-21, R-23, R-26): "Remind me later" in a row's ⋯ shows the
+// five choices with their times and Pick a day and time; a digit, the arrows or a click picks one.
+// 6 opens a field for words and a day: a time refused says why and keeps what was typed. ⌘Z takes
+// back the last one, but not while a field has the keyboard.
+test('home-today-remind-me-later', async ({ page }) => {
+  await page.addInitScript(() => {
+    const past = 'That time has already passed';
+    window.__mockOverrides = { tasks_act: ({ value }) => (value === 'today at 1' ? Promise.reject(past) : null) };
+  });
+  await open(page, 'home.html#home', { width: 900, height: 700 });
+  const row = page.locator('#today-root .tasks [data-piece="task-row"]').nth(2);
+  const acts = () => invokes(page, 'tasks_act');
+  const choices = async () => {
+    await letFocusGo(page);
+    await hoverOpen(page, row);
+    await row.getByRole('button', { name: /^More actions/ }).click();
+    await page.getByRole('menuitem', { name: 'Remind me later' }).click();
+    await expect(page.getByRole('menuitem')).toHaveCount(6);
+  };
+  await choices();
+  await expect(page.getByRole('menuitem')).toHaveText([
+    '1In 30 minutes10:00', '2In 1 hour10:30', '3In 3 hours12:30', '4TomorrowSat 28, 09:00', '5MondayMon 30, 09:00', '6Pick a day and time',
+  ]);
+  await expect(page.getByRole('menu')).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('4');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect.poll(acts).toEqual([{ id: 3, action: 'remind', value: '4' }]);
+  await choices();
+  await page.getByRole('menuitem', { name: 'In 1 hour' }).click();
+  await expect.poll(async () => (await acts()).at(-1)).toEqual({ id: 3, action: 'remind', value: '2' });
+
+  // The field: refused with its words, then taken.
+  await choices();
+  await page.keyboard.press('6');
+  const words = row.getByRole('textbox', { name: 'When to remind you of Book the team offsite room' });
+  await expect(words).toBeFocused();
+  await words.fill('today at 1');
+  await page.keyboard.press('Enter');
+  await expect(row.getByRole('alert')).toHaveText('That time has already passed');
+  await expect(words).toHaveValue('today at 1');
+  expect(await layoutProblems(page)).toEqual([]);
+  // ⌘Z here is the field's own.
+  const before = (await acts()).length;
+  await page.keyboard.press('Meta+z');
+  expect((await acts()).length).toBe(before);
+  await words.fill('jueves a las 5');
+  await page.keyboard.press('Enter');
+  await expect(words).toHaveCount(0);
+  expect((await acts()).at(-1)).toEqual({ id: 3, action: 'remind_words', value: 'jueves a las 5' });
+  // A day of the calendar, and Esc closes the field with nothing done.
+  await choices();
+  await page.keyboard.press('6');
+  await row.getByLabel('Day to remind you of Book the team offsite room').fill('2026-12-03');
+  await expect.poll(async () => (await acts()).at(-1)).toEqual({ id: 3, action: 'remind_day', value: '2026-12-03' });
+  await choices();
+  await page.keyboard.press('6');
+  await page.keyboard.press('Escape');
+  await expect(words).toHaveCount(0);
+
+  // Four were put off; ⌘Z takes them back one by one, then does nothing.
+  for (let i = 0; i < 5; i++) await page.keyboard.press('Meta+z');
+  await expect.poll(async () => (await acts()).filter((a) => a.action === 'put_back')).toEqual(Array(4).fill({ id: 3, action: 'put_back', value: null }));
+});
+
+// Specs/1291-alerts AC-12 (R-23): a ⌘Z the store refused is not lost: the next one tries the same
+// to-do again. One that can never work, since the to-do changed, goes on to the one before it.
+test('today tries a failed undo again', async ({ page }) => {
+  await page.addInitScript(() => {
+    const answers = ['The list is busy', null, 'Changed since, so it stays as it is now', null];
+    window.__mockOverrides = {
+      tasks_act: ({ action }) => {
+        const why = action === 'put_back' ? answers.shift() : null;
+        return why ? Promise.reject(why) : null;
+      },
+    };
+  });
+  await open(page, 'home.html#home', { width: 900, height: 700 });
+  const acts = () => invokes(page, 'tasks_act');
+  const row = (n) => page.locator('#today-root .tasks [data-piece="task-row"]').nth(n);
+  const ids = [];
+  for (const n of [0, 1, 2]) {
+    await letFocusGo(page);
+    await hoverOpen(page, row(n));
+    await row(n).getByRole('button', { name: /^More actions/ }).click();
+    await page.getByRole('menuitem', { name: 'Remind me later' }).click();
+    await page.keyboard.press('2');
+    await expect.poll(async () => (await acts()).length).toBe(n + 1);
+    ids.push((await acts()).at(-1).id);
+  }
+  for (let i = 1; i <= 5; i++) {
+    await page.keyboard.press('Meta+z');
+    await expect.poll(async () => (await acts()).length).toBe(3 + Math.min(i, 4));
+  }
+  expect((await acts()).slice(3).map((a) => a.id)).toEqual([ids[2], ids[2], ids[1], ids[0]]);
+});
+
+// Specs/1291-alerts AC-16 (R-33, R-9): a to-do that comes back joins the open list where it is: the
+// new task being typed and another row's open field stay, and the page does not say again that it
+// was looked at, which would let go of the alert that has just risen.
+test('today takes a to-do that comes back in place', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__back = false;
+    window.__mockOverrides = {
+      home_today: () => {
+        const day = window.__fixtureHomeToday;
+        const line = { ...day.lines[0], id: 21, title: 'Call the bank', marks: [], source: { key: 'you', label: 'You' } };
+        return window.__back ? { ...day, lines: [{ ...line, returned: true }, ...day.lines] } : { ...day, later: [{ ...line, back: '15:30' }] };
+      },
+    };
+  });
+  await open(page, 'home.html#home', { width: 900, height: 1000 });
+  const looks = () => page.evaluate(() => window.__mockEmitted.filter((e) => e.event === 'home://block-viewed' && e.payload === 'today').length);
+  await expect.poll(looks).toBe(1);
+  const row = page.locator('#today-root .tasks [data-piece="task-row"]').nth(2);
+  await hoverOpen(page, row);
+  await row.getByRole('button', { name: /^More actions/ }).click();
+  await page.getByRole('menuitem', { name: 'Remind me later' }).click();
+  await page.keyboard.press('6');
+  const words = page.getByRole('textbox', { name: /^When to remind you of/ });
+  await words.fill('thurs');
+  const adder = page.getByRole('textbox', { name: 'New task for today' });
+  await adder.fill('Order the pa');
+  await page.evaluate(() => { window.__back = true; window.__mockEmit('home://refresh', 'today'); });
+  await expect(page.locator('#today-root .tasks .title').first()).toHaveText('Call the bank');
+  await expect(page.locator('#later')).toHaveCount(0);
+  await expect(words).toHaveValue('thurs');
+  await expect(adder).toHaveValue('Order the pa');
+  await expect(adder).toBeFocused();
+  expect(await looks()).toBe(1);
+});
+
+// Specs/1291-alerts AC-6 (R-9): a sync redraws an open Home, and that is not a look at Today, which would
+// let go of an alert that is up. Going to the page is one, also after a redraw.
+test('today redrawn by the app is not a look', async ({ page }) => {
+  await open(page, 'home.html#home');
+  const looks = () => page.evaluate(() => window.__mockEmitted.filter((e) => e.event === 'home://block-viewed').map((e) => e.payload));
+  await expect.poll(looks).toEqual(['today']);
+  await page.evaluate(() => window.__mockEmit('home://refresh', 'home'));
+  await expect.poll(looks).toEqual(['today', 'today-redrawn']);
+  await page.evaluate(() => { location.hash = 'history'; });
+  await expect(page.locator('#page-home')).toHaveCount(0);
+  await page.evaluate(() => { location.hash = 'home'; });
+  await expect.poll(looks).toEqual(['today', 'today-redrawn', 'today']);
+});
+
+// Specs/1291-alerts AC-15 (R-30 to R-32, R-34; #531 AC-5, AC-6): the to-dos that are not for now sit
+// under a thin line below today's, with no heading, the next to come back first, three of them and
+// "Show n more"; today's number leaves them out. Such a row is quieter, with when it returns at its
+// end; a click or ↵ on it offers Bring back now and the choices, with Rename and Drop. With none
+// there is no line.
+test('today with put-off to-dos', async ({ page }) => {
+  // Tall enough that the list needs no scroll: when a row folds under load, Playwright's retries
   // scroll the target into view at another alignment and the pointer ends off the row (seen on
-  // the macos-26 image run of #1033). Scrolling is not what this test checks. `open` sets the
-  // window's size, so the size goes to it (#1093: a size set before it was dropped for 900×600).
+  // the macos-26 image run of #1033).
   const tall = { width: 900, height: 1000 };
-  const row = (id, title, marks = []) => ({ id, title, marks, stale: false, rolled: 0, reply: false });
+  const row = (id, title, back, marks = []) => ({ id, title, marks, back, stale: false, rolled: 0, reply: false, source: { key: 'you', label: 'You' } });
   await open(page, 'home.html#home', tall);
   await expect(page.locator('#today-root .tasks-title')).toBeVisible();
   await expect(page.locator('#later')).toHaveCount(0);
   await page.addInitScript((later) => {
     window.__mockOverrides = { home_today: () => ({ ...window.__fixtureHomeToday, later }) };
   }, [
-    { day: '2026-11-28', label: 'Tomorrow', lines: [row(11, 'Call the bank', ['by 10:00']), row(12, 'Water the plants')] },
-    { day: '2026-11-30', label: 'Monday', lines: [row(13, 'Send Ana the numbers', ['after Call the insurance'])] },
-    { day: '2026-12-14', label: 'Mon 14 Dec', lines: [row(14, 'Renew the passport'), row(15, 'Book the offsite')] },
+    row(11, 'Call the bank', '15:30', ['by 16:00']),
+    row(12, 'Water the plants', 'Sat 28, 09:00'),
+    row(13, 'Send Ana the numbers', 'Monday', ['after Call the insurance']),
+    row(14, 'Renew the passport', 'Mon 14 Dec'),
+    row(15, 'Book the offsite', 'Mon 14 Dec'),
   ]);
   await open(page, 'home.html#home', tall);
+  await expect(page.locator('.tasks-title')).toHaveText('Today · 2 done, 4 to go');
   const later = page.locator('#later');
-  await expect(later.locator('h2')).toHaveText('Later · 5');
-  await expect(later.locator('h3')).toHaveText(['Tomorrow', 'Monday']);
-  await expect(later.locator('[data-piece="task-row"] .title')).toHaveText(['Call the bank', 'Water the plants', 'Send Ana the numbers']);
-  await expect(later.locator('.tag')).toHaveText(['by 10:00', 'after Call the insurance']);
+  const rows = later.locator('[data-piece="task-row"]');
+  await expect(later.locator('h2, h3')).toHaveCount(0);
+  await expect(rows.locator('.title')).toHaveText(['Call the bank', 'Water the plants', 'Send Ana the numbers']);
+  await expect(rows.locator('.back')).toHaveText(['15:30', 'Sat 28, 09:00', 'Monday']);
+  await expect(rows.locator('.tag')).toHaveText(['by 16:00', 'after Call the insurance']);
+  // Below the active ones, after the line; quieter than they are.
+  const adder = await page.locator('#today-root .adder').boundingBox();
+  expect((await later.boundingBox()).y).toBeGreaterThanOrEqual(adder.y + adder.height);
+  expect(await later.evaluate((l) => getComputedStyle(l).borderTopWidth)).toBe('1px');
+  const colour = (of) => of.locator('.title').first().evaluate((t) => getComputedStyle(t).color);
+  expect(await colour(rows)).not.toBe(await colour(page.locator('#today-root .tasks').first()));
+  await page.mouse.move(0, 0);
+  await expect(page.locator('#today-root .today > div')).toHaveScreenshot('today-put-off.png');
+
   const more = later.getByRole('button', { name: 'Show 2 more' });
   await expect(more).toHaveAttribute('aria-expanded', 'false');
   await more.click();
-  await expect(later.locator('h3')).toHaveText(['Tomorrow', 'Monday', 'Mon 14 Dec']);
-  await expect(later.locator('[data-piece="task-row"]')).toHaveCount(5);
+  await expect(rows).toHaveCount(5);
   await expect(later.getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true');
   expect(await layoutProblems(page)).toEqual([]);
-  // The precondition of the steps below: all of Later in view, with room for a row to open.
   expect((await later.boundingBox()).y + (await later.boundingBox()).height + 40).toBeLessThanOrEqual(page.viewportSize().height);
-  // Done, as on today's rows; Later rows offer Rename and Drop, not Tomorrow.
-  await expect(later.locator('[data-piece="task-row"]').first().getByRole('button', { name: 'Tomorrow' })).toHaveCount(0);
+
+  // A click anywhere on the row's line, or ↵ on its title, opens the choices; never a rename.
+  const last = async () => (await invokes(page, 'tasks_act')).at(-1);
+  await rows.nth(0).locator('.back').click();
+  await expect(page.getByRole('menuitem')).toHaveText([
+    'Bring back now', '1In 30 minutes10:00', '2In 1 hour10:30', '3In 3 hours12:30', '4TomorrowSat 28, 09:00', '5MondayMon 30, 09:00', '6Pick a day and time', 'Rename', 'Drop',
+  ]);
+  await page.getByRole('menuitem', { name: 'Bring back now' }).click();
+  await expect.poll(last).toEqual({ id: 11, action: 'bring_back', value: null });
+  await rows.nth(1).locator('.title').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('menu')).toBeVisible();
+  await page.keyboard.press('5');
+  await expect.poll(last).toEqual({ id: 12, action: 'remind', value: '5' });
+  // The keyboard leaves that row: while it is there the row stays open and a click below it moves.
+  await page.evaluate(() => document.activeElement.blur());
+
+  // Done, Drop and Rename as on any row; the day is read again after each.
   const reads = (await invokes(page, 'home_today')).length;
-  // Let the row open before the click, so the click lands on a layout that no longer moves.
-  const renew = later.locator('[data-piece="task-row"]', { hasText: 'Renew the passport' });
-  await hoverOpen(page, renew);
-  await renew.getByRole('button', { name: 'Done: Renew the passport' }).click();
+  await rows.nth(3).getByRole('button', { name: 'Done: Renew the passport' }).click();
   await expect.poll(async () => (await invokes(page, 'home_today')).length).toBe(reads + 1);
-  expect((await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 14, action: 'done', value: null });
-  // Drop is in the row's "⋯" menu (#1029 AC-7).
-  await hoverOpen(page, later.locator('[data-piece="task-row"]').nth(4));
-  await later.getByRole('button', { name: 'More actions: Book the offsite' }).click();
+  expect(await last()).toEqual({ id: 14, action: 'done', value: null });
+  await rows.nth(4).locator('.title').click();
   await page.getByRole('menuitem', { name: 'Drop' }).click();
-  await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 15, action: 'drop', value: null });
-  // Rename: double-click the title, type, ↵.
-  await later.locator('[data-piece="task-row"] .title').first().dblclick();
+  await expect.poll(last).toEqual({ id: 15, action: 'drop', value: null });
+  await rows.nth(0).locator('.title').click();
+  await page.getByRole('menuitem', { name: 'Rename' }).click();
   await later.getByRole('textbox', { name: 'Rename Call the bank' }).fill('Call the bank about the card');
   await page.keyboard.press('Enter');
-  await expect.poll(async () => (await invokes(page, 'tasks_act')).at(-1)).toEqual({ id: 11, action: 'rename', value: 'Call the bank about the card' });
+  await expect.poll(last).toEqual({ id: 11, action: 'rename', value: 'Call the bank about the card' });
   await later.getByRole('button', { name: 'Show less' }).click();
-  await expect(later.locator('[data-piece="task-row"]')).toHaveCount(3);
+  await expect(rows).toHaveCount(3);
 });
 
 // Spec 151, AC-16: Privacy names the selected text, sent to the cleanup provider only when you
@@ -363,7 +535,51 @@ test('settings-privacy-voice-edits', async ({ page }) => {
   });
   await open(page, 'home.html#home');
   await page.evaluate(() => window.openSettings('privacy'));
-  await expect(page.locator('#privacy')).toContainText('the selected text when you ask Hyper to edit it go to');
+  await expect(page.locator('#privacy')).toContainText('when Hyper takes your words as an edit, the selected text go to');
+});
+
+// #1567 AC-4: what each provider gets, with the lines on the selected text, whole in their rows.
+test('settings-privacy-providers', async ({ page }) => {
+  await page.addInitScript(() => {
+    const groq = { name: 'Groq', model: 'openai/gpt-oss-20b', fallback_for: null, on_this_mac: false };
+    const speech = { ...groq, role: 'speech', name: 'Speechmatics', model: 'melia-1' };
+    window.__mockSettingsPatch = { destinations: [speech, { ...groq, role: 'cleanup' }, { ...groq, role: 'commands' }] };
+  });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('privacy'));
+  const providers = page.locator('#privacy [data-words^="providers speech"]');
+  await expect(providers.locator('.row')).toHaveCount(3);
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+  await expect(providers).toHaveScreenshot('settings-privacy-providers.png');
+});
+
+// #1567 AC-4: Privacy says what a command and a question to Hyper send, as the code does today: a
+// command takes any selected text, whatever its words. A question may go to the commands provider
+// first, as a command does; the answer's provider gets no selection, but the chat's earlier
+// messages, and the titles of the day when the chat is about it.
+test('settings-privacy-commands-and-questions', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockSettingsPatch = { destinations: [{ role: 'commands', name: 'Groq', model: 'openai/gpt-oss-20b', fallback_for: null, on_this_mac: false }] };
+  });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('privacy'));
+  const privacy = page.locator('#privacy');
+  await expect(privacy).toContainText('Your command, the date, time and time zone, the app name, your dictionary, the names of your connected accounts, and the text you have selected if your words seem to refer to it or you choose “Include the selected text”, go to Groq');
+  await expect(privacy).not.toContainText('when you say');
+  // The classifier is the cleanup model, and a commands model that fails hands over to another.
+  const others = privacy.locator('.row[data-words^="voice commands cleanup"]');
+  await expect(others).toContainText('The words of a command or a question may also go to your cleanup provider, to tell what you are asking for.');
+  await expect(others).toContainText('If the Voice commands provider fails or has no key, everything meant for it may go to your cleanup fallback or, if you have none, to your cleanup provider.');
+  const questions = privacy.locator('.row[data-words^="chat question"]');
+  await expect(questions).toContainText('HyperMe may first send a question to the Voice commands provider, as it does a command, to tell what you are asking for.');
+  await expect(questions).toContainText('To answer it, HyperMe sends your question, the earlier messages of that chat, the date, time and time zone, and your dictionary to the provider config.toml sets for Chat under [models]: Groq, unless you changed it.');
+  await expect(questions).toContainText('In a chat about your day or week, it also sends the titles and times of your meetings and to-dos, and which to-dos are done or dropped.');
+  await expect(questions).toContainText('A chat about a mail goes to the provider set there for Email instead: also Groq, unless you changed it.');
+  const searches = privacy.locator('.row[data-words^="searches connected"]');
+  await expect(searches).toContainText("When a ticket's card opens, HyperMe searches that GitHub or Linear account for similar issues with the ticket's title, before you press Enter.");
+  await expect(searches).toContainText("When an event's card opens, HyperMe may ask your Google Calendar for that day's events, to find clashes.");
+  await expect(searches).toContainText('If you ask for a mail summary and no mail on this Mac matches, HyperMe searches your Gmail with your words.');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
 });
 
 // #675 AC-6a: the preview switches are gone. Advanced has no preview row and says "preview"
@@ -561,8 +777,8 @@ test('connect-dialog-example', async ({ page }) => {
 // taller or shorter than their estimate, and counters on what a scroll may cost: reads of the
 // list's `offsetTop` and of the scroller's `scrollHeight` (each can force a layout), and day labels
 // formatted (Intl). Counted in the page, before it loads; nothing in the app is there for the test.
-async function openLongHistory(page, opener = open) {
-  await page.addInitScript(() => {
+async function openLongHistory(page, opener = open, say = 'send the weekly update to the team before lunch and mention the release moved to thursday', at = '') {
+  await page.addInitScript((say) => {
     const counts = { offsetTop: 0, scrollHeight: 0, dayLabels: 0 };
     window.__counts = counts;
     // Reads are also counted per animation frame (`perFrame[key]` holds the most in any one frame).
@@ -600,17 +816,24 @@ async function openLongHistory(page, opener = open) {
       });
     }
     Object.defineProperty(Intl, 'DateTimeFormat', { configurable: true, get: () => Counted, set: (v) => { Current = v; } });
-    const words = 'send the weekly update to the team before lunch and mention the release moved to thursday'.split(' ');
+    const words = say.split(' ');
     const now = Date.now();
     const all = Array.from({ length: 2000 }, (_, i) => {
       const n = 3 + ((i * 37) % 60);
       const text = Array.from({ length: n }, (_, k) => words[(i + k) % words.length]).join(' ') + '.';
       return { id: 2000 - i, started_ms: now - i * 17 * 60000, app: 'Notes', language: 'en', text, state: 'done', message: null, has_audio: true, sample: false, audio_ms: 4000, heard: text, actions: [{ id: 'copy', label: 'Copy', key: '⌘C' }] };
     });
-    window.__mockOverrides = { home_page: ({ before }) => (before ? [] : all) };
-  });
-  await opener(page, 'home.html#history');
-  await expect(page.locator('.row[data-id="2000"]')).toBeVisible();
+    // Given once the styles are loaded: WebKit can run the page before them (#1116), where nothing
+    // scrolls yet and all 2,000 rows are drawn at once, which holds the page for a minute or more.
+    // The app asks for 50 at a time.
+    window.__mockOverrides = { home_page: ({ before }) => {
+      const page = before ? [] : all;
+      const late = [...document.querySelectorAll('link[rel="stylesheet"]')].filter((l) => !l.sheet);
+      return late.length ? Promise.all(late.map((l) => new Promise((r) => l.addEventListener('load', r)))).then(() => page) : page;
+    } };
+  }, say);
+  await opener(page, 'home.html#history' + (at && '/' + at));
+  await expect(page.locator(`.row[data-id="${at || 2000}"]`)).toBeVisible();
 }
 const frames = (page, n = 2) => page.evaluate((n) => new Promise((done) => { const step = (k) => (k ? requestAnimationFrame(() => step(k - 1)) : done()); step(n); }), n);
 const resetCounts = (page) => page.evaluate(() => { for (const k in window.__counts) window.__counts[k] = k === 'perFrame' ? {} : 0; });
@@ -718,27 +941,509 @@ test('history-scroll-no-relabel', async ({ page }) => {
   expect((await page.evaluate(() => window.__counts)).dayLabels).toBe(0);
 });
 
+// #1273: a scroll position the page writes while a scroll runs competes with that scroll, and one
+// of the two is lost. Each write the list makes is counted; the test scrolls through the browser's
+// own setter. `scrollUp` scrolls a step a frame, as a flick does, and tells of each step where the
+// first row in view moved beyond the scroll itself. Each write says how long the page had heard no
+// scroll (`quiet`): the list takes a scroll as stopped after 150 ms of that, and may write then.
+//
+// On a busy machine the page hears of a scroll late, and the test would run ahead of its rows. So
+// each step waits until the page has heard it, then up to 8 frames for the rows around the view to
+// be drawn and measured: end to end, from 600 px above it (the list's OVERSCAN); no
+// longer, as a list that lost its rows gets them back when it takes the scroll as stopped. A step
+// whose rows are not there by then says which part lacked them (`missing`: the view, the 600 px
+// above it or below), after how many frames and milliseconds, and whether the page had been told of
+// the scroll at all (`told`); so does one that drew something above
+// the list's own start (`above`). So a blank that lasts under 8 frames is not reported.
+//
+// Rows missing only above the view are not a gap anyone sees yet, and a busy machine is late with
+// them (#1424). So a step may lack some, 300 px or more above the view (`near`), if the next step,
+// made at once, has them all. That is 18 frames, 300 ms at 60 a second, in which a normal scroll
+// (1,000 px a second) goes 300 px; what comes into view is held to its own 8 frames. Nearer ones,
+// two late steps in a row or a late last one are reported. Measured: no late step in 6,799 on a
+// hosted Mac; on a machine kept busy on purpose, 14 in about 10,500, never two in a row and never
+// nearer than 496 px. The scroll never stops to wait for them, as a list that lost its rows would
+// get them back. An allowed step is told of in the log. Each says what the list had written to the
+// scroll by then (`wrote`).
+//
+// A write
+// also says whether a scroll had been made that the page had not heard yet (`unheard`).
+//
+// The list estimates a row's height from its characters. Words of wide letters make the rows
+// taller than that, words of narrow ones shorter, so height always waits to go into the scroll.
+const WIDE = 'women summon common warm mammoth gamma commando wigwam swimming mammal';
+const NARROW = 'till it is ill still lift little fifty tilt list jill fill';
+async function historyScroller(page, words = WIDE) {
+  page.on('console', (m) => { if (m.text().startsWith('history-scroll-up')) console.log(m.text()); });
+  await openLongHistory(page, open, words);
+  await page.evaluate(() => {
+    const main = document.querySelector('main');
+    const d = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+    window.__writes = [];
+    window.__heard = [];
+    window.__asked = -Infinity;
+    main.addEventListener('scroll', () => window.__heard.push(performance.now()), { passive: true });
+    Object.defineProperty(main, 'scrollTop', { get() { return d.get.call(this); }, set(to) { window.__writes.push({ to, when: performance.now(), quiet: performance.now() - (window.__heard.at(-1) ?? -Infinity), unheard: window.__asked > (window.__heard.at(-1) ?? -Infinity) }); d.set.call(this, to); } });
+    const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
+    const top = () => main.getBoundingClientRect().top;
+    const entries = () => [...document.querySelectorAll('#list .day, #list .row')].map((e) => e.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+    const holes = (all) => all.slice(1).filter((r, i) => Math.abs(r.top - all[i].bottom) > 1).length;
+    // The part where rows are not drawn or not measured yet, the view first; '' when all are.
+    const lacking = () => {
+      const all = entries();
+      const list = document.getElementById('list').getBoundingClientRect();
+      const view = main.getBoundingClientRect();
+      const [from, to] = [Math.max(list.top, view.top), Math.min(list.bottom, view.bottom)];
+      if (!all.length || all[0].top > from + 1 || all.at(-1).bottom < to - 1) return 'view';
+      const gaps = all.slice(1).map((r, i) => [r.top, all[i].bottom].sort((a, b) => a - b)).filter(([a, b]) => b - a > 1);
+      if (gaps.some(([a, b]) => b > from && a < to)) return 'view';
+      if (gaps.some(([a]) => a >= to)) return 'below the view';
+      return near() < Infinity ? 'above the view' : '';
+    };
+    // How far above the view the nearest place without its row is, of the 600 px kept there.
+    const near = () => {
+      const all = entries();
+      const [list, view] = [document.getElementById('list').getBoundingClientRect().top, main.getBoundingClientRect().top];
+      const lost = all.slice(1).map((r, i) => [r.top, all[i].bottom].sort((a, b) => a - b)).filter(([a, b]) => b - a > 1 && b <= Math.max(list, view)).map(([, b]) => b);
+      if (all[0].top > Math.max(list, view - 600) + 1) lost.push(all[0].top);
+      return Math.round(view - Math.max(-Infinity, ...lost));
+    };
+    const ready = async (heard) => {
+      for (let i = 0; i < 60 && window.__heard.length === heard; i++) await frame();
+      let frames = 0;
+      const start = performance.now();
+      for (; frames < 8 && lacking(); frames++) await frame();
+      const missing = lacking();
+      return { missing, near: missing === 'above the view' ? near() : undefined, frames, ms: Math.round(performance.now() - start), told: window.__heard.length > heard };
+    };
+    const scroll = (y) => { const from = d.get.call(main); d.set.call(main, y); if (d.get.call(main) !== from) window.__asked = performance.now(); };
+    window.__scrollBy = (by) => scroll(d.get.call(main) + by);
+    // A jump: the page must hear it first. On a busy machine's first start the browser told it up to
+    // 2.2 s late (#1468), and the list draws the new place's rows only then.
+    window.__scrollTo = async (y) => {
+      const heard = window.__heard.length;
+      const from = d.get.call(main);
+      scroll(y);
+      const start = performance.now();
+      while (d.get.call(main) !== from && window.__heard.length === heard) {
+        if (performance.now() - start > 5000) throw new Error('the page never heard the jump');
+        await frame();
+      }
+      await ready(heard);
+    };
+    window.__scrollUp = async (by, until) => {
+      const seen = [];
+      // The step before, if it was late with rows far above the view only, and nothing moved.
+      let late = null;
+      while (d.get.call(main) > until) {
+        const row = [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().bottom > top());
+        const was = row.getBoundingClientRect().top;
+        const from = d.get.call(main);
+        const heard = window.__heard.length;
+        scroll(from - by);
+        const asked = from - d.get.call(main);
+        const { missing, near, frames, ms, told } = await ready(heard);
+        const wrote = window.__writes.length ? `${window.__writes.length} writes, the last ${Math.round(performance.now() - window.__writes.at(-1).when)} ms ago` : 'none';
+        // Read once the rows this step drew are measured: they move the row, not the scroll. Late
+        // rows had 8 frames for it, and the next step comes at once.
+        if (missing !== 'above the view') {
+          await frame();
+          await frame();
+        }
+        const off = row.isConnected ? row.getBoundingClientRect().top - was - asked : 0;
+        const above = entries()[0].top < document.getElementById('list').getBoundingClientRect().top - 1;
+        const step = { at: from, off, above, missing, near, frames, ms, told, wrote };
+        if (late && missing) seen.push(late);
+        else if (late) console.log('history-scroll-up, a late step allowed (#1424): ' + JSON.stringify(late));
+        late = null;
+        if (missing === 'above the view' && near >= 300 && Math.abs(off) <= 1 && !above && !seen.length) late = step;
+        else if (Math.abs(off) > 1 || above || missing) seen.push(step);
+      }
+      if (late) seen.push(late);
+      return seen;
+    };
+    // The list's first heading against its own place, and the rows in view with no hole over them.
+    window.__topOfList = () => {
+      const list = document.getElementById('list').getBoundingClientRect();
+      const all = entries();
+      return { scrollTop: d.get.call(main), first: Math.round((all[0].top - list.top) * 10) / 10, holes: holes(all) };
+    };
+  });
+}
+
+// `scrollUp` can go red, and names the part: a row moved out of its place leaves a gap in the view,
+// or in the rows kept above it. Shorter rows: what they add to the scroll keeps it to one step.
+for (const [part, from] of [['view', 200], ['above the view', -400]]) test(`history-scroll-up-names-a-gap ${part}`, async ({ page }) => {
+  await historyScroller(page, NARROW);
+  const seen = await page.evaluate(async (from) => {
+    await window.__scrollTo(9000);
+    await new Promise((r) => setTimeout(r, 500));
+    const main = document.querySelector('main');
+    const top = main.getBoundingClientRect().top;
+    const row = [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().top > top + from);
+    row.style.translate = '0 5px';
+    const until = main.scrollTop - 100;
+    const gap = await window.__scrollUp(100, until);
+    row.style.translate = '';
+    return { gap, mended: await window.__scrollUp(100, until - 100) };
+  }, from);
+  expect(seen).toEqual({ gap: [{ at: expect.any(Number), off: expect.any(Number), above: false, missing: part, near: part === 'view' ? undefined : expect.any(Number), frames: 8, ms: expect.any(Number), told: true, wrote: expect.any(String) }], mended: [] });
+});
+
+// #1468: a jump is over once the page has heard it, however late the browser tells it, and the rows'
+// own limits count from there. A page that never hears it is red.
+for (const [name, late] of [['late', 2000], ['never', Infinity]]) test(`history-scroll-up-hears-the-jump ${name}`, async ({ page }) => {
+  await historyScroller(page, NARROW);
+  const jump = page.evaluate(async (late) => {
+    const main = document.querySelector('main');
+    let held = true;
+    window.addEventListener('scroll', (e) => { if (held) e.stopImmediatePropagation(); }, true);
+    if (late < 1e9) setTimeout(() => { held = false; main.dispatchEvent(new Event('scroll')); }, late);
+    await window.__scrollTo(9000);
+    await new Promise((r) => setTimeout(r, 500));
+    const [top, bottom] = [main.getBoundingClientRect().top, main.getBoundingClientRect().bottom];
+    return [...document.querySelectorAll('#list .row')].some((r) => r.getBoundingClientRect().bottom > top && r.getBoundingClientRect().top < bottom);
+  }, late === Infinity ? 1e9 : late);
+  if (late === Infinity) await expect(jump).rejects.toThrow('the page never heard the jump');
+  else expect(await jump, 'rows in view after the jump').toBe(true);
+});
+
+// #1424: rows far above the view may lack in one step of a scroll, not in the next one too, and near
+// it in none: a row that never comes is told of at each step, before its place is in view.
+for (const [name, from, late, told] of [['late once', 590, [1], 0], ['late twice, not in a row', 590, [1, 3], 0], ['late twice in a row', 590, [1, 2], 2], ['late once, near the view', 250, [1], 1], ['never there', 590, Array.from({ length: 30 }, (_, i) => i + 1), null]]) test(`history-scroll-up-rows-above-the-view ${name}`, async ({ page }) => {
+  await historyScroller(page, NARROW);
+  const seen = await page.evaluate(async ([from, late]) => {
+    await window.__scrollTo(9000);
+    await new Promise((r) => setTimeout(r, 500));
+    const main = document.querySelector('main');
+    const top = main.getBoundingClientRect().top;
+    const row = [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().top > top - from);
+    // By the test's own scrolls: the list may write one too, on a slow machine.
+    const made = new Set();
+    main.addEventListener('scroll', () => { row.style.translate = late.includes(made.add(window.__asked).size) ? '0 5px' : ''; });
+    return window.__scrollUp(25, main.scrollTop - 250);
+  }, [from, late]);
+  if (told === null) expect(seen.length).toBeGreaterThan(1);
+  const step = { at: expect.any(Number), off: expect.any(Number), above: false, missing: 'above the view', near: expect.any(Number), frames: 8, ms: expect.any(Number), told: true, wrote: expect.any(String) };
+  expect(seen).toEqual(Array(told ?? seen.length).fill(step));
+});
+
 // #1191 AC-4: scrolling up through rows that were never drawn, whose measured height differs from
 // their estimate, the row in view moves only by the scroll itself.
 test('history-scroll-up-keeps-place', async ({ page }) => {
-  await openLongHistory(page);
-  const main = page.locator('main');
-  await main.evaluate((m) => { m.scrollTop = 60000; });
-  await frames(page, 4);
-  const firstInView = () => page.evaluate(() => {
-    const top = document.querySelector('main').getBoundingClientRect().top;
-    const row = [...document.querySelectorAll('#list .row')].map((r) => [r, r.getBoundingClientRect().top]).filter(([, t]) => t >= top).sort((a, b) => a[1] - b[1])[0];
-    return { id: row[0].dataset.id, y: row[1] };
+  await historyScroller(page);
+  await page.evaluate(() => window.__scrollTo(60000));
+  expect(await page.evaluate(() => window.__scrollUp(300, 57600))).toEqual([]);
+});
+
+test('history-scroll-up-writes-no-scroll', async ({ page }) => {
+  await historyScroller(page);
+  await page.evaluate(() => window.__scrollTo(60000));
+  const { seen, heard, during, after, moved } = await page.evaluate(async () => {
+    window.__writes.length = window.__heard.length = 0;
+    const seen = await window.__scrollUp(120, 52000);
+    const heard = window.__heard.length;
+    const during = [...window.__writes];
+    const row = [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().top > 100);
+    const was = row.getBoundingClientRect().top;
+    await new Promise((r) => setTimeout(r, 500));
+    return { seen, heard, during, after: window.__writes.length - during.length, moved: row.getBoundingClientRect().top - was };
   });
-  const yOf = (id) => page.locator(`.row[data-id="${id}"]`).evaluate((r) => r.getBoundingClientRect().top);
-  for (let i = 0; i < 8; i++) {
-    const before = await firstInView();
-    const scrolled = await main.evaluate((m) => { const from = m.scrollTop; m.scrollTop -= 300; return from - m.scrollTop; });
-    await frames(page, 3);
-    // Rows mounted above measure and correct the scroll; the row stays where the scroll put it.
-    const shift = (await yOf(before.id)) - before.y;
-    expect(Math.abs(shift - scrolled), `step ${i}: moved ${shift} for a scroll of ${scrolled}`).toBeLessThanOrEqual(1);
-  }
+  expect(during.filter((w) => w.quiet < 140 || w.unheard), 'scroll positions written while the scroll ran').toEqual([]);
+  expect(heard, 'scrolls the page heard').toBeGreaterThan(20);
+  expect(seen).toEqual([]);
+  // Once it stops, what the rows above gained goes into the scroll, and nothing in view moves.
+  expect(during.length + after).toBeGreaterThan(0);
+  expect(Math.abs(moved)).toBeLessThanOrEqual(1);
+});
+
+// The page too busy for 200 ms to hear a scroll: the list's 150 ms are over, but the scroll is not.
+test('history-busy-page-writes-no-scroll', async ({ page }) => {
+  await historyScroller(page);
+  await page.evaluate(() => window.__scrollTo(60000));
+  const { during, after } = await page.evaluate(async () => {
+    await window.__scrollUp(120, 57000);
+    window.__writes.length = 0;
+    for (let i = 0; i < 5; i++) {
+      const heard = window.__heard.length;
+      window.__scrollBy(-120);
+      for (const end = performance.now() + 200; performance.now() < end; );
+      while (window.__heard.length === heard) await new Promise((r) => setTimeout(r));
+    }
+    const during = [...window.__writes];
+    await new Promise((r) => setTimeout(r, 500));
+    return { during, after: window.__writes.length - during.length };
+  });
+  expect(during.filter((w) => w.quiet < 140 || w.unheard)).toEqual([]);
+  expect(during.length + after, 'written once it stopped').toBeGreaterThan(0);
+});
+
+// A busy WebKit can tell the page of a scroll frames after it was made. Held back here for half a
+// second: the list sees that the scroll moved, and does not take it as stopped.
+test('history-late-scroll-event-writes-no-scroll', async ({ page }) => {
+  await historyScroller(page);
+  await page.evaluate(() => window.__scrollTo(60000));
+  const { during, after } = await page.evaluate(async () => {
+    await window.__scrollUp(120, 57000);
+    window.__writes.length = 0;
+    const hold = (e) => e.stopImmediatePropagation();
+    document.addEventListener('scroll', hold, { capture: true });
+    for (let i = 0; i < 5; i++) {
+      window.__scrollBy(-20);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const during = [...window.__writes];
+    document.removeEventListener('scroll', hold, { capture: true });
+    await new Promise((r) => setTimeout(r, 700));
+    return { during, after: window.__writes.length };
+  });
+  expect(during).toEqual([]);
+  expect(after, 'written once it stopped').toBeGreaterThan(0);
+});
+
+// Slowly, and in steps nearly as long as the rows kept drawn above the view; and with rows that
+// measure shorter, where a blank would open over the first heading.
+for (const [by, words] of [[120, WIDE], [500, WIDE], [120, NARROW]]) test(`history-scroll-up-reaches-the-top by ${by}, ${words === WIDE ? 'taller' : 'shorter'} rows`, async ({ page }) => {
+  await historyScroller(page, words);
+  await page.evaluate(() => window.__scrollTo(9000));
+  const { seen, top, later } = await page.evaluate(async (by) => {
+    const seen = await window.__scrollUp(by, 0);
+    const top = window.__topOfList();
+    await new Promise((r) => setTimeout(r, 500));
+    return { seen, top, later: window.__topOfList() };
+  }, by);
+  expect(seen).toEqual([]);
+  // The whole list is there: the first heading at the list's own top, no hole under it.
+  expect(top).toEqual({ scrollTop: 0, first: 0, holes: 0 });
+  expect(later).toEqual(top);
+});
+
+// The Home key or the scroll bar goes to the top in one step, with rows above measured on the way.
+test('history-jump-to-the-top-shows-the-first-row', async ({ page }) => {
+  await historyScroller(page);
+  await page.evaluate(() => window.__scrollTo(60000));
+  const { top, later } = await page.evaluate(async () => {
+    await window.__scrollUp(120, 56000);
+    await window.__scrollTo(0);
+    const top = window.__topOfList();
+    await new Promise((r) => setTimeout(r, 500));
+    return { top, later: window.__topOfList() };
+  });
+  expect(top).toEqual({ scrollTop: 0, first: 0, holes: 0 });
+  expect(later).toEqual(top);
+});
+
+// The estimate follows the list's width: with plain words in a narrow window, 10,000 points of rows
+// never drawn leave little to correct (at 80 characters a line whatever the width, thousands).
+test('history-estimate-follows-the-width', async ({ page }) => {
+  await historyScroller(page, 'send the weekly update to the team before lunch and mention the release moved to thursday');
+  await page.setViewportSize({ width: 760, height: 600 });
+  await page.evaluate(() => window.__scrollTo(60000));
+  const corrected = await page.evaluate(async () => {
+    const list = document.getElementById('list');
+    await new Promise((r) => setTimeout(r, 400));
+    const was = list.offsetHeight;
+    await window.__scrollUp(300, 50000);
+    await new Promise((r) => setTimeout(r, 400));
+    return list.offsetHeight - was;
+  });
+  expect(Math.abs(corrected)).toBeLessThan(300);
+});
+
+// A long dictation comes on top, not drawn yet, and a jump lands just under the first heading: the
+// row measures far from its estimate, and the heading is at the list's own start at once.
+test('history-new-first-row-measured-near-the-top', async ({ page }) => {
+  await historyScroller(page);
+  await page.setViewportSize({ width: 1500, height: 600 });
+  await page.evaluate(() => window.__scrollTo(60000));
+  const first = await page.evaluate(async () => {
+    const all = window.__mockOverrides.home_page({ before: null });
+    window.__mockOverrides.home_page = () => [{ ...all[0], id: 2001, text: 'till it is ill '.repeat(130) }, all[0]];
+    window.__mockEmit('home://changed', null);
+    await new Promise((r) => setTimeout(r, 400));
+    await window.__scrollTo(document.getElementById('list').offsetTop + 50);
+    return window.__topOfList().first;
+  });
+  expect(first).toBe(0);
+});
+
+// The window gets wider, then narrow: every row not drawn yet has another estimate, and the first
+// row whole under the top edge, by place and not by order in the page, stays. (One cut by the edge
+// keeps its bottom.)
+test('history-resize-keeps-place', async ({ page }) => {
+  await historyScroller(page);
+  // Narrow, the page puts more above the list. Set here, not left to the line under the title
+  // wrapping: that hangs on the system font, by one point on a Mac and never on Linux.
+  await page.addStyleTag({ content: '#page-history .lead { white-space: nowrap } @media (max-width: 800px) { #page-history .lead { height: 60px } }' });
+  await page.evaluate(() => window.__scrollTo(60000));
+  const row = () => page.evaluate(async () => {
+    await new Promise((r) => setTimeout(r, 400));
+    const top = document.querySelector('main').getBoundingClientRect().top;
+    const row = window.__row ??= [...document.querySelectorAll('#list .row')].filter((r) => r.getBoundingClientRect().top >= top)
+      .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
+    return row.isConnected ? row.getBoundingClientRect().top - top : null;
+  });
+  const was = await row();
+  await page.setViewportSize({ width: 1200, height: 600 });
+  expect(Math.abs((await row()) - was)).toBeLessThanOrEqual(1);
+  const above = () => page.evaluate(() => document.getElementById('list').offsetTop);
+  const wide = await above();
+  await page.evaluate(() => { window.__row = undefined; });
+  const then = await row();
+  await page.setViewportSize({ width: 760, height: 600 });
+  expect(Math.abs((await row()) - then)).toBeLessThanOrEqual(1);
+  expect(await above()).toBeGreaterThan(wide);
+});
+
+// WebKit can run the page before its stylesheets apply, so the list first reads a width and a place
+// that are not its own. Here they apply only once the list is there, and the dictations come after.
+const lateStyles = async (page, url) => {
+  await page.route('**/home.html*', async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, body: (await res.text()).replace(/<link rel="stylesheet"[^>]*>/g, (link) => link.replace('rel="stylesheet"', 'rel="later"')) });
+  });
+  await page.addInitScript(() => {
+    const read = window.__mockOverrides.home_page;
+    const styled = new Promise((r) => { window.__styled = r; });
+    window.__mockOverrides.home_page = async (args) => { await styled; return read(args); };
+  });
+  await page.clock.setFixedTime(new Date('2026-11-27T09:30:00+01:00'));
+  await page.setViewportSize({ width: 900, height: 600 });
+  await page.goto(url);
+  await page.locator('#list').waitFor({ state: 'attached' });
+  await frames(page, 3);
+  const place = () => page.evaluate(() => { const l = document.getElementById('list'); return [l.offsetTop, l.clientWidth]; });
+  const early = await place();
+  await page.evaluate(() => Promise.all([...document.querySelectorAll('link[rel="later"]')].map((l) => new Promise((r) => { l.onload = r; l.rel = 'stylesheet'; }))));
+  await frames(page, 3);
+  expect(await place(), 'the styles moved the list').not.toEqual(early);
+  await page.evaluate(() => window.__styled());
+};
+
+test('history-late-styles-first-scroll-stays', async ({ page }) => {
+  await openLongHistory(page, lateStyles);
+  const at = await page.evaluate(async () => {
+    const main = document.querySelector('main');
+    main.scrollTop = 10;
+    await new Promise((r) => setTimeout(r, 400));
+    return main.scrollTop;
+  });
+  expect(at).toBe(10);
+});
+
+// Opening at a dictation lands where it lands with the styles there from the start. The one near the
+// end needs the page as tall as the new width makes it before the scroll is written.
+for (const id of [1955, 3]) {
+  test('history-late-styles-opens-at-the-dictation ' + id, async ({ page }) => {
+    const place = async (opener) => {
+      await openLongHistory(page, opener, WIDE, id);
+      const row = page.locator(`.row[data-id="${id}"]`);
+      await expect(row).toHaveClass(/sel/);
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 400)));
+      await expect(row).toBeInViewport();
+      return row.evaluate((r) => Math.round(r.getBoundingClientRect().top));
+    };
+    const there = await place(open);
+    // The same address again would only move to its hash, not load the page.
+    await page.goto('about:blank');
+    expect(await place(lateStyles)).toBe(there);
+  });
+}
+
+// An arrow key with height still waiting to go into the scroll: the row it selects is whole in
+// view, 8 px under the top, not off by that height.
+test('history-arrow-key-in-a-scroll-shows-the-row', async ({ page }) => {
+  await historyScroller(page);
+  await page.evaluate(() => window.__scrollTo(60000));
+  const { written, at, later } = await page.evaluate(async () => {
+    await window.__scrollUp(120, 52000);
+    const main = document.querySelector('main').getBoundingClientRect();
+    const row = [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().top >= main.top);
+    row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    // The scroll goes on, however long the steps above took.
+    document.querySelector('main').dispatchEvent(new Event('scroll'));
+    window.__writes.length = 0;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }));
+    await new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
+    const at = () => Math.round((document.querySelector('.row.sel')?.getBoundingClientRect().top ?? NaN) - main.top);
+    const now = at();
+    const written = window.__writes.length;
+    await new Promise((r) => setTimeout(r, 500));
+    return { written, at: now, later: at() };
+  });
+  // One write puts the waiting height into the scroll, one shows the row: height was waiting.
+  expect(written).toBe(2);
+  expect(at).toBe(8);
+  expect(later).toBe(8);
+});
+
+// A new dictation comes on top with height still waiting to go into the scroll: the rows in view
+// move by the new row's own height only, then and once the scroll stops, and rows fill the view.
+test('history-new-dictation-in-a-scroll', async ({ page }) => {
+  await historyScroller(page);
+  await page.evaluate(() => window.__scrollTo(60000));
+  const { waiting, added, filled, settled } = await page.evaluate(async () => {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r))));
+    const all = window.__mockOverrides.home_page({ before: null });
+    window.__mockOverrides.home_page = () => [{ ...all[0], id: 2001, text: 'A new one.' }, all[0]];
+
+    await window.__scrollUp(120, 52000);
+    const row = [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().top > 100);
+    const y = () => row.getBoundingClientRect().top;
+    const list = document.getElementById('list');
+    const tall = list.offsetHeight;
+    const was = y();
+    // The scroll goes on, however long the steps above took.
+    document.querySelector('main').dispatchEvent(new Event('scroll'));
+    window.__writes.length = 0;
+    window.__mockEmit('home://changed', null);
+    await frames();
+    const waiting = window.__writes.length === 0;
+    const added = { moved: y() - was, grew: list.offsetHeight - tall };
+    const filled = [...document.querySelectorAll('#list .row')].at(-1).getBoundingClientRect().bottom >= document.querySelector('main').getBoundingClientRect().bottom;
+    await wait(500);
+    const settled = { moved: y() - was, writes: window.__writes.length };
+    return { waiting, added, filled, settled };
+  });
+  expect(waiting, 'height was still waiting when the dictation came').toBe(true);
+  expect(added).toEqual({ moved: 61, grew: 61 });
+  expect(filled).toBe(true);
+  expect(settled).toEqual({ moved: 61, writes: 1 });
+});
+
+// At the end of the list, where the scroll has no room left. Rows that measured shorter: the scroll
+// is corrected from where it was before the list got shorter, not from where that left it. Rows
+// that measured taller: the list has its new height before the scroll goes further.
+for (const [rows, words, sign] of [['shorter', NARROW, -1], ['taller', WIDE, 1]]) test(`history-end-of-the-list-keeps-place, ${rows} rows`, async ({ page }) => {
+  await historyScroller(page, words);
+  await page.setViewportSize({ width: 1500, height: 600 });
+  // The rows in view in each frame, from the jump until the scroll has stopped and is corrected,
+  // however long that takes: on a slow Mac it was over 700 ms (#1604).
+  const frames = await page.evaluate(async () => {
+    const main = document.querySelector('main');
+    const view = main.getBoundingClientRect();
+    await new Promise((r) => setTimeout(r, 300));
+    window.__writes.length = 0;
+    main.scrollBy(0, main.scrollHeight);
+    const frames = [];
+    for (const end = performance.now() + 15000; performance.now() < end && frames.at(-1)?.to === undefined; ) {
+      await new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
+      const rows = [...document.querySelectorAll('#list .row')].map((r) => [r.dataset.id, r.getBoundingClientRect()]);
+      const last = rows.find(([id]) => id === '1')?.[1];
+      frames.push({ tail: last ? Math.round(document.getElementById('list').getBoundingClientRect().bottom - last.bottom) : null, at: main.scrollTop, to: window.__writes[0]?.to, ys: Object.fromEntries(rows.filter(([, b]) => b.bottom > view.top && b.top < view.bottom).map(([id, b]) => [id, b.top])) });
+    }
+    return frames;
+  });
+  const i = frames.findIndex((f) => f.to !== undefined);
+  expect(i).toBeGreaterThan(0);
+  const [before, after] = [frames[i - 1], frames[i]];
+  expect(before.tail, 'the last row is drawn').not.toBeNull();
+  expect(Math.abs(before.tail), 'the list ends with its last row while height waits').toBe(0);
+  expect(sign * (after.to - before.at), `the rows above measured ${rows}`).toBeGreaterThan(20);
+  const kept = Object.keys(before.ys).filter((id) => id in after.ys);
+  expect(kept.length).toBeGreaterThan(3);
+  expect(kept.filter((id) => Math.abs(after.ys[id] - before.ys[id]) > 1)).toEqual([]);
 });
 
 // Review of PR 1198 (#1191 AC-2): the day labels are cached, but not past midnight. History open
@@ -767,6 +1472,223 @@ test('history-rows-translate', async ({ page }) => {
     expect(p.top).toBe('');
     expect(p.transform).toMatch(/^translateY\(-?\d+(\.\d+)?px\)$/);
   }
+});
+
+// #1333: `count` failed dictations, the newest first, with history off unless told; `__add` fails
+// one more.
+const failedHistory = (page, count, history = false) => page.addInitScript(({ count, history }) => {
+  const now = Date.now();
+  const failed = (id) => ({ id, started_ms: now - (count + 1 - id) * 60000, app: 'Notes', language: null, text: null, state: 'failed', message: 'The connection dropped.', has_audio: true, sample: false, audio_ms: 4000, heard: null, actions: [{ id: 'retry', label: 'Retry', key: '⌘R' }, { id: 'delete', label: 'Delete', key: '⌘⌫' }] });
+  let all = Array.from({ length: count }, (_, i) => failed(count - i));
+  window.__add = () => all.unshift(failed(count + 1));
+  const load = ({ before, limit } = {}) => all.filter((i) => !before || i.started_ms < before[0]).slice(0, limit);
+  window.__mockOverrides = {
+    home_info: { history, dictionary: true },
+    [history ? 'home_page' : 'home_failed']: load,
+    home_delete: ({ id }) => { all = all.filter((i) => i.id !== id); return null; },
+  };
+}, { count, history });
+
+// #1333: they load a page at a time as you scroll, as every dictation does with history on: each
+// is listed once, and a new one asks for the first page only.
+test('history-off-loads-in-pages', async ({ page }) => {
+  await failedHistory(page, 120);
+  await open(page, 'home.html#history');
+  await expect(page.locator('.row[data-id="120"]')).toBeVisible();
+  await expect(page.locator('#more')).toHaveText('Scroll for more');
+  expect(await invokes(page, 'home_failed')).toEqual([{ before: null, limit: 50 }]);
+
+  const main = page.locator('main');
+  await expect.poll(async () => {
+    await main.evaluate((m) => { m.scrollTop = m.scrollHeight; });
+    return page.locator('.row[data-id="1"]').count();
+  }).toBe(1);
+  await expect(page.locator('#more')).toHaveText('');
+  const asked = await invokes(page, 'home_failed');
+  expect(asked.map((a) => a.limit)).toEqual([50, 50, 50]);
+
+  await main.evaluate((m) => { m.scrollTop = 0; });
+  await page.evaluate(() => { window.__add(); window.__mockEmit('home://changed', null); });
+  await expect(page.locator('.row[data-id="121"]')).toHaveCount(1);
+  expect((await invokes(page, 'home_failed')).slice(3)).toEqual([{ before: null, limit: 50 }]);
+  // Every dictation once, newest first, from the top to the end.
+  const listed = await main.evaluate(async (m) => {
+    const ids = [];
+    for (let top = 0; top <= m.scrollHeight; top += 300) {
+      m.scrollTop = top;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const rows = [...document.querySelectorAll('#list .row')].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+      for (const r of rows) if (!ids.includes(+r.dataset.id)) ids.push(+r.dataset.id);
+      if (new Set(rows.map((r) => r.dataset.id)).size !== rows.length) return 'a dictation listed twice';
+    }
+    return ids;
+  });
+  expect(listed).toEqual(Array.from({ length: 121 }, (_, i) => 121 - i));
+});
+
+// #1333 (review): deleting rows fires no scroll, so a delete that leaves less than a page loads the
+// next one. Without that, the rest stay out of reach once the rows left no longer fill the window.
+for (const history of [false, true]) test(`history-${history ? 'on' : 'off'}-delete-loads-the-rest`, async ({ page }) => {
+  await failedHistory(page, 52, history);
+  await open(page, 'home.html#history');
+  await expect(page.locator('#more')).toHaveText('Scroll for more');
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.row[data-id="52"]')).toHaveClass(/sel/);
+  await page.keyboard.press('Meta+Backspace');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.row[data-id="52"]')).toHaveCount(0);
+  await expect(page.locator('#more')).toHaveText('');
+  expect((await invokes(page, history ? 'home_page' : 'home_failed')).length).toBe(2);
+});
+
+// #1347 (spec 98, AC-15): with no dictation listed, from the start or once the last one was deleted,
+// a new one is listed at once and only once, and the first page is read once for it.
+for (const history of [false, true]) for (const count of [0, 1]) test(`history-${history ? 'on' : 'off'}-empty-shows-the-new-one, ${count ? 'after a delete' : 'from the start'}`, async ({ page }) => {
+  await failedHistory(page, count, history);
+  await open(page, 'home.html#history');
+  const rows = page.locator('#list .row');
+  if (count) {
+    await expect(rows).toHaveCount(1);
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Meta+Backspace');
+    await page.keyboard.press('Enter');
+    await expect(rows).toHaveCount(0);
+  } else {
+    await expect(page.locator('#more')).toHaveText(history ? 'No dictations yet.' : 'No dictation is waiting for a retry.');
+  }
+  const read = history ? 'home_page' : 'home_failed';
+  const asked = (await invokes(page, read)).length;
+
+  await page.evaluate(() => { window.__add(); window.__mockEmit('home://changed', null); });
+  await expect(page.locator(`.row[data-id="${count + 1}"]`)).toBeVisible();
+  await expect(page.locator('#more')).toHaveText('');
+  await page.evaluate(() => window.__mockEmit('home://changed', null));
+  await expect.poll(async () => (await invokes(page, read)).slice(asked)).toEqual([{ before: null, limit: 50 }, { before: null, limit: 50 }]);
+  await expect(rows).toHaveCount(1);
+});
+
+// #1347: a search that finds nothing still finds nothing when a dictation ends; once it is
+// cleared, the dictation is there.
+test('history-search-with-no-match-lists-no-new-one', async ({ page }) => {
+  await failedHistory(page, 0, true);
+  await open(page, 'home.html#history');
+  await expect(page.locator('#more')).toHaveText('No dictations yet.');
+  await page.locator('#search').fill('zzz');
+  await expect(page.locator('#more')).toHaveText('Nothing matches.');
+  const asked = (await invokes(page, 'home_page')).length;
+  await page.evaluate(() => { window.__add(); window.__mockEmit('home://changed', null); });
+  await expect.poll(async () => (await invokes(page, 'home_page')).length).toBe(asked + 1);
+  await page.evaluate(() => new Promise((r) => setTimeout(r, 100)));
+  await expect(page.locator('#list .row')).toHaveCount(0);
+  await expect(page.locator('#more')).toHaveText('Nothing matches.');
+  await page.locator('#search').fill('');
+  await expect(page.locator('#list .row')).toHaveCount(1);
+});
+
+// #1347: of two reads for two changes, the first with nothing yet and the second with the
+// dictation, the second one's row is listed. And a read that still has the row the user deletes
+// meanwhile does not bring it back.
+test('history-new-one-after-an-empty-read', async ({ page }) => {
+  await failedHistory(page, 0, true);
+  await open(page, 'home.html#history');
+  await expect(page.locator('#more')).toHaveText('No dictations yet.');
+  await page.evaluate(() => {
+    const load = window.__mockOverrides.home_page;
+    window.__held = [];
+    window.__mockOverrides.home_page = (args) => { const read = load(args); return new Promise((done) => window.__held.push(() => done(read))); };
+    window.__mockEmit('home://changed', null);
+    window.__add();
+    window.__mockEmit('home://changed', null);
+  });
+  await expect.poll(() => page.evaluate(() => window.__held.length)).toBe(2);
+  await page.evaluate(async () => { for (const done of window.__held) { done(); await new Promise((r) => setTimeout(r, 50)); } });
+  await expect(page.locator('#list .row')).toHaveCount(1);
+  await expect(page.locator('#more')).toHaveText('');
+});
+test('history-deleted-one-stays-away', async ({ page }) => {
+  await failedHistory(page, 1, true);
+  await open(page, 'home.html#history');
+  await expect(page.locator('#list .row')).toHaveCount(1);
+  await page.evaluate(() => {
+    const load = window.__mockOverrides.home_page;
+    window.__mockOverrides.home_page = (args) => {
+      const read = load(args);
+      window.__mockOverrides.home_page = load;
+      return new Promise((done) => { window.__release = () => done(read); });
+    };
+    window.__mockEmit('home://changed', null);
+  });
+  await expect.poll(() => page.evaluate(() => typeof window.__release)).toBe('function');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Meta+Backspace');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#list .row')).toHaveCount(0);
+  // One that ends meanwhile is listed, alone.
+  await page.evaluate(async () => { window.__add(); window.__release(); await new Promise((r) => setTimeout(r, 100)); });
+  await expect(page.locator('.row[data-id="2"]')).toBeVisible();
+  await expect(page.locator('#list .row')).toHaveCount(1);
+});
+
+// #1347: a dictation that ends while the first page is still being read is listed, once, whether
+// that page was read before it or after it.
+for (const has of [false, true]) test(`history-new-one-while-the-first-page-loads, ${has ? 'which has it' : 'which misses it'}`, async ({ page }) => {
+  await failedHistory(page, 0, true);
+  await page.addInitScript((has) => {
+    const load = window.__mockOverrides.home_page;
+    let first = true;
+    window.__mockOverrides.home_page = (args) => {
+      if (!first) return load(args);
+      first = false;
+      const read = has ? null : load(args);
+      return new Promise((done) => { window.__release = () => done(read ?? load(args)); });
+    };
+  }, has);
+  await open(page, 'home.html#history');
+  await expect.poll(() => page.evaluate(() => typeof window.__release)).toBe('function');
+  await page.evaluate(() => { window.__add(); window.__mockEmit('home://changed', null); });
+  await expect(page.locator('.row[data-id="1"]')).toBeVisible();
+  await page.evaluate(async () => { window.__release(); await new Promise((r) => setTimeout(r, 100)); });
+  await expect(page.locator('#list .row')).toHaveCount(1);
+  await expect(page.locator('#more')).toHaveText('');
+  // The list still loads after it.
+  await page.locator('#search').fill('zzz');
+  await expect(page.locator('#more')).toHaveText('Nothing matches.');
+});
+
+// #1455: a search typed while a page is still being read is read once that read ends or fails, from
+// its start. One read at a time: they share the history's lock with the dictations being stored, so
+// of several searches typed meanwhile only the last is read.
+for (const [next, fails] of [[false, false], [true, false], [false, true]]) test(`history-search-during-a-slow-read, the ${next ? 'next' : 'first'} page, which ${fails ? 'fails' : 'ends'}`, async ({ page }) => {
+  await failedHistory(page, 120, true);
+  await page.addInitScript(({ next, fails }) => {
+    const load = window.__mockOverrides.home_page;
+    window.__held = {};
+    const hold = (name, read, fails) => new Promise((done, fail) => { window.__held[name] = () => (fails ? fail('The history could not be read.') : done(read)); });
+    window.__mockOverrides.home_page = (args) => (!!args.before === next ? hold('page', load(args), fails) : load(args));
+    window.__mockOverrides.home_search = (args) => hold('search', load(args).slice(0, 3));
+  }, { next, fails });
+  const held = (name) => expect.poll(() => page.evaluate((name) => typeof window.__held[name], name)).toBe('function');
+  // The list's end is near: this asks for the next page, unless one is being read.
+  const nearEnd = () => page.locator('main').evaluate(async (m) => { m.scrollTop = m.scrollHeight; m.dispatchEvent(new Event('scroll')); await new Promise((r) => setTimeout(r, 100)); });
+  await open(page, 'home.html#history');
+  if (next) {
+    await expect(page.locator('.row[data-id="120"]')).toBeVisible();
+    await nearEnd();
+  }
+  await held('page');
+  for (const words of ['drop', 'dropped']) {
+    await page.locator('#search').fill(words);
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 200)));
+  }
+  await nearEnd();
+  expect(await invokes(page, 'home_search'), 'one read at a time').toEqual([]);
+  await page.evaluate(() => window.__held.page());
+  await held('search');
+  await nearEnd();
+  await page.evaluate(() => window.__held.search());
+  await expect(page.locator('#list .row')).toHaveCount(3);
+  await expect(page.locator('#more')).toHaveText('');
+  expect(await invokes(page, 'home_search')).toEqual([{ query: 'dropped', before: null, limit: 50 }]);
 });
 
 // Spec 267, AC-10 (R-4, R-6), as amended for #370 (AC-1, AC-3): Correct (⌘E) opens the
@@ -973,7 +1895,7 @@ test('history-correct-buttons-in-view', async ({ page }) => {
 });
 
 // #370, AC-2: while the text is in the editor, the audio bar works by mouse and by keys that never
-// type (⌥Space play/pause, ⌥⌘← ⌥⌘→ 5 s back/forward), and the edit, caret and selection stay.
+// type (⌥⌘← ⌥⌘→ 5 s back/forward), and the edit, caret and selection stay.
 test('history-correct-audio', async ({ page }) => {
   await silentAudio(page);
   await open(page, 'home.html#history');
@@ -985,7 +1907,7 @@ test('history-correct-audio', async ({ page }) => {
   const play = sheet.locator('.player button');
   const clock = sheet.locator('.clock');
   await expect(sheet.locator('.player')).toBeVisible();
-  await expect(sheet.locator('.hint', { hasText: '⌥Space' })).toContainText('⌥⌘←');
+  await expect(sheet.locator('.hint', { hasText: '⌥⌘←' })).not.toContainText('Space');
   await editor.fill('Send the weekly update to the team before lunch, please.');
   await editor.evaluate((t) => t.setSelectionRange(9, 15));
   const kept = async () => {
@@ -994,21 +1916,21 @@ test('history-correct-audio', async ({ page }) => {
     expect(await editor.evaluate((t) => [t.selectionStart, t.selectionEnd])).toEqual([9, 15]);
   };
 
-  await page.keyboard.press('Alt+Space');
+  // A step starts the audio.
+  await page.keyboard.press('Alt+Meta+ArrowRight');
   await expect(play).toHaveAttribute('aria-label', 'Pause');
   await kept();
-  await page.keyboard.press('Alt+Meta+ArrowRight');
   await expect(clock).toHaveText('0:05 / 0:12');
   await page.keyboard.press('Alt+Meta+ArrowRight');
   await expect(clock).toHaveText('0:10 / 0:12');
   await page.keyboard.press('Alt+Meta+ArrowLeft');
   await expect(clock).toHaveText('0:05 / 0:12');
   await kept();
-  await page.keyboard.press('Alt+Space');
-  await expect(play).toHaveAttribute('aria-label', 'Play');
-  await kept();
 
   // The mouse: the play button and a click on the bar leave the editor as it was.
+  await play.click();
+  await expect(play).toHaveAttribute('aria-label', 'Play');
+  await kept();
   await play.click();
   await expect(play).toHaveAttribute('aria-label', 'Pause');
   await kept();
@@ -1020,7 +1942,36 @@ test('history-correct-audio', async ({ page }) => {
   expect(await layoutProblems(page, '.sheet')).toEqual([]);
 });
 
-// #374, AC-1: with Settings (⌘,) over the details, ⌥Space and ⌥⌘← ⌥⌘→ never reach the details'
+// #1493, AC-10: in the details Space plays and pauses while the player has the focus, on its button and
+// on its bar. ⌥Space, the quick panel's own shortcut, never does, should it reach the page.
+test('history-player-space', async ({ page }) => {
+  await silentAudio(page);
+  await open(page, 'home.html#history');
+  await page.locator('.row[data-id="4"] time').click();
+  const sheet = page.locator('#details');
+  const play = sheet.locator('.player button');
+  const bar = sheet.locator('input[type="range"]');
+  await expect(play).toHaveAttribute('aria-label', 'Play');
+  for (const at of [play, bar]) {
+    await at.focus();
+    await page.keyboard.press('Space');
+    await expect(play).toHaveAttribute('aria-label', 'Pause');
+    await expect(at).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(play).toHaveAttribute('aria-label', 'Play');
+    await page.keyboard.press('Alt+Space');
+    await expect(play).toHaveAttribute('aria-label', 'Play');
+  }
+  await page.locator('.sheet').evaluate((s) => {
+    s.tabIndex = -1;
+    s.focus();
+  });
+  await page.keyboard.press('Alt+Space');
+  await expect(play).toHaveAttribute('aria-label', 'Play');
+  await expect(sheet).toBeVisible();
+});
+
+// #374, AC-1: with Settings (⌘,) over the details, ⌥⌘← ⌥⌘→ never reach the details'
 // player. Also holds the case AC-2 names (Settings drawn on top, Esc closes it first), which page
 // order already gave; `controls-sheet-order` is the case that tells the fix apart.
 test('history-details-under-settings', async ({ page }) => {
@@ -1044,7 +1995,6 @@ test('history-details-under-settings', async ({ page }) => {
   const settings = page.getByRole('dialog', { name: 'Settings' });
   await expect(page.locator('.settings')).toBeVisible();
   // AC-1: the player's keys stay with Settings.
-  await page.keyboard.press('Alt+Space');
   await page.keyboard.press('Alt+Meta+ArrowRight');
   await page.keyboard.press('Alt+Meta+ArrowRight');
   await expect(play).toHaveAttribute('aria-label', 'Play');
@@ -1058,7 +2008,7 @@ test('history-details-under-settings', async ({ page }) => {
   await expect(page.locator('.settings')).toHaveCount(0);
   await expect(sheet).toBeVisible();
   // With Settings gone the keys reach the player again.
-  await page.keyboard.press('Alt+Space');
+  await page.keyboard.press('Alt+Meta+ArrowRight');
   await expect(play).toHaveAttribute('aria-label', 'Pause');
 });
 
@@ -2335,10 +3285,15 @@ test.describe('at 2x', () => {
 
     // Mid-move, with motion on: the next level starts every bar's transition, held 60 ms in.
     await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await page.evaluate(() => window.__mockEmit('onboarding-level', [0.2, false]));
+    // Held in the task that sends the level, before any frame: on a slow Mac the two frames this
+    // waited for outlast the whole transition (#1604). getAnimations starts it by itself.
     const held = await page.evaluate(async () => {
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      const moving = document.querySelector('.bars').getAnimations({ subtree: true });
+      window.__mockEmit('onboarding-level', [0.2, false]);
+      let moving = [];
+      for (let turn = 0; turn < 100 && !moving.length; turn++) {
+        await null;
+        moving = document.querySelector('.bars').getAnimations({ subtree: true });
+      }
       for (const a of moving) { a.pause(); a.currentTime = 60; }
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       return moving.length;
@@ -3378,12 +4333,22 @@ test('pill-card-keys', async ({ page }) => {
   await expect(main).toHaveText('Open Today');
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
   await expect(main).toHaveText('Open Today↵');
+  // It only closes: the card does not come back that day (#1291).
+  await expect(page.locator('#card .keys button').last()).toHaveText('Closeesc');
   await expect(page.locator('#card .hint')).toHaveCount(0);
   await page.evaluate(() => window.__mockEmit('card-keys', 'click'));
   await expect(main).toHaveText('Open Today');
   await expect(page.locator('#card .hint')).toHaveText('Click to confirm');
   await page.evaluate(() => window.__mockEmit('card-keys', 'unavailable'));
   await expect(page.locator('#card .hint')).toHaveText('Keys need Accessibility · click');
+  // Spec 1291 (review of PR 1527): an alert whose words change keeps its keys, so what it says of
+  // them stays.
+  const alert = (detail) => ({ kind: 'alert', title: 'Weekly planning in 2 min', detail, action: 'Join', link: null, copy: null });
+  await page.evaluate((c) => window.__mockEmit('card', c), alert('10:30–11:00'));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await page.evaluate((c) => window.__mockEmit('card', c), alert('10:30–11:00\nAlso: Call Ana'));
+  await expect(page.locator('#card .line.strong')).toHaveText(['10:30–11:00', 'Also: Call Ana']);
+  await expect(main).toHaveText('Join↵');
   // A new card starts unknown again until Rust says.
   await page.evaluate((c) => window.__mockEmit('card', c), morning);
   await expect(page.locator('#card .hint')).toHaveCount(0);
@@ -3441,6 +4406,39 @@ test('pill-answer-card', async ({ page }) => {
   expect(await page.evaluate(() => window.__mockCalls)).toContain('answer_retry');
 });
 
+// Issue 1361 AC-2, AC-4: a done card shows the time it has left as a line that fills a step a
+// second and is full half a second before the card leaves; it stops where Rust says and goes on; a card that waits for an
+// answer, or another card's time, shows none.
+test('pill-time-line', async ({ page }) => {
+  await open(page, 'pill.html', { width: 360, height: 40 + 24 + 20 + 42 });
+  const command = (over) => ({ kind: 'command', serial: 3, step: 'done', title: 'Added', lines: ['Check the mark · today'], main: 'Undo', options: [], second: null, attention: null, similar: [], note: null, ...over });
+  const time = (over) => ({ serial: 3, left_ms: 10000, total_ms: 10000, running: true, ...over });
+  const line = page.locator('#card .time-left');
+  const filled = () => line.evaluate((el) => Number(new DOMMatrix(getComputedStyle(el).transform).a.toFixed(2)));
+  const at = (ms) => line.evaluate((el, ms) => { const [run] = el.getAnimations(); run.pause(); run.currentTime = ms; }, ms);
+  await page.evaluate((c) => window.__mockEmit('card', c), command({}));
+  await expect(line).toHaveCount(0);
+
+  await page.evaluate((t) => window.__mockEmit('card-time', t), time({}));
+  for (const [ms, wanted] of [[0, 0], [900, 0], [1100, 0.1], [9400, 0.9], [9500, 1]]) {
+    await at(ms);
+    expect(await filled(), `${ms} ms`).toBe(wanted);
+  }
+
+  await page.evaluate((t) => window.__mockEmit('card-time', t), time({ left_ms: 6000, running: false }));
+  expect(await line.evaluate((el) => el.getAnimations().length)).toBe(0);
+  expect(await filled()).toBe(0.4);
+  await expect(page).toHaveScreenshot('pill-time-line.png');
+  expect(await layoutProblems(page)).toEqual([]);
+
+  await page.evaluate((t) => window.__mockEmit('card-time', t), time({ left_ms: 6000 }));
+  await at(1100);
+  expect(await filled()).toBe(0.5);
+
+  await page.evaluate((c) => window.__mockEmit('card', c), command({ serial: 4, step: 'confirm', main: 'Create' }));
+  await expect(line).toHaveCount(0);
+});
+
 // #539 AC-1, AC-3, AC-6 (spec 27, R-15 and R-23 as amended 5 December 2026): a command's done
 // card shows Undo as a plain button (no highlighted one), still ⌘Z; the "didn't understand" card
 // for named words the model read as dictation shows the words, Try again (↵, the main button) and
@@ -3485,6 +4483,26 @@ test('pill-command-cards', async ({ page }) => {
   }));
   await paste.click();
   expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_second').map((c) => c.args.serial))).toEqual([5]);
+
+  // #1567: a card that left the selected text out offers it on a row of its own (⇧↵), with the
+  // panel's room for it (pill.rs `Card::size`): the title, one line, the words, that row, the keys.
+  await page.setViewportSize({ width: 360, height: 40 + 24 + 3 * 20 + 42 });
+  await page.evaluate((c) => window.__mockEmit('card', c), command({
+    serial: 6, step: 'confirm', title: 'Didn\u2019t understand', main: 'Try again', second: 'Paste as text',
+    lines: ['Selected text not used. To use it, say \u201cthis text\u201d'], note: 'Hyper, add a task to look into that',
+    third: 'Include the selected text',
+  }));
+  // A new card shows no keys until Rust says who holds them.
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  const include = page.locator('#card .more-row button');
+  await expect(include).toHaveText('Include the selected text\u21e7\u21b5');
+  expect(await layoutProblems(page)).toEqual([]);
+  // The last click left the mouse over a button.
+  await page.mouse.move(0, 0);
+  await expect(page).toHaveScreenshot('pill-command-selected-text.png');
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_third'))).toEqual([]);
+  await include.click();
+  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_third').map((c) => c.args.serial))).toEqual([6]);
 });
 
 // #748 AC-1, AC-2, AC-7: a ticket for a tracker that cannot take it says so on a notice card,
@@ -3606,28 +4624,29 @@ test('pill-voice-rate', async ({ page }) => {
     window.cancelAnimationFrame = (n) => { waiting.delete(n); };
   });
   await open(page, 'pill.html', { width: 120, height: 32 });
-  // Every redraw clears the canvas first: count the clears against the frames the page got in the
-  // same time. Once a frame means a redraw in at least 90% of them.
-  const draws = (ms) => page.evaluate((ms) => new Promise((r) => {
+  // Every redraw clears the canvas first: count the clears in the next `count` frames, however long
+  // the machine takes for them. Once a frame means a redraw in at least 90% of them.
+  const draws = (count) => page.evaluate((count) => new Promise((r) => {
     const ctx = document.querySelector('#pill canvas').getContext('2d');
-    let n = 0, frames = 0, on = true;
+    let n = 0, frames = 0;
     const clear = ctx.clearRect;
     ctx.clearRect = function (...a) { n++; return clear.apply(this, a); };
-    const tick = () => { if (on) { frames++; requestAnimationFrame(tick); } };
+    const tick = () => {
+      if (++frames < count) return requestAnimationFrame(tick);
+      ctx.clearRect = clear;
+      r(n);
+    };
     requestAnimationFrame(tick);
-    setTimeout(() => { on = false; ctx.clearRect = clear; r({ n, frames }); }, ms);
-  }), ms);
-  const onceAFrame = ({ n, frames }) => { expect(frames).toBeGreaterThan(5); expect(n).toBeGreaterThanOrEqual(Math.floor(0.9 * frames)); };
+  }), count);
+  const onceAFrame = async (count) => expect(await draws(count)).toBeGreaterThanOrEqual(Math.floor(0.9 * count));
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'recording', label: '', hide_after_ms: null, retry: false }));
   await page.evaluate(() => { for (let i = 0; i < 20; i++) setTimeout(() => window.__mockEmit('level', (i % 5) / 5), i * 50); });
-  onceAFrame(await draws(1000));
+  await onceAFrame(60);
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'working', label: '', hide_after_ms: null, retry: false }));
-  onceAFrame(await draws(500));
+  await onceAFrame(30);
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'done', label: 'Pasted', hide_after_ms: null, retry: false }));
-  await page.waitForTimeout(100);
-  const still = await draws(500);
-  expect(still.frames).toBeGreaterThan(5);
-  expect(still.n).toBe(0);
+  await draws(12);
+  expect(await draws(30)).toBe(0);
   // A screen of another resolution: the next recording sizes the canvas for it.
   await page.evaluate(() => Object.defineProperty(window, 'devicePixelRatio', { value: 3, configurable: true }));
   await page.evaluate(() => window.__mockEmit('pill', { kind: 'recording', label: '', hide_after_ms: null, retry: false }));
@@ -3726,6 +4745,19 @@ test('pill-microphone-moved', async ({ page }) => {
   await expect(page).toHaveScreenshot('pill-microphone-moved-longest.png');
 });
 
+// #1486 AC-1: a dictation cancelled after the key was released offers Undo on the pill, at the width
+// pill.rs gives it (`width_for`), and a click on it asks the app.
+test('pill-cancelled-undo', async ({ page }) => {
+  const label = 'Cancelled · Undo';
+  await open(page, 'pill.html', { width: Math.round(60 + label.length * 7.2), height: 32 });
+  await page.evaluate((label) => window.__mockEmit('pill', { kind: 'undo', label, hide_after_ms: 3000, retry: false }), label);
+  await expect(page.locator('.label')).toHaveText(label);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-cancelled-undo.png');
+  await page.locator('.label').click();
+  await expect.poll(async () => (await invokes(page, 'pill_clicked')).length).toBe(1);
+});
+
 // Spec 151, R-18, R-19, R-19a (review of PR 324): an edit that could not be pasted shows whole in
 // the card, on several lines, with Copy and Close; Copy calls the card's action.
 test('pill-edited-card', async ({ page }) => {
@@ -3756,6 +4788,87 @@ test('pill-edited-card-keys', async ({ page }) => {
   await page.evaluate(() => window.__mockEmit('card-keys', 'click'));
   await expect(buttons.nth(0)).toHaveText('Copy');
   await expect(page.locator('#card .hint')).toHaveText('Click to confirm');
+});
+
+// Specs/1291-alerts AC-20, AC-21 (R-7, R-20, R-24): an alert with to-dos has Later (⌘K) beside
+// Close; open, its choices are rows with their digits, "At 16:00" first as 0, and only Back is left.
+// Each click names the to-dos the card showed. With no to-do there is no Later.
+test('pill-alert-later', async ({ page }) => {
+  const choices = [
+    [0, 'At 16:00', ''], [1, 'In 30 minutes', '16:20'], [2, 'In 1 hour', '16:50'], [3, 'In 3 hours', '18:50'],
+    [4, 'Tomorrow', 'Sat 28, 09:00'], [5, 'Monday', 'Mon 30, 09:00'], [6, 'Pick a day and time', ''],
+  ].map(([key, label, at]) => ({ key, label, at }));
+  const show = (later) => page.evaluate((c) => window.__mockEmit('card', c), {
+    kind: 'alert', title: 'Send the numbers', detail: 'Due at 16:00 · in 10 min', action: 'Open Today', link: null, copy: null, later,
+  });
+  // pill.rs `Card::size`: the alert, and 32 pt for each choice.
+  const height = 40 + 24 + 20 + 42;
+  await open(page, 'pill.html', { width: 360, height });
+  await show({ todos: [7], choices: [] });
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  const buttons = page.locator('#card .keys button');
+  await expect(buttons).toHaveText(['Open Today↵', 'Later⌘K', 'Closeesc']);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-alert-todo.png');
+  await buttons.nth(1).click();
+  expect(await invokes(page, 'card_later')).toEqual([{ todos: [7] }]);
+
+  await page.setViewportSize({ width: 360, height: height + 7 * 32 });
+  await show({ todos: [7], choices });
+  const rows = page.locator('#card .task.pick');
+  await expect(rows).toHaveCount(7);
+  await expect(rows.nth(0).locator('kbd')).toHaveText('0');
+  await expect(rows.nth(0).locator('span')).toHaveText('At 16:00');
+  await expect(rows.nth(0).locator('em')).toHaveCount(0);
+  await expect(rows.nth(2)).toHaveText(/^\s*2\s*In 1 hour\s*16:50\s*$/);
+  await expect(buttons).toHaveText(['Backesc']);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-alert-later.png');
+  await rows.nth(2).click();
+  expect(await invokes(page, 'card_later_pick')).toEqual([{ todos: [7], choice: 2 }]);
+  await buttons.nth(0).click();
+  expect(await invokes(page, 'card_later_back')).toHaveLength(1);
+  expect(await invokes(page, 'card_dismiss')).toHaveLength(0);
+
+  await show(null);
+  await expect(buttons).toHaveText(['Open Today↵', 'Closeesc']);
+
+  // R-10: a meeting comes first, with Join; the to-do is on a second line, so Later stays.
+  await page.setViewportSize({ width: 360, height: height + 20 });
+  await page.evaluate((c) => window.__mockEmit('card', c), {
+    kind: 'alert', title: 'Weekly planning in 2 min', detail: '10:00–10:30\nAlso: Call Ana', action: 'Join', link: null, copy: null, later: { todos: [7], choices: [] },
+  });
+  await expect(buttons).toHaveText(['Join↵', 'Later⌘K', 'Closeesc']);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-alert-meeting.png');
+
+  // A long title, of a to-do or a meeting, stays on its line: it never covers the time below it.
+  await page.setViewportSize({ width: 360, height });
+  await page.evaluate((c) => window.__mockEmit('card', c), {
+    kind: 'alert', title: 'Send the numbers of the second half to the finance team', detail: 'Due at 16:00 · in 10 min', action: 'Open Today', link: null, copy: null, later: { todos: [7], choices: [] },
+  });
+  const title = page.locator('#card h1');
+  await expect(title).toContainText('to the finance team');
+  expect(await title.evaluate((el) => el.scrollHeight <= el.clientHeight && el.scrollWidth > el.clientWidth)).toBe(true);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-alert-long-title.png');
+});
+
+// Spec 1291, R-6: the pointer or a key on a card tells Rust it is in use, at most once a second, so
+// it does not give way to an alert; with no card nothing is sent.
+test('pill-card-touched', async ({ page }) => {
+  await open(page, 'pill.html', { width: 360, height: 40 + 24 + 20 + 42 });
+  await page.mouse.move(10, 10);
+  await page.evaluate(() => window.__mockEmit('card', { kind: 'alert', title: 'Edited text', detail: 'Shorter text.', action: 'Copy', link: null, copy: 'Shorter text.' }));
+  await expect(page.locator('#card .text')).toBeVisible();
+  expect(await invokes(page, 'sheet_touched')).toHaveLength(0);
+  await page.mouse.move(100, 40);
+  await page.mouse.move(120, 50);
+  await expect.poll(() => invokes(page, 'sheet_touched')).toHaveLength(1);
+  // The page's clock stands still (open), and the limit is by that clock.
+  await page.clock.setFixedTime(new Date('2026-11-27T09:30:01+01:00'));
+  await page.keyboard.press('a');
+  await expect.poll(() => invokes(page, 'sheet_touched')).toHaveLength(2);
 });
 
 // Issue 692: a missing permission is named on Hyper's card, one card for several, and its Fix
@@ -5609,6 +6722,203 @@ test('calendar-no-web-storage', async () => {
 // its account word (R-6). Invented events only (mock-tauri.js).
 const withWeek = (sections, extra = {}) => ({ home_sections: sections, calendar_view_get: 'week', ...extra });
 
+// #1378: Week's strip. Each item as [sel, first day, last day, row], measured on screen against the
+// day columns and the strip's rows, never read from the data the page was given.
+const stripDrawn = (page) =>
+  page.evaluate(() => {
+    const columns = [...document.querySelectorAll('.grid .column')].map((c) => c.getBoundingClientRect());
+    const cells = document.querySelector('.cells');
+    if (!cells) return [];
+    const gap = parseFloat(getComputedStyle(cells).rowGap);
+    let y = cells.getBoundingClientRect().top;
+    const rows = getComputedStyle(cells).gridTemplateRows.split(' ').map((h) => {
+      const top = y;
+      y += parseFloat(h) + gap;
+      return top;
+    });
+    return [...cells.querySelectorAll('[data-sel]')].map((el) => {
+      const r = el.getBoundingClientRect();
+      const first = columns.findIndex((c) => r.left >= c.left - 1.5 && r.left < c.right - 1.5);
+      const last = columns.findIndex((c) => r.right > c.left + 1.5 && r.right <= c.right + 1.5);
+      return [el.dataset.sel, first, last, rows.findIndex((top) => Math.abs(top - r.top) < 2)];
+    });
+  });
+
+// Opens Week (23 to 29 November 2026) with a strip of its own and empty hours. An event is
+// { id, first, last } in days of the week, `before` or `after` when it goes on outside it; `tasks`
+// has the titles of each day's tasks.
+const openStrip = async (page, { events = [], tasks = {} }) => {
+  await page.addInitScript(
+    ([overrides, events, tasks]) => {
+      const calendar_range = (args) => {
+        const range = window.__fixtureCalendar(args);
+        const one = range.days.length === 1;
+        range.days.forEach((d) => {
+          const i = (new Date(`${d.day}T12:00:00`).getDay() + 6) % 7;
+          d.all_day = events
+            .filter((e) => i >= e.first && i <= e.last)
+            .map((e) => ({ key: `google:work/${e.id}`, title: e.id, account: null, colour: 0, time: 'All day', when: `${e.id}'s days, All day`, join: false, google: false, link_text: null }));
+          d.tasks = (tasks[i] ?? []).map((title, n) => ({ id: 100 * (i + 1) + n, title, marks: [], stale: false, rolled: 0 }));
+          d.timed = [];
+        });
+        range.bars = one ? [] : window.__fixtureBars(range.days, Object.fromEntries(events.map((e) => [`google:work/${e.id}`, { before: !!e.before, after: !!e.after }])));
+        return range;
+      };
+      window.__mockOverrides = { ...overrides, calendar_range };
+    },
+    [withWeek(withCalendar), events, tasks],
+  );
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  await expect(page.locator('.cells')).toBeVisible();
+};
+const NOV = ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29'];
+const barAt = (id, first, last, row) => [`${NOV[first]}/google:work/${id}`, first, last, row];
+const mores = (page) => page.locator('.cells .more').evaluateAll((els) => Object.fromEntries(els.map((el) => [el.dataset.day, el.textContent])));
+
+// AC-1, AC-3, AC-4: one bar over its days, its title once, in one row; a straight end against the
+// week's edge where the event goes on, a rounded one with a gap where it really ends.
+test('calendar-week-bar-days', async ({ page }) => {
+  await openStrip(page, {
+    events: [
+      { id: 'Trip', first: 0, last: 2, before: true },
+      { id: 'Fair', first: 2, last: 4 },
+      { id: 'Visit', first: 5, last: 6, after: true },
+      { id: 'Leave', first: 0, last: 6, before: true, after: true },
+      { id: 'Offsite', first: 3, last: 3 },
+    ],
+  });
+  expect(await stripDrawn(page)).toEqual([
+    barAt('Leave', 0, 6, 0),
+    barAt('Trip', 0, 2, 1),
+    barAt('Fair', 2, 4, 2),
+    barAt('Offsite', 3, 3, 1),
+    barAt('Visit', 5, 6, 1),
+  ]);
+  await expect(page.locator('.cells .allday .title')).toHaveText(['Leave', 'Trip', 'Fair', 'Offsite', 'Visit']);
+  await expect(page.locator('.cells .more')).toHaveCount(0);
+  const ends = await page.evaluate(() => {
+    const columns = [...document.querySelectorAll('.grid .column')].map((c) => c.getBoundingClientRect());
+    const near = (list, x) => Math.min(...list.map((v) => Math.abs(v - x)));
+    return Object.fromEntries(
+      [...document.querySelectorAll('.cells .allday')].map((el) => {
+        const [r, cs] = [el.getBoundingClientRect(), getComputedStyle(el)];
+        const left = [near(columns.map((c) => c.left), r.left) < 1.5, parseFloat(cs.borderTopLeftRadius) === 0];
+        const right = [near(columns.map((c) => c.right), r.right) < 1.5, parseFloat(cs.borderTopRightRadius) === 0];
+        return [el.querySelector('.title').textContent, { left, right }];
+      }),
+    );
+  });
+  // [against the edge, straight] at each end.
+  const [cut, own] = [[true, true], [false, false]];
+  expect(ends).toEqual({
+    Leave: { left: cut, right: cut },
+    Trip: { left: cut, right: own },
+    Fair: { left: own, right: own },
+    Offsite: { left: own, right: own },
+    Visit: { left: own, right: cut },
+  });
+  // AC-9: the tooltip has the event's own days.
+  await expect(page.locator('.cells .allday').nth(1)).toHaveAttribute('title', "Trip · Trip's days, All day");
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('calendar-week-bars.png');
+});
+
+// AC-5, AC-6: tasks take the free rows, also above a bar; a day with exactly four items hides
+// nothing.
+test('calendar-week-bar-tasks', async ({ page }) => {
+  await openStrip(page, {
+    events: [{ id: 'Fair', first: 0, last: 1 }, { id: 'Trip', first: 1, last: 4 }],
+    tasks: { 1: ['One', 'Two'], 3: ['Three', 'Four', 'Five'] },
+  });
+  expect(await stripDrawn(page)).toEqual([
+    barAt('Fair', 0, 1, 0),
+    barAt('Trip', 1, 4, 1),
+    [`${NOV[1]}/task/200`, 1, 1, 2],
+    [`${NOV[1]}/task/201`, 1, 1, 3],
+    [`${NOV[3]}/task/400`, 3, 3, 0],
+    [`${NOV[3]}/task/401`, 3, 3, 2],
+    [`${NOV[3]}/task/402`, 3, 3, 3],
+  ]);
+  await expect(page.locator('.cells .more')).toHaveCount(0);
+});
+
+// AC-6: a bar is hidden on all its days or on none, and each day counts what it does not show.
+const WEEK = ['A', 'B', 'C', 'D'].map((id) => ({ id, first: 0, last: 6 }));
+test('calendar-week-bar-hidden-by-a-task', async ({ page }) => {
+  await openStrip(page, { events: WEEK, tasks: { 2: ['Pay'] } });
+  expect(await stripDrawn(page)).toEqual([barAt('A', 0, 6, 0), barAt('B', 0, 6, 1), barAt('C', 0, 6, 2)]);
+  expect(await mores(page)).toEqual(Object.fromEntries(NOV.map((day, i) => [day, i === 2 ? '+2 more' : '+1 more'])));
+  // It opens its own day in Day view, which lists them all (AC-8).
+  await page.locator(`.cells .more[data-day="${NOV[2]}"]`).click();
+  await expect(page.locator('#calendar-range')).toHaveText('Wednesday 25 November 2026');
+  await expect(page.locator('.strip .allday .title')).toHaveText(['A', 'B', 'C', 'D']);
+  await expect(page.locator('.strip .task .title')).toHaveText(['Pay']);
+});
+test('calendar-week-bar-hidden-by-a-bar', async ({ page }) => {
+  await openStrip(page, { events: [...['A', 'B', 'C', 'D'].map((id) => ({ id, first: 0, last: 1 })), { id: 'E', first: 1, last: 4 }], tasks: { 3: ['Pay'] } });
+  // E is on row 5, so Tuesday is short of room and D, on row 4 there, goes too.
+  expect(await stripDrawn(page)).toEqual([barAt('A', 0, 1, 0), barAt('B', 0, 1, 1), barAt('C', 0, 1, 2), [`${NOV[3]}/task/400`, 3, 3, 0]]);
+  expect(await mores(page)).toEqual({ [NOV[0]]: '+1 more', [NOV[1]]: '+2 more', [NOV[2]]: '+1 more', [NOV[3]]: '+1 more', [NOV[4]]: '+1 more' });
+});
+
+// AC-7: ↑ and ↓ take each item once, in the order drawn, a day's hidden ones after its shown ones;
+// a hidden one shows on a fifth row, over all its days, only while it is selected.
+test('calendar-week-bar-keys', async ({ page }) => {
+  await openStrip(page, { events: [...WEEK, { id: 'F', first: 4, last: 5 }], tasks: { 2: ['Pay'] } });
+  const reached = () =>
+    page.evaluate(() => [...document.querySelectorAll('[data-sel]')].filter((el) => el.matches('.on') || el.querySelector('.sel')).map((el) => el.dataset.sel));
+  const shown = [barAt('A', 0, 6, 0), barAt('B', 0, 6, 1), barAt('C', 0, 6, 2)];
+  // A click on any day of a bar selects the one bar and opens its details.
+  const box = await page.locator('[data-key="google:work/A"]').boundingBox();
+  await page.mouse.click(box.x + box.width * 0.8, box.y + box.height / 2);
+  await expect(page.locator('.details')).toContainText("A's days, All day");
+  await page.keyboard.press('Escape');
+  const order = [barAt('A', 0)[0], barAt('B', 0)[0], barAt('C', 0)[0], barAt('D', 0)[0], `${NOV[2]}/task/300`, barAt('F', 4)[0]];
+  expect(await reached()).toEqual([order[0]]);
+  const walk = [order[0]];
+  const more = {};
+  for (let i = 1; i < order.length; i++) {
+    await page.keyboard.press('ArrowDown');
+    const now = await reached();
+    expect(now).toHaveLength(1);
+    walk.push(now[0]);
+    more[now[0]] = await mores(page);
+    const fifth = { [order[3]]: [order[3], 0, 6, 4], [order[4]]: [order[4], 2, 2, 4], [order[5]]: [order[5], 4, 5, 4] }[now[0]];
+    const drawn = await stripDrawn(page);
+    expect(drawn.filter((item) => item[3] < 4)).toEqual(shown);
+    expect(drawn.filter((item) => item[3] >= 4)).toEqual(fifth ? [fifth] : []);
+    if (now[0] === order[3]) {
+      // ⌘K opens beside it.
+      await page.keyboard.press('Meta+k');
+      const [bar, menu] = [await page.locator('[data-key="google:work/D"]').boundingBox(), await page.locator('.menu').boundingBox()];
+      expect(Math.abs(menu.x - Math.max(12, bar.x))).toBeLessThan(2);
+      expect(Math.abs(menu.y - (bar.y + bar.height + 4))).toBeLessThan(2);
+      await page.keyboard.press('Escape');
+    }
+  }
+  expect(walk).toEqual(order);
+  // The count goes down by one on the days the shown one covers, and "+0 more" is never drawn.
+  expect(more[order[1]]).toEqual({ [NOV[0]]: '+1 more', [NOV[1]]: '+1 more', [NOV[2]]: '+2 more', [NOV[3]]: '+1 more', [NOV[4]]: '+2 more', [NOV[5]]: '+2 more', [NOV[6]]: '+1 more' });
+  expect(more[order[3]]).toEqual({ [NOV[2]]: '+1 more', [NOV[4]]: '+1 more', [NOV[5]]: '+1 more' });
+  expect(more[order[4]]).toEqual({ ...more[order[1]], [NOV[2]]: '+1 more' });
+  await page.keyboard.press('ArrowDown');
+  expect(await reached()).toEqual([order[5]]);
+  for (let i = order.length - 2; i >= 0; i--) {
+    await page.keyboard.press('ArrowUp');
+    expect(await reached()).toEqual([order[i]]);
+  }
+});
+// AC-7: of a day's hidden items, its bars come before its tasks.
+test('calendar-week-bar-keys-hidden-bar-first', async ({ page }) => {
+  await openStrip(page, { events: WEEK, tasks: { 0: ['Pay'] } });
+  await page.locator('[data-key="google:work/C"]').click();
+  await page.keyboard.press('Escape');
+  for (const sel of [barAt('D', 0)[0], `${NOV[0]}/task/100`]) {
+    await page.keyboard.press('ArrowDown');
+    expect((await stripDrawn(page)).filter((item) => item[3] >= 4).map((item) => item[0])).toEqual([sel]);
+  }
+});
+
 // #478 (AC-12): Calendar adds no layer of its own. WebKit drew one for a sticky head inside the
 // grid, one for the grid's border and, while it scrolled, kept all 24 hours drawn; so nothing in
 // the grid is sticky, fixed, promoted (will-change, 3D transform) or blurred, it has no border,
@@ -5621,8 +6931,9 @@ test('calendar-grid-layers', async ({ page }) => {
   await expect(page.locator('.grid .block').first()).toBeVisible();
   const promoted = await page.evaluate(() => {
     const grid = document.querySelector('.grid');
+    const top = document.querySelector('.frame .top');
     const found = [];
-    for (const el of [grid, ...grid.querySelectorAll('*')]) {
+    for (const el of [top, ...top.querySelectorAll('*'), grid, ...grid.querySelectorAll('*')]) {
       const cs = getComputedStyle(el);
       const name = `${el.tagName.toLowerCase()}.${el.className}`;
       if (['sticky', 'fixed'].includes(cs.position)) found.push(`${name}: position ${cs.position}`);
@@ -5924,15 +7235,23 @@ test('calendar-week', async ({ page }) => {
   await expect(page.locator('.week .head .date.today')).toHaveText(['27']);
   // The strip: each day's all-day events, then its tasks without a due time.
   const cell = (day) => page.locator(`.cells .cell[data-day="${day}"]`);
-  await expect(cell('2026-11-27').locator('.allday .title')).toHaveText(['Trip to Lisbon', 'Offsite planning']);
-  await expect(cell('2026-11-27').locator('.task .title')).toHaveText(['Book the dentist', 'Renew the parking permit']);
-  await expect(cell('2026-11-25').locator('.allday .title')).toHaveText(['Trip to Lisbon']);
-  await expect(cell('2026-11-26').locator('.allday .title')).toHaveText(['Trip to Lisbon']);
-  await expect(cell('2026-11-23').locator('.task .title')).toHaveText(['Pay the electricity bill']);
-  await expect(cell('2026-11-29').locator('.allday, .task')).toHaveCount(0);
+  const tasks = (day) => page.locator(`.cells [data-sel^="${day}/task/"]`);
+  await expect(page.locator('.cells .allday .title')).toHaveText(['Trip to Lisbon', 'Offsite planning']);
+  await expect(tasks('2026-11-27').locator('.title')).toHaveText(['Book the dentist', 'Renew the parking permit']);
+  await expect(tasks('2026-11-23').locator('.title')).toHaveText(['Pay the electricity bill']);
+  expect(await stripDrawn(page)).toEqual([
+    ['2026-11-23/task/21', 0, 0, 0],
+    ['2026-11-24/task/22', 1, 1, 0],
+    ['2026-11-24/task/23', 1, 1, 1],
+    ['2026-11-24/task/24', 1, 1, 2],
+    ['2026-11-25/google:personal/trip', 2, 4, 0],
+    ['2026-11-27/google:work/2026-11-27-off', 4, 4, 1],
+    ['2026-11-27/task/11', 4, 4, 2],
+    ['2026-11-27/task/12', 4, 4, 3],
+  ]);
   // Five tasks on Tuesday: three rows and "+2 more" (four rows in all).
-  await expect(cell('2026-11-24').locator('.task')).toHaveCount(3);
-  await expect(cell('2026-11-24').locator('.more')).toHaveText('+2 more');
+  await expect(tasks('2026-11-24')).toHaveCount(3);
+  await expect(page.locator('.cells .more')).toHaveText(['+2 more']);
   // Seven columns of the hour grid; each item in its own day.
   const column = (day) => page.locator(`.column[data-day="${day}"]`);
   await expect(page.locator('.column')).toHaveCount(7);
@@ -5957,7 +7276,7 @@ test('calendar-week', async ({ page }) => {
   expect(review.x).toBeGreaterThan(call.x + call.width - 2);
   expect(Math.abs(review.y - call.y - w.hour / 2)).toBeLessThan(2);
   // Two accounts: the account word on the block, never colour alone (R-6).
-  await expect(page.locator('[data-key="google:personal/2026-11-27-lunch"] .account')).toHaveText(' · personal');
+  await expect(page.locator('[data-key="google:personal/2026-11-27-lunch"] .account')).toHaveText(/personal$/);
   // Heads, strip cells and columns line up.
   for (const day of ['2026-11-23', '2026-11-27', '2026-11-29']) {
     const head = await page.locator(`.week .head[data-day="${day}"]`).boundingBox();
@@ -5975,7 +7294,7 @@ test('calendar-week', async ({ page }) => {
   await expect(page).toHaveScreenshot('calendar-week.png');
   expect(await layoutProblems(page)).toEqual([]);
   // "+2 more" opens that day in Day view.
-  await cell('2026-11-24').locator('.more').click();
+  await page.locator('.cells .more').click();
   await expect(page.locator('#calendar-range')).toHaveText('Tuesday 24 November 2026');
   await expect(page.locator('.column')).toHaveCount(1);
 });
@@ -6026,8 +7345,8 @@ test('calendar-week-one-account', async ({ page }) => {
       calendar_range: (args) => {
         const range = window.__fixtureCalendar(args);
         for (const d of range.days) {
-          for (const e of d.all_day) e.account = null;
-          for (const t of d.timed) if (t.event) t.event.account = null;
+          for (const e of d.all_day) Object.assign(e, { account: null, colour: 0 });
+          for (const t of d.timed) if (t.event) Object.assign(t.event, { account: null, colour: 0 });
         }
         return range;
       },
@@ -6037,7 +7356,326 @@ test('calendar-week-one-account', async ({ page }) => {
   await expect(page.locator('.column')).toHaveCount(7);
   await expect(page.locator('.block')).not.toHaveCount(0);
   await expect(page.locator('.block .account, .allday .account')).toHaveCount(0);
+  await expect(page).toHaveScreenshot('calendar-look-one-account.png');
 });
+
+// #1363: the calendar's look. Contrast is judged from the computed colours, on what is behind them.
+const contrastOf = (locator) =>
+  locator.evaluateAll((all) => {
+    const parse = (css) => {
+      const n = css.match(/-?[\d.]+(?:e[-+]?\d+)?/gi).map(Number);
+      const c = css.startsWith('color(srgb') ? n.slice(0, 3).map((v) => v * 255) : n.slice(0, 3);
+      return { c, a: n[3] ?? 1 };
+    };
+    const over = (top, under) => ({ c: top.c.map((v, i) => v * top.a + under.c[i] * (1 - top.a)), a: 1 });
+    const behind = (el) => {
+      const layers = [];
+      for (let at = el; at; at = at.parentElement) {
+        const bg = parse(getComputedStyle(at).backgroundColor);
+        if (bg.a > 0) layers.push(bg);
+        if (bg.a === 1) break;
+      }
+      return layers.reverse().reduce((under, top) => over(top, under), { c: [255, 255, 255], a: 1 });
+    };
+    const lum = ({ c }) => {
+      const [r, g, b] = c.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    return all.map((el) => {
+      const bg = behind(el);
+      const [hi, lo] = [lum(over(parse(getComputedStyle(el).color), bg)), lum(bg)].sort((a, b) => b - a);
+      return { text: el.textContent.trim(), ratio: (hi + 0.05) / (lo + 0.05) };
+    });
+  });
+const colourOf = (locator) => locator.evaluate((el) => getComputedStyle(el).backgroundColor);
+
+// #1363 AC-1, AC-2, AC-3, AC-5: every event is a solid block of its account's colour, or a pale tint
+// when it is past today; each word on it reaches 4.5:1, also when it is selected and in Join.
+for (const view of ['week', 'day']) {
+  test(`calendar-look-contrast-${view}`, async ({ page }) => {
+    await page.addInitScript((overrides) => {
+      window.__mockOverrides = overrides;
+    }, view === 'week' ? withWeek(withCalendar) : { home_sections: withCalendar });
+    await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+    await expect(page.locator('.block')).not.toHaveCount(0);
+    const words = page.locator('.event :is(.title, .meta, .account, .join)');
+    await expect(words).not.toHaveCount(0);
+    for (const { text, ratio } of await contrastOf(words)) expect(ratio, text).toBeGreaterThanOrEqual(4.5);
+    if (view === 'day') {
+      // Join stays readable under the pointer, on a pale block too, and its focus ring has the
+      // colour of the block's words: the page's violet ring is lost on a violet block.
+      for (const join of await page.locator('.block .join').all()) {
+        for (const past of [false, true]) {
+          await join.evaluate((el, past) => el.closest('.block').classList.toggle('past', past), past);
+          await join.hover();
+          for (const { text, ratio } of await contrastOf(join)) expect(ratio, `${text}, past ${past}`).toBeGreaterThanOrEqual(4.5);
+          await page.keyboard.press('Shift');
+          await join.focus();
+          expect(await join.evaluate((el) => el.matches(':focus-visible'))).toBe(true);
+          const [ring, ink] = await join.evaluate((el) => [getComputedStyle(el).outlineColor, getComputedStyle(el.closest('.block')).color]);
+          expect(ring, `focus ring, past ${past}`).toBe(ink);
+        }
+      }
+      return;
+    }
+    const violet = page.locator('[data-key="google:work/2026-11-27-call"]');
+    const blue = page.locator('[data-key="google:personal/2026-11-27-lunch"]');
+    expect(await colourOf(violet)).not.toBe(await colourOf(blue));
+    // The strip's bars have the blocks' colours.
+    expect(await colourOf(page.locator('.allday', { hasText: 'Offsite planning' }))).toBe(await colourOf(violet));
+    expect(await colourOf(page.locator('.allday', { hasText: 'Trip to Lisbon' }).first())).toBe(await colourOf(blue));
+    // Past today is pale; the same event yesterday is not (R-5).
+    const standup = (day) => page.locator(`[data-key="google:work/${day}-standup"]`);
+    expect(await colourOf(standup('2026-11-27'))).not.toBe(await colourOf(violet));
+    expect(await colourOf(standup('2026-11-26'))).toBe(await colourOf(violet));
+    // The second account's pale block is readable too.
+    await blue.evaluate((el) => el.classList.add('past'));
+    for (const { text, ratio } of await contrastOf(blue.locator('.title, .meta'))) expect(ratio, `${text}, past`).toBeGreaterThanOrEqual(4.5);
+    // Selected: a ring of its own inside the block, on solid and on pale.
+    for (const block of [violet, standup('2026-11-27')]) {
+      const before = await block.evaluate((el) => getComputedStyle(el).boxShadow);
+      await block.click();
+      await page.keyboard.press('Escape');
+      await expect(block).toHaveClass(/on/);
+      const after = await block.evaluate((el) => getComputedStyle(el).boxShadow);
+      expect(before).toBe('none');
+      expect(after).toContain('inset');
+      for (const { text, ratio } of await contrastOf(block.locator('.title, .meta'))) expect(ratio, text).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+}
+
+// #1363 AC-4: the title gets the width. In a tall block it wraps, and the time stays under it; in a
+// short one it is alone unless the start time fits beside it.
+const LONG = 'Revisión del presupuesto y planificación del próximo trimestre';
+test('calendar-look-titles', async ({ page }) => {
+  await page.addInitScript(
+    ([overrides, long]) => {
+      const calendar_range = (args) => {
+        const range = window.__fixtureCalendar(args);
+        for (const d of range.days) {
+          for (const e of d.all_day) if (e.title === 'Offsite planning') e.title = 'Jornada de planificación fuera de la oficina';
+          for (const { event } of d.timed) {
+            if (event?.title === 'Sprint planning') event.title = long;
+            if (event?.title === 'Stand-up' && d.weekday === 'Wednesday') event.title = 'Reunión diaria del equipo de plataforma';
+            if (event?.title === 'Stand-up' && d.weekday === 'Thursday') event.title = 'Sync';
+          }
+        }
+        return range;
+      };
+      window.__mockOverrides = { ...overrides, calendar_range };
+    },
+    [withWeek(withCalendar), LONG],
+  );
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  const tall = page.locator('.block', { hasText: LONG });
+  const box = (l) => l.evaluate((el) => el.getBoundingClientRect().toJSON());
+  const lines = await tall.locator('.title').evaluate((el) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)));
+  expect(lines).toBeGreaterThan(1);
+  const [block, meta] = [await box(tall), await box(tall.locator('.meta').last())];
+  expect(meta.bottom).toBeLessThanOrEqual(block.bottom);
+  // A short block: a long title takes the whole line, and the time is not half drawn beside it.
+  const shown = (day) =>
+    page.locator(`[data-key="google:work/${day}-standup"]`).evaluate((el) => {
+      const text = el.querySelector('.text').getBoundingClientRect();
+      const inside = (r) => r.top < text.bottom - 1 && r.right <= text.right + 1;
+      return { titleWidth: el.querySelector('.title').getBoundingClientRect().width / text.width, time: inside(el.querySelector('.time').getBoundingClientRect()) };
+    });
+  const long = await shown('2026-11-25');
+  expect(long.time).toBe(false);
+  expect(long.titleWidth).toBeGreaterThan(0.95);
+  expect((await shown('2026-11-26')).time).toBe(true);
+  await expect(page).toHaveScreenshot('calendar-look-titles.png');
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
+// #1363 AC-4: whatever a block's height and width, its time and its account are drawn whole or not
+// at all: a time cut through a digit reads as another time. Events of 45 minutes, two and three at
+// once, and one with room for its start in the smallest window, whose hours end at 14:00. An account
+// on a line of its own may end in "…". The bars of Week's strip follow the same rule.
+for (const view of ['week', 'day']) {
+  test(`calendar-look-whole-words-${view}`, async ({ page }) => {
+    await page.addInitScript((overrides) => {
+      const calendar_range = (args) => {
+        const range = window.__fixtureCalendar(args);
+        for (const d of range.days) {
+          const like = d.timed.find((t) => t.event);
+          if (!like) continue;
+          const at = (id, start, minutes, column, columns) => {
+            const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+            const event = { ...like.event, key: `google:personal/${d.day}-${id}`, title: id, account: 'personal', colour: 1, time: `${hhmm(start)}–${hhmm(start + minutes)}` };
+            return { ...like, event, start, end: start + minutes, column, columns, past: false };
+          };
+          d.timed = [at('Review', 510, 45, 0, 1), at('Plan', 570, 60, 0, 2), at('Call', 570, 60, 1, 2), at('One', 630, 90, 0, 3), at('Two', 630, 90, 1, 3), at('Three', 630, 90, 2, 3), at('Workshop', 720, 120, 0, 1)];
+        }
+        return range;
+      };
+      window.__mockOverrides = { ...overrides, calendar_range };
+    }, view === 'week' ? withWeek(withCalendar) : { home_sections: withCalendar });
+    for (const [width, height] of [[1100, 800], [900, 600], [720, 480]]) {
+      await open(page, 'home.html#calendar', { width, height });
+      await expect(page.locator('.block', { hasText: 'Review' })).not.toHaveCount(0);
+      const { cut, whole } = await page.locator('.block :is(.time, .end, .account), .week .allday .account').evaluateAll((parts) => {
+        const cut = [];
+        let whole = 0;
+        for (const el of parts) {
+          const r = el.getBoundingClientRect();
+          let c = { left: -1e9, top: -1e9, right: 1e9, bottom: 1e9 };
+          for (let a = el.parentElement; !a.matches('.frame'); a = a.parentElement) {
+            if (getComputedStyle(a).overflow === 'visible') continue;
+            const b = a.getBoundingClientRect();
+            c = { left: Math.max(c.left, b.left), top: Math.max(c.top, b.top), right: Math.min(c.right, b.right), bottom: Math.min(c.bottom, b.bottom) };
+          }
+          if (r.top >= c.bottom - 1) continue;
+          if (r.left >= c.left - 1 && r.right <= c.right + 1 && r.bottom <= c.bottom + 1) whole++;
+          else cut.push(`${el.closest('.event').querySelector('.title').textContent}: ${el.textContent}`);
+        }
+        return { cut, whole };
+      });
+      expect(cut, `at ${width}`).toEqual([]);
+      expect(whole, `at ${width}`).toBeGreaterThan(0);
+      expect((await wordFaults(page)).sliced, `at ${width}`).toEqual([]);
+    }
+  });
+}
+
+// #1363 AC-4: the window ends at 24:00 and no scroll goes past it, so what is late in the evening
+// keeps its words and a task its circle there, even where the edge cuts them.
+for (const view of ['week', 'day']) {
+  test(`calendar-look-late-${view}`, async ({ page }) => {
+    await page.addInitScript((overrides) => {
+      const calendar_range = (args) => {
+        const range = window.__fixtureCalendar(args);
+        const like = window.__fixtureCalendar({ from: '2026-11-23', to: '2026-11-30' }).days.flatMap((d) => d.timed).find((t) => t.event);
+        // An event and a task at each time: side by side in Day, each on a day of its own in Week.
+        const day = range.days.length === 1;
+        for (const d of range.days) d.timed = [];
+        [1410, 1425].forEach((start, i) => {
+          const add = (n, item) => range.days[day ? 0 : 2 * i + n].timed.push({ ...item, start, column: day ? 2 * i + n : 0, columns: day ? 4 : 1, past: false });
+          add(0, { ...like, event: { ...like.event, key: `google:work/late-${start}`, title: 'Call' }, end: 1440 });
+          add(1, { event: null, task: { id: start, title: 'Send', marks: [], reply: false }, end: start + 30 });
+        });
+        return range;
+      };
+      window.__mockOverrides = { ...overrides, calendar_range };
+    }, view === 'week' ? withWeek(withCalendar) : { home_sections: withCalendar });
+    for (const [width, height] of [[1100, 800], [900, 600], [720, 480]]) {
+      await open(page, 'home.html#calendar', { width, height });
+      await page.locator('.edge.later .note button').first().click();
+      const later = page.getByRole('button', { name: 'Later hours' });
+      while (await later.isEnabled()) await later.click();
+      const titles = page.locator(':is(.block, .chip) .title');
+      await expect(titles).toHaveCount(4);
+      for (const title of await titles.all()) await expect(title).toBeVisible();
+      for (const check of await page.locator('.chip .check').all()) await expect(check).toBeVisible();
+    }
+  });
+}
+
+// #1363 AC-6 to AC-9: the header is one line down to Home's own width, with the range on a second
+// line in the smallest window; the hours start higher; today's circle and the now line's dot.
+test('calendar-look-header', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = { ...overrides, calendar_range: (args) => ({ ...window.__fixtureCalendar(args), freshness: 'Calendar may be out of date' }) };
+  }, withWeek(withCalendar));
+  const middle = (selector) => page.locator(selector).evaluate((el) => { const r = el.getBoundingClientRect(); return (r.top + r.bottom) / 2; });
+  await page.clock.install({ time: new Date('2026-12-02T09:30:00+01:00') });
+  await page.goto('home.html#calendar');
+  for (const [width, height, one] of [[1100, 800, true], [900, 600, true], [850, 600, false], [720, 480, false]]) {
+    await page.setViewportSize({ width, height });
+    await expect(page.locator('#calendar-range')).toHaveText('30 November – 6 December 2026');
+    await expect(page.locator('#calendar-status')).toContainText('Calendar may be out of date');
+    const row = await middle('#page-calendar h1');
+    for (const s of ['#calendar-today', '#calendar-view']) expect(Math.abs((await middle(s)) - row), `${s} at ${width}`).toBeLessThan(4);
+    // The title keeps the place it has on the other pages.
+    const top = (selector) => page.locator(selector).evaluate((el) => el.getBoundingClientRect().top);
+    expect(await top('#page-calendar h1'), `title at ${width}`).toBe(await top('#page-calendar'));
+    const lead = await middle('#page-calendar .lead');
+    if (one) expect(Math.abs(lead - row), `range at ${width}`).toBeLessThan(6);
+    else expect(lead).toBeGreaterThan(row + 16);
+    // Inside the page.
+    const right = (selector) => page.locator(selector).evaluate((el) => el.getBoundingClientRect().right);
+    for (const s of ['#calendar-range', '#calendar-status', '#calendar-view']) expect(await right(s), `${s} at ${width}`).toBeLessThanOrEqual((await right('#page-calendar')) + 1);
+    expect(await layoutProblems(page)).toEqual([]);
+  }
+});
+test('calendar-look-hours-start-higher', async ({ page }) => {
+  await page.addInitScript((overrides) => {
+    window.__mockOverrides = overrides;
+  }, withWeek(withCalendar));
+  await open(page, 'home.html#calendar', { width: 1100, height: 800 });
+  const [header, heads] = await page.evaluate(() => ['#page-calendar header', '.week .heads'].map((s) => document.querySelector(s).getBoundingClientRect().height));
+  expect(header).toBeLessThanOrEqual(40);
+  expect(heads).toBeLessThanOrEqual(60);
+  // One line between the strip and the hours, not two: the ↑ row's own.
+  expect(await page.locator('.frame .top').evaluate((el) => getComputedStyle(el).borderBottomWidth)).toBe('0px');
+  expect(await page.locator('.edge.earlier').evaluate((el) => el.getBoundingClientRect().height)).toBe(20);
+  const today = page.locator('.week .date.today');
+  expect(await today.evaluate((el) => { const s = getComputedStyle(el); return [el.offsetWidth, el.offsetHeight, s.fontSize, s.fontWeight]; })).toEqual([36, 36, '22px', '400']);
+  for (const { text, ratio } of await contrastOf(today)) expect(ratio, text).toBeGreaterThanOrEqual(4.5);
+  // The dot is whole: inside the column that clips it.
+  const [dot, column] = await page.evaluate(() => ['.now i', '.column[data-day="2026-11-27"]'].map((s) => document.querySelector(s).getBoundingClientRect().left));
+  expect(dot).toBeGreaterThanOrEqual(column);
+});
+
+// #1363 AC-4: what is drawn of the words, on whatever page is open. `sliced`: a title cut through its
+// letters by the hours' edge. `missing`: one left out where it fits. `dots`: a title too narrow for its first letter and the whole "…".
+// `broken`: a title of one line that ends at a word with room left. `more`: a "+N more" of two lines.
+const wordFaults = (page) =>
+  page.evaluate(() => {
+    const faults = { missing: [], sliced: [], dots: [], broken: [], more: [] };
+    const grid = document.querySelector('.frame .grid').getBoundingClientRect();
+    const width = (el, text) => {
+      const probe = document.createElement('span');
+      probe.textContent = text;
+      probe.style.cssText = 'position:absolute;white-space:pre';
+      probe.style.font = getComputedStyle(el).font;
+      document.body.append(probe);
+      const w = probe.getBoundingClientRect().width;
+      probe.remove();
+      return w;
+    };
+    for (const el of document.querySelectorAll('#page-calendar :is(.block, .chip, .allday, .todo) .title')) {
+      const [r, style, text] = [el.getBoundingClientRect(), getComputedStyle(el), el.textContent];
+      if (style.visibility === 'hidden') {
+        // Left out only where less than its line shows.
+        if (el.closest('.block, .chip').getBoundingClientRect().height >= parseFloat(style.lineHeight) + 2) faults.missing.push(text);
+        continue;
+      }
+      if (el.closest('.grid') && (r.top < grid.top - 0.5 || r.bottom > grid.bottom + 0.5)) faults.sliced.push(text);
+      if (r.width + 0.5 < Math.min(width(el, text), width(el, `${text[0]}…`))) faults.dots.push(`${text}: ${r.width}`);
+      // Only `nowrap` cuts a single line at the letter; a clamped one goes back to the word.
+      const lines = Math.round(r.height / parseFloat(style.lineHeight));
+      if (lines === 1 && style.whiteSpace !== 'nowrap' && width(el, text) > r.width) faults.broken.push(text);
+    }
+    for (const el of document.querySelectorAll('.week .more')) if (el.getBoundingClientRect().height > 20) faults.more.push(el.textContent);
+    return faults;
+  });
+const NO_FAULTS = { missing: [], sliced: [], dots: [], broken: [], more: [] };
+
+// #1363: the images for the design pass that no other test takes: a selected event, one account,
+// and the other two window sizes.
+for (const [name, size, view, act] of [
+  ['week-selected', [1100, 800], 'week', async (page) => { await page.locator('[data-key="google:personal/2026-11-27-lunch"]').click(); await page.keyboard.press('Escape'); }],
+  ['week-900', [900, 600], 'week'],
+  ['week-720', [720, 480], 'week'],
+  ['day-900', [900, 600], 'day'],
+  ['day-720', [720, 480], 'day'],
+]) {
+  test(`calendar-look-${name}`, async ({ page }) => {
+    await page.addInitScript((overrides) => {
+      window.__mockOverrides = overrides;
+    }, view === 'week' ? withWeek(withCalendar) : { home_sections: withCalendar });
+    await open(page, 'home.html#calendar', { width: size[0], height: size[1] });
+    await expect(page.locator('.block')).not.toHaveCount(0);
+    await act?.(page);
+    expect(await wordFaults(page)).toEqual(NO_FAULTS);
+    // A task's title can always be read, however narrow its chip.
+    for (const chip of await page.locator('.chip, .week .todo').all()) expect(await chip.getAttribute('title')).toContain((await chip.locator('.title').textContent()) || '?');
+    await expect(page).toHaveScreenshot(`calendar-look-${name}.png`);
+    expect(await layoutProblems(page)).toEqual([]);
+  });
+}
 
 // AC-4 (R-5, R-22): at 11:20 on Tuesday, Week draws the line in Tuesday's column only, at
 // 11:20; it moves once a minute and not while the page is hidden. D shows Tuesday with the
@@ -6345,8 +7983,9 @@ for (const slow of [false, true]) {
   });
 }
 
-// AC-9 (R-22a): an event over several days has one key in each day it covers; ↓ walks each copy
-// in turn, day by day, and never jumps back to the first; only the copy reached is selected.
+// AC-9 (R-22a), #1378 AC-7 and AC-8: an all-day event over several days is one stop for ↓, on its
+// first day; a timed one over midnight has one key in both days and is a stop in each. ↓ never
+// jumps back to the first copy, and only the one reached is selected.
 test('calendar-week-multi-day-events', async ({ page }) => {
   await page.addInitScript((overrides) => {
     window.__mockOverrides = overrides;
@@ -6354,7 +7993,7 @@ test('calendar-week-multi-day-events', async ({ page }) => {
   await open(page, 'home.html#calendar', { width: 1100, height: 800 });
   const reached = () =>
     page.evaluate(() => [...document.querySelectorAll('[data-sel]')].filter((el) => el.matches('.on') || el.querySelector('.sel')).map((el) => el.dataset.sel));
-  await page.locator('.cell[data-day="2026-11-25"] [data-key="google:personal/trip"]').click();
+  await page.locator('[data-key="google:personal/trip"]').click();
   await page.keyboard.press('Escape');
   expect(await reached()).toEqual(['2026-11-25/google:personal/trip']);
   const walk = [];
@@ -6367,12 +8006,12 @@ test('calendar-week-multi-day-events', async ({ page }) => {
   expect(new Set(walk).size).toBe(walk.length);
   expect(walk.slice(0, 7)).toEqual([
     '2026-11-25/google:work/2026-11-25-standup',
-    '2026-11-26/google:personal/trip',
     '2026-11-26/google:work/2026-11-26-standup',
     '2026-11-26/google:work/2026-11-26-one',
     '2026-11-26/google:personal/2026-11-26-gym',
     '2026-11-26/google:work/deploy',
-    '2026-11-27/google:personal/trip',
+    '2026-11-27/google:work/2026-11-27-off',
+    '2026-11-27/task/11',
   ]);
   expect(walk).toContain('2026-11-27/google:work/deploy');
   // ⌘K opens beside the copy reached, not the first one.
@@ -6463,7 +8102,8 @@ test('calendar-week-step-keeps-the-grid', async ({ page }) => {
   await expect(page.locator('.grid .column').first()).toHaveAttribute('data-day', '2026-11-30');
   await expect(page.locator('.grid .loading')).toHaveCount(7);
   await expect(page.locator('.week .block')).toHaveCount(0);
-  await expect(page.locator('.week .cell .task')).toHaveCount(0);
+  // Nor a bar of the week before under the new dates (#1378 AC-10).
+  await expect(page.locator('.week .task, .week .allday, .week .more')).toHaveCount(0);
   await expect(page.locator('#calendar-status')).toContainText('Loading…');
   expect(await kept()).toEqual([true, true]);
   await page.evaluate(() => window.__release());
@@ -6531,7 +8171,7 @@ const EVENTS_NOTE =
 function googleView() {
   const calendar = 'Calendar: read your events and add the ones you confirm';
   const page = {
-    id: 'google:work', title: 'Google · work', state: 'Works · synced 9:28', tone: 'ok', account: true, enabled: true,
+    id: 'google:work', title: 'Google · work', state: 'Works · not synced yet', tone: 'ok', account: true, enabled: true,
     tools_verified: true, oauth: true, label: 'work', features: ['calendar', 'gmail'], requests: [`${calendar} · 31 requests today`],
     approvals: [], disconnect_note: null, tickets: false, default_repo: '', repos: [], destination_label: null,
     default_destination: '', destinations: [],
@@ -6545,7 +8185,7 @@ function googleView() {
     ],
   };
   return {
-    rows: [{ id: 'google:work', connector: 'google', title: 'Google · work', state: 'Works · synced 9:28', tone: 'ok', link: '' }],
+    rows: [{ id: 'google:work', connector: 'google', title: 'Google · work', state: 'Works · not synced yet', tone: 'ok', link: '' }],
     setup: [], choices: [{ id: 'google', name: 'Google', note: 'Mail and calendar', ready: true }],
     pages: [page],
     sheets: [{
@@ -6734,45 +8374,172 @@ test('pill-card-mail', async ({ page }) => {
   expect(drafts).toEqual(['t-Alex Rivera']);
 });
 
-// #745 AC-2, AC-5: a tool not set to Read shows one line per sync it stops or narrows, naming
-// the tool, with the way back; the words come from Rust (`SyncOff::line`, card #794). Invented
-// account.
-test('connector-google-sync-off', async ({ page }) => {
+// #1362 (and #745 AC-2, AC-5): a sync that a tool stops is the account's state, with a link to
+// Tools, and its warning sits in the tool's own row, beside the menu that fixes it. The words come
+// from Rust (`SyncOff::lines`). Invented account.
+const stoppedView = () => {
   const view = googleView();
-  Object.assign(view.pages[0], {
+  const state = { state: 'Mail and calendar are not updating', tone: 'warn' };
+  Object.assign(view.rows[0], state);
+  Object.assign(view.pages[0], state, {
     sign_in_lines: [],
-    sync_off: ['Mail is not updating: search_threads is Off.', 'Calendar is not updating: list_events is set to Ask before.'],
+    sync_off: [
+      { tool: 'list_events', line: 'Calendar is not updating while this is set to Ask before.', stopped: true },
+      { tool: 'search_threads', line: 'Mail is not updating while this is Off.', stopped: true },
+    ],
     tools: [
       { name: 'list_events', access: 'ask', default: 'read', read_allowed: true },
       { name: 'search_threads', access: 'off', default: 'read', read_allowed: true },
       { name: 'get_thread', access: 'read', default: 'read', read_allowed: true },
     ],
   });
+  return view;
+};
+const openConnector = async (page, view, id = view.pages[0].id) => {
   await page.addInitScript((v) => (window.__mockOverrides = { connectors_view: v }), view);
   await open(page, 'home.html#home');
-  await page.evaluate(() => window.openSettings('connectors/google:work'));
+  await page.evaluate((to) => window.openSettings(`connectors/${to}`), id);
   const account = page.locator('#connectors');
-  await expect(account.getByRole('heading', { name: 'Google · work' })).toBeVisible();
-  const lines = account.locator('.row[data-words^="sync off"]');
-  await expect(lines).toHaveCount(2);
-  await expect(lines.nth(0)).toContainText('Mail is not updating: search_threads is Off.');
-  await expect(lines.nth(0)).toContainText('Set it to Read under Tools.');
-  await expect(lines.nth(1)).toContainText('list_events is set to Ask before');
+  await expect(account.getByRole('heading', { level: 1, name: view.pages[0].title })).toBeVisible();
+  return account;
+};
+const toolRow = (account, tool) => account.locator('.row', { has: account.page().getByLabel(tool, { exact: true }) });
+
+test('connector-google-sync-off', async ({ page }) => {
+  const account = await openConnector(page, stoppedView());
+  await expect(account.locator('.lead .state')).toHaveText('Mail and calendar are not updating');
+  await expect(account.locator('.lead .state')).toHaveClass(/warn/);
   await expect(page).toHaveScreenshot('connector-google-sync-off.png');
+  await account.getByRole('link', { name: 'See Tools' }).click();
+  await expect(account.getByLabel('list_events', { exact: true })).toBeFocused();
+  await expect(toolRow(account, 'search_threads').locator('.sync-off')).toBeInViewport({ ratio: 1 });
+  await expect(toolRow(account, 'list_events').locator('.sync-off.stopped')).toContainText('Calendar is not updating while this is set to Ask before.');
+  await expect(toolRow(account, 'search_threads').locator('.sync-off.stopped')).toContainText('Mail is not updating while this is Off.');
+  await expect(toolRow(account, 'get_thread').locator('.sync-off')).toHaveCount(0);
+  await expect(page).toHaveScreenshot('connector-google-sync-off-tools.png');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+  // The search in Settings finds the stopped tools by "sync", and only them.
+  await page.getByPlaceholder('Search settings').fill('sync off');
+  await expect(toolRow(account, 'search_threads')).toBeVisible();
+  await expect(toolRow(account, 'get_thread')).toBeHidden();
+});
+
+// #1362 AC-3: the list shows the same state in the same tone.
+test('connectors-list-sync-off', async ({ page }) => {
+  await page.addInitScript((v) => (window.__mockOverrides = { connectors_view: v }), stoppedView());
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('connectors'));
+  const state = page.locator('#connectors .row', { hasText: 'Google · work' }).locator('.state');
+  await expect(state).toHaveText('Mail and calendar are not updating');
+  await expect(state).toHaveClass(/warn/);
+});
+
+// #1362 AC-6 (#745 AC-5): only the thread read Off: the mail sync runs, so the state stays and the
+// tool's row has a plain note.
+test('connector-google-sync-partial', async ({ page }) => {
+  const view = googleView();
+  Object.assign(view.pages[0], {
+    sync_off: [{ tool: 'get_thread', line: 'On a busy inbox, archived mail may stay in HyperMe while this is Off.', stopped: false }],
+  });
+  view.pages[0].tools.push({ name: 'get_thread', access: 'off', default: 'read', read_allowed: true });
+  const account = await openConnector(page, view);
+  await expect(account.getByRole('link', { name: 'See Tools' })).toHaveCount(0);
+  const note = toolRow(account, 'get_thread').locator('.sync-off');
+  await expect(note).toContainText('archived mail may stay in HyperMe while this is Off.');
+  await expect(note).not.toHaveClass(/stopped/);
+  await note.scrollIntoViewIfNeeded();
+  await expect(page).toHaveScreenshot('connector-google-sync-partial.png');
   expect(await layoutProblems(page, '.settings')).toEqual([]);
 });
 
-// #745 AC-5: only the thread read Off: the mail sync runs, and the line says what that costs.
-test('connector-google-sync-partial', async ({ page }) => {
+// #1362 AC-7 to AC-10: the page's groups, in order, with none empty; the usage line comes last.
+const groupsOf = (account) => account.locator('.rows-group:visible h2').evaluateAll((all) => all.map((h) => h.firstChild.textContent.trim()));
+test('connector-groups', async ({ page }) => {
+  const account = await openConnector(page, googleView());
+  expect(await groupsOf(account)).toEqual(['Account', 'Permissions', 'Calendar', 'Tools']);
+  const permissions = account.locator('.rows-group', { has: page.getByRole('heading', { name: 'Permissions' }) });
+  await expect(permissions).toContainText('Sign in again to let Hyper add events');
+  await expect(account.locator('.rows-group', { hasText: 'Tools' }).last()).toContainText('For all your Google accounts');
+  const usage = account.locator('.usage').last();
+  await expect(usage).toContainText('31 requests today');
+  expect(await usage.evaluate((el) => !el.nextElementSibling)).toBe(true);
+  // The search leaves one row: its group alone stays, and the card's own edge goes round it.
+  await page.getByPlaceholder('Search settings').fill('default events');
+  await expect.poll(() => groupsOf(account)).toEqual(['Calendar']);
+});
+
+// #1362 AC-7: a card's corners and lines come from the card, so a hidden first or last row
+// leaves no line of its own.
+test('rows-card-with-hidden-ends', async ({ page }) => {
+  const account = await openConnector(page, googleView());
+  const card = account.locator('.rows-card').first();
+  const lines = () =>
+    card.evaluate((el) => {
+      const shown = [...el.children].filter((row) => getComputedStyle(row).display !== 'none');
+      return { radius: getComputedStyle(el).borderTopLeftRadius !== '0px', tops: shown.map((row) => getComputedStyle(row).borderTopWidth), bottoms: shown.map((row) => getComputedStyle(row).borderBottomWidth) };
+    });
+  expect(await lines()).toEqual({ radius: true, tops: ['0px', '1px'], bottoms: ['0px', '0px'] });
+  const hide = (row, on) => row.evaluate((el, on) => el.classList.toggle('miss', on), on);
+  const [first, last] = [await card.locator('.row:visible').first().elementHandle(), await card.locator('.row:visible').last().elementHandle()];
+  await hide(last, true);
+  expect(await lines()).toEqual({ radius: true, tops: ['0px'], bottoms: ['0px'] });
+  await hide(last, false);
+  await hide(first, true);
+  expect(await lines()).toEqual({ radius: true, tops: ['0px'], bottoms: ['0px'] });
+});
+
+// #1362: the other pages of the same component. Invented accounts and teams.
+const otherView = (over) => {
   const view = googleView();
-  Object.assign(view.pages[0], { sync_off: ['On a busy inbox, archived mail may stay in HyperMe: get_thread is Off.'] });
-  await page.addInitScript((v) => (window.__mockOverrides = { connectors_view: v }), view);
-  await open(page, 'home.html#home');
-  await page.evaluate(() => window.openSettings('connectors/google:work'));
-  const lines = page.locator('#connectors .row[data-words^="sync off"]');
-  await expect(lines).toHaveCount(1);
-  await expect(lines).toContainText('archived mail may stay in HyperMe: get_thread is Off.');
-  await expect(page).toHaveScreenshot('connector-google-sync-partial.png');
+  Object.assign(view.pages[0], { default_events: null, sign_in_lines: [], requests: [] }, over);
+  return view;
+};
+const read = (name) => ({ name, access: 'read', default: 'read', read_allowed: true });
+const OTHERS = {
+  github: { id: 'github:work', title: 'GitHub · work', features: ['issues'], tickets: true, default_repo: 'octo/app', repos: ['octo/mobile-app'], tools: [read('list_issues'), read('get_issue')] },
+  linear: {
+    id: 'linear:team', title: 'Linear · team', label: 'team', features: ['issues'], state: 'Works · not synced yet · tickets to Mobile', destination_label: 'Team', default_destination: 'MOB',
+    destinations: [{ id: 'MOB', name: 'Mobile', said: null }, { id: 'WEB', name: 'Web', said: 'the site' }], tools: [read('list_issues'), read('get_user')], tools_verified: false,
+  },
+  custom: { id: 'wiki', title: 'Team wiki', label: '', account: false, oauth: false, features: [], state: 'Not signed in', tone: 'warn', tools: [], tools_verified: false },
+  // A stopped sync's link waits: signing in comes first. Rust still offers "Default for events".
+  'signed-out': { state: 'Not signed in', tone: 'warn', default_events: googleView().pages[0].default_events, sync_off: [{ tool: 'search_threads', line: 'Mail is not updating while this is Off.', stopped: true }] },
+};
+for (const [name, over] of Object.entries(OTHERS)) {
+  test(`connector-page-${name}`, async ({ page }) => {
+    const account = await openConnector(page, otherView(over));
+    const tickets = name === 'github' || name === 'linear' ? ['Tickets'] : [];
+    const calendar = name === 'signed-out' ? ['Calendar'] : [];
+    expect(await groupsOf(account)).toEqual(['Account', ...calendar, ...tickets, 'Tools']);
+    if (name === 'custom') {
+      await expect(account).not.toContainText('For all your');
+      await expect(account).toContainText('ames not checked against the live server yet');
+    }
+    if (name === 'linear') await expect(account).toContainText('For all your Linear accounts · names not checked against the live server yet');
+    await expect(account.getByRole('link', { name: 'See Tools' })).toHaveCount(0);
+    await expect(page).toHaveScreenshot(`connector-page-${name}.png`);
+    expect(await layoutProblems(page, '.settings')).toEqual([]);
+  });
+}
+
+// #1362: the smallest window (Home's minimum).
+test('connector-google-sync-off-smallest', async ({ page }) => {
+  const account = await openConnector(page, stoppedView());
+  await page.setViewportSize({ width: 720, height: 480 });
+  await account.getByRole('link', { name: 'See Tools' }).click();
+  await expect(toolRow(account, 'search_threads').locator('.sync-off')).toBeInViewport({ ratio: 1 });
+  // Each menu shows its whole choice: none is narrower than it would be with room to spare.
+  for (const menu of await account.locator('.tool select').all()) {
+    const [now, whole] = await menu.evaluate((el) => {
+      const now = el.offsetWidth;
+      el.style.flexShrink = '0';
+      const whole = el.offsetWidth;
+      el.style.flexShrink = '';
+      return [now, whole];
+    });
+    expect(now, await menu.getAttribute('aria-label')).toBe(whole);
+  }
+  await expect(page).toHaveScreenshot('connector-google-sync-off-smallest.png');
   expect(await layoutProblems(page, '.settings')).toEqual([]);
 });
 
@@ -6886,11 +8653,17 @@ const draftPanel = (over = {}, draft = {}) => ({
     account: 'Google · personal', to: 'alex@example.test', subject: 'Re: Invoice 1042',
     text: 'Hi Alex,\nWe will pay invoice 1042 on [date].\nThanks for the reminder.',
     blanks: ['[date]'], marks: [{ text: 'https://pay.example.test/1042', words: 'from the mail' }], warnings: [], ready: true,
-    more: false, editing: false, form: null, restored: false,
+    more: false, notes: [], editing: false, form: null, restored: false,
     ...draft,
   },
   ...over,
 });
+// The keys' hint as the user sees it while the card holds its keys: its text alone also passes unseen.
+const holdsKeys = async (page, hint) => {
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(page.locator('#draft-panel .hint')).toHaveText(hint);
+  await expect(page.locator('#draft-panel .hint')).toHaveCSS('opacity', '1');
+};
 const invoked = (page, cmd) => page.evaluate((cmd) => window.__mockInvokes.filter((i) => i.cmd === cmd).map((i) => i.args), cmd);
 const settled = (page) => page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
 
@@ -7060,6 +8833,520 @@ test('pill-draft-panel-restored-edit', async ({ page }) => {
   await page.evaluate(() => { document.hasFocus = () => false; window.dispatchEvent(new Event('blur')); });
   await page.getByLabel('Text').focus();
   await expect(hint).toHaveCSS('opacity', '0');
+});
+
+// Spec 507 slice 5: a deep draft in the draft panel. AC-1: Deep task shows only when Rust offers
+// it. AC-3: the start card. AC-44, AC-45: the running card's lines change in place, its button
+// stops the run. AC-42 (R-32): the result's lists under ⌘K are plain text, never a link, with what to
+// look at twice. Invented data.
+test('pill-deep-draft', async ({ page }) => {
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  const emit = (c) => page.evaluate((c) => window.__mockEmit('card', c), c);
+  const panel = page.locator('#draft-panel');
+  await emit(draftPanel());
+  await expect(panel.getByRole('button', { name: 'Deep task' })).toHaveCount(0);
+  await emit(draftPanel({ serial: 5, second: 'Deep task' }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(panel.locator('.hint')).toHaveText('↵ Save · ⌘↵ Deep task · ⌘K More · esc Drop');
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(panel.locator('.bar button')).toHaveText(['Save draft', 'Edit', 'Deep task', 'More', 'Drop']);
+  await expect(panel.getByText('More below')).toHaveCount(0);
+  await settled(page);
+  await expect(page).toHaveScreenshot('pill-deep-draft-offered.png');
+  await panel.getByRole('button', { name: 'Deep task' }).click();
+  expect(await invoked(page, 'card_command_second')).toEqual([{ serial: 5 }]);
+
+  const start = draftPanel({
+    serial: 6, title: 'Deep task · Sample', main: 'Start', draft: null,
+    lines: ['Runs in your Claude Code', 'Counts against your Claude plan', 'Up to 10 min, or 20 if it asks you something', 'Keeps a thread you can open'],
+  });
+  await emit(start);
+  await holdsKeys(page, '↵ Start · esc Close');
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-start.png');
+
+  const run = (lines) => draftPanel({
+    serial: 7, step: 'notice', title: 'Deep task · Sample', main: null, draft: null, working: 'deep', lines,
+  });
+  await emit(run(['0:01 · Starting']));
+  await emit(run([
+    '1:05 · Grep',
+    'Refused · mail · send_message · a deep task only reads · {"to":"sam@example.test"}',
+    'Opened · https://docs.example.test/a/page-about-the-export-formats-of-an-invoice-in-full',
+    'Searched · invoice export formats',
+  ]));
+  await expect(panel.locator('.state-line')).toHaveCount(4);
+  await expect(panel.locator('.bar button')).toHaveText(['Stop']);
+  await holdsKeys(page, 'esc Stop');
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-running.png');
+  await panel.getByRole('button', { name: 'Stop' }).click();
+  expect(await invoked(page, 'card_draft_close')).toEqual([{ serial: 7 }]);
+
+  const line = (text, marked = [], words = []) => ({ text, marked, words });
+  const notes = [
+    { title: 'Open questions', lines: [line('Which release has the fix?')] },
+    { title: 'Sources', lines: [
+      line('src/export.md · the formats', ['src/export.md'], ['a path']),
+    ] },
+    { title: 'On the web', lines: [
+      line('Opened · https://docs.example.test/a', ['https://docs.example.test/a'], ['not from you or the mail']),
+    ] },
+    { title: 'Refused', lines: [line('Bash · Claude Code refused it · {"command":"ls"}')] },
+  ];
+  await emit(draftPanel({ serial: 8, title: 'Deep task · Sample' }, { notes }));
+  await expect(panel.locator('.notes')).toHaveCount(0);
+  await emit(draftPanel({ serial: 8, title: 'Deep task · Sample' }, { notes, more: true }));
+  await expect(panel.locator('.notes h2')).toHaveText(['Open questions', 'Sources', 'On the web', 'Refused']);
+  await expect(panel.locator('.notes .marked')).toHaveText(['src/export.md', 'https://docs.example.test/a']);
+  await expect(panel.locator('.notes .listed').nth(1)).toHaveText('src/export.md · the formats · a path');
+  await expect(panel.getByText('More below')).toHaveCount(0);
+  await expect(panel.locator('a')).toHaveCount(0);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-result.png');
+
+  // Full lists and marks never take the reply off the card: four lines of it stay.
+  const long = Array.from({ length: 30 }, (_, i) => `Line ${i + 1} of the reply.`).join('\n');
+  const full = notes.map((list) => ({ ...list, lines: Array.from({ length: 6 }, () => list.lines[0]) }));
+  const marks = ['a', 'b', 'c', 'd'].map((p) => ({ text: `https://pay.example.test/${p}`, words: 'from the mail' }));
+  await emit(draftPanel({ serial: 9, title: 'Deep task · Sample' }, { notes: full, more: true, text: long, blanks: [], marks }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  expect(await panel.locator('.draft-text').evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(88);
+  expect(await panel.locator('.notes').evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  // Whole lines of the lists, never a part of one.
+  const partOfALine = () => panel.locator('.notes').evaluate((el) => el.getBoundingClientRect().height % parseFloat(getComputedStyle(el).lineHeight));
+  expect(await partOfALine()).toBe(0);
+  expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  // Each says that it goes on, until its end is in view.
+  const below = panel.getByText('More below');
+  await expect(below).toHaveCount(2);
+  for (const sign of await below.all()) await expect(sign).toBeInViewport({ ratio: 1 });
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-full.png');
+  await panel.locator('.draft-text').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect(below.first()).toBeHidden();
+  await expect(below.last()).toBeVisible();
+  await panel.locator('.notes').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect(below.last()).toBeHidden();
+  await panel.locator('.draft-text').evaluate((el) => el.scrollTo(0, 0));
+  await expect(below.first()).toBeVisible();
+  // More marks than the four that fit: these are what to look at twice, so they say it too. With the
+  // longest note under them everything still has its place.
+  const six = [...marks, ...['e', 'f'].map((p) => ({ text: `https://pay.example.test/${p}`, words: 'from the mail' }))];
+  await emit(draftPanel({ serial: 18, title: 'Deep task · Sample', note: 'No draft from the deep task. Sign in to Claude Code first: open Terminal and run claude once. Nothing was saved.' }, { notes: full, more: true, text: long, blanks: [], marks: six }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await panel.locator('.notes').evaluate((el) => el.scrollTo(0, 0)); // the step before left it at its end
+  await expect(below).toHaveCount(3);
+  await expect(below.last()).toBeInViewport({ ratio: 1 });
+  expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  expect(await partOfALine()).toBe(0);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-full-marks.png');
+  await panel.locator('.marks').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect(panel.locator('.mark').last()).toBeInViewport({ ratio: 0.9 });
+  await expect(below.last()).toBeHidden();
+
+  // AC-8: nothing to start. AC-41: no draft came, with Retry.
+  await emit({ ...start, serial: 10, main: null, lines: ['Sign in to Claude Code first: open Terminal and run claude once'] });
+  await expect(panel.locator('.bar button')).toHaveText(['Close']);
+  await holdsKeys(page, 'esc Close');
+  await settled(page);
+  await expect(page).toHaveScreenshot('pill-deep-draft-refused.png');
+  await emit({ ...start, serial: 11, main: 'Retry', tone: 'failed', title: 'The agent did not return a draft', lines: ['Nothing was saved.'] });
+  await expect(panel.locator('.bar button')).toHaveText(['Retry', 'Close']);
+  await holdsKeys(page, '↵ Retry · esc Close');
+  await settled(page);
+  await expect(page).toHaveScreenshot('pill-deep-draft-failed.png');
+
+  // AC-49: the longest reason, whole. AC-61: no reply needed, and why.
+  const signIn = 'Sign in to Claude Code first: open Terminal and run claude once. Nothing was saved.';
+  await emit({ ...start, serial: 12, main: 'Retry', tone: 'failed', title: 'No draft from the deep task', lines: [signIn] });
+  await holdsKeys(page, '↵ Retry · esc Close');
+  expect(await panel.locator('.state-line').evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-sign-in.png');
+  await emit({ ...start, serial: 13, step: 'notice', main: null, title: 'Reply to Alex', lines: ['This mail needs no reply', 'Claude Code says: A receipt for an order.', 'Searched · receipt formats'] });
+  await holdsKeys(page, 'esc Close');
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-no-reply.png');
+  await expect(panel.locator('.bar button')).toHaveText(['Close']);
+  // R-44: every line of what left can be reached.
+  const left = Array.from({ length: 30 }, (_, i) => `Searched · receipt formats ${i}`);
+  await emit({ ...start, serial: 14, step: 'notice', main: null, title: 'Reply to Alex', lines: ['This mail needs no reply', ...left] });
+  await panel.locator('.state').hover();
+  await page.mouse.wheel(0, 5000);
+  await expect(panel.locator('.state-line').last()).toBeInViewport({ ratio: 1 });
+  expect(await layoutProblems(page)).toEqual([]);
+
+  // AC-65 (R-4a): several projects, the first chosen; a click only chooses.
+  const several = { ...start, serial: 14, title: 'Deep task · Sample', options: ['Sample', 'Handbook', 'A project whose name is far too long for one row of this panel'], chosen: 1 };
+  await emit(several);
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(panel.locator('.hint')).toHaveText('1–3 Project · ↵ Start · esc Close');
+  await expect(panel.getByRole('radio', { checked: true })).toHaveText(/Sample/);
+  await panel.getByRole('radio', { name: 'Handbook' }).click();
+  expect(await invoked(page, 'card_command_pick')).toEqual([{ serial: 14, n: 2 }]);
+  expect(await invoked(page, 'card_command_main')).toEqual([]);
+  await emit({ ...several, serial: 15, title: 'Deep task · Handbook', chosen: 2 });
+  await expect(panel.getByRole('radio', { checked: true })).toHaveText(/Handbook/);
+  await holdsKeys(page, '1–3 Project · ↵ Start · esc Close');
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-projects.png');
+
+  // AC-62: the quick draft back after a stop, with its line.
+  await emit(draftPanel({ serial: 16, second: 'Deep task', note: 'Deep task stopped. Nothing was saved.' }, { restored: true }));
+  await page.evaluate(() => window.__mockEmit('card-keys', null));
+  await expect(panel.locator('.note')).toHaveText('Deep task stopped. Nothing was saved.');
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-draft-stopped.png');
+  // The longest reason is read whole. A draft that came back holds no keys (R-45), so the image has no
+  // hint; the note leaves room for one all the same.
+  const reason = `No draft from the deep task. ${signIn}`;
+  await emit(draftPanel({ serial: 17, second: 'Deep task', note: reason }, { restored: true }));
+  for (const keys of [null, 'held']) {
+    await page.evaluate((keys) => window.__mockEmit('card-keys', keys), keys);
+    await expect(panel.locator('.note')).toHaveText(reason);
+    expect(await panel.locator('.note').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+    await settled(page);
+    expect(await layoutProblems(page)).toEqual([]);
+    if (keys) continue;
+    await expect(panel.locator('.hint')).toBeHidden();
+    await expect(page).toHaveScreenshot('pill-deep-draft-reason.png');
+  }
+});
+
+// Spec 507 slice 7 (R-23 to R-27a): the question card, in the running card's place. The page tells
+// Rust each key it gets and decides nothing: what a key does is `deep_draft::ask`'s, tested there.
+test('pill-deep-ask', async ({ page }) => {
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  const panel = page.locator('#draft-panel');
+  const emit = (c) => page.evaluate((c) => window.__mockEmit('card', c), c);
+  const presses = async () => (await invoked(page, 'deep_ask_press')).map((p) => ({ id: p.id, ...p.press }));
+  const line = (text, marked = [], words = []) => ({ text, marked, words });
+  const shaped = 'Asked by the agent; the mail it read may have shaped this';
+  const claims = "own says this tool only reads. HyperMe can't check that";
+  const onward = 'This program may send it on';
+  const asks = (serial, ask, lines = [shaped]) => draftPanel({
+    serial, step: 'notice', title: 'The agent asks · Deep task · Sample', main: null, draft: null, working: 'deep', lines,
+    ask: { id: serial * 10, held: false, question: null, call: null, servers: null, ...ask },
+  });
+  const plans = {
+    text: line('Which plan does Alex mean?'), several: false, at: 1, of: 1,
+    options: [
+      { label: line('Basic'), description: line('The one on the invoice'), picked: false },
+      { label: line('Full, see /Users/sam/plans', ['/Users/sam/plans'], ['a path']), description: line('A longer description of the plan, which takes more than one line of this panel to read'), picked: false },
+      { label: line('<b>Neither</b>'), description: line(''), picked: false },
+    ],
+  };
+  // AC-75: before a click no key is the card's.
+  await emit(asks(5, { question: plans }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(panel.locator('.hint')).toHaveText('Click to answer · esc No answer');
+  await page.keyboard.press('1');
+  await page.keyboard.press('a');
+  expect(await presses()).toEqual([]);
+  await expect(panel.locator('b')).toHaveCount(0);
+  await expect(panel.locator('a')).toHaveCount(0);
+  await expect(panel.locator('.option .marked')).toHaveText(['/Users/sam/plans']);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-ask-question.png');
+  await panel.locator('h2').click();
+  expect(await invoked(page, 'deep_ask_hold')).toEqual([{ id: 50 }]);
+
+  // AC-20, AC-24: with the keyboard, a digit picks while nothing is typed, and Enter sends the words.
+  await emit(asks(5, { held: true, question: plans }));
+  // Enter sends nothing while there is nothing to send, so the hint does not offer it.
+  await expect(panel.locator('.hint')).toHaveText('1–3 Answer · esc No answer');
+  await expect(panel.getByLabel('Your answer')).toBeFocused();
+  await expect(panel.getByRole('button', { name: 'Send' })).toBeDisabled();
+  await page.keyboard.press('2');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('no 3');
+  await expect(panel.locator('.hint')).toHaveText('1–3 Answer · ↵ Send · esc No answer');
+  await expect(panel.getByRole('button', { name: 'Send' })).toBeEnabled();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  const other = { id: 50, kind: 'other' };
+  expect(await presses()).toEqual([
+    { id: 50, kind: 'digit', n: 2 }, { id: 50, kind: 'enter' }, other, other, other, other,
+    { id: 50, kind: 'send', text: 'no 3' }, { id: 50, kind: 'esc' },
+  ]);
+  // A dictation puts its words in the field and sends nothing; its own keys are not the card's.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; window.__mockEmit('ask-phase', 'listening'); });
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => { window.__mockEmit('edit-text', 'the second one'); window.__mockEmit('ask-phase', 'idle'); });
+  await expect(panel.getByLabel('Your answer')).toHaveValue('no 3 the second one');
+  expect(await presses()).toEqual([]);
+
+  // AC-21, AC-22: the next question of the same ask, with an empty field; several can be picked.
+  const several = { ...plans, text: line('Which files may it name?'), several: true, at: 2, of: 3, options: plans.options.map((o, i) => ({ ...o, picked: i !== 1 })) };
+  await emit(asks(5, { held: true, question: several }));
+  await expect(panel.locator('h2')).toHaveText('2 of 3 · Which files may it name?');
+  await expect(panel.getByLabel('Your answer')).toHaveValue('');
+  await expect(panel.locator('.hint')).toHaveText('1–3 Choose · ↵ Send · esc Answer none');
+  await expect(panel.locator('.option[aria-pressed="true"]')).toHaveCount(2);
+  await panel.locator('.option').nth(1).click();
+  await panel.getByRole('button', { name: 'Send' }).click();
+  await panel.getByRole('button', { name: 'Answer none' }).click();
+  expect(await presses()).toEqual([{ id: 50, kind: 'pick', n: 2 }, { id: 50, kind: 'send', text: '' }, { id: 50, kind: 'refuse' }]);
+  // What is typed goes in place of the picks; Enter on a button is that button's, never an answer sent.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  await panel.getByLabel('Your answer').fill('All but one');
+  await expect(panel.locator('.option[aria-pressed="true"]')).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Answer none' }).focus();
+  await page.keyboard.press('Enter');
+  expect(await presses()).toEqual([{ id: 50, kind: 'other' }, { id: 50, kind: 'refuse' }]);
+  await panel.getByLabel('Your answer').fill('');
+  // A pick redraws the card and leaves the keyboard where it is; a dictation's keys press no button.
+  await panel.locator('.option').first().focus();
+  await emit(asks(5, { held: true, question: { ...several, options: plans.options } }));
+  await expect(panel.locator('.option[aria-pressed="true"]')).toHaveCount(0);
+  await expect(panel.locator('.option').first()).toBeFocused();
+  await expect(panel.getByRole('button', { name: 'Send' })).toBeDisabled();
+  await expect(panel.locator('.hint')).toHaveText('1–3 Choose · esc Answer none');
+  // WebKit gives a clicked button no keyboard: after the redraw what is typed goes to the field again.
+  // Only on the Mac, where the app runs: on Linux the click does, so it is taken away there.
+  await panel.locator('.option').first().evaluate((o) => o.blur());
+  await panel.locator('.option').first().click();
+  if (process.platform === 'linux') await panel.locator('.option').first().evaluate((o) => o.blur());
+  await emit(asks(5, { held: true, question: several }));
+  await page.keyboard.type('also');
+  await expect(panel.getByLabel('Your answer')).toHaveValue('also');
+  await panel.getByLabel('Your answer').fill('');
+  await emit(asks(5, { held: true, question: { ...several, options: plans.options } }));
+  await panel.locator('.option').first().focus();
+  await page.evaluate(() => { window.__mockInvokes.length = 0; window.__mockEmit('ask-phase', 'listening'); });
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Space');
+  await page.evaluate(() => window.__mockEmit('ask-phase', 'idle'));
+  expect(await presses()).toEqual([]);
+  // The image: two picked, the cursor in the field.
+  await emit(asks(5, { held: true, question: several }));
+  await panel.getByLabel('Your answer').focus();
+  await expect(panel.locator('.option[aria-pressed="true"]')).toHaveCount(2);
+  await expect(panel.locator('.hint')).toHaveText('1–3 Choose · ↵ Send · esc Answer none');
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-ask-several.png');
+
+  // AC-23: no options, words alone: a digit is part of them.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  await emit(asks(6, { held: true, question: { ...plans, options: [], text: line('How many days?') } }));
+  await page.keyboard.type('10');
+  await page.keyboard.press('Enter');
+  expect((await presses()).at(-1)).toEqual({ id: 60, kind: 'send', text: '10' });
+  // Another app takes the keyboard.
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  expect(await invoked(page, 'deep_ask_blur')).toEqual([{ id: 60 }]);
+
+  // AC-25 to AC-27: a tool nobody listed. No button allows it.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  const call = {
+    server: 'own', tool: 'look', cut: false, seen: true, warning: null, may_allow: true,
+    arguments: [line('"query": "invoice export"'), line('"folder": "/Users/sam/notes"', ['/Users/sam/notes'], ['a path'])],
+  };
+  // Before a click the card already says how it is allowed.
+  await emit(asks(7, { call }, [shaped, claims, onward]));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(panel.locator('.hint')).toHaveText('Click to answer, then A allows once · esc Refuse');
+  await expect(panel.locator('h2')).toHaveText('Let the agent use this tool once?');
+  await expect(panel.getByText(claims)).toBeVisible();
+  // R-71: the server's name in bold.
+  await expect(panel.locator('.ask strong')).toHaveText(['own']);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-ask-tool-unclicked.png');
+  await emit(asks(7, { held: true, call }, [shaped, claims, onward]));
+  await expect(panel.locator('.quiet')).toHaveText([shaped, 'What it sends']);
+  await expect(panel.locator('.row')).toHaveText(['Serverown', 'Toollook']);
+  await expect(panel.locator('.argument')).toHaveText(['"query": "invoice export"', '"folder": "/Users/sam/notes" · a path']);
+  await expect(panel.locator('.hint')).toHaveText('Press A to allow once · ↵ or esc Refuse');
+  await expect(panel.locator('.bar button')).toHaveText(['Refuse', 'Stop']);
+  await page.keyboard.press('a');
+  await page.keyboard.press('Meta+a');
+  await page.keyboard.press('Enter');
+  expect(await presses()).toEqual([{ id: 70, kind: 'allow' }, { id: 70, kind: 'other' }, { id: 70, kind: 'other' }, { id: 70, kind: 'enter' }]);
+  // The button refuses, and an `a` held down is not a new press.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  await panel.getByRole('button', { name: 'Refuse' }).click();
+  await page.keyboard.down('a');
+  await page.keyboard.down('a');
+  await page.keyboard.up('a');
+  expect(await presses()).toEqual([{ id: 70, kind: 'refuse' }, { id: 70, kind: 'allow' }, { id: 70, kind: 'other' }]);
+  await page.evaluate(() => getSelection().removeAllRanges());
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-ask-tool.png');
+  // The run's own Stop.
+  await panel.getByRole('button', { name: 'Stop' }).click();
+  expect(await invoked(page, 'card_draft_close')).toEqual([{ serial: 7 }]);
+
+  // AC-28: cut arguments say so, and all of them can be reached once shown.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  const long = Array.from({ length: 40 }, (_, i) => line(`"field ${i}": "${'word '.repeat(12)}"`));
+  await emit(asks(8, { held: true, call: { ...call, cut: true, arguments: long.slice(0, 5) } }, [shaped, claims, onward]));
+  await expect(panel.locator('.hint')).toHaveText('⌘K Show all · ↵ or esc Refuse');
+  await panel.getByRole('button', { name: 'Show all' }).click();
+  await page.keyboard.press('Meta+k');
+  expect((await presses()).filter((p) => p.kind === 'more')).toHaveLength(2);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-ask-cut.png');
+  // Their end counts as read only once it has been in view.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  await emit(asks(8, { held: true, call: { ...call, seen: false, arguments: long } }, [shaped, claims, onward]));
+  await expect(panel.locator('.hint')).toHaveText('Scroll to the end, then A allows once · ↵ or esc Refuse');
+  await settled(page);
+  await expect(page).toHaveScreenshot('pill-deep-ask-unread.png');
+  expect(await presses()).toEqual([]);
+  // The click on Show all left no key dead: End reads to the end, and back.
+  await page.keyboard.press('End');
+  await expect.poll(async () => (await presses()).map((p) => p.kind).sort()).toEqual(['other', 'seen']);
+  await page.keyboard.press('Home');
+  await expect.poll(() => panel.locator('.ask').evaluate((box) => box.scrollTop)).toBe(0);
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  await panel.locator('.ask').hover();
+  await page.mouse.wheel(0, 9000);
+  await expect(panel.locator('.argument').last()).toBeInViewport({ ratio: 1 });
+  await expect.poll(presses).toEqual([{ id: 80, kind: 'seen' }]);
+  expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  expect(await layoutProblems(page)).toEqual([]);
+  // Few enough to show uncut (8 lines, 400 characters), yet the last runs past the end of the card.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  const wide = Array.from({ length: 8 }, (_, i) => line(`"${i}": "${'W'.repeat(43)}"`));
+  await emit(asks(11, { held: true, call: { ...call, seen: false, arguments: wide } }, [shaped, claims, onward]));
+  await expect(panel.locator('.argument')).toHaveCount(8);
+  await expect(panel.locator('.quiet').first()).toBeInViewport({ ratio: 1 });
+  await expect(panel.locator('.argument').last()).not.toBeInViewport({ ratio: 1 });
+  await settled(page);
+  expect(await presses()).toEqual([]);
+  await page.keyboard.press('End');
+  await expect.poll(async () => (await presses()).filter((p) => p.kind === 'seen')).toEqual([{ id: 110, kind: 'seen' }]);
+  // And ones that fit are read as they show.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  await emit(asks(12, { call: { ...call, seen: false } }, [shaped, claims, onward]));
+  await expect.poll(presses).toEqual([{ id: 120, kind: 'seen' }]);
+
+  // AC-29: words of the mail, and no A.
+  await emit(asks(9, { held: true, call: { ...call, may_allow: false, warning: "This sends words from the mail, so you can't allow it. Refuse it and the agent goes on without it" } }, [shaped, claims, onward]));
+  await expect(panel.locator('.hint')).toHaveText('↵ or esc Refuse');
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-ask-private.png');
+});
+
+// Spec 507 slice 7b (AC-77, AC-86; R-65): the card before a project's tool servers start. Each part of
+// a command stands in marks of its own; no button allows, and `A` waits for the end of the card.
+test('pill-deep-servers', async ({ page }) => {
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  const panel = page.locator('#draft-panel');
+  const emit = (c) => page.evaluate((c) => window.__mockEmit('card', c), c);
+  const presses = async () => (await invoked(page, 'deep_ask_press')).map((p) => ({ id: p.id, ...p.press }));
+  const card = (serial, held, servers) => draftPanel({
+    serial, step: 'notice', title: 'Sample has 2 tool servers of its own', main: null, draft: null, working: 'deep', lines: [],
+    ask: { id: serial * 10, held, question: null, call: null, servers },
+  });
+  const two = {
+    servers: [
+      { name: 'notes', does: 'runs a program:', parts: ['npx', '-y', 'notes-server', 'an-argument-of-some-length\\u{a}wiki connects to: https://wiki.example'], sets: ['MODE=x'] },
+      { name: 'wiki', does: 'connects to:', parts: ['https://wiki.example/mcp'], sets: [] },
+    ],
+    not_used: [{ name: 'db', why: 'needs a key' }],
+    not_read: "Nor any server you added to Claude Code for this project only: HyperMe doesn't read that file",
+    after: [
+      "If you turned one of these off in your own Claude Code settings, HyperMe can't tell",
+      "A program can do anything you can do on this Mac, as soon as it starts. HyperMe decides which of its tools the agent may use, but can't see or stop what the program does by itself.",
+      'If you allow them, every deep task in Sample starts them. HyperMe asks again if these lines change, not if the program behind them does.',
+    ],
+    seen: false, may_allow: true,
+  };
+  // The page alone tells that the end was in view; the card is then drawn again as read, as Rust does.
+  const toldSeen = async (serial) => (await presses()).some((p) => p.id === serial * 10 && p.kind === 'seen');
+  const read = async (serial, held, servers) => {
+    await expect.poll(() => toldSeen(serial)).toBe(true);
+    await emit(card(serial, held, { ...servers, seen: true }));
+  };
+  // All of this one shows, so it is read as it stands. Until the page has told it, no hint offers A.
+  await emit(card(5, false, two));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(panel.locator('.hint')).toHaveText('Click to answer, then scroll down for A · esc Cancel');
+  await read(5, false, two);
+  expect(await panel.locator('.ask').evaluate((el) => el.scrollTop)).toBe(0);
+  await expect(panel.locator('.hint')).toHaveText('Click to answer, then A allows · esc Cancel');
+  await expect(panel.locator('.server').first().locator('.part')).toHaveText(['npx', '-y', 'notes-server', 'an-argument-of-some-length\\u{a}wiki connects to: https://wiki.example', 'MODE=x']);
+  // AC-86: one box for each part, however many lines it takes: a second box would read as a line of ours.
+  const boxes = await panel.locator('.part').evaluateAll((parts) => parts.map((part) => ({ boxes: part.getClientRects().length, height: part.offsetHeight })));
+  expect(boxes.map((part) => part.boxes)).toEqual(boxes.map(() => 1));
+  expect(boxes[3].height).toBeGreaterThan(boxes[0].height);
+  await expect(panel.locator('.bar button')).toHaveText(['Start without them', 'Cancel']);
+  await expect(panel.locator('a')).toHaveCount(0);
+  await page.keyboard.press('a');
+  expect((await presses()).filter((p) => p.kind !== 'seen')).toEqual([]);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-servers-unclicked.png');
+  await panel.locator('.server').first().click();
+  expect(await invoked(page, 'deep_ask_hold')).toEqual([{ id: 50 }]);
+
+  // Longer than the panel: its end counts as read only once it has been in view.
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  const many = { ...two, servers: Array.from({ length: 12 }, (_, i) => ({ ...two.servers[0], name: `notes${i}` })) };
+  await emit(card(6, true, many));
+  await expect(panel.locator('.hint')).toHaveText('Scroll down for A · ↵ Without them · esc Cancel');
+  await settled(page);
+  expect(await presses()).toEqual([]);
+  // One point short of its last line is not its end.
+  const last = await panel.locator('.ask').evaluate((el) => {
+    const line = el.querySelector('.end').previousElementSibling.getBoundingClientRect().bottom;
+    el.scrollTo(0, Math.floor(line - el.getBoundingClientRect().bottom) - 1);
+    return el.scrollTop;
+  });
+  expect(last).toBeGreaterThan(0);
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expect(await toldSeen(6)).toBe(false);
+  await page.keyboard.press('End');
+  await expect.poll(async () => (await presses()).map((p) => p.kind).sort()).toEqual(['other', 'seen']);
+  await read(6, true, many);
+  await expect(panel.locator('.hint')).toHaveText('A Allow and start · ↵ Without them · esc Cancel');
+
+  await emit(card(7, true, two));
+  await read(7, true, two);
+  await page.evaluate(() => { window.__mockInvokes.length = 0; });
+  await expect(panel.locator('.hint')).toHaveText('A Allow and start · ↵ Without them · esc Cancel');
+  await page.keyboard.press('a');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await panel.getByRole('button', { name: 'Start without them' }).click();
+  expect((await presses()).map((p) => p.kind)).toEqual(['allow', 'enter', 'esc', 'refuse']);
+  // Enter on Cancel cancels: it does not start the run without them.
+  await panel.getByRole('button', { name: 'Cancel' }).focus();
+  await page.keyboard.press('Enter');
+  expect(await invoked(page, 'card_draft_close')).toEqual([{ serial: 7 }]);
+  expect((await presses()).map((p) => p.kind)).toEqual(['allow', 'enter', 'esc', 'refuse', 'other']);
+  await page.evaluate(() => document.activeElement.blur());
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-servers.png');
+
+  // R-67: the start card's own button for them.
+  await emit(draftPanel({ serial: 8, step: 'confirm', title: 'Deep task · Sample', main: 'Start', more: 'Tool servers', draft: null, lines: ['Runs in your Claude Code', 'Counts against your Claude plan', 'Up to 10 min, or 20 if it asks you something', 'Also starts notes and wiki, which you allowed'] }));
+  await holdsKeys(page, '↵ Start · ⌘K Tool servers · esc Close');
+  await panel.getByRole('button', { name: 'Tool servers' }).click();
+  expect(await invoked(page, 'card_command_more')).toEqual([{ serial: 8 }]);
+  await settled(page);
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('pill-deep-start-servers.png');
 });
 
 // Spec 577 AC-2 (R-2; answer 4): each of the nine Draft states renders in the draft panel with

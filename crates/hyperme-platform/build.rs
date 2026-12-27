@@ -23,7 +23,7 @@ mod mac {
     /// The app's minimum macOS (`LSMinimumSystemVersion` in scripts/bundle-macos.sh); the same
     /// value as `MACOSX_DEPLOYMENT_TARGET` in .cargo/config.toml, so the Swift runtime and its
     /// concurrency library link from /usr/lib/swift instead of an `@rpath` back-deploy copy.
-    const MACOS_MIN: &str = "13.0";
+    const MACOS_MIN: &str = "14.2";
     /// Every function of the C interface (CInterface.swift); each must be a global symbol.
     const SYMBOLS: &[&str] = &[
         "hm_bubble_create",
@@ -36,6 +36,7 @@ mod mac {
         "hm_bubble_set_activity",
         "hm_bubble_set_level",
         "hm_bubble_set_countdown",
+        "hm_bubble_set_awake",
         "hm_bubble_set_drag_probe",
         "hm_bubble_focus",
         // Spec 1049: the native quick panel (QuickPanelCInterface.swift, interface.md).

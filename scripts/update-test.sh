@@ -26,7 +26,9 @@
 #       scenario: "Relaunch HyperMe", a setting's "Restart HyperMe", and the menu's "Check for
 #       updates…" and Install, each of which must end with HyperMe running again in a new process.
 #       The build trusts --key's public half and asks the loopback address of
-#       app/src-tauri/rig/tauri.rig.json for updates (e2e.yml builds it so). The tests are
+#       app/src-tauri/rig/tauri.rig.json for updates (e2e.yml builds it so). #1465: the setting's
+#       restart must also run the old process's Exit first and keep a dictation in progress, so
+#       the installed copy is given its permissions for it. The tests are
 #       scripts/rig-e2e-lib.sh's $reopen_tests; the report is <work>/reopen.tap.
 #
 # The verdict of `run` is rig/probe/verdict.sh's: green only when every check ran and passed exactly once.
@@ -48,6 +50,8 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 rig_hosted_guard scripts/update-test.sh
 # shellcheck source=rig/probe/verdict.sh
 . "$root/rig/probe/verdict.sh"
+# shellcheck source=rig/probe/grant.sh
+. "$root/rig/probe/grant.sh"
 
 UPGRADE="$root/crates/hyperme-platform/tests/fixtures/upgrade"
 INSTALLED="/Applications/HyperMe.app"
@@ -281,6 +285,16 @@ start_installed() {
   done
   [ -n "$pid" ] && driver_up
 }
+# allow_installed: stops the copy of the test before and gives the installed app the microphone and
+# the keys, without which it wires no dictation: opened by launchd, it has none of the shell's.
+# shellcheck disable=SC2329
+allow_installed() {
+  stop
+  grant "$(defaults read "$INSTALLED/Contents/Info" CFBundleIdentifier)" > "$work/grant.txt"
+  # The permission daemon reads its rows again when launchd starts it again.
+  sudo killall tccd 2> /dev/null
+  sleep 2
+}
 
 reopen() {
   binary="" key="" signer="" work=""
@@ -334,7 +348,8 @@ data_dir = "$work/data"
 logs_dir = "$work/logs"
 [speech]
 transcript = "water the plants"
-delay_ms = 120
+# Long, so the dictation of the settings' restart is still in progress when Restart is pressed.
+delay_ms = 10000
 [cleanup]
 text = "Water the plants."
 TOML

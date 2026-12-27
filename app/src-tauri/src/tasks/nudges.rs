@@ -1,100 +1,243 @@
-//! Nudges: the cards shown shortly before a meeting starts or a task is due.
+//! Alerts: what Hyper says on its own of a to-do or a meeting (specs/1291-alerts). What is planned,
+//! when it shows and its words are decided in `hyperme_core::alerts`; the moments are kept in the
+//! task store. Here is what the app remembers beside them.
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use hyperme_core::alerts::{self, Conditions, Enter, Input, PlanTime, Speaker, State};
+use hyperme_core::scheduler::Nudge;
+use hyperme_platform::task_store::AlertPlan;
 
 use super::*;
+use crate::pill::{AlertUp, AlertView, LaterView};
 
-/// A meeting is nudged this long before it starts (R-22, default 2 minutes).
-pub const MEETING_LEAD: Duration = Duration::minutes(2);
-/// A task with a due time is nudged this long before it (R-22, default 10 minutes).
-pub const DUE_LEAD: Duration = Duration::minutes(10);
 /// Where "Open Today" on a card goes.
 pub const TODAY_LINK: &str = "hyperme://home/today";
 
-/// When a task's due date and time fall, in the zone at `now`.
-fn due_at(
-    task: &hyperme_core::tasks::Task,
-    zone: &dyn Zone,
-    now: UtcDateTime,
-) -> Option<UtcDateTime> {
-    let due = task.due?;
-    let time = due.time?;
-    Some(
-        PlainDateTime::new(due.date, time)
-            .assume_offset(zone.offset_at(now))
-            .to_utc(),
-    )
+/// How long Today may take to show once opened ([`Alerts::asks_when`]).
+const ASKS_FOR: Duration = Duration::from_secs(10);
+
+/// How long a press that opens Today counts ([`Alerts::opens`]). Longer than a slow Mac takes to
+/// show Home: after it, an alert that rose meanwhile would be let go.
+const OPENS_FOR: Duration = Duration::from_secs(60);
+
+/// The alerts of this run of the app, over the store's rows.
+pub struct Alerts {
+    store: Arc<SqliteTaskStore>,
+    /// One plan or answer at a time, so an older plan never lands on a newer one or an answer.
+    planning: Mutex<()>,
+    kept: Mutex<Kept>,
 }
 
-/// The nudges still to come today: each meeting two minutes ahead and each open task with a
-/// due time ten minutes ahead. Only moments after `now`, so one already shown is not shown
-/// again when the list is computed anew.
-pub fn nudges_for(
-    meetings: &[sync::Meeting],
-    tasks: &[hyperme_core::tasks::Task],
-    now: UtcDateTime,
-    zone: &dyn Zone,
-) -> Vec<hyperme_core::scheduler::Nudge> {
-    use hyperme_core::scheduler::Nudge;
-    let mut nudges: Vec<Nudge> = meetings
-        .iter()
-        .map(|m| Nudge {
-            id: format!("meeting:{}", ms(m.start)),
-            at: m.start - MEETING_LEAD,
-            until: m.start,
-        })
-        .chain(
-            tasks
-                .iter()
-                .filter(|t| t.status == hyperme_core::tasks::Status::Open)
-                .filter_map(|t| {
-                    let due = due_at(t, zone, now)?;
-                    Some(Nudge {
-                        id: format!("task:{}", t.id),
-                        at: due - DUE_LEAD,
-                        until: due,
-                    })
-                }),
-        )
-        .filter(|n| n.at > now)
-        .collect();
-    nudges.sort_by_key(|n| n.at);
-    nudges.dedup_by(|a, b| a.id == b.id);
-    nudges
+#[derive(Default)]
+struct Kept {
+    /// The last plan, with the tasks and meetings it was made from: the rows hold no titles, so
+    /// with the store failing an alert takes its words from here.
+    plan: AlertPlan,
+    speaker: Speaker,
+    /// The last plan could not reach the store: said once in Diagnostics.
+    failing: bool,
+    /// When Today was opened to ask when the alert's to-dos come back (R-25), until it shows.
+    asks_when: Option<Instant>,
+    /// When the user asked for Today and what was up then, until it shows.
+    opening: Option<(Instant, Vec<String>)>,
+    /// When [`Alerts::came_back`] was last asked, Unix ms.
+    asked_ms: Option<i64>,
 }
 
-/// The card for nudge `id` at `now`: "Weekly planning in 2 min" with Join, or a task's title
-/// with its due time and Open Today. `None` when the meeting or task is gone.
-pub fn nudge_card(
-    id: &str,
-    meetings: &[sync::Meeting],
-    tasks: &[hyperme_core::tasks::Task],
-    now: UtcDateTime,
-    zone: &dyn Zone,
-) -> Option<crate::pill::AlertView> {
-    let minutes = |at: UtcDateTime| ((at - now).whole_seconds() + 59).max(60) / 60;
-    if let Some(start) = id.strip_prefix("meeting:") {
-        let start: i64 = start.parse().ok()?;
-        let m = meetings.iter().find(|m| ms(m.start) == start)?;
-        let join = m.url.as_deref().filter(|u| u.starts_with("https://"));
-        return Some(crate::pill::AlertView {
-            title: format!("{} in {} min", m.title, minutes(m.start)),
-            detail: format!("{}–{}", hhmm(m.start, zone), hhmm(m.end, zone)),
-            action: if join.is_some() { "Join" } else { "Open Today" }.to_owned(),
-            link: Some(join.unwrap_or(TODAY_LINK).to_owned()),
-            copy: None,
-        });
+/// What the app does now about the alert ([`Alerts::say`]).
+#[derive(Debug)]
+pub struct Said {
+    /// These had their time: [`Alerts::left`] as let go.
+    pub let_go: Vec<String>,
+    /// The card to have on screen, and what it is about; `None` for none.
+    pub alert: Option<(AlertView, AlertUp)>,
+    /// The morning card on screen had its time as the to-dos' alert, and goes (R-12).
+    pub over: bool,
+    /// What is up holds no keys (R-13).
+    pub clicks: bool,
+    pub mark: Vec<String>,
+    pub unmark: Vec<String>,
+    /// Ask again after this.
+    pub again: Option<Duration>,
+}
+
+impl Alerts {
+    pub fn new(store: Arc<SqliteTaskStore>) -> Self {
+        Alerts {
+            store,
+            planning: Mutex::default(),
+            kept: Mutex::default(),
+        }
     }
-    let task_id: TaskId = id.strip_prefix("task:")?.parse().ok()?;
-    let task = tasks
-        .iter()
-        .find(|t| t.id == task_id && t.status == hyperme_core::tasks::Status::Open)?;
-    let due = due_at(task, zone, now)?;
-    Some(crate::pill::AlertView {
-        title: task.title.clone(),
-        detail: format!("Due at {} · in {} min", hhmm(due, zone), minutes(due)),
-        action: "Open Today".to_owned(),
-        link: Some(TODAY_LINK.to_owned()),
-        copy: None,
-    })
+
+    fn kept(&self) -> MutexGuard<'_, Kept> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Plans again from the store, or from the last plan while the store fails. Returns when what
+    /// waits changes by itself: each moment that comes, or has nothing more to say.
+    pub fn plan(&self, time: &dyn PlanTime) -> Vec<Nudge> {
+        let _one = self.planning.lock().unwrap_or_else(PoisonError::into_inner);
+        let planned = self.store.plan_alerts(time);
+        let now = time.plan_now();
+        let mut kept = self.kept();
+        match planned {
+            Ok(plan) => {
+                kept.plan = plan;
+                kept.failing = false;
+            }
+            Err(e) => {
+                if !std::mem::replace(&mut kept.failing, true) {
+                    tracing::warn!("alerts: planned from memory, the task store failed: {e}");
+                }
+                alerts::follow_zone(&mut kept.plan.tasks, now, time);
+                let plan = &kept.plan;
+                let wanted = alerts::wanted(&plan.tasks, &plan.meetings, &plan.rows, time);
+                kept.plan.rows = alerts::reconcile(&plan.rows, &wanted, now);
+            }
+        }
+        alerts::next(&kept.plan.rows)
+            .into_iter()
+            .flat_map(|row| {
+                [Some(row.at), row.until]
+                    .into_iter()
+                    .flatten()
+                    .filter(|at| *at > now)
+                    .map(|at| Nudge {
+                        id: row.key.clone(),
+                        at,
+                    })
+            })
+            .collect()
+    }
+
+    /// Whether a put-off to-do of the last plan came back since this was last asked
+    /// (specs/1291-alerts, R-33). The first time nothing did: the lists are not read yet.
+    pub fn came_back(&self, now: UtcDateTime) -> bool {
+        let now_ms = ms(now);
+        let mut kept = self.kept();
+        let since = kept.asked_ms.replace(now_ms).unwrap_or(now_ms);
+        let mut reminders = kept.plan.tasks.iter().filter_map(|t| t.remind);
+        reminders.any(|r| r.is_ahead(since) && !r.is_ahead(now_ms))
+    }
+
+    /// What the alert should be now, with `up` the moments of the one on screen. `rules`: what the
+    /// choices of Later, while they are open ([`Conditions::choosing`]), count days by.
+    pub fn say(
+        &self,
+        up: &[String],
+        conditions: Conditions,
+        input: Input,
+        time: &dyn PlanTime,
+        rules: &DayRules,
+    ) -> Said {
+        let mut kept = self.kept();
+        let Kept { plan, speaker, .. } = &mut *kept;
+        let at = time.plan_now();
+        let now = alerts::Now {
+            conditions,
+            at,
+            instant: Instant::now(),
+            input,
+        };
+        let said = speaker.say(&plan.rows, &plan.tasks, &plan.meetings, up, &now);
+        let alert = said.alert.map(|view| {
+            let words = alerts::words(&view, said.while_away, at, time);
+            let join = match view.enter {
+                Enter::Join(meeting) => alerts::join_link(meeting),
+                Enter::OpenToday => None,
+            };
+            let ahead = alerts::only_ahead(&view);
+            let todos: Vec<_> = view.todos.iter().map(|task| task.id).collect();
+            let later = (!todos.is_empty()).then(|| LaterView {
+                todos: todos.clone(),
+                choices: if conditions.choosing {
+                    let due = ahead.and_then(|task| alerts::due_at(task, time));
+                    alert_choices(due.map(|due| alerts::hour(due, time)), at, time, rules)
+                } else {
+                    Vec::new()
+                },
+            });
+            let card = AlertView {
+                title: words.title,
+                detail: words.detail,
+                action: if join.is_some() { "Join" } else { "Open Today" }.to_owned(),
+                link: Some(join.unwrap_or(TODAY_LINK).to_owned()),
+                copy: None,
+                later,
+            };
+            let up = AlertUp {
+                joins: join.map(|_| alerts::joins(&view)),
+                ahead: ahead.and_then(alerts::ahead_key),
+                keys: view.keys,
+                clicks: said.clicks,
+                todos,
+                choosing: None,
+            };
+            (card, up)
+        });
+        Said {
+            let_go: said.let_go,
+            alert,
+            over: said.over,
+            clicks: said.clicks,
+            mark: said.mark,
+            unmark: said.unmark,
+            again: said.again,
+        }
+    }
+
+    /// The to-dos' moments that wait now, for the morning card (R-12).
+    pub fn waiting_todos(&self, now: UtcDateTime) -> Vec<String> {
+        alerts::waiting_todos(&self.kept().plan.rows, now)
+    }
+
+    /// The moments `keys` were answered or let go: written down now.
+    pub fn left(&self, keys: &[String], state: State, now: UtcDateTime) {
+        let _one = self.planning.lock().unwrap_or_else(PoisonError::into_inner);
+        {
+            let mut kept = self.kept();
+            for key in keys {
+                kept.plan.rows = alerts::close(&kept.plan.rows, key, state, now);
+            }
+        }
+        for key in keys {
+            self.store.close_alert(key, state, now);
+        }
+    }
+
+    /// Today opens now to ask when the alert's to-dos come back: that look at it lets nothing go
+    /// (R-25).
+    pub fn asks_when(&self) {
+        self.kept().asks_when = Some(Instant::now());
+    }
+
+    /// The user asked for Today: the look that follows, once it is on screen, lets go only of what
+    /// is up now (R-9).
+    pub fn opens(&self) {
+        let mut kept = self.kept();
+        kept.opening = Some((Instant::now(), kept.speaker.shown().to_vec()));
+    }
+
+    /// Today is on screen, opened by the user: what the alert showed when they asked for it is let go
+    /// (R-9); with no [`Alerts::opens`] before, as from Home's own sidebar, what it shows now. Returns
+    /// whether any was.
+    pub fn looked(&self, now: UtcDateTime) -> bool {
+        let shown = {
+            let mut kept = self.kept();
+            let asks = kept.asks_when.take();
+            let opening = kept.opening.take();
+            if asks.is_some_and(|at| at.elapsed() < ASKS_FOR) {
+                return false;
+            }
+            let opening = opening.filter(|(at, _)| at.elapsed() < OPENS_FOR);
+            kept.speaker.looked(opening.map(|(_, up)| up))
+        };
+        self.left(&shown, State::LetGo, now);
+        !shown.is_empty()
+    }
 }
 
 // --- Home's Today (slice 8) -----------------------------------------------------------------

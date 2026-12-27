@@ -384,14 +384,14 @@ expect 0 "AC-29: a run with a check missing ends its report non-zero" exit_line 
 expect 0 "AC-29: a run with every listed check ok ends its report '# exit 0'" exit_line "$scratch/checks.txt" "# exit 0"
 
 # Issue 960: every event the gesture helper posts has its modifier flags set on the line before,
-# to none or to one written-out mask (#1028's ⌘Tab), so a modifier left in the HID system state
+# to none or to written-out masks (#1028's ⌘Tab, #1493's ⇧⌥Space), so a modifier left in the HID system state
 # (the app's own ⌘V) never rides on a key or a click. Read from the source, which this Linux job cannot build.
-bare_posts() { # <swift file>: each post has `<same event>.flags = []` (or `= .maskX`) alone on the line before
+bare_posts() { # <swift file>: each post has `<same event>.flags = []` (or `= .maskX`, `= [.maskX, .maskY]`) alone on the line before
   awk '/^[[:space:]]*\/\// { prev = $0; next }
        /\.post[[:space:]]*\(|postToPid|CGEventPost|tapPostEvent/ {
          n++
          recv = $0; sub(/^[[:space:]]*/, "", recv); sub(/\??\.post.*/, "", recv)
-         want = "^[[:space:]]*" recv "\\??\\.flags = (\\[\\]|\\.mask[A-Za-z]+)$"
+         want = "^[[:space:]]*" recv "\\??\\.flags = (\\[\\]|\\.mask[A-Za-z]+|\\[\\.mask[A-Za-z]+(, \\.mask[A-Za-z]+)*\\])$"
          if (recv !~ /^[A-Za-z_][A-Za-z0-9_]*$/ || prev !~ want) bad++
        }
        { prev = $0 }
@@ -400,6 +400,34 @@ bare_posts() { # <swift file>: each post has `<same event>.flags = []` (or `= .m
 here="$(cd "$(dirname "$0")/.." && pwd -P)"
 expect 0 "issue 960: every event the gesture helper posts carries no modifier" bare_posts "$here/rig/fixture/Gesture.swift"
 expect 0 "issue 960: every event the probe posts carries no modifier" bare_posts "$here/rig/probe/Probe.swift"
+# #1221: macOS refuses an event whose sender has ended by the time it handles it, so the helper stays
+# after each press and release until the button reads that way. rig/fixture/test-button-wait.sh holds
+# how it waits (on a Mac); this holds that every press and release goes through it, with the real button.
+stays_for_button() { # <swift file>
+  awk '/^[[:space:]]*\/\// { next }
+       /^func post\(/ { inpost = 1 } inpost && /event\?\.post\(/ { sent = 1 }
+       inpost && sent && $0 == "    stayFor(event?.type)" { post = 1 } /^}/ { inpost = 0 }
+       want != "" { if ($0 == "    stayFor(" want ")") drag++; want = "" }
+       /^    send\(\.leftMouse(Down|Up),/ { want = $0; sub(/^    send\(/, "", want); sub(/,.*/, "", want) }
+       reading && index($0, "[CGEventSourceStateID.hidSystemState, .combinedSessionState].allSatisfy { CGEventSource.buttonState($0, button: .left) == down }") { real++ }
+       { reading = ($0 == "func buttonReads(_ down: Bool) -> Bool {") }
+       index($0, "reads: (Bool) -> Bool = buttonReads,") { real++ }
+       index($0, "clock: () -> Double = { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e6 },") { real++ }
+       { last = $0 }
+       END { exit !(post && drag == 2 && real == 3 && last == "exit(status())") }' "$1"
+}
+expect 0 "#1221: the gesture helper stays for each press and release" stays_for_button "$here/rig/fixture/Gesture.swift"
+for gone in 'stayFor(event?.type)' 'stayFor(.leftMouseDown)' 'stayFor(.leftMouseUp)' '.allSatisfy' '= buttonReads,' 'exit(status())'; do
+  grep -vF "$gone" "$here/rig/fixture/Gesture.swift" > "$scratch/no-wait.swift" || true
+  expect 1 "#1221: the helper without \`$gone\` is caught" stays_for_button "$scratch/no-wait.swift"
+done
+early_wait() { awk '/^    stayFor\(event\?\.type\)$/ { next } /^    event\?\.post\(/ { print "    stayFor(event?.type)" } { print }' "$1"; }
+early_wait "$here/rig/fixture/Gesture.swift" > "$scratch/no-wait.swift"
+expect 1 "#1221: a helper that waits before it posts is caught" stays_for_button "$scratch/no-wait.swift"
+awk '{ print } /^func buttonReads/ { print "    return true" }' "$here/rig/fixture/Gesture.swift" > "$scratch/no-wait.swift"
+expect 1 "#1221: a helper that never reads the button is caught" stays_for_button "$scratch/no-wait.swift"
+sed 's|(CLOCK_UPTIME_RAW)) / 1e6|(CLOCK_UPTIME_RAW))|' "$here/rig/fixture/Gesture.swift" > "$scratch/no-wait.swift"
+expect 1 "#1221: a helper whose 2 s are not 2 s is caught" stays_for_button "$scratch/no-wait.swift"
 refused() { printf '%b' "$1" > "$scratch/g.swift"; ! bare_posts "$scratch/g.swift"; }
 expect 0 "issue 960: a post with no flags line before it is refused" refused 'event.flags = []\nevent.post(tap: at)\nevent.post(tap: at)\n'
 expect 0 "issue 960: a flags line in a comment does not count" refused '// event.flags = []\nevent.post(tap: at)\n'
@@ -408,6 +436,8 @@ expect 0 "#1028: flags taken from a variable are refused" refused 'event.flags =
 written() { printf '%b' "$1" > "$scratch/g.swift"; bare_posts "$scratch/g.swift"; }
 expect 0 "#1028: a written-out mask is allowed" written 'tab.flags = .maskCommand\ntab.post(tap: at)\n'
 expect 0 "issue 960: a post written another way is counted" refused 'event.flags = []\nevent.post(tap: at)\nCGEventPost(at, e)\n'
+expect 0 "#1493: written-out masks are allowed" written 'event.flags = [.maskShift, .maskAlternate]\nevent.post(tap: at)\n'
+expect 0 "#1493: a variable among the masks is refused" refused 'event.flags = [.maskShift, held]\nevent.post(tap: at)\n'
 # --- AC-8b-1: the soak -------------------------------------------------------------------------
 # soak_verdict <traced> <KiB at the 5th> <KiB at the 30th> <crash files>: 0 ok, 1 red, 3 not
 # measured (never green).
@@ -654,6 +684,20 @@ body_unreported_fails() {
   grep -qx -- '- live::two: failed' "$scratch/body2.out" && ! grep -q awaiting "$scratch/body2.out"
 }
 expect 0 "the tracking issue names an awaiting check that never reported as failed" body_unreported_fails
+# Issue 1285: the same with the line as `not_ok` writes it, not as a test imagines it: each reader of
+# "reported 0 times, not once" must know it.
+unreported_by_not_ok() { # <reader> <want its status>
+  local got=0
+  (tap="$scratch/real.tap" failures=0; printf '# live\nok one\n' > "$tap"; not_ok two "reported 0 times, not once" > /dev/null)
+  case $1 in
+    tracking_body) AWAITING="$scratch/awaiting-two.txt" tracking_body "$scratch/real.tap" | grep -qx -- '- live::two: failed' || got=1 ;;
+    *) "$1" "$scratch/real.tap" two || got=1 ;;
+  esac
+  [ "$got" = "$2" ]
+}
+expect 0 "issue 1285: a check that never reported is not its own not ok" unreported_by_not_ok awaited 1
+expect 0 "issue 1285: a check that never reported is read as such in the merge" unreported_by_not_ok not_reported 0
+expect 0 "issue 1285: a check that never reported is failed in the tracking issue" unreported_by_not_ok tracking_body 0
 real_live_list() { # the repository's own list reads, and each live name on it is a listed check
   local names t
   names=$(AWAITING="$root/rig/awaiting-checks.txt" awaiting_names live) || return 1
@@ -747,11 +791,39 @@ expect 1 "R-9: a warm-up of cleanup's host alone is red" \
 expect 1 "R-9: a command key press that never landed is red" \
   warm_verdict 4399 rig-scored "$fn_ok" '[{"port":4399,"hit":"models"}]'
 expect 1 "R-9: the rig's requests unread is red" warm_verdict 4399 rig-scored "" ""
+# #1559: the rounds of rig/fixture/KeyFilter.swift: <taken> <lost> <left out> <clean of each Escape round> [<one more Escape round> <its result>]
+key_filter_rounds() {
+  local i
+  {
+    printf 'kind\tgap us\tresult\tsaid\twait ms\n'
+    for ((i = 0; i < $1; i++)); do printf 'press\t0\ttaken\t\t3\n'; done
+    for ((i = 0; i < $2; i++)); do printf 'release\t150\tlost\tlet go by 1 more\t-\n'; done
+    for ((i = 0; i < $3; i++)); do printf 'typed\t0\tleft out: refused\t\t-\n'; done
+    for ((i = 0; i < $4; i++)); do printf 'after\t-\tclean\t2 down, 2 up\t-\nagain\t-\tclean\tevent Key(Escape)\t-\n'; done
+    [ -z "${5:-}" ] || printf '%s\t-\t%s\t1 up, 2 down, 2 up\t-\n' "$5" "$6"
+  } > "$scratch/key-filter.tsv"
+  key_filter_verdict "$scratch/key-filter.tsv"
+}
+expect 0 "#1559: no click or key lost behind the closing key is green" key_filter_rounds 48 0 0 8
+expect 0 "#1559: a few rounds left out are still green" key_filter_rounds 40 0 8 6
+expect 1 "#1559: one release lost is red" key_filter_rounds 47 1 0 8
+expect 1 "#1559: an Escape that leaks to another app is red" key_filter_rounds 48 0 0 7 after leaked
+expect 1 "#1559: an Escape swallowed after the close is red" key_filter_rounds 48 0 0 7 after swallowed
+expect 1 "#1559: an Escape the next filter did not take is red" key_filter_rounds 48 0 0 7 again 'not taken'
+expect 1 "#1559: too few rounds is red, never green" key_filter_rounds 39 0 9 8
+expect 1 "#1559: Escape checked too few times is red" key_filter_rounds 48 0 0 5
+expect 1 "#1559: rounds never made are red" key_filter_verdict "$scratch/no-key-filter.tsv"
 expect 0 "#1224: two real presses with their waits are green" press_wait_verdict "0 43400"
 expect 1 "#1224: a real press with no press time is red" press_wait_verdict "1700 none"
 expect 1 "#1224: a wait from another clock is red" press_wait_verdict "1700 2295438063920"
 expect 1 "#1224: one press traced of two is red" press_wait_verdict "1700"
 expect 1 "#1224: waits not read are red" press_wait_verdict ""
+expect 0 "#1567: the selected text sent by a real shift-return is green" include_key_verdict "0 1 0"
+expect 1 "#1567: the selected text sent before the key is red" include_key_verdict "1 2 0"
+expect 1 "#1567: a key that sends nothing is red" include_key_verdict "0 0 0"
+expect 1 "#1567: a key the app in front gets too is red" include_key_verdict "0 1 1"
+expect 1 "#1567: requests not read are red" include_key_verdict " 0"
+expect 1 "#1567: no card is red" include_key_verdict ""
 
 expect 0 "#1061: Home fitted onto the display is green" home_on_screen_verdict "304 40 720 480 0 0 1024 768" "40 720 480"
 expect 1 "#1061: Home centred instead of moved the least is red" home_on_screen_verdict "152 144 720 480 0 0 1024 768" "40 720 480"
@@ -939,6 +1011,13 @@ expect 1 "#1221: a start whose first real click does not wait is red" every_star
 # shellcheck disable=SC2016 # written as is
 grep -vF 'sleep "$SETTLED_S"' "$root/scripts/rig-live.sh" > "$scratch/no-wait.sh"
 expect 1 "#1221: the mail row's check without that wait is caught" waits_before_hover "$scratch/no-wait.sh"
+# #1493: the round in the password field leaves the text field empty, and in an empty field the caret
+# is at its start whether or not the click landed (run 51927196640).
+# shellcheck disable=SC2016 # the script's own words, written as is
+letter_before_outside() { # <rig-live.sh>
+  sed -n '/d="\$ask_box\/outside"$/,/click_outside "\$d"/p' "$1" | grep -qx '    "$gesture" key a hid'
+}
+expect 0 "#1493: the click outside is made in a field that holds a letter" letter_before_outside "$root/scripts/rig-live.sh"
 expect 0 "#1221: a settled app is one up for 20 s" grep -qx 'SETTLED_S=20' "$root/scripts/rig-live.sh"
 # <reads> is what the button reads, one a time, the last one for good; `-` cannot be read.
 click_ended() { # <reads> <want word> <want status> <want in the reason>
@@ -998,6 +1077,10 @@ expect 0 "#1221: a stuck one is read before it is freed, and then not blamed on"
 expect 0 "#1221: one that cannot be freed stays named" block_is yes 0 "down" "lost 3 1"
 expect 0 "#1221: with the fixture not under the point nothing is clicked" block_is no 0 "up" "none 0 0"
 expect 0 "#1221: a click that was not posted has no word" block_is yes 1 "up" "none 0 0"
+expect 0 "#1221: one posted but not taken by the system (status 3) is read, not left out" block_is yes 3 "$downs down down up" "lost 2 0"
+expect 0 "#1221: a press the system never took is not a click that ended well" block_is yes 3 "up" "untaken 0 0"
+untaken_red() { local got=0 why; echo untaken > "$scratch/untaken.txt"; why=$(start_click_verdict "$scratch/untaken.txt") || got=$?; [ "$got" = 1 ] && [[ "$why" == "#1221: "*"not taken"* ]]; }
+expect 0 "#1221: that click is red, by its number" untaken_red
 late_said() { (tap="$scratch/late.tap" tick=0; : > "$tap"; echo 0 > "$scratch/n"
   # shellcheck disable=SC2329 # called by name_stuck_click
   button_state() { local n; n=$(cat "$scratch/n"); echo $((n + 1)) > "$scratch/n"; if [ "$n" -lt 2 ]; then echo down; else echo up; fi; }
@@ -1024,6 +1107,62 @@ expect 0 "#1221: the click's own line is written by the real gesture wrapper" gr
 # shellcheck disable=SC2016 # the script's own line, written as is
 forgets() { sed -n '/^start_app() {/,/^}/p' "$root/scripts/rig-live.sh" | grep -qxF '  : > "$stuck_clicks"'; }
 expect 0 "#1221: a new start of the app forgets the last one's stuck clicks" forgets
+# --- A click asked for and not made (runs 52054337583, 52064110191) ----------------------------
+from_live() { sed -n "/^$1() {/,/^}/p" "$root/scripts/rig-live.sh"; }
+missed_begin() {
+  tap="$scratch/miss.tap" missed_clicks="$scratch/missed.txt" stuck_clicks="" failures=0 work="$scratch"
+  : > "$tap"; : > "$missed_clicks"; rm -f "$missed_clicks.told"
+}
+miss_reported() ( # a green verdict after a missed click is red and says so; so is the next check
+  missed_begin
+  report_check before true > /dev/null
+  missed_click "over the field" 2> /dev/null
+  forget_told_clicks # a start of the app before any report
+  report_check first true > /dev/null
+  report_check second true > /dev/null
+  forget_told_clicks # the next start, once reported
+  report_check after true > /dev/null
+  [ "$(grep -E '^(not )?ok ' "$tap" | tr '\n' ' ')" = "ok before not ok first not ok second ok after " ] \
+    && [ "$(grep -c '^#   a click was asked for and not made: over the field; *$' "$tap")" = 2 ]
+)
+expect 0 "a click not made turns its run's checks red, green verdicts too, and no later run's" miss_reported
+miss_after_report() ( # a miss after a report, in the same start, names itself only
+  missed_begin
+  missed_click one 2> /dev/null
+  report_check first true > /dev/null
+  missed_click two 2> /dev/null
+  report_check second true > /dev/null
+  grep -A1 '^not ok second$' "$tap" | grep -q 'not made: two;' && ! grep -A1 '^not ok second$' "$tap" | grep -q 'one'
+)
+expect 0 "a click not made after a report is told without the ones already told" miss_after_report
+miss_unmeasured() ( missed_begin; missed_click x 2> /dev/null; report_check c eval 'echo "not measured: y"; (exit 3)' > /dev/null; grep -qx 'not ok c' "$tap" )
+expect 0 "a check not measured after a click not made is red" miss_unmeasured
+# shellcheck disable=SC2329 # called by the script's own functions
+fixture_clicks() { # <points right of the field's edge that are free, from> <gesture's status>
+  free=$1 ends=$2
+  flog="$scratch/miss-flog"; echo "ready pid=1 field=240,330,520,28" > "$flog"; : > "$scratch/miss-clicked"
+  fixture_under() { [ "$1" -ge $((240 + free)) ]; }
+  window_at() { echo "hyperme (1) layer 25 'Tauri App'"; }
+  posted() { echo "$*" >> "$scratch/miss-clicked"; return "$ends"; }
+  sleep() { :; }
+  until_n() { shift; "$@"; }
+  fx() { :; }
+  gesture=posted
+  eval "$(from_live field_centre)"; eval "$(from_live click_beside)"; eval "$(from_live front)"
+}
+beside_free() ( missed_begin; fixture_clicks 400 0; click_beside "$scratch/beside" 44; [ "$(cat "$scratch/beside")" = yes ] && [ "$(cat "$scratch/miss-clicked")" = "click 644 344" ] && [ ! -s "$missed_clicks" ] )
+expect 0 "a click beside a card is made in the first free part of the field" beside_free
+beside_covered() ( missed_begin; fixture_clicks 900 0; click_beside "$scratch/beside" 44 2> /dev/null; [ "$(cat "$scratch/beside")" != yes ] && [ ! -s "$scratch/miss-clicked" ] && [ -s "$missed_clicks" ] )
+expect 0 "with the whole field covered no click is made, and that is a missed one" beside_covered
+front_beside() ( missed_begin; fixture_clicks 300 0; front > /dev/null 2>&1; [ "$(cat "$scratch/miss-clicked")" = "click 544 344" ] && [ ! -s "$missed_clicks" ] )
+expect 0 "front clicks beside a card that covers the middle of the field" front_beside
+front_covered() ( missed_begin; fixture_clicks 900 0; front > /dev/null 2>&1; [ -s "$missed_clicks" ] )
+expect 0 "front that finds no free part of the field is a missed click" front_covered
+expect 1 "no gesture's skip is only a line in the report" grep -nE 'say .*no click' "$root/scripts/rig-live.sh" "$root/scripts/rig-live-lib.sh"
+# shellcheck disable=SC2016 # the script's own line, written as is
+start_forgets_told() { from_live start_app | grep -qxF '  forget_told_clicks'; }
+expect 0 "a new start of the app forgets the missed clicks already told" start_forgets_told
+
 # The real wrapper, with stand-ins for what it calls: a gesture that failed is still a failure.
 wrapper_status() {
   (
@@ -1035,11 +1174,45 @@ wrapper_status() {
     logged_gesture click 1 2
   )
 }
+gesture_said() ( # what the helper said about #1221 goes to the report; the caller still gets its output
+  # shellcheck disable=SC2329 # called by logged_gesture
+  fails() { echo "1 2"; echo "gesture: #1221: the system took the release 412 ms late" >&2; return 0; }
+  wrapper_status() (
+    work="$scratch" tap="$scratch/w.tap" clicks="$scratch/w-clicks.tsv" stuck_clicks="$scratch/stuck.txt"
+    last_check=x last_prompt=down last_gesture=x gesture_bin=fails
+    # shellcheck disable=SC2329 # these are called by logged_gesture
+    { rw() { echo "pointer 1 2 left up"; }; desktop_prompt() { echo down; }; front_app() { echo x; }; window_at() { echo x; }; }
+    eval "$(sed -n '/^logged_gesture() {/,/^}/p' "$root/scripts/rig-live.sh")"
+    logged_gesture dock 1
+  )
+  : > "$scratch/w.tap"
+  [ "$(wrapper_status 2> /dev/null)" = "1 2" ] && grep -qxF '#   #1221: the system took the release 412 ms late: dock 1' "$scratch/w.tap"
+)
+expect 0 "#1221: a release the system took late is in the report" gesture_said
 status_kept() { local got=0; wrapper_status || got=$?; [ "$got" = 4 ]; }
 expect 0 "#1221: a click that was not posted is told to its caller" status_kept
+wrapper_misses() { : > "$scratch/missed.txt"; missed_clicks="$scratch/missed.txt" wrapper_status 2> /dev/null; grep -q '^click 1 2 ended with 4' "$scratch/missed.txt"; }
+expect 0 "a click whose gesture failed is a missed one, whatever its caller does with the status" wrapper_misses
 # shellcheck disable=SC2016 # the script's own words, written as is
-start_click_said() { [ "$(grep -cxF 'say "#   $(start_click_verdict "$work/start-click.txt")"' "$1")" = 1 ]; }
-expect 0 "#1221: the report says once how the click in a start ended" start_click_said "$root/scripts/rig-live.sh"
+start_click_checked() { [ "$(grep -cxF 'report_check click_at_start_lets_go start_click_verdict "$work/start-click.txt"' "$1")" = 1 ]; }
+expect 0 "#1221: how the click in a start ended is a check, reported once" start_click_checked "$root/scripts/rig-live.sh"
+# The run's exit line, from that click's word on.
+start_click_exit() { # <word> <want>
+  (
+    tap="$scratch/sce.tap" work="$scratch/sce" stuck_clicks="" failures=0
+    mkdir -p "$work"
+    echo "$1" > "$work/start-click.txt"
+    echo "# live" > "$tap"
+    echo live::click_at_start_lets_go > "$scratch/sce.txt"
+    eval "$(grep '^report_check click_at_start_lets_go ' "$root/scripts/rig-live.sh")" > /dev/null
+    live_close "$scratch/sce.txt" > /dev/null
+    [ "$(tail -1 "$tap")" = "$2" ] && grep -q '^#   #1221: ' "$tap"
+  )
+}
+expect 0 "#1221: a click in a start that let go leaves the run green" start_click_exit up "# exit 0"
+for word in late lost untaken; do
+  expect 0 "#1221: a click in a start that ended '$word' makes the run red" start_click_exit "$word" "# exit 1"
+done
 printf 'live::one\nlive::two\n' > "$scratch/checks-sc.txt"
 printf '# live\n#   #1221: 1 click, 1 stuck\nok one\nnot ok two\n' > "$scratch/sc1.tap"
 printf '# live\n#   #1221: 1 click, 0 stuck\nok one\nok two\n' > "$scratch/sc2.tap"
@@ -1071,7 +1244,7 @@ menu_keys_files() {
   local d=$1 row='{"depth":2,"id":"row:mail:14","selected":false,"frame":[520,340,400,28]}' more='{"depth":3,"id":"more:mail:14"}'
   local task='{"depth":2,"id":"row:task:3","selected":false,"frame":[520,312,400,28]}'
   local drawn='{"depth":2,"id":"row:mail:14","selected":true,"frame":[520,340,400,28]}'
-  local menu='{"depth":0,"role":"AXMenu"}\n{"depth":1,"role":"AXMenuItem","title":"Summarise in Chat"}\n{"depth":1,"role":"AXMenuItem","title":"Open in HyperMe"}\n{"depth":1,"role":"AXMenuItem","title":"Not now"}\n'
+  local menu='{"depth":0,"role":"AXMenu"}\n{"depth":1,"role":"AXMenuItem","title":"Summarise in Chat"}\n{"depth":1,"role":"AXMenuItem","title":"Open in HyperMe"}\n{"depth":1,"role":"AXMenuItem","title":"Remind me later"}\n{"depth":1,"role":"AXMenuItem","title":"Not now"}\n'
   mkdir -p "$d"
   printf '%s\n%s\n' "$task" "$row" > "$d/opened.jsonl"
   printf '%s\n%s\n%s\n' "$task" "$drawn" "$more" > "$d/selected.jsonl"
@@ -1120,7 +1293,7 @@ menu_keys_status() { # <want status> [fault]
   menu_keys_verdict "$scratch/menu-keys" > "$scratch/menu-keys.out" 2>&1 || got=$?
   [ "$got" = "$1" ]
 }
-expect 0 "AC-8: real ↓, ⇧↵, ↓ ↓ ↓ ↵, ⌘Z and Esc on the panel, none in the fixture, ⇧↵ with nothing selected in it, is ok" menu_keys_status 0
+expect 0 "AC-8: real ↓, ⇧↵, ↓ ↓ ↓ ↓ ↵, ⌘Z and Esc on the panel, none in the fixture, ⇧↵ with nothing selected in it, is ok" menu_keys_status 0
 for fault in selected_at_open no_select no_menu not_hidden not_undone no_menu2 menu_stays panel_closed leaked not_passed passed_twice menu_on_nothing click_at_open click_when_selected no_letgo no_letgo_read letter_swallowed letter_twice no_keys_log nomail not_drawn two_drawn drawn_at_open drawn_after_letgo; do
   expect 0 "AC-8: the panel's keys with '$fault' is red" menu_keys_status 1 "$fault"
 done
@@ -1130,12 +1303,32 @@ expect 0 "AC-8: no tree after a click on Hyper is not measured (the panel's keys
 # good_folder <check> <folder>: what a passing run 2e keeps for that check; each case breaks one
 # thing in a fresh copy.
 s5_state() { printf 'state t active=%s key=%s front=1 responder=text sel=%s text=%s secure=0\n' "$1" "$2" "$3" "$4"; }
+s5_secure() { printf 'state t active=1 key=1 front=1 responder=secure sel=none text=0 secure=%s secureinput=%s\n' "$1" "${2:-1}"; }
 good_folder() {
   local d=$2 n
   rm -rf "$d"
   mkdir -p "$d"
   printf '{"id":"tab:todo","value":1,"frame":[0,0,60,20]}\n{"id":"ask","role":"AXTextField","value":"","frame":[0,300,300,30]}\n' > "$d/opened.jsonl"
   case "$1" in
+    asks)
+      : > "$d/asked"
+      echo yes > "$d/clicked-1"
+      echo yes > "$d/clicked-2"
+      echo yes > "$d/clicked-3"
+      echo yes > "$d/clicked-back"
+      for n in start:4 unclicked:6 answered:6 next:7 back:7 left:8 after:9; do s5_state 1 1 0,0 "${n#*:}" > "$d/${n%:*}.state"; done
+      : > "$d/told-unclicked.txt"
+      printf '%s\n' '["AskUserQuestion",true,"Your questions have been answered: {\"Which day suits you?\":\"Monday\"}"]' > "$d/told-answered.txt"
+      cp "$d/told-answered.txt" "$d/told-next.txt"
+      cp "$d/told-answered.txt" "$d/told-left.txt"
+      cp "$d/told-answered.txt" "$d/told-after.txt"
+      echo '["mcp__own__look",true,"ran with {}"]' >> "$d/told-after.txt"
+      ;;
+    esc)
+      : > "$d/ran"
+      echo > "$d/why.txt"
+      printf 'keydown code=9\nkeydown code=53\n' > "$d/keys.txt"
+      ;;
     focus)
       for n in before open keys after; do s5_state 1 1 4,0 4 > "$d/$n.state"; done
       echo yes > "$d/gone"
@@ -1144,6 +1337,55 @@ good_folder() {
     release)
       printf 'keydown code=0\nkeydown code=125\n' > "$d/keys.txt"
       printf '{"id":"click-to-choose","value":"Click to choose"}\n' > "$d/letgo.jsonl"
+      ;;
+    digits)
+      echo yes | tee "$d/started" > "$d/kept"
+      for n in before letter; do echo '"Task 1 Back now Open Today Later Close Click to confirm"' > "$d/$n.txt"; done
+      echo '"Task 1 Back now 1 In 30 minutes 2 In 1 hour Back"' > "$d/opened.txt"
+      echo 'keydown code=19' > "$d/before-keys.txt"
+      printf 'keydown code=0\nkeydown code=19\n' > "$d/letter-keys.txt"
+      : > "$d/opened-keys.txt"
+      : > "$d/taken-keys.txt"
+      echo 3608 > "$d/moved"
+      ;;
+    pick | elsewhere)
+      echo yes | tee "$d/started" "$d/clicked" > "$d/kept"
+      echo '"Task 3 Back now 1 In 30 minutes 2 In 1 hour Back"' > "$d/opened.txt"
+      echo '"Task 4 Back now Open Today Later Close Click to confirm"' > "$d/after.txt"
+      s5_state 1 1 0,0 4 > "$d/before.state"
+      s5_state 1 1 4,0 4 > "$d/after.state"
+      echo 3612 > "$d/moved"
+      ;;
+    undo)
+      echo yes | tee "$d/started" "$d/held" "$d/kept" > "$d/up"
+      echo pasted > "$d/outcome.txt"
+      echo 'keydown code=6' > "$d/after-keys.txt"
+      ;;
+    pointer)
+      echo yes | tee "$d/started" "$d/held" "$d/stopped" "$d/kept" "$d/up" > "$d/left"
+      echo '"Put off to 16:50 Undo Close Click to confirm"' > "$d/on.txt"
+      echo 'keydown code=6' > "$d/on-keys.txt"
+      echo 10 > "$d/still"
+      ;;
+    remind)
+      printf '{"id":"row:task:3"}\n' | tee -a "$d/opened.jsonl" "$d/undone.jsonl" > "$d/restored.jsonl"
+      printf '{"role":"AXMenuItem","title":"In 1 hour · 11:30"}\n' | tee "$d/menu.jsonl" > "$d/menu2.jsonl"
+      printf '{"id":"row:task:3"}\n{"id":"back:task:3","value":"11:30"}\n' > "$d/put.jsonl"
+      printf '{"id":"row:task:3"}\n{"id":"back:task:3","value":"Thu 24, 09:00"}\n' > "$d/thursday.jsonl"
+      printf '{"id":"ask","value":"","focused":true}\n' > "$d/field.jsonl"
+      printf '{"id":"ask","value":"thursday","focused":true}\n' > "$d/typed.jsonl"
+      : > "$d/keys.txt"
+      ;;
+    first | dictation)
+      echo yes > "$d/started"
+      for n in alone keyed after; do
+        echo '"Call 0 in 2 min Join Click to confirm"' > "$d/$n.txt"
+        printf 'keydown code=36\nkeydown code=53\n' > "$d/$n-keys.txt"
+      done
+      echo pasted > "$d/outcome.txt"
+      echo 0 > "$d/early"
+      echo 1 > "$d/joined"
+      : > "$d/taken-keys.txt"
       ;;
     box)
       printf '{"id":"tab:todo","value":1}\n{"id":"ask","value":"","focused":true}\n' > "$d/focused.jsonl"
@@ -1161,9 +1403,45 @@ good_folder() {
       s5_state 1 1 5,0 5 > "$d/after.state"
       printf 'keydown code=0\n' > "$d/keys.txt"
       ;;
+    held)
+      for n in held-caret held-selection held-click held-repeat held-secure; do
+        mkdir -p "$d/$n"
+        cp "$d/opened.jsonl" "$d/$n/opened.jsonl"
+        echo yes > "$d/$n/gone"
+        printf aaa | tee "$d/$n/value-before.txt" > "$d/$n/value-after.txt"
+        : > "$d/$n/keys.txt"
+        printf 'keydown code=49\n' > "$d/$n/plain.txt"
+        echo '[{"what":"placed"},{"what":"closed"}]' > "$d/$n/panel-log.json"
+      done
+      mkdir -p "$d/held-base"
+      cp "$d/opened.jsonl" "$d/held-base/opened.jsonl"
+      s5_state 1 1 3,0 3 | tee "$d/held-caret/before.state" > "$d/held-caret/after.state"
+      s5_state 1 1 0,2 3 | tee "$d/held-selection/before.state" > "$d/held-selection/after.state"
+      s5_state 1 1 3,0 3 | tee "$d/held-click/before.state" > "$d/held-click/after.state"
+      s5_state 1 1 3,0 3 | tee "$d/held-repeat/before.state" > "$d/held-repeat/after.state"
+      printf 'keydown code=49\n' > "$d/held-caret/shift.txt"
+      echo no > "$d/held-caret/shift-panel"
+      s5_secure 3 | tee "$d/held-secure/before.state" > "$d/held-secure/after.state"
+      ;;
     outside)
       echo yes > "$d/gone"
       s5_state 1 1 0,0 5 > "$d/after.state"
+      ;;
+    ways)
+      for n in shortcut drag hidden draft returned; do
+        mkdir -p "$d/$n"
+        cp "$d/opened.jsonl" "$d/$n/opened.jsonl"
+        echo yes | tee "$d/$n/gone" > "$d/$n/back"
+        s5_state 1 1 0,0 5 > "$d/$n/after.state"
+      done
+      ;;
+    again)
+      for n in 1 3 5 7; do echo "$n window=yes rust=true hyper=true"; done > "$d/rounds.txt"
+      for n in 2 4 6 8; do echo "$n window=no rust=false hyper=false"; done >> "$d/rounds.txt"
+      echo yes > "$d/gone"
+      printf '{"id":"ask","value":"","focused":true}\n' > "$d/box.jsonl"
+      s5_state 1 1 0,0 5 > "$d/before.state"
+      s5_state 1 1 1,0 6 > "$d/after.state"
       ;;
   esac
 }
@@ -1186,12 +1464,167 @@ s5_case 1 "AC-9: an Esc that reached the fixture is red" focus panel_focus_stays
 s5_case 1 "AC-9: no log of the fixture's keys is red" focus panel_focus_stays_verdict 'rm keys.txt'
 s5_case 1 "AC-9: no state line before is red" focus panel_focus_stays_verdict ': > before.state'
 
+s5_case 0 "507 AC-75: the card's keys answer only after a click, and the letters reach the fixture" asks ask_keys_verdict
+s5_case 3 "507 AC-75: no question card is not measured" asks ask_keys_verdict 'rm asked'
+s5_case 1 "507 AC-34: keys typed into the fixture that answered are red" asks ask_keys_verdict 'cp told-answered.txt told-unclicked.txt'
+s5_case 1 "507 AC-34: a letter the card kept from the fixture is red" asks ask_keys_verdict 's5_state 1 1 0,0 5 > unclicked.state'
+s5_case 1 "507 AC-34: a digit for the card that reached the fixture is red" asks ask_keys_verdict 's5_state 1 1 0,0 7 > answered.state'
+s5_case 1 "507 AC-33: a second digit at once that counted is red" asks ask_keys_verdict "sed 's/Monday/Monday, Friday/' told-next.txt > told-answered.txt"
+s5_case 1 "507 AC-33: a key that answered the next card is red" asks ask_keys_verdict 'cp told-after.txt told-next.txt'
+s5_case 1 "507 AC-75: a click that gave no keyboard is red" asks ask_keys_verdict 'echo no > clicked-2'
+s5_case 1 "507 AC-34: a click back into the fixture that was not made is red" asks ask_keys_verdict 'rm clicked-back'
+s5_case 1 "507 AC-34: a card that kept the keyboard after a real click in the fixture is red" asks ask_keys_verdict 's5_state 1 0 0,0 7 > back.state'
+s5_case 1 "507 AC-75: an A that did not allow is red" asks ask_keys_verdict 'cp told-next.txt told-after.txt'
+s5_case 1 "507 AC-75: a fixture not key after the ask is red" asks ask_keys_verdict 's5_state 1 0 0,0 9 > after.state'
+s5_case 1 "507 AC-34: a card that kept the keyboard after a click elsewhere is red" asks ask_keys_verdict 'cp told-after.txt told-left.txt'
+s5_case 1 "507 AC-34: a letter the card took after a click elsewhere is red" asks ask_keys_verdict 's5_state 1 1 0,0 7 > left.state'
+
+s5_case 0 "507 R-45: one Esc in the fixture and nothing said is ok" esc real_esc_verdict
+s5_case 1 "507 R-45: no Esc in the fixture is red, whatever the check saw" esc real_esc_verdict "echo 'keydown code=9' > keys.txt"
+s5_case 1 "507 AC-46: an Esc the card should have taken is red" esc real_esc_verdict "echo 'keydown code=53' >> keys.txt"
+s5_case 1 "507 R-45: no log of the fixture's keys is red" esc real_esc_verdict 'rm keys.txt'
+s5_case 1 "507 AC-46: what the check said is red" esc real_esc_verdict 'echo "Esc stopped the run" > why.txt'
+s5_case 1 "507 AC-46: a check that did not run is red" esc real_esc_verdict 'rm ran'
+esc_set_up_failed() { # the reason is a folder up, and the check's own folder was never made
+  mkdir -p "$scratch/esc-none" && echo "the driver did not answer" > "$scratch/esc-none/why.txt"
+  real_esc_verdict "$scratch/esc-none/deep_draft_esc_key_stops" | grep -q "the driver did not answer"
+}
+expect 0 "507 AC-46: a set-up that failed says why" esc_set_up_failed
+# With a card that holds no Esc, as in a copy without the keys switch, each check says so and presses none.
+# Not the fifth, deep_ask_during_a_dictation_leaves_its_esc: its Esc is the dictation's, not a card's.
+# esc_not_the_dictations below is its own.
+esc_needs_keys() {
+  local c said
+  for c in deep_draft_esc_key_stops deep_draft_esc_after_a_dictation_leaves_the_run \
+    deep_draft_esc_after_another_card_leaves_the_run deep_ask_esc_key_answers_only_the_ask; do
+    rm -f "$scratch/esc-pressed"
+    said=$(
+      # shellcheck disable=SC2329 # these are called by the check, "$c"
+      {
+        until_n() { shift; "$@"; }
+        deep_running() { :; }
+        deep_run() { :; }
+        ask_up() { :; }
+        record_count() { echo 0; }
+        deep_agent() { echo "$scratch"; }
+        pill_text() { echo "Keys need Accessibility"; }
+        js() { echo false; }
+        real_esc() { : > "$scratch/esc-pressed"; }
+      }
+      "$c"
+    )
+    if [[ "$said" != *"holds no Esc"* ]] || [ -e "$scratch/esc-pressed" ]; then echo "$c: $said"; return 1; fi
+  done
+}
+expect 0 "507 R-45: a copy that holds no keys is red in each check of a real Esc" esc_needs_keys
+# esc_not_the_dictations <y|n>: what the fifth says when everything else went well and the dictation was
+# written (y), as when it ended by itself and no Esc reached it, or was not (n).
+esc_not_the_dictations() {
+  local written=$1
+  # shellcheck disable=SC2329 # these are called by the check
+  {
+    sleep() { :; }
+    until_n() { shift; "$@"; }
+    until_fast() { shift; "$@"; }
+    record_count() { echo 0; }
+    newest_done() { echo 1; }
+    newer_done() { [ "$written" = y ]; }
+    deep_agent() { echo "$scratch"; }
+    deep_run_begins() { :; }
+    deep_hold() { :; }
+    dictating() { :; }
+    not_dictating() { :; }
+    ask_gone() { :; }
+    ask_up() { :; }
+    deep_quiet() { return 1; }
+    deep_told() { :; }
+    deep_told_has() { :; }
+    press_pill() { :; }
+    real_esc() { :; }
+    ask_ends() { echo "$1"; }
+  }
+  deep_ask_during_a_dictation_leaves_its_esc
+}
+esc_written() { [ "$(esc_not_the_dictations y)" = "the cancelled dictation was written" ] && [ -z "$(esc_not_the_dictations n)" ]; }
+expect 0 "507 R-31a: a dictation that ended by itself, and not by the Esc, is red" esc_written
+
 s5_case 0 "5.4: a letter reaches the fixture, the panel says Click to choose, a ↓ after it reaches the fixture" release panel_keys_release_verdict
 s5_case 3 "5.4: no panel opened is not measured" release panel_keys_release_verdict 'rm opened.jsonl'
 s5_case 1 "5.4: the letter held by the panel is red" release panel_keys_release_verdict "echo 'keydown code=125' > keys.txt"
 s5_case 1 "5.4: the ↓ after the letter held by the panel is red" release panel_keys_release_verdict "echo 'keydown code=0' > keys.txt"
 s5_case 1 "5.4: no Click to choose after the letter is red" release panel_keys_release_verdict ': > letgo.jsonl'
 s5_case 1 "5.4: no log of the fixture's keys is red" release panel_keys_release_verdict 'rm keys.txt'
+
+s5_case 0 "1291 AC-7: the first keys reach the fixture, and after the pointer ↵ joins" first first_key_verdict
+s5_case 3 "1291 AC-7: an app that did not start is not measured" first first_key_verdict 'rm started'
+s5_case 1 "1291 AC-7: an Esc the alert took is red" first first_key_verdict "echo 'keydown code=36' > alone-keys.txt"
+s5_case 1 "1291 AC-7: an alert the keys put away is red" first first_key_verdict 'echo nothing > alone.txt'
+s5_case 1 "1291 AC-7: an alert with keys after a first key is red" first first_key_verdict 'echo Call 0 > keyed.txt'
+s5_case 1 "1291 AC-7: a meeting joined with nobody there is red" first first_key_verdict 'echo 1 > early'
+s5_case 1 "1291 AC-7: an ↵ that never joins is red" first first_key_verdict 'echo 0 > joined'
+s5_case 1 "1291 AC-7: an ↵ that joins and reaches the fixture is red" first first_key_verdict "echo 'keydown code=36' > taken-keys.txt"
+s5_case 0 "1291 AC-35: the ↵ after a dictation reaches the fixture, and 40 s later joins" dictation enter_after_dictation_verdict
+s5_case 3 "1291 AC-35: an app that did not start is not measured" dictation enter_after_dictation_verdict 'rm started'
+s5_case 1 "1291 AC-35: a dictation only copied is red" dictation enter_after_dictation_verdict 'echo copied > outcome.txt'
+s5_case 1 "1291 AC-35: an ↵ the alert took is red" dictation enter_after_dictation_verdict ': > after-keys.txt'
+s5_case 1 "1291 AC-35: a meeting joined by that ↵ is red" dictation enter_after_dictation_verdict 'echo 1 > early'
+s5_case 1 "1291 AC-35: no alert that takes ↵ later is red" dictation enter_after_dictation_verdict 'rm taken-keys.txt'
+s5_case 0 "1291 AC-20: digits are the alert's only while Later is open" digits later_digits_verdict
+s5_case 3 "1291 AC-20: an app that did not start is not measured" digits later_digits_verdict 'rm started'
+s5_case 1 "1291 AC-20: a digit taken before ⌘K is red" digits later_digits_verdict ': > before-keys.txt'
+s5_case 1 "1291 AC-20: a ⌘K that opens nothing is red" digits later_digits_verdict 'cp letter.txt opened.txt'
+s5_case 1 "1291 AC-20: a ⌘K that reaches the fixture is red" digits later_digits_verdict "echo 'keydown code=40' > opened-keys.txt"
+s5_case 1 "1291 AC-20: a letter the alert took is red" digits later_digits_verdict "echo 'keydown code=19' > letter-keys.txt"
+s5_case 1 "1291 AC-20: a digit taken after the letter is red" digits later_digits_verdict "echo 'keydown code=0' > letter-keys.txt"
+s5_case 1 "1291 AC-20: choices open after the letter are red" digits later_digits_verdict 'cat opened.txt >> letter.txt'
+s5_case 1 "1291 AC-20: a to-do put off after the letter is red" digits later_digits_verdict 'rm kept'
+s5_case 1 "1291 AC-20: the alert's digit in the fixture is red" digits later_digits_verdict "echo 'keydown code=19' > taken-keys.txt"
+s5_case 1 "1291 AC-20: a to-do not put off is red" digits later_digits_verdict 'echo 0 > moved'
+s5_case 1 "1291 AC-20: no log of the fixture's keys is red" digits later_digits_verdict 'rm taken-keys.txt'
+s5_case 0 "1361 AC-4: a pointer holds the Done card, and one that rests does not" pointer done_card_held_verdict
+s5_case 3 "1361 AC-4: an app that did not start is not measured" pointer done_card_held_verdict 'rm started'
+s5_case 1 "1361 AC-4: a card gone under the pointer is red" pointer done_card_held_verdict 'echo nothing > on.txt'
+s5_case 1 "1361 AC-3: a card that never held ⌘Z is red" pointer done_card_held_verdict 'rm held'
+s5_case 1 "1361 AC-4: a line that runs on is red" pointer done_card_held_verdict 'rm stopped'
+s5_case 1 "1361 AC-3: a ⌘Z the card kept after 10 s is red" pointer done_card_held_verdict ': > on-keys.txt'
+s5_case 1 "1361 AC-3: a ⌘Z that undid after 10 s is red" pointer done_card_held_verdict 'rm kept'
+s5_case 1 "1361 AC-4: a card that goes with that ⌘Z is red" pointer done_card_held_verdict 'rm up'
+s5_case 1 "1361 AC-4: a card that never leaves is red" pointer done_card_held_verdict 'rm left'
+s5_case 1 "1361 AC-4a: a card held by a pointer that rests is red" pointer done_card_held_verdict 'echo 30 > still'
+s5_case 1 "1361 AC-4a: no second card is red" pointer done_card_held_verdict 'rm still'
+s5_case 0 "1361 AC-5: ⌘Z after a dictation is the fixture's" undo undo_after_dictation_verdict
+s5_case 3 "1361 AC-5: an app that did not start is not measured" undo undo_after_dictation_verdict 'rm started'
+s5_case 1 "1361 AC-5: a card that never held ⌘Z is red" undo undo_after_dictation_verdict 'rm held'
+s5_case 1 "1361 AC-5: a dictation only copied is red" undo undo_after_dictation_verdict 'echo copied > outcome.txt'
+s5_case 1 "1361 AC-5: a card that still shows ⌘Z is red" undo undo_after_dictation_verdict 'echo yes > shown'
+s5_case 1 "1361 AC-5: a ⌘Z the card took is red" undo undo_after_dictation_verdict ': > after-keys.txt'
+s5_case 1 "1361 AC-5: a put-off undone is red" undo undo_after_dictation_verdict 'rm kept'
+s5_case 1 "1361 AC-5: a card gone is red" undo undo_after_dictation_verdict 'rm up'
+s5_case 0 "1291 AC-20: a click on a choice puts the to-do off" pick later_pick_verdict
+s5_case 3 "1291 AC-20: a click on a choice in an app that did not start is not measured" pick later_pick_verdict 'rm started'
+s5_case 1 "1291 AC-20: a click on choices that never opened is red" pick later_pick_verdict 'cp after.txt opened.txt'
+s5_case 1 "1291 AC-20: a click that puts nothing off is red" pick later_pick_verdict 'rm moved'
+s5_case 1 "1291 AC-20: a click on a choice that takes the focus is red" pick later_pick_verdict 's5_state 0 0 4,0 4 > after.state'
+s5_case 0 "1291 AC-20: a click elsewhere closes the choices and reaches the fixture" elsewhere later_elsewhere_verdict
+s5_case 3 "1291 AC-20: a click elsewhere in an app that did not start is not measured" elsewhere later_elsewhere_verdict 'rm started'
+s5_case 1 "1291 AC-20: choices that never opened before the click elsewhere are red" elsewhere later_elsewhere_verdict 'cp after.txt opened.txt'
+s5_case 1 "1291 AC-20: a click elsewhere that was not made is red" elsewhere later_elsewhere_verdict 'rm clicked'
+s5_case 1 "1291 AC-20: choices open after the click elsewhere are red" elsewhere later_elsewhere_verdict 'cat opened.txt >> after.txt'
+s5_case 1 "1291 AC-20: an alert that keeps its keys after the click elsewhere is red" elsewhere later_elsewhere_verdict 'echo Task 4 > after.txt'
+s5_case 1 "1291 AC-20: a to-do put off by the click elsewhere is red" elsewhere later_elsewhere_verdict 'rm kept'
+s5_case 1 "1291 AC-20: a click that does not reach the fixture is red" elsewhere later_elsewhere_verdict 'cp before.state after.state'
+s5_case 1 "1291 AC-20: a caret already away from the start proves nothing" elsewhere later_elsewhere_verdict 'cp after.state before.state'
+s5_case 0 "1291: ⇧↵ 2 and ⇧↵ 6 thursday ↵ put a to-do off, ⌘Z brings it back, none in the fixture" remind panel_remind_keys_verdict
+s5_case 3 "1291: no panel opened is not measured" remind panel_remind_keys_verdict 'rm opened.jsonl'
+s5_case 1 "1291: no choices after ⇧↵ is red" remind panel_remind_keys_verdict ': > menu2.jsonl'
+s5_case 1 "1291: a to-do 2 did not put off is red" remind panel_remind_keys_verdict 'cp undone.jsonl put.jsonl'
+s5_case 1 "1291: a to-do in neither list after ⌘Z is red" remind panel_remind_keys_verdict ': > undone.jsonl'
+s5_case 1 "1291: a to-do ⌘Z left put off is red" remind panel_remind_keys_verdict 'cp thursday.jsonl restored.jsonl'
+s5_case 1 "1291: a field without the cursor is red" remind panel_remind_keys_verdict 'sed -i.bak s/true/false/ field.jsonl'
+s5_case 1 "1291: a day that landed elsewhere is red" remind panel_remind_keys_verdict 'cp field.jsonl typed.jsonl'
+s5_case 1 "1291: a day ↵ did not take is red" remind panel_remind_keys_verdict 'cp undone.jsonl thursday.jsonl'
+s5_case 1 "1291: a digit that reached the fixture is red" remind panel_remind_keys_verdict "echo 'keydown code=19' > keys.txt"
+s5_case 1 "1291: no log of the fixture's keys is red" remind panel_remind_keys_verdict 'rm keys.txt'
 
 s5_case 0 "AC-10: the box takes the cursor, keeps its text through ⌘2, Tab and ⌘4, and lets go on Esc" box panel_ask_box_cursor_verdict
 s5_case 3 "AC-10: no panel opened is not measured" box panel_ask_box_cursor_verdict 'rm opened.jsonl'
@@ -1218,11 +1651,60 @@ s5_case 1 "#1107: the fixture not key after Esc is red" escape panel_esc_back_ve
 s5_case 1 "#1107: an unread text length is red" escape panel_esc_back_verdict ': > before.state'
 s5_case 1 "#1107: the letter not received by the fixture is red" escape panel_esc_back_verdict ': > keys.txt'
 
+s5_case 0 "#1493: ⌥Space changes nothing in the fixture, with a caret and with a selection" held panel_shortcut_held_verdict
+s5_case 3 "#1493: no panel after ⌥Space is not measured" held panel_shortcut_held_verdict 'rm held-caret/opened.jsonl'
+s5_case 3 "#1493: nothing selected before is not measured" held panel_shortcut_held_verdict 's5_state 1 1 3,0 3 > held-selection/before.state'
+s5_case 1 "#1493: a space bar that reached the fixture is red" held panel_shortcut_held_verdict "echo 'keydown code=49' > held-caret/keys.txt"
+s5_case 1 "#1493: a space typed at the caret is red" held panel_shortcut_held_verdict "printf 'aaa ' > held-caret/value-after.txt"
+s5_case 1 "#1493: a selection replaced by the space is red" held panel_shortcut_held_verdict "printf ' a' > held-selection/value-after.txt"
+s5_case 1 "#1493: a selection lost is red" held panel_shortcut_held_verdict 's5_state 1 1 3,0 3 > held-selection/after.state'
+s5_case 1 "#1493: a second ⌥Space that leaves the panel open is red" held panel_shortcut_held_verdict 'rm held-caret/gone'
+s5_case 1 "#1493: the fixture not key after it is red" held panel_shortcut_held_verdict 's5_state 1 0 3,0 3 > held-caret/after.state'
+s5_case 1 "#1493: no log of the fixture's keys is red" held panel_shortcut_held_verdict 'rm held-caret/keys.txt'
+s5_case 1 "#1493: a space bar that reached the fixture as ⌥Space closed the panel is red" held panel_shortcut_held_verdict "echo 'keydown code=49' > held-click/keys.txt"
+s5_case 1 "#1493: a space left in the ask box is red" held panel_shortcut_held_verdict "echo '{\"id\":\"ask\",\"value\":\" \"}' > held-click/opened.jsonl"
+s5_case 1 "#1493: a space typed into the password is red" held panel_shortcut_held_verdict 's5_secure 4 > held-secure/after.state'
+s5_case 1 "#1493: the cursor gone from the password field is red" held panel_shortcut_held_verdict "sed 's/responder=secure/responder=none/' held-secure/before.state > held-secure/after.state"
+s5_case 3 "#1493: the password field without the cursor before is not measured" held panel_shortcut_held_verdict 's5_state 1 1 3,0 3 > held-secure/before.state'
+s5_case 3 "#1493: no panel over the password field is not measured" held panel_shortcut_held_verdict 'rm held-secure/opened.jsonl'
+s5_case 1 "#1493: a repeat of the held key that reached the fixture is red" held panel_shortcut_held_verdict "echo 'keydown code=49' > held-repeat/keys.txt"
+s5_case 3 "#1493: no panel after the held key is not measured" held panel_shortcut_held_verdict 'rm held-repeat/opened.jsonl'
+s5_case 1 "#1493: repeats of the held key typed in the ask box are red" held panel_shortcut_held_verdict "echo '{\"id\":\"ask\",\"value\":\" \"}' > held-repeat/opened.jsonl"
+s5_case 1 "#1493: ⇧⌥Space held back is red" held panel_shortcut_held_verdict ': > held-caret/shift.txt'
+s5_case 1 "#1493: ⇧⌥Space that opens the panel is red" held panel_shortcut_held_verdict 'echo yes > held-caret/shift-panel'
+s5_case 1 "#1493: a held key that opened and closed the panel again and again is red" held panel_shortcut_held_verdict "echo '[{\"what\":\"closed\"},{\"what\":\"closed\"}]' > held-repeat/panel-log.json"
+s5_case 1 "#1493: a panel log that was not read is red" held panel_shortcut_held_verdict ': > held-secure/panel-log.json'
+s5_case 1 "#1493: the same space in the ask box at every ⌥Space is red" held panel_shortcut_held_verdict "for n in caret selection click repeat secure; do echo '{\"id\":\"ask\",\"value\":\" \"}' > held-\$n/opened.jsonl; done"
+s5_case 3 "#1493: no panel to compare the ask box with is not measured" held panel_shortcut_held_verdict 'rm held-base/opened.jsonl'
+s5_case 3 "#1493: a password field where macOS still sends keys to listeners is not measured" held panel_shortcut_held_verdict 's5_secure 3 0 > held-secure/before.state'
+s5_case 1 "#1493: a plain space held back is red" held panel_shortcut_held_verdict ': > held-selection/plain.txt'
+
 s5_case 0 "5.5: a click in the fixture's field closes the panel and puts the caret there" outside panel_click_outside_verdict
 s5_case 3 "5.5: no panel opened is not measured" outside panel_click_outside_verdict 'rm opened.jsonl'
 s5_case 1 "5.5: the panel still open after the click is red" outside panel_click_outside_verdict 'rm gone'
 s5_case 1 "5.5: the fixture not key after the click is red" outside panel_click_outside_verdict "s5_state 1 0 0,0 5 > after.state"
 s5_case 1 "5.5: the caret not where the click was is red" outside panel_click_outside_verdict "s5_state 1 1 5,0 5 > after.state"
+
+s5_case 3 "5.5: a caret at the start of an empty field is not measured" outside panel_click_outside_verdict "s5_state 1 1 0,0 0 > after.state"
+s5_case 0 "#1256: a click outside closes the panel after each way of opening it" ways panel_outside_ways_verdict
+s5_case 3 "#1256: a way that was not run is not measured" ways panel_outside_ways_verdict 'rm hidden/opened.jsonl'
+s5_case 1 "#1256: the panel left open after one way is red" ways panel_outside_ways_verdict 'rm drag/gone'
+s5_case 1 "#1256: a drag that closes the panel is red" ways panel_outside_ways_verdict 'touch drag/dragged-shut'
+s5_case 3 "#1256: a caret at the start of an empty field is not measured" ways panel_outside_ways_verdict 's5_state 1 1 0,0 0 > hidden/after.state'
+s5_case 1 "#1256: a way that is red is red though another was not run" ways panel_outside_ways_verdict 'rm shortcut/gone hidden/opened.jsonl'
+s5_case 1 "#1256: a Draft that did not come back is red" ways panel_outside_ways_verdict 'rm returned/back'
+s5_case 0 "#1271: after Esc and a click on Hyper the window, Rust and Hyper agree, each round" again panel_again_verdict
+s5_case 3 "#1271: no panel opened is not measured" again panel_again_verdict 'rm opened.jsonl'
+s5_case 3 "#1271: a panel that opened again in only one round is not measured" again panel_again_verdict 'sed -i.bak "2,8s/window=yes rust=true hyper=true/window=no rust=false hyper=false/" rounds.txt'
+s5_case 1 "#1271: ⌥Space at the end without the cursor in the box is red" again panel_again_verdict "echo '{\"id\":\"ask\",\"focused\":false}' > box.jsonl"
+s5_case 1 "#1271: no window while Rust holds the panel for open is red" again panel_again_verdict 'sed -i.bak "3s/window=yes/window=no/" rounds.txt'
+s5_case 1 "#1271: a window Rust holds for closed is red" again panel_again_verdict 'sed -i.bak "3s/rust=true/rust=false/" rounds.txt'
+s5_case 1 "#1271: Hyper told of a panel that is not open is red" again panel_again_verdict 'sed -i.bak "6s/hyper=false/hyper=true/" rounds.txt'
+s5_case 1 "#1271: a round not read is red" again panel_again_verdict 'sed -i.bak 8d rounds.txt'
+s5_case 1 "#1271: an answer that could not be read is red" again panel_again_verdict 'sed -i.bak "6s/rust=false/rust=/" rounds.txt'
+s5_case 1 "#1271: a panel that does not close at the end is red" again panel_again_verdict 'rm gone'
+s5_case 1 "#1271: a letter that did not reach the fixture at the end is red" again panel_again_verdict "s5_state 1 1 0,0 5 > after.state"
+s5_case 1 "#1271: the fixture not key at the end is red" again panel_again_verdict "s5_state 1 0 1,0 6 > after.state"
 
 # Issue 561, AC-9: a dictation with the panel open, not key, pastes into the fixture.
 pastes() { # <setup in the folder>: the verdict on a good folder after it
@@ -1285,18 +1767,110 @@ held 1 "issue 561: an unread field is red" 'rm value.txt'
 held 3 "issue 561: a run whose paste step did not paste is not measured" 'echo copied > paste/outcome.txt'
 held 3 "issue 561: a run with no paste step outcome is not measured" 'rm paste/outcome.txt'
 
+# #1390: an app busy when the ⌘V comes reads the clipboard late, and still gets the dictation.
+late_paste() { # <want> <name> [setup]
+  local d="$scratch/s5-late" got=0
+  rm -rf "$d"
+  mkdir -p "$d"
+  echo 'slow-paste sent=7 read=7' > "$d/held.txt"
+  printf 'Remind me.' > "$d/value.txt"
+  echo pasted > "$d/outcome.txt"
+  echo old > "$d/clip-before.txt"
+  echo old > "$d/clip-after.txt"
+  if [ -n "${3:-}" ]; then (cd "$d" && eval "$3"); fi
+  busy_app_paste_verdict "$d" "Remind me." > "$scratch/s5.out" 2>&1 || got=$?
+  if [ "$got" = "$1" ]; then pass "$2"; else fail "$2 (status $got; it said: $(tr '\n' ' ' < "$scratch/s5.out" | head -c 300))"; fi
+}
+late_paste 0 "#1390: a busy app that gets the words, the clipboard back after, is green"
+late_paste 3 "#1390: no held ⌘V is not measured" ': > held.txt'
+late_paste 1 "#1390: a clipboard changed while the app was busy is red" 'echo "slow-paste sent=7 read=8" > held.txt'
+late_paste 1 "#1390: the old clipboard pasted instead is red" 'printf old > value.txt'
+late_paste 1 "#1390: nothing pasted is red" ': > value.txt'
+late_paste 1 "#1390: an unread field is red" 'rm value.txt'
+late_paste 1 "#1390: a dictation only copied is red" 'echo copied > outcome.txt'
+late_paste 1 "#1390: a clipboard that did not come back is red" 'echo "Remind me." > clip-after.txt'
+late_paste 1 "#1390: an unread clipboard proves nothing" ': > clip-before.txt; : > clip-after.txt'
+
+# #1390 AC-3: something copied during the wait.
+d="$scratch/s5-copied"
+mkdir -p "$d"
+copy_not_measured() { local got=0; copy_kept_verdict "$1" || got=$?; [ "$got" -eq 3 ]; }
+expect 0 "#1390: no dictation to copy after is not measured" copy_not_measured "$d"
+echo new > "$d/copied.txt"; echo new > "$d/clip-after.txt"
+expect 0 "#1390: a copy after the dictation that stays is green" copy_kept_verdict "$d"
+echo old > "$d/clip-after.txt"
+expect 1 "#1390: a copy overwritten by the old clipboard is red" copy_kept_verdict "$d"
+
+# #1390 AC-6: the app quits with a dictation still on the clipboard.
+quitting() { # <want> <name> [setup]
+  local d="$scratch/s5-quit" got=0
+  rm -rf "$d"
+  mkdir -p "$d"
+  echo old > "$d/clip-before.txt"
+  echo old > "$d/clip-after.txt"
+  echo 0 > "$d/code.txt"
+  echo 400 > "$d/took.txt"
+  if [ -n "${3:-}" ]; then (cd "$d" && eval "$3"); fi
+  quit_restores_clipboard_verdict "$d" > "$scratch/s5.out" 2>&1 || got=$?
+  if [ "$got" = "$1" ]; then pass "$2"; else fail "$2 (status $got; it said: $(tr '\n' ' ' < "$scratch/s5.out" | head -c 300))"; fi
+}
+quitting 0 "#1390: the clipboard back after a quit is green"
+quitting 1 "#1390: the dictation left on the clipboard after a quit is red" 'echo "Remind me." > clip-after.txt'
+quitting 1 "#1390: an app that did not quit is red" 'rm code.txt'
+quitting 1 "#1390: an app that crashed is red" 'echo 139 > code.txt'
+quitting 1 "#1390: an unread clipboard at the quit proves nothing" ': > clip-before.txt; : > clip-after.txt'
+quitting 3 "#1390: no dictation on the clipboard is not measured" 'rm took.txt'
+quitting 3 "#1390: a quit as slow as the paste's own timer is not measured" 'echo 2100 > took.txt'
+quitting 1 "#1390: a slow quit that left the dictation is red" 'echo 2100 > took.txt; echo x > clip-after.txt'
+
+# #1498 AC-4: a dictation still being written when the app ends.
+ending() { # <want> <name> [setup]
+  local d="$scratch/s5-ending" got=0
+  rm -rf "$d"
+  mkdir -p "$d"
+  for f in clip-before at-quit clip-after; do echo old > "$d/$f.txt"; done
+  echo 0 > "$d/code.txt"
+  echo "failed paste" > "$d/outcome.txt"
+  : > "$d/value.txt"
+  echo "failed with sound" > "$d/state.txt"
+  if [ -n "${3:-}" ]; then (cd "$d" && eval "$3"); fi
+  ending_pastes_nothing_verdict "$d" "Remind me." > "$scratch/s5.out" 2>&1 || got=$?
+  if [ "$got" = "$1" ]; then pass "$2"; else fail "$2 (status $got; it said: $(tr '\n' ' ' < "$scratch/s5.out" | head -c 300))"; fi
+}
+ending 0 "#1498: nothing pasted at the end, the dictation kept as failed, is green"
+ending 1 "#1498: a paste while the app ends is red" 'echo "pasted " > outcome.txt; printf "Remind me." > value.txt'
+ending 1 "#1498: a copy while the app ends is red" 'echo "copied " > outcome.txt'
+ending 1 "#1498: words seen on the clipboard are red" ': > seen'
+ending 1 "#1498: words left on the clipboard are red" 'echo "Remind me." > clip-after.txt'
+ending 1 "#1498: words in the field are red" 'printf "Remind me." > value.txt'
+ending 1 "#1498: an unread field is red" 'rm value.txt'
+ending 1 "#1498: an unread clipboard proves nothing" ': > clip-before.txt; : > clip-after.txt'
+ending 1 "#1498: a dictation not in History is red" ': > state.txt'
+ending 1 "#1498: a dictation kept without its sound is red" 'echo "failed without sound" > state.txt'
+ending 1 "#1498: an app that did not quit is red" 'rm code.txt'
+ending 3 "#1498: words that came before the quit are not measured" 'echo "Remind me." > at-quit.txt'
+ending 3 "#1498: no quit is not measured" 'rm at-quit.txt'
+ending 3 "#1498: a dictation that never reached the paste is not measured" ': > outcome.txt'
+ending 3 "#1498: a dictation that failed before the paste is not measured" 'echo "failed speech" > outcome.txt'
+
 
 # --- #1191: a real trackpad flick in History and on the calendar (made-up recordings) ----------
-# flick_file <file> <dir 1|-1> <points a frame> <frames> [overlap|gap|against] [first key]: a
-# list of rows 70 pt tall moving <points a frame> towards the end times <dir>, through a 600 pt
-# viewport; the rows' keys count from <first key> (0).
+# flick_file <file> <dir 1|-1> <points a frame> <frames> [fault] [first key]: a list of rows 70 pt
+# tall moving <points a frame> towards the end times <dir>, through a 600 pt viewport; the rows'
+# keys count from <first key> (0). A fault is overlap, gap or against, or a 40 pt correction of the
+# scroll (#1273): kept or lost, at frame 20 with the flick running or (-rest) three frames after it
+# stops at frame 34. Kept, only the scroll position moves; lost, only the rows do. `lost-tall-rest`
+# is a lost one of 700 pt, over the viewport's height, so no row is in both frames.
 flick_file() {
   jq -n --argjson dir "$2" --argjson step "$3" --argjson n "$4" --arg fault "${5:-}" --argjson base "${6:-0}" '
     {posted: "posted 59 scroll events", wheel: 59,
      frames: [range(0; $n) as $i
-       | ($dir * $step * $i) as $s
+       | (if $fault | endswith("-rest") then [$i, 34] | min else $i end) as $steps
+       | (if $i >= (if $fault | endswith("-rest") then 37 else 20 end) then $dir * (if $fault | startswith("lost-tall") then 700 else 40 end) else 0 end) as $by
+       | ($dir * $step * $steps + (if $fault | startswith("kept") then -$by else 0 end)) as $scroll
+       | ($dir * $step * $steps + (if $fault | startswith("lost") then $by else 0 end)) as $s
        | ($s - ($s / 70 | floor) * 70) as $off
-       | [$i * 16, $s, 600, -100000, 100000,
+       | [$i * 16, $scroll, 600, -100000, 100000,
           [range(-1; 10) as $k
             | ((($s / 70 | floor) + $k + $base) | tostring) as $key
             | [("r" + $key), ($k * 70 - $off), 70]
@@ -1327,6 +1901,11 @@ expect 0 "#1191: a cold flick cut to 80% of the warm one is red" flick_is 1 "cut
 expect 0 "#1191: rows overlapping in a frame are red" flick_is 1 "overlap r" 30 overlap
 expect 0 "#1191: a blank between rows is red" flick_is 1 "gap r" 30 gap
 expect 0 "#1191: the row in view moving against the flick is red" flick_is 1 "against the flick" 30 against
+expect 0 "#1273: a correction of the scroll once the flick stops is green" flick_is 0 "cold for" 30 kept-rest
+expect 0 "#1273: a correction of the scroll near the top, with the flick running, is green" flick_is 0 "cold for" 30 kept
+expect 0 "#1273: a correction lost once the flick stops is red" flick_is 1 "moved -40 pt where the list scrolled 0 at frame 37: a correction of the scroll was lost" 30 lost-rest
+expect 0 "#1273: a correction lost with the flick running is red" flick_is 1 "moved -70 pt where the list scrolled -30 at frame 20: a correction of the scroll was lost" 30 lost
+expect 0 "#1273: a lost correction taller than the viewport is red" flick_is 1 "no row in view at frame 36 was still there at frame 37, where the list scrolled 0 pt" 30 lost-tall-rest
 expect 0 "#1191: a cold flick over rows drawn before is not measured" flick_is 3 "it was not cold" 30 "" '["r990","r991","r992","r993","r994","r995","r996","r997","r998","r999","r980","r981","r982"]'
 # Rows drawn before only where the momentum ends (the last fifth of the travel): still measured.
 expect 0 "#1191: a cold flick that ends over rows drawn before is measured" flick_is 0 "cold for" 30 "" '["r985","r984"]'
@@ -1348,6 +1927,60 @@ flick_cold_fails() {
   [ $? -eq 1 ] && grep -q "how cold the cold flick was could not be worked out" flick.out
 }
 expect 0 "#1191: a cold flick whose coldness cannot be worked out is red" flick_cold_fails
+# top_file [fault]: a flick up from 1,200 pt, 60 pt a frame, to a list that starts 90 pt down the
+# page (a day heading of 40 pt, then rows of 70), and 60 frames at rest there.
+top_file() {
+  jq -nc --arg fault "${1:-}" '{posted: "p", wheel: 9, frames: [range(0; 80) as $i
+    | ([1200 - 60 * $i, (if $fault == "short" then 300 else 0 end)] | max) as $s
+    | (if $fault == "band" and $i >= 21 and $i < 26 then -20 else $s end) as $s
+    | (90 - $s + (if $fault == "lost" and $i >= 20 then -30 else 0 end) + (if $fault == "moving" and $i == 70 then 5 else 0 end)
+        + (if $fault == "against" and $i == 5 then -200 else 0 end)) as $t
+    | [$i * 17, $s, 600, (90 - $s), 3000,
+       [(["dToday", $t, 40], (range(0; 40) as $k | ["r\(900 - $k)", ($t + 40 + 70 * $k + (if ($fault == "blank" and $k == 3) or ($fault == "gap" and $i == 12 and $k == 12) then 9 else 0 end)), 70]))
+        | select(.[1] + .[2] > 0 and .[1] < 600)]]]}' > top.json
+}
+top_is() { # <status> <words> [fault]
+  local got=0
+  top_file "${3:-}"
+  flick_top_verdict top.json r900 > top.out || got=$?
+  [ "$got" -eq "$1" ] && grep -q "$2" top.out
+}
+expect 0 "#1273: a flick that ends at the list's start, still, is green" top_is 0 "frames to the top"
+expect 0 "#1273: the rubber band at the top is not judged" top_is 0 "frames to the top" band
+expect 0 "#1273: a flick whose momentum ends short of the top is red" top_is 1 "stopped 300 pt short of the top" short
+expect 0 "#1273: a list whose start is out of its place at the end is red" top_is 1 "does not begin with its first day at its own top" lost
+expect 0 "#1273: a list still moving at the end is red" top_is 1 "still moving in its last 500 ms" moving
+expect 0 "#1273: a row that moves against the flick on the way to the top is red" top_is 1 "against the flick" against
+expect 0 "#1273: a blank at the end is red" top_is 1 "rows overlapping or a blank at the end" blank
+expect 0 "#1273: a blank on the way to the top is red" top_is 1 "1 frames with rows overlapping or a blank, first at frame 12" gap
+top_changed() { # <words> <jq change>: that recording is red with those words
+  local got=0
+  top_file; jq -c "$2" top.json > top2.json
+  flick_top_verdict top2.json r900 > top.out || got=$?
+  [ "$got" -eq 1 ] && grep -q "$1" top.out
+}
+expect 0 "#1273: a list that ends without its newest row is red" top_changed "and r900 under it" '.frames[][5] |= map(if .[0] == "r900" then .[0] = "r42" else . end)'
+expect 0 "#1273: a list that ends without its first day is red" top_changed "first day at its own top" '.frames[][5] |= map(if .[0] == "dToday" then .[0] = "rToday" else . end)'
+expect 0 "#1273: a recording too short to show the list at rest is red" top_changed "still moving in its last" '.frames |= .[:25]'
+top_small() { top_file; jq -c '.frames = [range(0; 30) as $i | .frames[0]]' top.json > top2.json; flick_top_verdict top2.json r900 > top.out; [ $? -eq 3 ] && grep -q "^top: 30 frames" top.out; }
+expect 0 "#1273: a flick that moved under 200 pt is not measured" top_small
+# The finger must leave the list above where it folds (about 700 pt), and the momentum (0.8 of the
+# finger's points in Gesture.swift) must be enough for the rest.
+top_flick_fits() { # <rig-live.sh>
+  local start points
+  start=$(sed -n '/history_shown; then$/,/flick_top/s/.*flick_scroll_to \([0-9]*\)$/\1/p' "$1" | tail -1)
+  # shellcheck disable=SC2016 # the script's own words, written as is
+  points=$(sed -n 's/.*main -\([0-9]*\) "$flick_top".*/\1/p' "$1")
+  [ $((start - points)) -ge 850 ] && [ $((points * 18 / 10)) -ge $((start + 300)) ]
+}
+expect 0 "#1273: the flick to the top gets there by its momentum" top_flick_fits "$root/scripts/rig-live.sh"
+# shellcheck disable=SC2016 # the script's own words, written as is
+sed 's/main -2000 "$flick_top"/main -3000 "$flick_top"/' "$root/scripts/rig-live.sh" > "$scratch/top-long.sh"
+expect 1 "#1273: a finger that reaches the top by itself is caught" top_flick_fits "$scratch/top-long.sh"
+top_none() { flick_top_verdict nothing.json r900 > /dev/null; [ $? -eq 3 ]; }
+expect 0 "#1273: a flick to the top not recorded is not measured" top_none
+top_unmoved() { top_file; jq -c '.frames |= .[25:]' top.json > top2.json; flick_top_verdict top2.json r900 > /dev/null; [ $? -eq 3 ]; }
+expect 0 "#1273: a flick that never left the top is not measured" top_unmoved
 # macOS's bash 3.2 expands braces with a comma inside a quoted "$(...)", so that run's page got two
 # broken scripts for one and the list never grew. The real line, its page a stand-in; and, as the
 # bash of CI's Linux does not do that, no such braces in the source either.
@@ -1415,6 +2048,9 @@ verdict_for() {
     paste_lands) echo paste_verdict ;;
     secure_field_is_silent) echo secure_verdict ;;
     native_look) echo look_verdict ;;
+    panel_look) echo look_verdict ;;
+    panel_draft_follows_hyper) echo draft_follows_verdict ;;
+    panel_open_ms) echo panel_open_verdict ;;
     bubble_countdown) echo bubble_countdown_verdict ;;
     soak) echo soak_verdict ;;
     idle) echo idle_verdict ;;
@@ -1424,23 +2060,46 @@ verdict_for() {
     panel_follows_reset_position) echo reset_verdict ;;
     panel_idle_waits_for_the_pointer) echo idle_pointer_verdict ;;
     panel_resizes_from_the_grip) echo grip_verdict ;;
+    panel_hops_when_unusable) echo hop_verdict ;;
+    panel_fades_out) echo fade_verdict ;;
     panel_tab_click) echo tab_click_verdict ;;
     panel_paste_again) echo paste_again_verdict ;;
     panel_double_click_opens_history) echo double_click_verdict ;;
+    click_at_start_lets_go) echo start_click_verdict ;;
     panel_mail_row_hover) echo hover_verdict ;;
     panel_menu_keys) echo menu_keys_verdict ;;
     home_on_screen) echo home_on_screen_verdict ;;
     command_key_warms_the_commands_host) echo warm_verdict ;;
     a_real_key_press_is_timed) echo press_wait_verdict ;;
+    shift_return_includes_the_selected_text) echo include_key_verdict ;;
+    closing_keys_lose_no_click) echo key_filter_verdict ;;
     panel_focus_stays) echo panel_focus_stays_verdict ;;
     panel_keys_release) echo panel_keys_release_verdict ;;
+    first_key_goes_to_the_app) echo first_key_verdict ;;
+    enter_after_a_dictation_goes_to_the_app) echo enter_after_dictation_verdict ;;
+    digits_reach_the_app) echo later_digits_verdict ;;
+    click_on_a_choice_puts_off) echo later_pick_verdict ;;
+    click_elsewhere_closes_the_choices) echo later_elsewhere_verdict ;;
+    pointer_holds_the_done_card) echo done_card_held_verdict ;;
+    undo_key_after_a_dictation_goes_to_the_app) echo undo_after_dictation_verdict ;;
+    panel_remind_keys) echo panel_remind_keys_verdict ;;
     panel_ask_box_cursor) echo panel_ask_box_cursor_verdict ;;
     panel_esc_gives_the_keyboard_back) echo panel_esc_back_verdict ;;
+    panel_shortcut_is_held) echo panel_shortcut_held_verdict ;;
     panel_click_outside) echo panel_click_outside_verdict ;;
+    panel_click_outside_every_way) echo panel_outside_ways_verdict ;;
+    panel_closes_and_opens_again) echo panel_again_verdict ;;
     panel_dictation_pastes) echo panel_dictation_pastes_verdict ;;
     panel_dictation_pastes_while_busy) echo panel_busy_paste_verdict ;;
     panel_key_holds_the_paste) echo panel_key_holds_paste_verdict ;;
+    busy_app_gets_the_dictation) echo busy_app_paste_verdict ;;
+    a_copy_after_a_dictation_is_kept) echo copy_kept_verdict ;;
+    quitting_puts_the_clipboard_back) echo quit_restores_clipboard_verdict ;;
+    ask_card_keys) echo ask_keys_verdict ;;
+    deep_draft_esc_* | deep_ask_esc_* | deep_ask_during_a_dictation_leaves_its_esc) echo real_esc_verdict ;;
+    ending_pastes_nothing) echo ending_pastes_nothing_verdict ;;
     history_flick_keeps_place) echo flick_verdict ;;
+    history_flick_reaches_top) echo flick_top_verdict ;;
     calendar_flick_settles) echo calendar_flick_verdict ;;
     *) return 1 ;;
   esac
@@ -1528,6 +2187,90 @@ none_flaky() { [ -z "$(unreliable_checks "$scratch/green.tap" "$scratch/green.ta
 expect 0 "R-10: a first run all ok leaves nothing unreliable" none_flaky
 
 # --- AC-31: the native look ----------------------------------------------------------------------
+# #1251: one round on the runner's 1024 pt screen: the panel beside Hyper at 212 spans 268 to 688,
+# and a Draft beside Hyper at home, 512, spans 302 to 722.
+follows() { # <Draft's x> <the notes, comma separated> [<panel's old x>]
+  rm -rf "$scratch/follows" && mkdir "$scratch/follows"
+  printf '{"role":"AXWindow","frame":[%s,100,420,520]}\n' "${3:-268}" > "$scratch/follows/1-panel.jsonl"
+  echo "$2" | jq -Rc --argjson x "$1" 'split(",") | map({what: ., x: $x, y: 100, w: 420, h: 520})' > "$scratch/follows/1-log.json"
+  echo "512 700" > "$scratch/follows/1-hyper.txt"
+  draft_follows_verdict "$scratch/follows"
+}
+status_is 0 "#1251: a Draft beside Hyper's new place is green" follows 302 hyper_moved,closed,draft
+status_is 1 "#1251: a Draft at the panel's old place is red" follows 268 hyper_moved,closed,draft
+status_is 3 "#1251: a Draft that opened before Hyper moved is not measured" follows 302 closed,draft,hyper_moved
+status_is 3 "#1251: a Draft that opened once the panel had followed is not measured" follows 302 hyper_moved,place,closed,draft
+status_is 3 "#1251: no Draft is not measured" follows 302 hyper_moved,closed
+status_is 3 "#1251: an old place centred on Hyper's new one is not measured" follows 302 hyper_moved,closed,draft 302
+# AC-13: every start's opens in a file of its own, its first one apart.
+opens() { # <web|native> <first of each start> <each of the rest, by turns...>
+  local side=$1 first=$2 s n
+  shift 2
+  for ((s = 1; s <= OPEN_MS_STARTS; s++)); do
+    echo "$first" > "$scratch/open-ms-$side-$s.tsv"
+    for ((n = 0; n < OPEN_MS_OPENS; n++)); do
+      set -- "$@" "$1"
+      echo "$1" >> "$scratch/open-ms-$side-$s.tsv"
+      shift
+    done
+  done
+}
+open_case() {
+  status_is "$1" "$2" panel_open_verdict "$scratch"
+  cp "$scratch/out" "$scratch/said"
+}
+says() { grep -qF "$1" "$scratch/said"; } # what the last open_case printed
+opens web 150.0 50.0 60.0
+opens native 120.0 45.0 55.0
+open_case 0 "AC-13: the native panel faster than the web one is green"
+opens native 120.0 66.6 76.6
+open_case 0 "AC-13: slower by less than a frame is green"
+expect 0 "AC-13: a green one prints both medians" says "ordinary opens, 60 each: web median 55.0 ms, native 71.6"
+expect 0 "AC-13: and the difference with its interval" says "native slower by 16.6 ms (95% interval "
+opens native 120.0 66.8 76.8
+open_case 1 "AC-13: slower by more than a frame is red"
+expect 0 "AC-13: a red one prints the difference too" says "native slower by 16.8 ms (95% interval "
+opens native 900.0 45.0 55.0
+open_case 0 "AC-13: a slow first open is not red"
+expect 0 "AC-13: a slow first open is printed" says "first opens, 6 each, not judged: web median 150.0 ms, native 900.0"
+opens native 120.0 45.0 55.0
+sed -i.bak '$d' "$scratch/open-ms-native-4.tsv"
+open_case 1 "AC-13: one open too few is red"
+expect 0 "AC-13: and names its start" says "native, start 4: 10 of 11 opens timed"
+opens native 120.0 45.0 55.0
+rm "$scratch/open-ms-native-6.tsv"
+open_case 1 "AC-13: a start with no times is red"
+expect 0 "AC-13: and names it" says "native, start 6: 0 of 11 opens timed"
+opens native 120.0 45.0 55.0
+sed -i.bak '$s/.*/x/' "$scratch/open-ms-native-2.tsv"
+open_case 1 "AC-13: a time that is no number is red"
+expect 0 "AC-13: and its start does not count" says "native, start 2: 0 of 11 opens timed"
+enough_opens() { [ $((OPEN_MS_STARTS * OPEN_MS_OPENS)) -ge 60 ] && [ "$OPEN_MS_STARTS" -ge 6 ]; }
+expect 0 "AC-13 (the coordinator, 25 December 2026): at least 60 ordinary opens and 6 first ones a side" enough_opens
+open_order() { [ "$(for s in 1 2 3 4; do open_sides "$s"; done | paste -sd ' ' -)" = "web native native web web native native web" ]; }
+expect 0 "AC-13: the two panels take turns, and turns at going first" open_order
+printf 'click\t1000000\ndrawn panel\t21500000\ndrawn panel\t30000000\nclick\t40000000\nclick\t50000000\ndrawn panel\t60000000\n' > "$scratch/marks.tsv"
+marks_named() { # the names run 2g reads are the ones the app writes
+  grep -qF 'DrawnMark.write("drawn panel"' "$here/crates/hyperme-platform/swift/HyperMeBubble/Sources/HyperMeBubble/QuickPanelController.swift" &&
+    grep -qF 'mark("click")' "$here/app/src-tauri/src/native_bubble.rs" &&
+    grep -qF 'mark="drawn panel"' "$here/scripts/rig-live.sh" && grep -qF 'mark="drawn sheet"' "$here/scripts/rig-live.sh"
+}
+expect 0 "AC-13: the marks run 2g reads are the ones the app writes" marks_named
+if [ "$(open_times "$scratch/marks.tsv" "drawn panel" | paste -sd ' ' -)" = "20.5 10.0" ]; then pass "AC-13: each click to the first frame after it"; else fail "AC-13: each click to the first frame after it"; fi
+cat > "$scratch/look.jsonl" <<'EOF'
+{"role":"AXWindow","frame":[500,100,420,520]}
+{"id":"date","frame":[512,110,180,20]}
+{"id":"open-home","frame":[800,108,108,24]}
+{"id":"row:event:e1","frame":[508,180,404,56]}
+{"id":"join:event:e1","frame":[850,198,50,28]}
+{"id":"row:mail:m1","frame":[508,260,404,84]}
+EOF
+ignored_is() { [ "$(panel_look_ignored "$scratch/look.jsonl")" = "$1" ]; }
+expect 0 "AC-12: the date, the event's words and the mail's age are left out" ignored_is "420 12,10,288,20 8,80,342,56 316,160,96,28"
+sed -i.bak '/"date"/d' "$scratch/look.jsonl"
+expect 1 "AC-12: a tree without the date says nothing" panel_look_ignored "$scratch/look.jsonl"
+printf 'panel diff 400 100000\n' > "$scratch/look.txt"
+status_is 1 "AC-12: the panel has a tighter limit" look_verdict "$scratch/look.txt" panel 3
 # look_verdict <results>: one line a window, `<name> <result>` as rig-live.sh writes it from
 # `rig-windows.swift compare`: `diff <differing> <total>`, `size <capture> <approved>`,
 # `no-capture` or `no-approved`.
@@ -1875,7 +2618,9 @@ reset_case() { # <want status> <mode>
   rm -rf "$d"
   mkdir -p "$d"
   echo below > "$d/before.txt"
-  case "$2" in early) at=1000100 ;; above) echo above > "$d/before.txt" ;; esac
+  # The glide's last step is seen in frame 11 (183.7 ms); without frames 7 to 10, Hyper is seen on
+  # its way at 100.2 ms and then at rest.
+  case "$2" in early) at=1000100 ;; gapearly) at=1000060 ;; gap) at=1000150 ;; above) echo above > "$d/before.txt" ;; esac
   [ "$2" = nofolder ] && rm -rf "$d"
   if [ -d "$d" ]; then
     awk -v mode="$2" -v at="$at" 'BEGIN {
@@ -1883,6 +2628,7 @@ reset_case() { # <want status> <mode>
       if (mode != "noclock") print "# clock 1000000"
       print "# usable 0 33 1512 884"
       for (i = 0; i < 60; i++) {
+        if (mode ~ /^gap/ && i >= 7 && i <= 10) continue
         t = i * 16.7
         hy = (mode == "still" || i >= 11) ? 800 : 100 + 70 * i
         if (mode == "still") hy = 100
@@ -1905,12 +2651,49 @@ expect 0 "AC-6a: placed once, after the glide, and inside the usable area from t
 expect 0 "AC-6a: no place after the glide (today's app), the panel left past the bottom, is red" reset_case 1 none
 expect 0 "AC-6a: placed twice after one glide is red" reset_case 1 twice
 expect 0 "AC-6a: placed before the glide ended is red" reset_case 1 early
+expect 0 "#1604: placed after the glide, with frames missing before its end, is green" reset_case 0 gapgood
+expect 0 "#1604: placed where frames are missing, so before or after the glide's end, is not measured" reset_case 3 gap
+expect 0 "#1604: placed while a later frame still shows Hyper on its way is red, frames missing or not" reset_case 1 gapearly
 expect 0 "AC-6a: placed once but still outside the usable area is red" reset_case 1 outside
 expect 0 "AC-6a: an unreadable log is red" reset_case 1 unread
 expect 0 "AC-6a: frames without the sampler's clock are not measured" reset_case 3 noclock
 expect 0 "AC-6a: Hyper that never glided is not measured" reset_case 3 still
 expect 0 "AC-6a: a panel that lay above Hyper before it had nothing to hop: not measured" reset_case 3 above
 expect 0 "AC-6a: no folder (no panel opened) is not measured" reset_case 3 nofolder
+# Whether the scene makes another round: only for frames the Mac did not draw as the glide ended. A
+# Reset position that did nothing, or a click that opened no panel, stays not measured.
+reset_round() { # <mode, already made by reset_case>
+  local why got=0
+  why=$(reset_verdict "$scratch/reset-$1") || got=$?
+  reset_again "$got" "$why"
+}
+expect 0 "#1604: no frame as the glide ended makes another round" reset_round gap
+for mode in good early still above noclock nofolder; do
+  expect 1 "#1604: no other round after the case '$mode'" reset_round "$mode"
+done
+# The scene's own lines after a round, run on the cases above: how many rounds it makes.
+# shellcheck disable=SC2016 # the scene's own text, and a line for the file
+sed -n '/d="\$panel6\/reset"$/,/d="\$panel6\/fade"$/p' "$root/scripts/rig-live.sh" > "$scratch/reset-scene.sh"
+{
+  grep -x '    for round in 1 2 3; do' "$scratch/reset-scene.sh"
+  # shellcheck disable=SC2016 # as above
+  echo '      rounds=$round'
+  sed -n '/^      got=0$/,/^    done$/p' "$scratch/reset-scene.sh"
+} > "$scratch/reset-loop.sh"
+reset_rounds() { # <want rounds> <mode, already made by reset_case>
+  # shellcheck disable=SC2034,SC2329 # both used by the lines read from the scene
+  (
+    d="$scratch/reset-$2" rounds=0
+    say() { :; }
+    # shellcheck source=/dev/null
+    . "$scratch/reset-loop.sh"
+    [ "$rounds" = "$1" ]
+  )
+}
+expect 0 "#1604: a green Reset position is made once" reset_rounds 1 good
+expect 0 "#1604: a red one is made once, and stays red" reset_rounds 1 early
+expect 0 "#1604: one that did nothing is made once" reset_rounds 1 still
+expect 0 "#1604: one with no frame as the glide ended is made three times at most" reset_rounds 3 gap
 
 # R-8 (5.2): the idle close waits for the pointer resting on the panel and for a drag, and counts
 # from the drop. <folder>: opened.jsonl (the panel opened), rest-open (still open after the pointer
@@ -2046,6 +2829,62 @@ by_id() {
 expect 0 "5.3: the grip's own element, when the panel names one, is where the pointer goes" by_id
 toward_hyper() { [ "$(toward "538 438" "960 1000" 40)" = "578 478" ] && [ "$(toward "1400 438" "960 1000" 40)" = "1360 478" ]; }
 expect 0 "5.3: the grip's drag goes 40 pt toward Hyper on each axis" toward_hyper
+
+# #1239 AC-6: on the runner's usable area, the panel made very tall then very wide and dropped.
+hop_case() { # <want status> <name> <shell that breaks the folder>
+  local d="$scratch/hop" got=0
+  rm -rf "$d"
+  mkdir -p "$d"
+  win 302 80 420 520 | tee "$d/tall-opened.jsonl" > "$d/wide-opened.jsonl"
+  win 302 43 420 549 > "$d/tall-made.jsonl"
+  echo "512 150" > "$d/tall-hyper.txt"
+  win 302 206 420 490 > "$d/tall-dropped.jsonl"
+  win 12 176 862 520 > "$d/wide-made.jsonl"
+  echo "250 648" > "$d/wide-hyper.txt"
+  win 306 176 706 520 > "$d/wide-dropped.jsonl"
+  printf '# usable 0 31 1024 677\n' | tee "$d/tall-frames.tsv" > "$d/wide-frames.tsv"
+  if [ -n "${3:-}" ]; then (cd "$d" && eval "$3"); fi
+  hop_verdict "$d" > "$scratch/hop.out" 2>&1 || got=$?
+  [ "$got" = "$1" ] && { [ -z "$2" ] || grep -qF "$2" "$scratch/hop.out"; }
+}
+expect 0 "#1239: both dropped on the other side, usable and inside the margin, is green" hop_case 0 ""
+expect 0 "#1239: a very tall panel left a strip above Hyper is red" hop_case 1 "tall: dropped, the panel is 420 by 51" "win 302 43 420 51 > tall-dropped.jsonl"
+expect 0 "#1239: a very wide panel left where it was, off the screen, is red" hop_case 1 "wide: dropped at -668 176 862 520, the panel passes the margin" "win -668 176 862 520 > wide-dropped.jsonl"
+expect 0 "#1239: usable but over the old side is red" hop_case 1 "not on the other side" "win 80 206 420 490 > wide-dropped.jsonl"
+expect 0 "#1239: no panel after the drop is red" hop_case 1 "tall: no panel read after the drop" "rm tall-dropped.jsonl"
+expect 0 "#1239: the grip's drag that made no panel to read is red" hop_case 1 "wide: no panel read after the grip" "rm wide-made.jsonl"
+expect 0 "#1239: a panel the other side holds whole is not measured" hop_case 3 "was made 420 pt" "win 12 176 420 520 > wide-made.jsonl"
+expect 0 "#1239: Hyper dropped where the old side is still usable is not measured" hop_case 3 "still has" "echo '512 560' > tall-hyper.txt"
+expect 0 "#1239: a red one beside one not measured is red" hop_case 1 "tall: dropped" "win 302 43 420 51 > tall-dropped.jsonl; rm wide-frames.tsv"
+expect 0 "#1239: a panel that never opened is not measured" hop_case 3 "never opened" "rm tall-opened.jsonl wide-opened.jsonl"
+expect 0 "#1239: a panel that did not open for the wide one is not measured, not red" hop_case 3 "wide: not measured: the panel never opened" "rm wide-*"
+expect 0 "#1239: a panel that touches Hyper, without the 8 pt gap, is red" hop_case 1 "not on the other side" "win 302 198 420 490 > tall-dropped.jsonl"
+
+# --- #1243: the panel fades out (fade_verdict) ---
+fade_case() { # <want status> <words> <last frame with the panel, ms> [shell that breaks the folder]
+  local d="$scratch/fade" got=0
+  rm -rf "$d"
+  mkdir -p "$d"
+  awk -v last="$3" 'BEGIN {
+    print "# usable 0 31 1024 677\n# clock 1000000"
+    for (t = 0; t <= 3000; t += 16) print t "\t464\t600\t96\t96\t" (t <= last ? "302\t80\t420\t520" : "-\t-\t-\t-")
+    print "# cost samples=188"
+  }' > "$d/frames.tsv"
+  echo '[{"what":"placed","at":1000100},{"what":"closed","at":1001000}]' > "$d/log.json"
+  if [ -n "${4:-}" ]; then (cd "$d" && eval "$4"); fi
+  fade_verdict "$d" > "$scratch/fade.out" 2>&1 || got=$?
+  [ "$got" = "$1" ] && grep -qF "$2" "$scratch/fade.out"
+}
+expect 0 "#1243: a panel gone 136 ms after its close is green" fade_case 0 "for 136 ms" 1140
+expect 0 "#1243: a panel gone at once is red" fade_case 1 "it did not fade" 1010
+expect 0 "#1243: a panel that lingers is red" fade_case 1 "over 500" 1700
+expect 0 "#1243: a panel that never left is red" fade_case 1 "still on screen" 3000
+expect 0 "#1243: a fade with no samples as it ends is not measured, not red" fade_case 3 "no frame from" 1140 "awk -F'\\t' '/^#/ || \$1 < 1060 || \$1 > 1150' frames.tsv > f; mv f frames.tsv"
+expect 0 "#1243: a click so late that the sampling ends in the fade is not measured" fade_case 3 "the frames end" 1070 "awk -F'\\t' '/^#/ || \$1 < 1070' frames.tsv > f; mv f frames.tsv"
+expect 0 "#1243: a click that closed nothing is red" fade_case 1 "did not close" 3000 "echo '[]' > log.json"
+expect 0 "#1243: a panel in no frame is not measured" fade_case 3 "in none" -1
+expect 0 "#1243: no frames is not measured" fade_case 3 "never opened" 1140 "rm frames.tsv"
+expect 0 "#1243: frames with no clock are not measured" fade_case 3 "no clock" 1140 "grep -v clock frames.tsv > f; mv f frames.tsv"
 
 # Live run 51259004857: both tries posted the calendar flick and the page saw no wheel event. The
 # morning card can lie over Home's middle: run 2f dismisses it before each flick, and names any

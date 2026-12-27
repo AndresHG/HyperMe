@@ -42,6 +42,9 @@ fn event(account: &str, id: &str, start: UtcDateTime) -> Event {
             mailbox(Some(&format!("guest-{id}@example.test")), None),
             mailbox(None, Some("Name Only")),
         ],
+        popups: Some(vec![10, 30]),
+        response: Some("accepted".to_owned()),
+        kind: Some("DEFAULT".to_owned()),
     }
 }
 
@@ -107,6 +110,31 @@ fn events_round_trip_and_replace_by_window() {
             .len(),
         1
     );
+}
+
+/// Spec 1291, AC-27 (R-53): no pop-ups and pop-ups Google did not tell of come back apart, in both
+/// reads.
+#[test]
+fn no_popups_and_popups_not_known_are_kept_apart() {
+    let store = SqliteTaskStore::open(&temp_db("popups")).unwrap();
+    let with = |id: &str, popups| Event {
+        popups,
+        response: None,
+        kind: None,
+        ..event("google:work", id, utc(27, 9))
+    };
+    let events = [
+        with("a", None),
+        with("b", Some(Vec::new())),
+        with("c", Some(vec![30])),
+    ];
+    let (from, to) = (utc(27, 0), utc(28, 0));
+    store.replace("google:work", from, to, &events).unwrap();
+    assert_eq!(store.between(None, from, to).unwrap(), events);
+    let popups: Vec<_> = (store.events_overlapping(from, to).unwrap().into_iter())
+        .map(|e| e.popups)
+        .collect();
+    assert_eq!(popups, events.map(|e| e.popups));
 }
 
 /// R-19, AC-9: retention deletes what ended before the cache's window (yesterday's local

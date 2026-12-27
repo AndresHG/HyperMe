@@ -334,6 +334,24 @@ for wf in release-rehearsal.yml update-test.yml upgrade-fixtures.yml; do
   expect 0 "944 --failed --repo owner/name" "a Mac job of $wf cancelled with no runner"
 done
 
+# Issue 1496, AC-3 and AC-4: End to end is two Mac jobs. One of them lost is re-run by itself
+# (`--failed` leaves the job that passed); lost again it stays red, by its name; and a half whose
+# tests failed is never re-run because the other lost its Mac.
+one="End to end, half 1 of 2 (macos-26)"
+two="End to end, half 2 of 2 (macos-26)"
+fresh; run 948 1 completed .github/workflows/e2e.yml; newest 948 feature%2Fone e2e.yml
+job "$one" success "GitHub Actions 3" 14 macos-26; job "$two" cancelled "" 0 macos-26; jobs 948 1
+answer 948
+expect 0 "948 --failed --repo owner/name" "1496 AC-4 one half of two lost its Mac: re-run" "re-ran $two of run"
+fresh; run 949 2 completed .github/workflows/e2e.yml; newest 949 feature%2Fone e2e.yml
+job "$one" success "GitHub Actions 3" 14 macos-26; job "$two" cancelled "" 0 macos-26; jobs 949 2
+answer 949
+expect 1 "" "1496 AC-3 the same half lost twice stays red, by its name" "$two"
+fresh; run 951 1 completed .github/workflows/e2e.yml; newest 951 feature%2Fone e2e.yml
+job "$one" failure "GitHub Actions 3" 14 macos-26; job "$two" cancelled "" 0 macos-26; jobs 951 1
+answer 951
+expect 0 "" "1496 AC-3 a red half beside a lost one is not re-run" "$one"
+
 # A run cancelled as a whole, by a person or by a newer push, ends `cancelled`; one GitHub gave no
 # runner ends `failure`. The jobs look the same. Two runs cancelled by hand on PR 1220 were
 # re-run on 22 December 2026 (51072978179, 51072977973).
@@ -391,6 +409,9 @@ else
   # shellcheck disable=SC2034 # read by the conditions need evaluates
   want_perms="  actions: write
   contents: read"
+  # Issue 1456 AC-1, AC-2: the job's one condition, word for word; no step has one.
+  # shellcheck disable=SC2034 # read by the conditions need evaluates
+  job_if="    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'failure'"
   # shellcheck disable=SC2016 # each condition is evaluated by need, against this shell's variables
   {
     need "holds actions: write and contents: read, nothing else" '[ "$perms" = "$want_perms" ]'
@@ -399,12 +420,13 @@ else
     need "checks out only the default branch" '! grep -q "ref:" "$workflow"'
     need "leaves no token in the checkout" 'grep -q "persist-credentials: false" "$workflow"'
     need "uses actions by commit, not tag" '! grep -E "uses: [^ ]+@" "$workflow" | grep -vqE "@[0-9a-f]{40}( |$)"'
-    need "follows CI, End to end, Look, Rig build, the nightly App start and Live rig (#977 AC-3, #1008), and the other Mac workflows of a pull request" 'grep -q "workflows: \[App start, CI, End to end, Live rig, Look, Release rehearsal, Rig build, Update test, Upgrade fixtures\]" "$workflow"'
+    need "follows CI, End to end, Look, Rig build, the nightly App start, Let go and Live rig (#977 AC-3, #1008), and the other Mac workflows of a pull request" 'grep -q "workflows: \[App start, CI, End to end, Let go, Live rig, Look, Release rehearsal, Rig build, Update test, Upgrade fixtures\]" "$workflow"'
     need "waits for CI to finish" 'grep -q "types: \[completed\]" "$workflow"'
     need "can be started by hand" 'grep -q "workflow_dispatch:" "$workflow"'
     need "acts once per CI run at a time" 'grep -q "^concurrency:" "$workflow"'
     need "hands the run id through the environment" 'grep -qF "sh scripts/ci-rerun-cancelled.sh \"\$RUN_ID\"" "$workflow"'
-    need "skips or excuses no step" '! grep -q "continue-on-error\|^ *if:" "$workflow"'
+    need "takes a machine only for a failed run or a start by hand" '[ "$(grep "^ *if:" "$workflow")" = "$job_if" ]'
+    need "excuses no step" '! grep -q "continue-on-error" "$workflow"'
   }
 fi
 

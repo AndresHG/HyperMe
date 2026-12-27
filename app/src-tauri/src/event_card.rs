@@ -64,14 +64,18 @@ fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> CommandView {
         options: vec![],
         main: main.map(str::to_owned),
         second: None,
+        third: None,
         attention: None,
         similar: Vec::new(),
         note: None,
         draft: None,
+        ask: None,
         sheet_frame: false,
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        chosen: None,
+        more: None,
         write: None,
     }
 }
@@ -404,11 +408,7 @@ mod app {
     /// Copies the words (R-31); the History row keeps them either way.
     async fn copy(words: &str) {
         use hyperme_core::traits::Inserter;
-        use hyperme_platform::paste::macos::{CmdV, MacPasteboard};
-        use hyperme_platform::paste::{ClipboardInserter, RESTORE_AFTER};
-        let mut inserter =
-            ClipboardInserter::new(std::sync::Arc::new(MacPasteboard), CmdV, RESTORE_AFTER);
-        let _ = inserter.copy(words).await;
+        let _ = hyperme_platform::paste::macos::inserter().copy(words).await;
     }
 
     /// ↵ on the preview: the one write, never repeated (R-28).
@@ -552,6 +552,8 @@ mod app {
                 // The store's message only: it never holds the event.
                 tracing::warn!("event into the cache: {why}");
             }
+            // Its alert is planned (spec 1291).
+            crate::tasks::plan_nudges(&app);
         });
     }
 }
@@ -738,6 +740,7 @@ mod tests {
             trace_key: None,
             retry_of: None,
             account: None,
+            again: None,
         }
     }
 
@@ -756,7 +759,7 @@ mod tests {
         let (step, view) = card_for(Err(EventError::NoDefault), said(Some(7)));
         assert!(matches!(step, crate::voice_commands::Step::Notice(None)));
         assert_eq!(view.second, None);
-        let (step, view) = card_for(Ok(plan(Clashes::Found(vec![]))), said(Some(7)));
+        let (mut step, mut view) = card_for(Ok(plan(Clashes::Found(vec![]))), said(Some(7)));
         assert!(matches!(
             step,
             crate::voice_commands::Step::Event {
@@ -765,6 +768,12 @@ mod tests {
             }
         ));
         assert_eq!(view.main.as_deref(), Some("Add to calendar"));
+        // #1567: nothing is in the calendar yet, so it offers the selected text it left out.
+        let mut command = crate::voice_commands::typed_command("put lunch on that day");
+        command.left_out = Some(hyperme_core::commands::handler::LeftOut::new("Friday"));
+        crate::voice_commands::offer_text(&mut step, &mut view, &command);
+        assert_eq!(view.third.as_deref(), Some("Include the selected text"));
+        assert!(step.said().is_some_and(|said| said.again.is_some()));
     }
 
     /// R-31 (review of PR 517): offline at ↵, no session opened, so nothing was sent: the

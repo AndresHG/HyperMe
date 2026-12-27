@@ -65,8 +65,10 @@ leaves the Mac.
 - R-4. When the user chooses Correct, History shall open the dictation's details view with its
   text in an editor, beside the audio bar, the whole text selected, with **Save as ground truth**
   (⌘↵) and **Cancel** (Esc). While the editor is open, the audio bar shall play, pause and seek by
-  mouse and by keys that never type (⌥Space play or pause, ⌥⌘← and ⌥⌘→ 5 seconds back or forward)
-  without losing the text, the caret or the selection. Closing the details with an edited text
+  mouse and by keys that never type (⌥⌘← and ⌥⌘→ 5 seconds back or forward)
+  without losing the text, the caret or the selection. *(default, 25 December 2026, #1493)* ⌥Space no
+  longer plays or pauses here: it only opens the quick panel (spec 1049, 5.4). Space plays or pauses
+  while the player has the focus. Closing the details with an edited text
   shall ask first (**Keep editing** or **Discard**). After a save the details close and the row
   shows the corrected text.
 

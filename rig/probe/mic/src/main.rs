@@ -1,11 +1,14 @@
 //! Spec 671, slice 5: may a binary started on a hosted runner record from the microphone?
 //!
-//! `rig-probe-mic [--tone] [--seconds N] [--out FILE]` prints one JSON line (and writes it to
+//! `rig-probe-mic [--tone] [--seconds N] [--out FILE] [--began FILE]` prints one JSON line (and writes it to
 //! FILE when given): the default input's name, every input's name, the callbacks counted, the
 //! samples seen, how many were not silent and the loudest. A callback count above zero alone
 //! does not prove anything: macOS feeds silence to a process that may not use the microphone,
 //! so the answer is "yes" only when a played tone comes back (`--tone`, with a loopback device
 //! as default input and output).
+//!
+//! `--began` makes FILE just before the input is opened, where a process with no permission may
+//! wait for ever: with FILE and no answer it did, with neither it never got that far.
 //!
 //! Refuses to run unless `GITHUB_ACTIONS=true` and `RUNNER_ENVIRONMENT=github-hosted`.
 
@@ -67,10 +70,15 @@ fn main() {
 
     match &input {
         None => error = "no default input device".into(),
-        Some(device) => match open_input(device, counts.clone()) {
-            Ok(stream) => streams.push(stream),
-            Err(e) => error = e,
-        },
+        Some(device) => {
+            if let Some(path) = value(&args, "--began") {
+                let _ = std::fs::write(path, "");
+            }
+            match open_input(device, counts.clone()) {
+                Ok(stream) => streams.push(stream),
+                Err(e) => error = e,
+            }
+        }
     }
     if tone && error.is_empty() {
         match host.default_output_device() {

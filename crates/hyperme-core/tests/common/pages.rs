@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 pub struct PagedCalendar {
     /// The events of each page, in order.
     pub pages: Vec<Vec<Value>>,
+    /// Each page's `defaultReminders`, beside its events; none for a page past the end.
+    pub defaults: Vec<Value>,
     /// The page that fails, by index.
     pub fail_at: Option<usize>,
     /// Every answer says another page follows (past any cap).
@@ -52,6 +54,9 @@ impl ToolCaller for PagedCalendar {
         let events = self.pages.get(index).cloned().unwrap_or_default();
         let mut answer =
             json!({ "accessRole": "owner", "timeZone": "Europe/Madrid", "events": events });
+        if let Some(defaults) = self.defaults.get(index) {
+            answer["defaultReminders"] = defaults.clone();
+        }
         let next = if self.repeat {
             Some(1)
         } else if self.endless || index + 1 < self.pages.len() {
