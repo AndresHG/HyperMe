@@ -116,7 +116,7 @@ pub fn add_deep_folder(
     let out = match in_a_list(text)? {
         Some(mut document) => {
             let mut project = InlineTable::new();
-            project.insert("name", name.into());
+            project.insert("name", name.as_str().into());
             project.insert(
                 "folders",
                 std::iter::once(path).collect::<toml_edit::Array>().into(),
