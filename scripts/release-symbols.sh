@@ -53,6 +53,13 @@ rig="$rig"'|tauri_plugin_wdio'
 # release has rmcp as a client only.
 rig="$rig"'|hyperme_standin|4rmcp(7handler|7service)6server|4rmcp9transport22streamable_http_server'
 rig="$rig"'|rmcp\.\.(handler|service)\.\.server\.\.|rmcp\.\.transport\.\.streamable_http_server'
+# The scenario key with which a rig build opens macOS's own microphone and system sound (#1630), and
+# what holds those streams: the key by its name in the binary's own bytes too, whatever its symbols.
+rig="$rig"'|real_streams|10OnlyHosted'
+if [ "$1" != "-" ] && grep -aq 'real_streams' "$1"; then
+  echo "The release binary holds the rig's key real_streams, which opens the real microphone." >&2
+  exit 1
+fi
 found=$(grep -Ec "$rig" "$symbols" || true)
 if [ "$found" -ne 0 ]; then
   echo "The release binary holds $found symbols of the replay microphone or the rig, for example:" >&2

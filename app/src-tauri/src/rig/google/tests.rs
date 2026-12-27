@@ -101,6 +101,7 @@ fn scenario(dir: &Path, google: Google) -> Scenario {
         meetings: false,
         exit_ms: 0,
         real_call_sense: false,
+        real_streams: false,
     }
 }
 

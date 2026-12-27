@@ -117,8 +117,8 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
 - `app/src-tauri/src/rig/meeting.rs`: whole meetings without a microphone, in `rig` builds with `meetings = true` in the scenario. Its routes
   (`/rig/meeting/...`) give the voices, the hang-up, "Start meeting", a sign that fails and the recognizer's faults, on `fake_capture.rs` and
   `fake_reader.rs`. **No route gives a yes**: the checks press the card's own button. They read the sign and the icon off the screen. The e2e
-  checks are in `scripts/rig-e2e-lib.sh`, in the start `meetings`. A rig build has no other streams, so slice 1's real ones must stay behind
-  `not(feature = "rig")` in `wiring.rs`.
+  checks are in `scripts/rig-e2e-lib.sh`, in the start `meetings`. With `real_streams = true` as well (#1630) the streams are macOS's own, behind `OnlyHosted`,
+  which opens nothing outside a GitHub-hosted Mac; the recognizer stays the made-up one, and the routes that move the streams are refused.
 - `crates/hyperme-platform/src/meeting_live.rs`: live text (spec, 6.2b), on the page (`LiveText.svelte`) and on the open sign. It follows the
   files that are being recorded, from their start, only while one of the two shows it, with a second kind of Apple's reading that also gives words that
   may still change (`AppleReader::live`). The recorder only leaves what it shows in a channel and waits for nothing. The words are in memory alone and

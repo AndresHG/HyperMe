@@ -50,7 +50,7 @@ fn capture(dictating: Dictating, news: &Inbox) -> Option<Capture> {
     })
 }
 
-/// A rig build never opens the real ones, whatever its scenario says.
+/// A rig build opens the real ones only on a GitHub-hosted Mac, when its scenario asks (#1630).
 #[cfg(feature = "rig")]
 use crate::rig::meeting::capture;
 

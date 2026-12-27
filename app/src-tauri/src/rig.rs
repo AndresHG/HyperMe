@@ -118,6 +118,11 @@ pub struct Scenario {
     /// (`rig/call.rs`), so the live job can time a dictation's start beside it.
     #[serde(default)]
     pub real_call_sense: bool,
+    /// #1630: with `meetings`, they are recorded from macOS's own microphone and system sound, still
+    /// read by the made-up recognizer (`rig/meeting.rs`). Asked again at every opening whether this
+    /// is a hosted runner ([`on_this_hosted_runner`]).
+    #[serde(default)]
+    pub real_streams: bool,
 }
 
 /// Spec 1049 AC-7: a task a scenario puts in the task store at its first start (`[[tasks]]`),
@@ -1236,6 +1241,11 @@ pub fn on_hosted_runner(var: impl Fn(&str) -> Option<String>, user: &str) -> boo
         && user == "runner"
 }
 
+/// Whether this process is on one, asked now.
+pub(crate) fn on_this_hosted_runner() -> bool {
+    on_hosted_runner(|name| std::env::var(name).ok(), &login_user())
+}
+
 /// The login user, from the system (`id -un`), not from `USER`.
 fn login_user() -> String {
     hyperme_core::tools::command(hyperme_core::tools::Tool::Id)
@@ -2324,6 +2334,7 @@ mod tests {
             meetings: false,
             exit_ms: 0,
             real_call_sense: false,
+            real_streams: false,
         }
     }
 

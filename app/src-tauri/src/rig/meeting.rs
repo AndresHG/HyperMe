@@ -3,9 +3,10 @@
 //! [`FakeCapture`]'s and the recognizer is [`FakeReader`]; the recorder, the rules, the store, the
 //! steps and the page are the app's own.
 //!
-//! **A rig build has no other streams**: `wiring::capture` answers [`capture`] or nothing, so none
-//! can open the real microphone, with a scenario or without one. In a release this file is not
-//! compiled.
+//! **A rig build opens the real microphone only on a GitHub-hosted Mac**, and only when its scenario
+//! says `real_streams = true` as well (#1630): `wiring::capture` answers [`capture`] or nothing, and
+//! macOS's own streams are behind [`OnlyHosted`], which asks where it is at every opening. In a
+//! release this file is not compiled.
 //!
 //! The routes ([`request`]) stand for what a runner does not have, a call app and voices. **None
 //! gives a yes**: that is the card's own button. Stop, Delete and the rest are pressed too.
@@ -14,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, OnceLock};
 use std::time::Duration;
 
-use hyperme_core::meeting::Side;
+use hyperme_core::meeting::{Session, Side};
 use hyperme_core::meeting_recorder::{Input, MeetingCapture, News, What};
 use hyperme_core::meeting_steps::{Heard, MeetingReader, Pieces};
 use hyperme_core::traits::{Error, ErrorKind};
@@ -49,13 +50,57 @@ static SIGN_FAILS: AtomicBool = AtomicBool::new(false);
 /// What the routes act on.
 struct Run {
     inbox: Inbox,
-    streams: FakeCapture,
+    /// `None` when they are macOS's own, of which nothing is known here.
+    made_up: Option<FakeCapture>,
     dictating: Dictating,
+}
+
+type Streams = Box<dyn MeetingCapture + Send>;
+
+/// macOS's own streams, which open nothing unless `hosted` says so at that moment.
+struct OnlyHosted<C> {
+    streams: C,
+    hosted: fn() -> bool,
+}
+
+impl<C: MeetingCapture> MeetingCapture for OnlyHosted<C> {
+    fn open(&mut self, session: &Session, side: Side) {
+        if (self.hosted)() {
+            self.streams.open(session, side);
+        } else {
+            eprintln!("rig: no real stream is opened outside a GitHub-hosted Mac");
+        }
+    }
+    fn close(&mut self, session: Session) {
+        self.streams.close(session);
+    }
+    fn keep_open(&mut self, session: &Session) {
+        self.streams.keep_open(session);
+    }
+    fn is_open(&self) -> bool {
+        self.streams.is_open()
+    }
+}
+
+/// macOS's own streams (#1630); none in a test, wherever it runs.
+fn macs_own(dictating: &Dictating, inbox: &Inbox) -> Option<Streams> {
+    if cfg!(test) {
+        return None;
+    }
+    let news = inbox.clone();
+    hyperme_platform::meeting_capture::macos::capture(dictating.clone(), move |heard| {
+        let _ = news.give(Input::Capture(heard));
+    })
 }
 
 /// Whether this run's meetings are made up.
 fn on() -> bool {
     super::scenario().is_some_and(|scenario| scenario.meetings)
+}
+
+/// Whether they are recorded from macOS's own streams.
+fn real_streams() -> bool {
+    on() && super::scenario().is_some_and(|scenario| scenario.real_streams)
 }
 
 /// Whether the red sign is to fail, as if macOS did not show it: `meetings::sign` asks.
@@ -72,10 +117,23 @@ fn kept(dictating: &Dictating, side: Side, what: What) -> Vec<What> {
 }
 
 /// What records in a rig build: made-up streams that give their sound to `inbox` as time goes on,
-/// both sides quiet, or nothing at all.
-pub fn capture(dictating: Dictating, inbox: &Inbox) -> Option<Box<dyn MeetingCapture + Send>> {
+/// both sides quiet; macOS's own where the scenario asks for them; or nothing at all.
+pub fn capture(dictating: Dictating, inbox: &Inbox) -> Option<Streams> {
     if !on() {
         return None;
+    }
+    if real_streams() {
+        let streams = macs_own(&dictating, inbox)?;
+        let run = Run {
+            inbox: inbox.clone(),
+            made_up: None,
+            dictating,
+        };
+        RUN.set(run).ok()?;
+        return Some(Box::new(OnlyHosted {
+            streams,
+            hosted: super::on_this_hosted_runner,
+        }));
     }
     let streams = FakeCapture::default();
     for side in [Side::Me, Side::Them, Side::Room] {
@@ -86,7 +144,7 @@ pub fn capture(dictating: Dictating, inbox: &Inbox) -> Option<Box<dyn MeetingCap
     streams.pass(at);
     let run = Run {
         inbox: inbox.clone(),
-        streams: streams.clone(),
+        made_up: Some(streams.clone()),
         dictating: dictating.clone(),
     };
     RUN.set(run).ok()?;
@@ -202,6 +260,7 @@ impl Run {
         let shown = self.inbox.shown();
         let shown = shown.as_ref();
         let up = crate::meetings::ask::card_up();
+        let made_up = self.made_up.as_ref();
         json!({
             "state": shown.map(|s| format!("{:?}", s.state)),
             "recording": shown.is_some_and(|s| s.recording),
@@ -209,11 +268,11 @@ impl Run {
             "serial": up.map(|(serial, _)| serial),
             "keys": up.map(|(_, keys)| keys),
             "meeting": shown.and_then(|s| s.meeting.as_ref()).map(|m| m.id.0.clone()),
-            "open": self.streams.is_open(),
-            "asked": self.streams.asked(),
-            "answered_late": self.streams.answered_late(),
+            "open": made_up.map(MeetingCapture::is_open),
+            "asked": made_up.map(FakeCapture::asked),
+            "answered_late": made_up.map(FakeCapture::answered_late),
             // After `open`: a deadline that closed a stream is counted by the time it reads closed.
-            "expired": self.streams.expired(),
+            "expired": made_up.map(FakeCapture::expired),
             "readings": READER.readings(),
             "dictating": self.dictating.ended_ago(now()) == Some(Duration::ZERO),
         })
@@ -231,10 +290,10 @@ impl Run {
             "hang-up" => super::call::talk(call_app(body), false),
             "say/me" => self.say(Side::Me, body)?,
             "say/them" => self.say(Side::Them, body)?,
-            "lose/me" => self.streams.act(Act::Lose(Side::Me)),
-            "lose/them" => self.streams.act(Act::Lose(Side::Them)),
-            "starts/late" => self.streams.act(Act::Wait),
-            "starts/now" => self.streams.act(Act::Answer),
+            "lose/me" => self.made_up()?.act(Act::Lose(Side::Me)),
+            "lose/them" => self.made_up()?.act(Act::Lose(Side::Them)),
+            "starts/late" => self.made_up()?.act(Act::Wait),
+            "starts/now" => self.made_up()?.act(Act::Answer),
             "sign/fails" => SIGN_FAILS.store(true, Ordering::Relaxed),
             "sign/shows" => SIGN_FAILS.store(false, Ordering::Relaxed),
             "icon/gone" => icon(app, false)?,
@@ -247,14 +306,21 @@ impl Run {
         Ok(Some(self.state()))
     }
 
+    /// The streams that do as a route says.
+    fn made_up(&self) -> Result<&FakeCapture, Error> {
+        let made_up = self.made_up.as_ref();
+        made_up.ok_or_else(|| failed("the streams are macOS's own"))
+    }
+
     fn say(&self, side: Side, words: &str) -> Result<(), Error> {
+        let streams = self.made_up()?;
         let words = words.trim();
         if words.is_empty() {
             return Err(failed("no words to say"));
         }
         let value = READER.learn(words);
         let value = value.ok_or_else(|| failed("too many phrases"))?;
-        self.streams.act(Act::Says(side, value));
+        streams.act(Act::Says(side, value));
         Ok(())
     }
 }
@@ -267,7 +333,8 @@ impl Run {
 ///   opened; `asked`, how often one was asked for; `answered_late`, how many starts came after
 ///   their meeting had closed; `expired`, how often the streams' deadline closed them because the
 ///   app had not; `readings`, how often a side was read; `dictating`, whether the dictation's
-///   microphone is on. Each `POST` answers the same, 200, once it was carried out.
+///   microphone is on. With macOS's own streams (`real_streams`) the four about the streams are
+///   null, and the routes that move them are refused. Each `POST` answers the same, 200, once it was carried out.
 /// - `POST /rig/meeting/start`: "Start meeting", as the menu's event gives it. Its card comes later.
 /// - `POST /rig/meeting/call`: a call app, by its bundle id in the body or else Zoom, takes the
 ///   microphone and plays sound, on the app's one sensor
@@ -319,6 +386,7 @@ mod tests {
     use hyperme_core::config::Config;
     use hyperme_core::config_file::ConfigFile;
     use hyperme_core::lang::Lang;
+    use hyperme_core::meeting::{Do, Event, Hearing, Kind, Meeting};
     use hyperme_core::meeting_card::TranscribeCard;
     use hyperme_core::meeting_recorder::SignSeen;
     use hyperme_core::meeting_store::{MeetingId, StartedBy};
@@ -330,12 +398,70 @@ mod tests {
     use super::*;
     use crate::meetings::{inbox_of, open_beside};
 
-    fn scenario(meetings: bool) -> forced::Guard {
+    fn parsed(meetings: bool) -> Scenario {
         let text = format!(
             "data_dir = \"/tmp/none\"\nlogs_dir = \"/tmp/none\"\nmeetings = {meetings}\n\
              [speech]\ntranscript = \"\"\n[cleanup]\ntext = \"\"\n"
         );
-        forced::scenario(toml::from_str::<Scenario>(&text).unwrap())
+        toml::from_str(&text).unwrap()
+    }
+
+    fn scenario(meetings: bool) -> forced::Guard {
+        forced::scenario(parsed(meetings))
+    }
+
+    /// #1630: with `meetings` alone the streams are the made-up ones; macOS's own only with the key.
+    #[test]
+    fn the_real_streams_only_when_the_scenario_asks() {
+        let with = |meetings: bool, real: bool| {
+            let mut asked = parsed(meetings);
+            asked.real_streams = real;
+            let _scenario = forced::scenario(asked);
+            real_streams()
+        };
+        assert!(!real_streams(), "with no scenario");
+        assert!(!with(true, false), "without the key");
+        assert!(!with(false, true), "without meetings");
+        assert!(with(true, true));
+    }
+
+    /// A yes to "Transcribe?": there is no other way to a session.
+    fn a_yes() -> Session {
+        let at = At::from_secs;
+        let mut meeting = Meeting::new(Hearing::Words);
+        let Some(Do::Show(card)) = meeting.handle(at(1), Event::Ask { app: None }).pop() else {
+            panic!("a card")
+        };
+        let yes = Event::Yes {
+            card: card.id,
+            kind: Kind::Call,
+        };
+        let consent = meeting
+            .handle(at(2), yes)
+            .into_iter()
+            .find_map(|order| match order {
+                Do::Open(consent) => Some(consent),
+                _ => None,
+            });
+        consent.expect("a consent").into_session()
+    }
+
+    /// #1630: outside a GitHub-hosted Mac nothing is opened, whatever built the streams.
+    #[test]
+    fn a_real_stream_opens_only_on_a_hosted_mac() {
+        let opened = |hosted: fn() -> bool| {
+            let streams = FakeCapture::default();
+            let mut guarded = OnlyHosted {
+                streams: streams.clone(),
+                hosted,
+            };
+            let session = a_yes();
+            guarded.open(&session, Side::Me);
+            guarded.open(&session, Side::Them);
+            (streams.asked(), guarded.is_open())
+        };
+        assert_eq!(opened(|| false), (0, false));
+        assert_eq!(opened(|| true), (2, true));
     }
 
     fn ask(line: &str, body: &str) -> (&'static str, Value) {
