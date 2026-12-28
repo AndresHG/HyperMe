@@ -96,8 +96,7 @@ Not here: the tools a command calls on a connector
   later; it may read everything connected ("Todo lo conectado"), and every change waits for Enter. How is a draft he has still to review, being built off for everyone
   ([spec 922](../../specs/922-hyper-agent/spec.md)); for 0.5.
 - "Hyper, remember …" keeps a fact in the knowledge folder ([#12](https://github.com/AndresHG/hyperme/issues/12)),
-  behind `HYPERME_KNOWLEDGE=1` while it is being built. With it off its keywords and its tool are
-  not there. What it asks and saves is `hyperme-platform`'s `remembering.rs`; its card is
+  on for everybody from 0.5 (owner, 28 December 2026). What it asks and saves is `hyperme-platform`'s `remembering.rs`; its card is
   `remember_card.rs`, in the same slot as every other command.
 - The card of a to-do changed by voice stays 10 s, shown by a thin line that fills along its bottom;
   the pointer on it stops the time (owner, 24 December 2026,

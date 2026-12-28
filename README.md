@@ -104,7 +104,7 @@ The full list, by version, is in the [changelog](CHANGELOG.md).
   read-only: planned for 0.4.
 - **Agents**, Hyper's own and full hand-off of a task to your own Claude Code or Codex: planned for
   0.5.
-- **Memory** ("Hyper, remember …"), with people, companies and projects: planned for 0.6.
+- **Memory** ("Hyper, remember …"), with people, companies and projects: planned for 0.5.
 - **Linux and Windows**, local speech models, Microsoft 365, spoken answers and a wake word: after
   1.0. There is no build for Intel Macs.
 - **A notarised build**: there is no Apple Developer account for now.

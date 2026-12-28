@@ -22,7 +22,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::learn_questions::{self, Here};
-use crate::remember_card::{on, places};
+use crate::remember_card::places;
 
 /// What a wrong click needs, until the page is left. Always taken before the turn on the folder, never
 /// while holding it.
@@ -383,9 +383,6 @@ pub(crate) async fn away<T: Send + 'static>(
     app: AppHandle,
     work: impl FnOnce(&Here, &mut Held) -> Result<T, page::Why> + Send + 'static,
 ) -> Result<T, String> {
-    if !on() {
-        return Err("The knowledge base is off".into());
-    }
     tokio::task::spawn_blocking(move || {
         let mut held = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         work(&Here(app), &mut held).map_err(|why| why.to_string())
@@ -532,9 +529,6 @@ pub async fn knowledge_left(app: AppHandle) -> Result<(), String> {
 #[tauri::command(async)]
 #[specta::specta]
 pub fn knowledge_reveal(app: AppHandle) -> Result<(), String> {
-    if !on() {
-        return Err("The knowledge base is off".into());
-    }
     let (folder, _) = places(&app)?;
     hyperme_core::tools::command(hyperme_core::tools::Tool::Open)
         .arg(&folder)
@@ -706,9 +700,6 @@ pub async fn knowledge_settings(app: AppHandle) -> Result<KnowledgeSettings, Str
 #[tauri::command(async)]
 #[specta::specta]
 pub async fn knowledge_settings_set(app: AppHandle, set: LearningChange) -> Result<(), String> {
-    if !on() {
-        return Err("The knowledge base is off".into());
-    }
     let now = rfc3339(&Here(app.clone()));
     save(app.clone(), set, now).await?;
     changed(&app);
@@ -735,9 +726,7 @@ async fn save<R: Runtime>(
 
 /// Home's window is gone, and the page with it, on whatever thread that is said.
 pub fn closed(app: &AppHandle) {
-    if on() {
-        tauri::async_runtime::spawn(knowledge_left(app.clone()));
-    }
+    tauri::async_runtime::spawn(knowledge_left(app.clone()));
 }
 
 /// Something was learned, taken back or deleted: an open page and Home's line read it again.

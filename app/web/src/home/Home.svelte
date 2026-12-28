@@ -108,9 +108,8 @@
     settingsWasOpen = open;
   });
 
-  /** Asks nothing while the knowledge base is off (R-105), and never holds the page. */
+  /** Never holds the page. */
   function countFacts() {
-    if (!sections.some((s) => s.id === 'knowledge')) return;
     commands.knowledgeWaiting().then((n) => (facts = n)).catch(() => {});
   }
 

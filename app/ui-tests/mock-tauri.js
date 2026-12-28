@@ -38,6 +38,9 @@
       { id: 'dictionary', title: 'Dictionary', page: 'home-dictionary.html', shortcut: '⌘3' },
     ],
     home_blocks: [],
+    // Spec 12: a fresh install, with nothing learned and learning from Chat off.
+    knowledge_waiting: 0,
+    knowledge_settings: { folder: 'HyperMe, in your home folder', made: false, models: [], model: null, month_usd: null, spent_usd: 0, chat: 'no_model', stopped: null },
     // Spec 235: Insights, with 26 weeks of synthetic days ending Sunday 29 November 2026. Each
     // earlier page repeats the pattern; the third has nothing before it.
     insights: ({ page }) => {
@@ -274,7 +277,7 @@
           { id: 'openai', name: 'OpenAI', recommended: false, key_required: true, has_key: true, has_key_page: true, key_note: null, models: [{ id: 'gpt-5-mini', reasoning_effort: ['off', 'low'] }] },
           { id: 'local', name: 'Local server', recommended: false, key_required: false, has_key: false, has_key_page: false, key_note: null, models: [] } ] },
       ],
-      setup: { accessibility: true, input_monitoring: true, microphone_blocked: false, host_app: null }, version: '0.1.0', bubble: false, knowledge: false,
+      setup: { accessibility: true, input_monitoring: true, microphone_blocked: false, host_app: null }, version: '0.1.0', bubble: false,
       // Spec 1037, R-10, R-14: Advanced's "Voice commands model" row, under Automatic.
       commands: { automatic: true, line: "Automatic: Anthropic claude-haiku-5-5, the most accurate of your providers on HyperMe's command test (December 2026)",
         provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-haiku-5-5', reasoning: 'low', levels: ['off', 'low', 'medium', 'high'], options: [

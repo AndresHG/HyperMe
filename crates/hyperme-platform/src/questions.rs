@@ -63,8 +63,9 @@ pub async fn run(app: &impl App, answered: &Notify) {
             }
             None => answered.notified().await,
         }
-        next = look(app).await.unwrap_or_else(|error| {
-            tracing::warn!("learning from questions: {error}");
+        // Without the error, which may name a file of the user's.
+        next = look(app).await.unwrap_or_else(|_| {
+            tracing::warn!("learning from questions stopped: a file could not be read or written");
             None
         });
     }
@@ -177,15 +178,15 @@ fn learning<'a, M, P>(on: &FromQuestions, model: &'a M, place: &'a P) -> Learnin
 /// Takes away what waits from chats that are gone or no longer kept, whether the switch is on or not
 /// (R-90). The app also calls it when the user deletes one.
 pub fn drop_gone(app: &impl App) -> Result<(), String> {
-    let Some(home) = app.home() else {
+    let Some(home) = app.home().filter(|home| home.waiting.exists()) else {
         return Ok(());
     };
     home.turn(|store, _| {
         // Asked in the turn, so that a chat begun meanwhile is not taken for one that is gone.
         match chats(app) {
             Ok(kept) => store.drop_gone(SourceKind::Question, |id| kept.contains(id)),
-            Err(error) => {
-                tracing::warn!("the chats could not be read: {error}");
+            Err(_) => {
+                tracing::warn!("the chats could not be read");
                 Ok(())
             }
         }

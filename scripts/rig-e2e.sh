@@ -132,7 +132,7 @@ finish() {
 # config as `auto`'s, whose scored stand-in's key is never saved; its test picks that stand-in while
 # the app runs (the rig refuses to start on a task sent elsewhere than the cleanup stand-in), so a
 # typed command shows "Commands have no key" (#1086). Spec 12's `knowledge`, no press and no Google
-# account: HYPERME_KNOWLEDGE on, the calls of "remember" and the facts of one question. #1146's `keysave`, no press: the same
+# account: the calls of "remember" and the facts of one question. #1146's `keysave`, no press: the same
 # Automatic config, whose scored stand-in's key its one test saves on the Language model page.
 # Spec 1049's `dictations` (AC-7, slice 4), no timed press and no Google account: its test presses
 # three times (/rig/press); the speech stand-in answers the first two sessions with the short and
@@ -445,11 +445,9 @@ launch() {
   # Spec 1049 R-17a: the quick panel users have, with nothing set; the web sheet, the way back, in
   # `websheet` and while a test sets `web_panel`.
   # Spec 1049 R-11: the perf marks (`drawn draft`, `panel left …`) panel_draft_takes_the_frame reads.
-  local idle_ms idle_env=() hold_ms knowledge=""
+  local idle_ms idle_env=() hold_ms
   unset HYPERME_NATIVE_PANEL
   if [ "$started" = websheet ] || [ "${web_panel:-}" = 1 ]; then export HYPERME_NATIVE_PANEL=0; fi
-  # Spec 12: the knowledge base is off everywhere else, as it is for users.
-  if [ "$started" = knowledge ]; then knowledge=1; fi
   # Spec 1049 AC-10a: the `idle` start's quiet time (sheet_idle_ms_of), read once by a rig build;
   # every other start keeps two minutes.
   idle_ms=$(sheet_idle_ms_of "$started")
@@ -459,7 +457,7 @@ launch() {
   if [ -n "$hold_ms" ]; then idle_env+=("HYPERME_RIG_REBUILD_HOLD_MS=$hold_ms"); fi
   # #1301: stand-ins for the tools the app starts, none of which may run.
   other_tools "$work/other-tools" "$work/other-tools.txt"
-  env ${idle_env[@]+"${idle_env[@]}"} PATH="$work/other-tools:$PATH" HYPERME_PERF_LOG="$work/perf.log" HYPERME_KNOWLEDGE=$knowledge HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
+  env ${idle_env[@]+"${idle_env[@]}"} PATH="$work/other-tools:$PATH" HYPERME_PERF_LOG="$work/perf.log" HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
   pid=$!
   driver_up || return 1
   baseline=$(windows)

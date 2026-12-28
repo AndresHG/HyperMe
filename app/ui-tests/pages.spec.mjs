@@ -2756,7 +2756,7 @@ test('settings', async ({ page }) => {
   // The sidebar's words, checked as text: a short change in light grey on dark slips under the
   // screenshot's tolerance (PR 266, where settings-dark.png passed still showing "Providers").
   await expect(page.locator('.settings nav')).toHaveText(
-    /Setup check\s*Everyday\s*General\s*Shortcuts\s*AI models\s*Speech to text\s*Language model\s*Setup\s*Connectors\s*Privacy\s*Diagnostics\s*About/i,
+    /Setup check\s*Everyday\s*General\s*Shortcuts\s*AI models\s*Speech to text\s*Language model\s*Setup\s*Connectors\s*Knowledge\s*Privacy\s*Diagnostics\s*About/i,
   );
   await expect(page).toHaveScreenshot('settings.png');
   expect(await layoutProblems(page, '.settings')).toEqual([]);
@@ -4420,7 +4420,6 @@ const asked = (page, cmd) => page.evaluate((cmd) => window.__mockInvokes.filter(
 
 // Settings, Knowledge, whose answers follow the changes as `knowledge_settings_set` gives them.
 const mockKnowledgeSettings = (page, more = {}) => page.addInitScript((more) => {
-  window.__mockSettingsPatch = { knowledge: true };
   const model = (model) => ({ provider: 'anthropic', provider_name: 'Anthropic', model });
   const state = { folder: 'HyperMe, in your home folder', made: true, models: [model('claude-haiku-5-5'), model('claude-sonnet-5-6'), model('claude-sonnet-5-5')], model: null, month_usd: null, spent_usd: 0, chat: 'no_model', stopped: null, ...more };
   window.__learning = state;
@@ -4603,18 +4602,6 @@ test('knowledge-empty-leads-to-settings', async ({ page }) => {
   await expect(page.locator('#privacy')).toContainText('all your questions in it go to the provider you chose there, private matters too');
   await page.locator('#privacy .row', { hasText: 'Learning from Chat' }).scrollIntoViewIfNeeded();
   await expect(page).toHaveScreenshot('settings-knowledge-privacy.png');
-});
-
-// AC-73 (R-105, R-122): off, nothing is on screen and nothing is asked.
-test('knowledge-off', async ({ page }) => {
-  await open(page, 'home.html#knowledge');
-  await expect(page.locator('#page-home')).toBeVisible();
-  await expect(page.locator('#sections')).not.toContainText('Knowledge');
-  await expect(page.locator('#facts-line')).toHaveCount(0);
-  await page.evaluate(() => window.openSettings('privacy'));
-  await expect(page.locator('#privacy')).toBeVisible();
-  await expect(page.locator('.settings')).not.toContainText(/Knowledge|Learning from Chat/);
-  expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd.startsWith('knowledge')).length)).toBe(0);
 });
 
 // R-122, L-3: Home's line and its dot, which go when nothing waits.

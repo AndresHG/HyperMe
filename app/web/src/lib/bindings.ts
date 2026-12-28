@@ -3610,8 +3610,6 @@ export type SettingsView_Deserialize = {
 	commands?: CommandsView_Deserialize | null,
 	setup: SetupView_Deserialize,
 	version: string,
-	/**  Settings has the Knowledge page (spec 12, R-105). */
-	knowledge: boolean,
 	/**  The native bubble is on screen (macOS): General shows "Reset position" (spec 391, R-11). */
 	bubble: boolean,
 };
@@ -3636,8 +3634,6 @@ export type SettingsView_Serialize = {
 	commands: CommandsView_Serialize | null,
 	setup: SetupView_Serialize,
 	version: string,
-	/**  Settings has the Knowledge page (spec 12, R-105). */
-	knowledge: boolean,
 	/**  The native bubble is on screen (macOS): General shows "Reset position" (spec 391, R-11). */
 	bubble: boolean,
 };

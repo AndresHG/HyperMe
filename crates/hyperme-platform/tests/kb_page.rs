@@ -130,20 +130,52 @@ fn mode(path: &std::path::Path, mode: u32) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
 }
 
-/// AC-73 (R-105, R-113, R-122): a folder that was never made is not made by looking, and neither is the
-/// file of what waits.
-#[test]
-fn nothing_when_off() {
+/// Everything that looks at the knowledge base, on a Mac where nothing was ever remembered and with this
+/// settings file: nothing is sent, and no folder and no file is made.
+async fn untouched(settings: &str) {
+    let config = Config::parse(settings, std::path::Path::new("config.toml")).unwrap();
+    assert_eq!(config.from_chat(), FromChat::NoModel);
+    // Even with a folder that has the person of the question, these settings let nothing go.
     let mac = mac();
+    *mac.0.on.lock().unwrap() = config.learns_from_questions();
+    mac.asks(LEADS);
+    assert_eq!(look(&mac).await, Ok(None));
+    assert!(mac.asked().is_empty());
+    assert!(!mac.0.home.0.join("knowledge.sqlite3").exists());
+
+    let mac = self::mac();
     std::fs::remove_dir_all(mac.0.home.0.join("kb")).unwrap();
+    *mac.0.on.lock().unwrap() = config.learns_from_questions();
+    mac.asks(LEADS);
     let before = files(&mac.0.home.0);
+    assert_eq!(look(&mac).await, Ok(None));
     assert_eq!(open(&mac).unwrap(), Page::default());
     assert_eq!(count(&mac).unwrap(), 0);
+    assert_eq!(spent_usd(&mac).unwrap(), 0.0);
+    assert!(mac.asked().is_empty());
     assert_eq!(files(&mac.0.home.0), before);
     assert!(!mac.0.home.0.join("kb").exists());
+}
 
-    // With the folder and nothing learned yet, counting makes no file either.
-    let mac = self::mac();
+/// AC-73 (R-105, R-113, R-122): on a fresh install.
+#[tokio::test]
+async fn a_fresh_install() {
+    untouched(DEFAULT_CONFIG).await;
+}
+
+/// AC-73 (R-105): for somebody who updates, with the settings and the chats of before.
+#[tokio::test]
+async fn an_update() {
+    untouched(include_str!(
+        "../../hyperme-core/tests/fixtures/config-v0.3.0.toml"
+    ))
+    .await;
+}
+
+/// AC-73 (R-122): with the folder and nothing learned yet, counting makes no file either.
+#[test]
+fn counting_makes_no_file() {
+    let mac = mac();
     assert_eq!(count(&mac).unwrap(), 0);
     assert!(!mac.0.home.0.join("knowledge.sqlite3").exists());
 }

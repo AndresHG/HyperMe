@@ -1,6 +1,6 @@
 //! Learning from the user's questions in the app (spec 12, `intake.md`, R-82 to R-90): its thread, and what
-//! `hyperme_platform::questions` asks of the app. Off unless the knowledge base is on and the settings
-//! file says all that `Config::learns_from_questions` needs.
+//! `hyperme_platform::questions` asks of the app. Off unless the settings file
+//! says all that `Config::learns_from_questions` needs.
 
 use std::sync::{Mutex, PoisonError};
 
@@ -18,7 +18,7 @@ use tauri::AppHandle;
 use time::{UtcDateTime, UtcOffset};
 use tokio::sync::Notify;
 
-use crate::remember_card::{TURN, on, places};
+use crate::remember_card::{TURN, places};
 use crate::runtime;
 
 static ANSWERED: Notify = Notify::const_new();
@@ -70,21 +70,17 @@ pub fn drop_old_yes(app: &AppHandle) {
 
 /// An answer is in its chat.
 pub fn answered() {
-    if on() {
-        ANSWERED.notify_one();
-    }
+    ANSWERED.notify_one();
 }
 
 /// The user deleted chats: what waits from them goes too. Not on the thread that asked, since the folder
 /// may be slow.
 pub fn deleted(app: &AppHandle) {
-    if !on() {
-        return;
-    }
     let here = Here(app.clone());
     std::thread::spawn(move || {
-        if let Err(error) = questions::drop_gone(&here) {
-            tracing::warn!("what waits from deleted chats: {error}");
+        // Without the error, which may name a file of the user's.
+        if questions::drop_gone(&here).is_err() {
+            tracing::warn!("what waits from deleted chats could not be taken away");
         }
         crate::knowledge_page::changed(&here.0);
     });
@@ -92,9 +88,6 @@ pub fn deleted(app: &AppHandle) {
 
 /// On a thread of its own: it reads files, and waits for whatever else is at the folder.
 pub fn start(app: &AppHandle) {
-    if !on() {
-        return;
-    }
     let here = Here(app.clone());
     std::thread::spawn(move || {
         drop_old_yes(&here.0);

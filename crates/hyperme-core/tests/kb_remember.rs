@@ -92,7 +92,7 @@ fn each_kind_is_read_back() {
     }
 }
 
-/// The tool is not offered while the knowledge base is off.
+/// The tool is offered only where the app adds it.
 #[test]
 fn not_offered_by_itself() {
     assert!(ToolRegistry::built_in().get(NAME).is_none());

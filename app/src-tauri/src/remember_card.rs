@@ -1,6 +1,6 @@
-//! "Hyper, remember …" in the app (spec 12, R-24 to R-26, R-81): its switch, where the folder is,
-//! and the card. What is asked, saved and said is `hyperme_platform::remembering`'s; here it gets a
-//! card, a time and a place.
+//! "Hyper, remember …" in the app (spec 12, R-24 to R-26, R-81): where the folder is, and the card.
+//! What is asked, saved and said is `hyperme_platform::remembering`'s; here it gets a card, a time and
+//! a place.
 //!
 //! The steps ride in the voice commands' card slot (`voice_commands::Step::Remember`), so the card,
 //! its keys, its serial and its one row in the command log are those of every other command. No word
@@ -8,10 +8,9 @@
 //! setting: Forget (R-18) must clear it there too.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use hyperme_core::commands::task_actions::Undo;
-use hyperme_core::commands::tools::ToolRegistry;
 use hyperme_core::config::Config;
 use hyperme_core::knowledge::remember::{Told, keywords};
 use hyperme_core::knowledge::telling::To;
@@ -22,27 +21,11 @@ use tauri::{AppHandle, Manager};
 use crate::pill::{CommandStep, CommandView};
 use crate::voice_commands::{self, End, Ends, Said};
 
-/// Turns the knowledge base on while it is being built: only when it is exactly `1`. With it off no
-/// folder is made, the model is not offered the tool and no word reads otherwise.
-const SWITCH: &str = "HYPERME_KNOWLEDGE";
-
-pub fn on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var(SWITCH).is_ok_and(|value| value == "1"))
-}
-
 /// The config with the words that lead to "remember", for the commands only: it is never written.
 pub fn with_keywords(config: Arc<Config>) -> Arc<Config> {
-    if !on() {
-        return config;
-    }
     let mut config = Config::clone(&config);
     config.commands.keywords.push(keywords());
     Arc::new(config)
-}
-
-pub fn with_tool(tools: ToolRegistry) -> ToolRegistry {
-    if on() { tools.with_remember() } else { tools }
 }
 
 /// Where the card is.

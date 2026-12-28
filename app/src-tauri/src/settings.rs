@@ -110,8 +110,6 @@ pub struct View {
     commands: Option<CommandsView>,
     setup: SetupView,
     version: &'static str,
-    /// Settings has the Knowledge page (spec 12, R-105).
-    knowledge: bool,
     /// The native bubble is on screen (macOS): General shows "Reset position" (spec 391, R-11).
     bubble: bool,
 }
@@ -550,7 +548,6 @@ pub fn settings_view(app: AppHandle) -> View {
             host_app: permissions::host_app(),
         },
         version: env!("CARGO_PKG_VERSION"),
-        knowledge: crate::remember_card::on(),
         bubble: bubble_shown(),
     }
 }

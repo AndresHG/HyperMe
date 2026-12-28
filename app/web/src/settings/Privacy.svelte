@@ -166,17 +166,15 @@
       >
     </div>
   </div>
-  {#if s.view?.knowledge}
-    <!-- Spec 12, R-115: the switch is in Knowledge, with the provider's name. -->
-    <div class="row" data-words="knowledge learning chat questions provider">
-      <div class="what">
-        Learning from Chat<small
-          >Off unless you turn it on in Knowledge. When it is on and a chat names somebody or something Hyper knows, all your questions in it go to the
-          provider you chose there, private matters too, with what Hyper knows about them and about you, except what is marked private.</small
-        >
-      </div>
+  <!-- Spec 12, R-115: the switch is in Knowledge, with the provider's name. -->
+  <div class="row" data-words="knowledge learning chat questions provider">
+    <div class="what">
+      Learning from Chat<small
+        >Off unless you turn it on in Knowledge. When it is on and a chat names somebody or something Hyper knows, all your questions in it go to the
+        provider you chose there, private matters too, with what Hyper knows about them and about you, except what is marked private.</small
+      >
     </div>
-  {/if}
+  </div>
   <!-- What a search sends before any Enter (spec 27, R-27 to R-33; the clashes of
        spec 232; spec 381, R-21; #1567). -->
   <div class="row" data-words="searches connected accounts tickets mail">

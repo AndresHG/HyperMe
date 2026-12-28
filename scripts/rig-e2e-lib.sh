@@ -87,9 +87,8 @@ tests="$tests the_no_key_card_opens_the_key_box"
 # #1086 (the owner, again "Sí, con botón"): "Commands could not start" opens Advanced at the
 # Voice commands model, with "Show advanced" off; after the no-key test, in the same start.
 tests="$tests the_could_not_start_card_opens_advanced"
-# Spec 12 AC-12 and AC-14: "Hyper, remember …", in a start of its own (`knowledge`) with
-# HYPERME_KNOWLEDGE on, in this order: the first needs the folder not made yet, and the second makes
-# the page the other two write on.
+# Spec 12 AC-12 and AC-14: "Hyper, remember …", in a start of its own (`knowledge`), in this
+# order: the first needs the folder not made yet, and the second makes the page the other two write on.
 tests="$tests remember_not_in_their_folder remember_unknown_name remember_a_fact remember_something_private"
 # Spec 12 AC-57: a question in Chat teaches nothing with the switch off, and with it on puts a fact in
 # what waits; in the same start, in this order: each starts the app again, the second with the switch.
@@ -179,6 +178,8 @@ tests="$tests panel_todo_empty"
 tests="$tests panel_dictations_empty"
 # Spec 1049 AC-7 (Chat's empty line, slice 5): the same start, with no chat.
 tests="$tests panel_chat_empty"
+# Spec 12 AC-73, last in the same start: Knowledge on a fresh install.
+tests="$tests knowledge_on_a_fresh_install"
 # #1333: History with history off lists the failed dictations a page at a time, in a start of its
 # own (`historyoff`) whose config the run turns history off in, over a seeded store.
 tests="$tests history_off_loads_in_pages"
@@ -225,6 +226,8 @@ tests="$tests panel_keeps_the_size_short_of_room"
 # Spec 1049 AC-16 (R-17a), in a start of its own (`update`): after an update from 0.3.4 the panel is
 # the native one, and Hyper's place and the panel's size survive the way back and the return.
 tests="$tests panel_after_an_update_from_0_3_4"
+# Spec 12 AC-73, in the same start: Knowledge after an update.
+tests="$tests knowledge_after_an_update"
 # Spec 1049 AC-10a (slice 5): a nudge that comes while the panel is open is held, in a start of its
 # own (`cards`) with a task due a few minutes after it starts.
 tests="$tests panel_holds_cards"
@@ -1877,6 +1880,31 @@ learn_waiting() {
     "SELECT count(*) || ' ' || coalesce(sum(instr(body, '$1') > 0), 0) FROM fact WHERE change IS NULL" 2> /dev/null
 }
 learn_waits() { [ "$(learn_waiting "$LEARN_FACT")" = "1 1" ]; }
+# knowledge_untouched <test>: AC-73, where nothing was ever remembered: the page is there and empty, learning
+# from Chat is off, no model was asked for facts, and looking made no folder and no file. The settings of an
+# older version, and that a question asked long ago sends nothing, are kb_page's an_update and learning_is_off.
+knowledge_untouched() {
+  local why="" sent made data="${data_dir:-$work/data}"
+  if ! open_home home || ! until_n 10 page_has home "Knowledge"; then
+    why="no Knowledge in the sidebar: $(js home 'return document.body.innerText.slice(0, 300)')"
+  else
+    js home "location.hash = '#knowledge'; return true" > /dev/null
+    if ! until_n 10 page_has home "Nothing yet." || ! until_n 10 page_has home "It is off."; then
+      why="the page is not the empty one: $(js home 'return document.body.innerText.slice(0, 300)')"
+    elif shot home "$1"; ! until_n 10 settings_place knowledge "!!document.querySelector('#knowledge.on input[type=checkbox]:disabled:not(:checked)') && document.querySelector('#knowledge').innerText.includes('It is made with the first thing Hyper keeps')"; then
+      why="Settings does not show learning from Chat as off: $(js home 'return document.body.innerText.slice(0, 300)')"
+    fi
+  fi
+  gone_home
+  made=$(cd "$data" && ls -d Knowledge knowledge.sqlite3 knowledge-writer 2> /dev/null | tr '\n' ' ')
+  sent=$(learn_count)
+  if [ -n "$made" ]; then why="${why:+$why; }looking made: $made"; fi
+  if [ "$sent" != 0 ]; then why="${why:+$why; }requests for facts: ${sent:-unread}"; fi
+  report "$1" "$why"
+}
+knowledge_on_a_fresh_install() { knowledge_untouched knowledge_on_a_fresh_install; }
+knowledge_after_an_update() { knowledge_untouched knowledge_after_an_update; }
+
 # learn_config: all that learning needs but its switch, with a model of its own on the stand-in.
 learn_config() {
   cat >> "${data_dir:-$work/data}/config.toml" << EOF
@@ -10738,7 +10766,7 @@ start_of() {
     panel_todo_ten_rows) echo panel-twelve ;;
     panel_join_refused_says_why) echo panel-http ;;
     web_sheet_keeps_its_tab_and_waiting) echo websheet ;;
-    panel_todo_empty | panel_dictations_empty | panel_chat_empty) echo empty ;;
+    panel_todo_empty | panel_dictations_empty | panel_chat_empty | knowledge_on_a_fresh_install) echo empty ;;
     history_off_loads_in_pages | a_cancelled_dictation_leaves_nothing_with_history_off) echo historyoff ;;
     undo_outlasts_what_rises) echo historyoff ;;
     a_dictation_does_not_wait_for_the_rebuild) echo rebuild ;;
@@ -10751,7 +10779,7 @@ start_of() {
     panel_chat_retry_reads_again | panel_box_waits_for_a_dictation) echo chat ;;
     panel_box_takes_a_dictation | panel_idle_close) echo idle ;;
     panel_opens_at_the_remembered_size | panel_keeps_the_size_short_of_room) echo size ;;
-    panel_after_an_update_from_0_3_4) echo update ;;
+    panel_after_an_update_from_0_3_4 | knowledge_after_an_update) echo update ;;
     panel_holds_cards) echo cards ;;
     the_rig_moves_the_clock | the_rig_fails_the_task_store) echo cards ;;
     todo_alerts_ahead_and_on_time | todo_set_late_alerts_on_time) echo cards ;;

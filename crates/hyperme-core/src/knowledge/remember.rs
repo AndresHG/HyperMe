@@ -20,7 +20,6 @@ pub const DESCRIPTION: &str =
     "Keep a fact the user asks to remember about a person, a company, a project or themselves.";
 
 /// The keywords that lead to it. "Remember to call Alex" is a task, so the model picks between the two.
-/// The app adds the row only while the knowledge base is on: with it off no word reads otherwise.
 pub fn keywords() -> KeywordRow {
     let words = [
         "remember",

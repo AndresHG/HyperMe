@@ -1556,8 +1556,7 @@ fn command_tools(
             &table.rows_said(words),
         )
         .with_events(connectors, &config.connectors);
-    crate::mail_summary::with_tools(crate::remember_card::with_tool(tools), in_mail)
-        .without(&config.commands.off)
+    crate::mail_summary::with_tools(tools.with_remember(), in_mail).without(&config.commands.off)
 }
 
 async fn apply(
