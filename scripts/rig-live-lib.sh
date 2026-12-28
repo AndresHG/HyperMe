@@ -1302,6 +1302,32 @@ meeting_return_verdict() {
   fi
   return "$bad"
 }
+# say_unseen <run> <warnings.log> <started-ms>: spec 1293 R-7. HyperMe writes a warning when macOS says that its
+# red sign cannot be seen, as it does for the moment after the sign is first drawn; a recording begins only
+# once it can. Says of each how long before a recording that was, or that it came during one. No verdict: the
+# red icon alone is enough to go on, and the sign itself is looked at by recording_sign_verdict.
+say_unseen() {
+  local at start next last n=0
+  while IFS=$'\t' read -r at _; do
+    n=$((n + 1)) next="" last=""
+    while read -r start; do
+      if [ "$start" -ge "$at" ]; then
+        if [ -z "$next" ] || [ "$start" -lt "$next" ]; then next=$start; fi
+      elif [ -z "$last" ] || [ "$start" -gt "$last" ]; then
+        last=$start
+      fi
+    done < <(grep -E '^[0-9]+$' "$3" 2> /dev/null | sort -un)
+    # The app looks for a second before it refuses the yes.
+    if [ -n "$next" ] && [ $((next - at)) -le 1500 ]; then
+      say "#   run $1: the red sign could not be seen yet, $((next - at)) ms before the recording began"
+    elif [ -n "$last" ]; then
+      say "#   run $1: LOOK: the red sign could not be seen $((at - last)) ms after a recording began"
+    else
+      say "#   run $1: LOOK: the red sign could not be seen, and no recording's start is known"
+    fi
+  done < <(grep -F 'the red sign is not on the screen' "$2" 2> /dev/null)
+  if [ "$n" = 0 ]; then say "#   run $1: HyperMe never said that its red sign could not be seen"; fi
+}
 # recording_sign_verdict <folder>: spec 1293 AC-5 (R-7, R-8), with Hyper hidden: before the yes no sign
 # (sign-none); then, over the fixture's window (window) and over it in full screen (full), the sign is on
 # the screen, over the fixture and red in a picture of the screen, and the menu-bar icon is red; in both the
@@ -2181,6 +2207,11 @@ home_settled() {
 report_check() {
   local name=$1 why status=0
   shift
+  if ! check_wanted "$name"; then
+    # A click missed in a run that nobody reports is no fault of the next one.
+    if [ -s "${missed_clicks:-}" ]; then : > "$missed_clicks.told"; fi
+    return 0
+  fi
   why=$("$@") || status=$?
   # Whatever the verdict read, green too: it may rest on a click that never was.
   if [ -s "${missed_clicks:-}" ]; then
@@ -3024,7 +3055,46 @@ crash_files() {
 # on the first try stays red after merge_reports, since the retry's line is a skip.
 # shellcheck disable=SC2034 # read by scripts/rig-live.sh
 RETRY_LEAVES_OUT="soak idle budgets"
-report_left_out() { report_measured "$1" 3 "not measured: not run on the retry (design 9)"; }
+report_left_out() { ! check_wanted "$1" || report_measured "$1" 3 "not measured: not run on the retry (design 9)"; }
+# #1630: a run of named checks (--only), after a night that was red in a few. Each of these stands on a start
+# of its own, so the other starts are left out; run 1 is always made, since the later ones use what it finds.
+live_only=""
+# live_starts_of <check>: the starts of the app it is read from; fails for one that cannot be run by its name.
+live_starts_of() {
+  case "$1" in
+    bubble_countdown) echo countdown ;;
+    meeting_card_takes_no_stray_return) echo meeting-card ;;
+    recording_sign_is_always_there) echo meeting-sign ;;
+    black_pill_held | black_pill_buttons | black_pill_second_click | black_pill_beside_panel | black_pill_dragged | black_pill_keeps_focus | black_pill_full_screen) echo black-pill black-pill-reduced ;;
+    nothing_recorded_before_yes | each_side_in_its_own_file | dictation_inside_a_meeting | stops_after_hang_up | killed_while_recording) echo real-streams real-streams-killed ;;
+    *) return 1 ;;
+  esac
+}
+# live_ask_only <list> <new list> <names>: writes the list of a run of these checks; fails, saying which, for a
+# name that is on no list, that cannot be run by its name, or that comes twice, and with no name at all.
+live_ask_only() {
+  local t seen=" "
+  : > "$2"
+  for t in $3; do
+    live_names "$1" | grep -qx "$t" || { echo "'$t' is not a check of $1"; return 1; }
+    live_starts_of "$t" > /dev/null || { echo "'$t' cannot be run by its name (live_starts_of)"; return 1; }
+    case "$seen" in *" $t "*) echo "'$t' twice"; return 1 ;; esac
+    seen="$seen$t "
+    echo "live::$t" >> "$2"
+  done
+  [ "$seen" != " " ] || { echo "no check was named"; return 1; }
+  live_only=$seen
+}
+# check_wanted <check>, start_wanted <start>: whether this run is to report it, or to make it.
+check_wanted() { [ -z "$live_only" ] || [[ "$live_only" == *" $1 "* ]]; }
+start_wanted() {
+  local t
+  if [ -z "$live_only" ] || [ "$1" = run1 ]; then return 0; fi
+  for t in $live_only; do
+    [[ " $(live_starts_of "$t") " == *" $1 "* ]] && return 0
+  done
+  return 1
+}
 # After the soak: settle, then sample the processor time over this long.
 # shellcheck disable=SC2034 # read by scripts/rig-live.sh
 IDLE_SETTLE_S=30

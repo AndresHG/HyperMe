@@ -54,6 +54,11 @@ on:
         type: boolean
         default: false
 
+      only:
+        description: Only these checks, by name, with a space between (about 35 minutes; no soak, no retry)
+        type: string
+        default: ""
+
 permissions:
   contents: read
 
@@ -185,8 +190,22 @@ jobs:
           { echo '```'; cat "$RUNNER_TEMP/live/live.tap"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
+      # After a red night: the checks that were red, and the lock. No verdict of the night, and no retry.
+      - name: Only the checks that were named (#1630), by hand only
+        if: github.event_name == 'workflow_dispatch' && inputs.only != '' && !inputs.sense_starts && !inputs.meeting_budgets && !inputs.busy_starts
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          status=0
+          bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
+            "$RUNNER_TEMP/live" --only "$ONLY" || status=$?
+          bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
+            "$RUNNER_TEMP/live-lock" --lock || status=$?
+          { echo '```'; cat "$RUNNER_TEMP/live/live.tap" "$RUNNER_TEMP/live-lock/live.tap"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
       - name: The live checks (spec 671, AC-29 to AC-31, AC-8b-1)
-        if: ${{ !inputs.sense_starts && !inputs.meeting_budgets && !inputs.busy_starts }}
+        if: ${{ !inputs.sense_starts && !inputs.meeting_budgets && !inputs.busy_starts && !inputs.only }}
         env:
           # A hand start may leave the soak out; a scheduled night never does.
           NO_SOAK: ${{ github.event_name == 'workflow_dispatch' && !inputs.soak }}
@@ -240,7 +259,7 @@ jobs:
       # For live-report.yml (AC-32): the night's word and the tracking issue's words, names and
       # numbers only.
       - name: Keep the night's verdict
-        if: always() && !inputs.sense_starts && !inputs.meeting_budgets && !inputs.busy_starts
+        if: always() && !inputs.sense_starts && !inputs.meeting_budgets && !inputs.busy_starts && !inputs.only
         uses: actions/upload-artifact@v4
         with:
           name: live-verdict
@@ -299,6 +318,10 @@ jobs:
             ${{ runner.temp }}/live*/countdown/*.png
             ${{ runner.temp }}/live*/countdown/*.t*
             ${{ runner.temp }}/live*/meeting/*/*.png
+            ${{ runner.temp }}/live*/meeting/*/started-ms
+            ${{ runner.temp }}/live*/meeting/*/logs/warnings.log
+            ${{ runner.temp }}/live*/real-*/started-ms
+            ${{ runner.temp }}/live*/real-*/logs/warnings.log
             ${{ runner.temp }}/live*/meeting/*/*.t*
             ${{ runner.temp }}/live*/meeting/*/*.json
             ${{ runner.temp }}/live*/ask-keys/*.t*
@@ -367,7 +390,7 @@ jobs:
 
       # Also on a red run: the ledger reads a failed check as failed, never as missing.
       - name: Keep the report for the ledger
-        if: always() && !inputs.sense_starts && !inputs.meeting_budgets && !inputs.busy_starts
+        if: always() && !inputs.sense_starts && !inputs.meeting_budgets && !inputs.busy_starts && !inputs.only
         uses: actions/upload-artifact@v4
         with:
           name: rig-reports-live

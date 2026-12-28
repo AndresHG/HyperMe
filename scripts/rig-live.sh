@@ -3,7 +3,7 @@
 # rig build dictates into a fixture app in front while a helper posts real gestures at the
 # bubble, and the fixture's own log says whether it kept the front and its selection.
 #
-#   bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak | --sense-starts | --busy-starts]
+#   bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak | --only "<checks>" | --sense-starts | --busy-starts]
 #
 # The rig build is e2e.yml's (`--features rig,custom-protocol` with app/src-tauri/rig/
 # tauri.rig.json as TAURI_CONFIG): the end-to-end driver is used only to read the pill's page
@@ -35,6 +35,8 @@
 #      one retry of a red night (design 9), whose soak, idle and budgets say "not measured".
 # With --lock, only live::sleep_ends_a_meeting: it locks the screen for good, so live.yml runs it after
 # everything else and adds its line to the night's. With --meeting-budgets, only live::meeting_budgets, by hand.
+# With --only "<check> <check>…", only these and the starts they stand on (live_starts_of), without the soak.
+# It says nothing of the others, so it is never the night's verdict.
 # With --sense-starts, none of these: only live::call_sense_delays_no_dictation (spec 1291), which is on no
 # list and runs when somebody asks for it. With --busy-starts, only live::busy_mac_loses_no_dictation
 # (#1293), likewise.
@@ -58,14 +60,14 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 rig_hosted_guard scripts/rig-live.sh
 
 case "$# ${5:-}" in
-  "4 " | "5 --no-soak" | "5 --sense-starts" | "5 --busy-starts" | "5 --lock" | "5 --meeting-budgets") ;;
+  "4 " | "5 --no-soak" | "5 --sense-starts" | "5 --busy-starts" | "5 --lock" | "5 --meeting-budgets" | "6 --only") ;;
   *)
-    echo "usage: bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak | --sense-starts | --busy-starts | --lock | --meeting-budgets]" >&2
+    echo "usage: bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak | --only \"<checks>\" | --sense-starts | --busy-starts | --lock | --meeting-budgets]" >&2
     exit 2
     ;;
 esac
 soak=1
-[ "${5:-}" = --no-soak ] && soak=0
+case "${5:-}" in --no-soak | --only) soak=0 ;; esac
 sense_only=0
 [ "${5:-}" = --sense-starts ] && sense_only=1
 # #1630: --lock and --meeting-budgets, each one check of scripts/rig-live-meetings.sh and nothing else.
@@ -189,6 +191,11 @@ export HM_RESPONSIBLE_PID="$work/responsible-pid"
 look_results="$work/look/results.txt"
 : > "$look_results"
 checks="$root/rig/live-checks.txt"
+if [ "${5:-}" = --only ]; then
+  live_ask_only "$checks" "$work/only-checks.txt" "$6" || exit 2
+  checks="$work/only-checks.txt"
+  say "#   only these checks:${live_only% }"
+fi
 
 # The first scripted press, the gap between presses, and the press into the secure field, in ms
 # after the app wires its dictation: the fixture is in front well before the first, and the
@@ -336,6 +343,10 @@ trap stop_all EXIT
 # start_app <name> <scenario text>: starts the rig build with its scenario and the driver's
 # session; fails when the driver did not answer in 60 s.
 start_app() {
+  if ! start_wanted "$1"; then
+    say "#   the start '$1' is left out: only some checks were asked for"
+    return 1
+  fi
   : > "$stuck_clicks"
   forget_told_clicks
   # shellcheck disable=SC2034 # read by start_click
@@ -2808,6 +2819,7 @@ if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app meeting-sign "
     front
     rw list > "$work/windows.tsv" 2> /dev/null
     if [ -s "$work/windows.tsv" ] && ! bubble_centre "$work/windows.tsv" "$pid" > /dev/null; then echo hidden > "$d/hyper"; fi
+    task_db "SELECT started_ms FROM meeting" > "$d/started-ms"
     sign_seen window
     front
     from=$(wc -l < "$flog")
@@ -2836,6 +2848,7 @@ else
   say "#   run 2l: no accessibility reader, or the rig build's driver did not answer in 60 s"
 fi
 stop
+say_unseen 2l "$meet_dir/sign/logs/warnings.log" "$meet_dir/sign/started-ms"
 report_check recording_sign_is_always_there recording_sign_verdict "$meet_dir/sign"
 unset RIG_GESTURE
 data_dir=""
@@ -3360,7 +3373,7 @@ transcript = \"$pill_said\"
 delay_ms = 120
 [cleanup]
 text = \"$cleaned\""
-motion_was=$(rw motion 2> /dev/null)
+motion_was=$(rw motion 2> /dev/null) || motion_was=full
 ask_motion full
 if HYPERME_NO_WALKTHROUGH=1 start_app black-pill "$pill_scenario" && until_n 30 bubble_up; then
   look=$(dictation_look "$work/app-black-pill.out")
@@ -3575,8 +3588,8 @@ else
   say "#   run 2i: with Reduce motion, the rig build's driver did not answer in 60 s, or no Hyper on screen 30 s later"
 fi
 stop
-if [ -n "$motion_was" ]; then ask_motion "$motion_was"; fi
-motion_was=""
+# Run 3 measures idle and the soak with a Hyper that moves, as most people have it.
+ask_motion full
 data_dir=""
 report_check black_pill_held black_pill_verdict held "$look" "$pill_pid" "$pills/held"
 report_check black_pill_buttons black_pill_verdict buttons "$look" "$pill_pid" "$pills/buttons" "$cleaned"

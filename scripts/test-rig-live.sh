@@ -915,7 +915,7 @@ sense_by_hand() {
   ! grep -q '^live::call_sense_delays_no_dictation$' "$here/rig/live-checks.txt" \
     && [ "$(grep -c '^  report_check call_sense_delays_no_dictation sense_starts_verdict ' "$here/scripts/rig-live.sh")" -eq 1 ] \
     && grep -qx "        if: github.event_name == 'workflow_dispatch' && inputs.sense_starts" "$wf" \
-    && [ "$(grep -c '^        if: .*!inputs.sense_starts' "$wf")" -eq 5 ]
+    && [ "$(grep -c '^        if: .*!inputs.sense_starts' "$wf")" -eq 6 ]
 }
 expect 0 "spec 1291: the comparison of a dictation's start runs by hand only" sense_by_hand
 # shellcheck disable=SC2016 # a workflow's expression, written as is
@@ -1115,7 +1115,7 @@ busy_by_hand() {
   ! grep -q '^live::busy_mac_loses_no_dictation$' "$here/rig/live-checks.txt" \
     && [ "$(grep -c '^  report_check busy_mac_loses_no_dictation busy_starts_verdict ' "$here/scripts/rig-live.sh")" -eq 1 ] \
     && grep -qx "        if: github.event_name == 'workflow_dispatch' && inputs.busy_starts && !inputs.sense_starts && !inputs.meeting_budgets" "$wf" \
-    && [ "$(grep -c '^        if: .*!inputs.busy_starts' "$wf")" -eq 3 ]
+    && [ "$(grep -c '^        if: .*!inputs.busy_starts' "$wf")" -eq 4 ]
 }
 expect 0 "#1293: the comparison on a busy Mac runs by hand only" busy_by_hand
 expect 0 "#1224: two real presses with their waits are green" press_wait_verdict "0 43400"
@@ -1384,16 +1384,20 @@ expect 0 "1293 AC-5: a sign without a named button is closed" sign_is_closed '{"
 expect 1 "1293 AC-5: one with Stop is open" sign_is_closed '{"role":"AXButton","title":""} {"role":"AXButton","title":"Stop"}'
 expect 1 "1293 AC-5: one that says nothing is not closed" sign_is_closed ''
 # The same run: a hosted Mac starts with Reduce motion on, so AC-5's full motion has to be asked for, and
-# what was there comes back, for the retry too.
+# what was there comes back at the end, for the retry. Until then it is full: a Hyper that stands still would
+# hide what the soak and idle are there to see.
 motion_put_back() { # <rig-live.sh>
   # shellcheck disable=SC2016 # the script's own words
-  [ "$(grep -xE 'motion_was=.*rw motion.*|ask_motion (full|reduced)|if \[ -n "\$motion_was" \]; then ask_motion "\$motion_was"; fi|if HYPERME_NO_WALKTHROUGH=1 start_app black-pill.*' "$1" \
-    | sed -E 's/^motion_was=.*/was/; s/^if \[.*/back/; s/^if HYPERME.*/start/; s/^ask_motion //' | tr '\n' ' ')" = "was full start reduced start back " ] \
+  [ "$(grep -xE 'motion_was=.*rw motion.*|ask_motion (full|reduced)|motion_was=""|if HYPERME_NO_WALKTHROUGH=1 start_app black-pill.*|  if start_app run3 .*' "$1" \
+    | sed -E 's/^motion_was=""/none/; s/^motion_was=.*/was/; s/^ *if .*/start/; s/^ask_motion //' | tr '\n' ' ')" = "none was full start reduced start full start " ] \
     && sed -n '/^stop_all() {$/,/^}$/p' "$1" | grep -qx '  \[ -n "$motion_was" \] && ask_motion "$motion_was"'
 }
 expect 0 "1364 AC-5: full motion is asked for, and what was there comes back" motion_put_back "$root/scripts/rig-live.sh"
 sed '/^ask_motion full$/d' "$root/scripts/rig-live.sh" > "$scratch/motion.sh"
 expect 1 "1364 AC-5: a run that takes full motion for granted is caught" motion_put_back "$scratch/motion.sh"
+# shellcheck disable=SC2016 # the script's own words
+awk '$0 == "ask_motion full" && ++n == 2 { $0 = "ask_motion \"$motion_was\"" } { print }' "$root/scripts/rig-live.sh" > "$scratch/still.sh"
+expect 1 "AC-8b-1: a soak and idle with a Hyper that stands still are caught" motion_put_back "$scratch/still.sh"
 expect 0 "#1221: a settled app is one up for 20 s" grep -qx 'SETTLED_S=20' "$root/scripts/rig-live.sh"
 # <reads> is what the button reads, one a time, the last one for good; `-` cannot be read.
 click_ended() { # <reads> <want word> <want status> <want in the reason>
@@ -2050,8 +2054,8 @@ expect 0 "1293 AC-8: a lock's run that died without a report makes the night red
 alone_checks() {
   ! grep -qE '^live::(sleep_ends_a_meeting|meeting_budgets)$' "$here/rig/live-checks.txt" \
     && [ "$(grep -cE '^    report_check (sleep_ends_a_meeting lock_ends|meeting_budgets meeting_budgets)_verdict ' "$here/scripts/rig-live.sh")" -eq 2 ] \
-    && [ "$(grep -c -- '--lock ||' "$wf")" -eq 1 ] && [ "$(grep -c -- '--meeting-budgets ||' "$wf")" -eq 1 ] \
-    && [ "$(grep -n -- '--lock ||' "$wf" | cut -d: -f1)" -gt "$(grep -n -- '--no-soak ||' "$wf" | cut -d: -f1)" ]
+    && [ "$(grep -c -- '--lock || true' "$wf")" -eq 1 ] && [ "$(grep -c -- '--meeting-budgets ||' "$wf")" -eq 1 ] \
+    && [ "$(grep -n -- '--lock || true' "$wf" | cut -d: -f1)" -gt "$(grep -n -- '--no-soak ||' "$wf" | cut -d: -f1)" ]
 }
 expect 0 "#1630: the lock comes after the retry, and the 20 minutes by hand only" alone_checks
 # The script takes the arguments the workflow gives it, and no others.
@@ -2063,6 +2067,74 @@ expect 0 "#1630: rig-live.sh takes four arguments" live_takes a b c d
 expect 1 "#1630: rig-live.sh refuses another flag" live_takes a b c d --look
 expect 1 "#1630: rig-live.sh refuses three arguments" live_takes a b c
 expect 1 "#1630: rig-live.sh refuses six arguments" live_takes a b c d --lock x
+expect 0 "#1630: rig-live.sh takes the names of the checks to run" live_takes a b c d --only "one two"
+expect 1 "#1630: rig-live.sh refuses --only without names" live_takes a b c d --only
+# A run of named checks: only the starts they stand on, only their lines, and nothing green that did not run.
+ask_only() ( live_ask_only "$here/rig/live-checks.txt" "$scratch/only.txt" "$1" )
+expect 0 "#1630: checks are run by their names" ask_only "bubble_countdown each_side_in_its_own_file"
+expect 1 "#1630: a name that is on no list is refused" ask_only "bubble_countdown not_a_check"
+expect 1 "#1630: a check that stands on no start of its own is refused" ask_only "soak"
+expect 1 "#1630: a name twice is refused" ask_only "bubble_countdown bubble_countdown"
+expect 1 "#1630: no name at all is refused" ask_only " "
+only_starts() ( # <names> <start>
+  live_ask_only "$here/rig/live-checks.txt" "$scratch/only.txt" "$1" > /dev/null && start_wanted "$2"
+)
+expect 0 "#1630: the start of a named check is made" only_starts "black_pill_held bubble_countdown" black-pill-reduced
+expect 0 "#1630: run 1 is always made" only_starts "bubble_countdown" run1
+expect 1 "#1630: another start is not" only_starts "bubble_countdown" ask-box
+expect 1 "#1630: nor one whose name begins alike" only_starts "bubble_countdown" count
+expect 0 "#1630: without names every start is made" start_wanted ask-box
+only_reports() ( # <report> : the lines and exit of a run that was asked for one of two checks
+  tap="$scratch/only.tap" failures=0 missed_clicks="$scratch/only-missed"
+  : > "$missed_clicks"
+  echo "# live" > "$tap"
+  live_ask_only "$here/rig/live-checks.txt" "$scratch/only.txt" bubble_countdown > /dev/null
+  echo "a click of another run" > "$missed_clicks"
+  report_check native_look false
+  report_left_out soak
+  forget_told_clicks
+  [ -z "$1" ] || report_check bubble_countdown "$1"
+  live_close "$scratch/only.txt" true
+) > /dev/null
+only_said() { only_reports "$1"; [ "$(tail -1 "$scratch/only.tap")" = "# exit $2" ] && ! grep -qE "native_look|soak" "$scratch/only.tap"; }
+expect 0 "#1630: a named check that passes is green, and the others say nothing" only_said true 0
+expect 0 "#1630: a named check that fails is red" only_said false 1
+expect 0 "#1630: a named check that never reported is red" only_said "" 1
+# Every start that live_starts_of names is one that the scripts make, and start_app asks before it makes one.
+# shellcheck disable=SC2016 # the script's own words
+only_wired() {
+  local t s
+  for t in $(live_names "$here/rig/live-checks.txt"); do
+    for s in $(live_starts_of "$t"); do
+      grep -qE "start_app $s( |\$)" "$here/scripts/rig-live.sh" "$here/scripts/rig-live-meetings.sh" || { echo "no start '$s'"; return 1; }
+    done
+  done
+  sed -n '/^start_app() {$/,/^}$/p' "$here/scripts/rig-live.sh" | sed -n 2p | grep -qxF '  if ! start_wanted "$1"; then'
+}
+expect 0 "#1630: the starts of the named checks are the scripts' own" only_wired
+# Named by hand only, and a night never leaves a check out by it.
+# shellcheck disable=SC2016 # written as is
+only_by_name() { # <live.yml>
+  [ "$(grep -c -- '--only "\$ONLY" ||' "$1")" -eq 1 ] \
+    && grep -qF "if: github.event_name == 'workflow_dispatch' && inputs.only != ''" "$1" \
+    && [ "$(grep -c '&& !inputs.only' "$1")" -eq 3 ] && ! grep -q 'run:.*inputs.only' "$1"
+}
+expect 0 "#1630: the workflow runs named checks by hand only, apart from the night" only_by_name "$wf"
+# R-7: when the sign could not be seen, by the times of HyperMe's own log.
+unseen_said() ( # <time of the warning, or none> <starts> <what is said>
+  tap="$scratch/unseen.tap"
+  : > "$tap"
+  : > "$scratch/unseen.log"
+  [ "$1" = none ] || printf '%s\tWARN\thyperme::meetings\tmeetings: the red sign is not on the screen; red icon: true\n' "$1" > "$scratch/unseen.log"
+  # shellcheck disable=SC2086 # one line a start
+  printf '%s\n' $2 > "$scratch/unseen.starts"
+  say_unseen x "$scratch/unseen.log" "$scratch/unseen.starts" > /dev/null
+  grep -qF "$3" "$tap"
+)
+expect 0 "1293 R-7: a sign not seen yet is told apart from one lost" unseen_said 1000 "1062 90000" "62 ms before the recording began"
+expect 0 "1293 R-7: a sign lost during a recording is named" unseen_said 5000 "1062 90000" "LOOK: the red sign could not be seen 3938 ms after"
+expect 0 "1293 R-7: one with no recording known is named" unseen_said 5000 "" "LOOK: the red sign could not be seen, and no"
+expect 0 "1293 R-7: a log without the line says so" unseen_said none "1062" "never said"
 # What the two runs of one check use of rig-live.sh is defined before they leave it.
 alone_defined() {
   local branch name line kind used late=""
