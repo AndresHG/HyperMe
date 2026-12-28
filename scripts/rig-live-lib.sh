@@ -1710,6 +1710,74 @@ real_esc_verdict() {
   if [ "$got" != 1 ]; then echo "the app in front received '$got' Esc, not 1"; return 1; fi
 }
 
+# Spec 507-check-it, in the same start as the real Esc. Each prints why it failed (deep_live_verdict).
+#
+# AC-12a: Add folder… opens macOS's own panel; a folder's path typed there with real keys ("/" asks for a
+# path), and ↵ twice, bring that folder to the page and the config. The panel opened: the letters would
+# otherwise be the fixture's or the page's, and no folder came.
+deep_folder_panel() {
+  local why folder="$HOME/hyperme-live-recipes"
+  mkdir -p "$folder"
+  deep_page_begin
+  why=$(deep_page)
+  if [ -z "$why" ] && ! until_n 10 deep_press "Add folder…"; then why="no Add folder… on the page: $(deep_page_text)"; fi
+  if [ -z "$why" ]; then
+    sleep 3
+    rw list > "$ask_keys/deep_folder_panel/windows.tsv" 2> /dev/null
+    if ! "$gesture" type / hid || ! sleep 2 || ! "$gesture" type "${folder#/}" hid; then why="the gesture helper typed nothing"; fi
+    sleep 2
+    "$gesture" key return hid
+    sleep 2
+    "$gesture" key return hid
+    until_n 10 deep_says "hyperme-live-recipes" || why="${why:-the folder chosen in the panel is not on the page: $(deep_page_text)}"
+  fi
+  if [ -z "$why" ] && ! grep -q '/hyperme-live-recipes"' "$(deep_config)"; then why="the folder is not in the config"; fi
+  # A panel left open would hold the next check's keys.
+  if [ -n "$why" ]; then "$gesture" key escape hid; "$gesture" key escape hid; fi
+  deep_page_end
+  rmdir "$folder"
+  echo "$why"
+}
+
+# AC-17a: dictations made while Claude Code is checked are whole, and their key-down is measured
+# (deep_dictation_verdict). One counts only when the check runs as its recording begins.
+DEEP_DICTATIONS=5
+deep_is() { invoke deep-is deep_tasks_view '{}'; [ "$(answer deep-is | jq -r '.ok.claude.is // empty')" = "$1" ]; }
+dictation_during_a_check() {
+  local why="" n was tool since
+  tool=$(hm_quality_tool) || why="not measured: no hyperme-quality build"
+  since=$(now_ms)
+  for n in $(seq 1 "$DEEP_DICTATIONS"); do
+    [ -z "$why" ] || break
+    deep_updated
+    was=$(newest_done)
+    invoke check deep_tasks_check '{}'
+    if ! until_n 10 deep_works -1; then why="dictation $n: no program of the check runs"; break; fi
+    if ! press || ! until_fast 30 dictating; then why="dictation $n: the press started no recording"; break; fi
+    deep_is checking || why="dictation $n: not measured: the check was over before it"
+    until_n 60 newer_done "${was:-0}" || why="${why:-dictation $n: it is not whole}"
+    if [ -z "$why" ] && [ "$(sql "SELECT text FROM dictations WHERE id = $(newest_done)")" != "$cleaned" ]; then why="dictation $n: its words are not the ones said"; fi
+    until_n 60 deep_is passed || why="${why:-dictation $n: the check beside it did not pass}"
+  done
+  [ -n "$why" ] || "$tool" budgets --db "$data_dir/history/history.sqlite3" --since-ms "$since" --each key_down > "$ask_keys/dictation_during_a_check/key.txt" 2>&1
+  echo "$why"
+}
+# deep_live_verdict <folder>: as real_esc_verdict, without the keys.
+deep_live_verdict() {
+  if ! [ -e "$1/ran" ]; then echo "the check did not run: $(cat "$(dirname "$1")/why.txt" 2> /dev/null)"; return 1; fi
+  if grep -q . "$1/why.txt"; then cat "$1/why.txt"; return 1; fi
+}
+# deep_dictation_verdict <folder>: and from key-down to recording the middle one of the five is within 50 ms.
+deep_dictation_verdict() {
+  local rows median
+  deep_live_verdict "$1" || return 1
+  rows=$(grep -cE '^[0-9]+(\.[0-9]+)?$' "$1/key.txt" 2> /dev/null || true)
+  if [ "${rows:-0}" -lt "$DEEP_DICTATIONS" ]; then echo "not measured: $rows key-downs of $DEEP_DICTATIONS"; return 1; fi
+  median=$(grep -E '^[0-9]+(\.[0-9]+)?$' "$1/key.txt" | sort -n | awk '{ at[NR] = $1 } END { print at[int((NR + 1) / 2)] }')
+  if awk -v m="$median" 'BEGIN { exit !(m > 50) }'; then echo "key-down to recording during a check: $median ms, over 50"; return 1; fi
+  echo "key-down to recording during a check: $median ms"
+}
+
 # panel_shortcut_held_verdict <ask-box folder>: #1493: a real ⌥Space over the fixture opens the panel
 # and a second one closes it, with a caret in its field (held-caret) and with text selected there
 # (held-selection) or the caret in its password field (held-secure), and closes one a click on Hyper

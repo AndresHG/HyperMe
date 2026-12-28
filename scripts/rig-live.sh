@@ -2826,7 +2826,7 @@ data_dir=""
 ask_keys="$work/ask-keys"
 data_dir="$work/ask-keys/data"
 mkdir -p "$ask_keys" "$work/deep"
-deep_folders "$work/deep" "$(dirname "$binary")" || echo "no stand-in for Claude Code beside the app" > "$ask_keys/why.txt"
+deep_set_up "$work/deep" "$(dirname "$binary")" || echo "no stand-in for Claude Code beside the app" > "$ask_keys/why.txt"
 if HYPERME_NO_WALKTHROUGH=1 start_app ask-keys "data_dir = \"$data_dir\"
 logs_dir = \"$work/ask-keys/logs\"
 [speech]
@@ -2926,6 +2926,9 @@ features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
     esc_check deep_draft_esc_after_another_card_leaves_the_run
     esc_check deep_ask_esc_key_answers_only_the_ask
     esc_check deep_ask_during_a_dictation_leaves_its_esc
+    # Spec 507-check-it, on the same Claude Code.
+    esc_check deep_folder_panel
+    esc_check dictation_during_a_check
   fi
   stop
 else
@@ -2939,6 +2942,8 @@ report_check deep_draft_esc_after_a_dictation_leaves_the_run real_esc_verdict "$
 report_check deep_draft_esc_after_another_card_leaves_the_run real_esc_verdict "$ask_keys/deep_draft_esc_after_another_card_leaves_the_run"
 report_check deep_ask_esc_key_answers_only_the_ask real_esc_verdict "$ask_keys/deep_ask_esc_key_answers_only_the_ask"
 report_check deep_ask_during_a_dictation_leaves_its_esc real_esc_verdict "$ask_keys/deep_ask_during_a_dictation_leaves_its_esc"
+report_check deep_folder_panel deep_live_verdict "$ask_keys/deep_folder_panel"
+report_check dictation_during_a_check deep_dictation_verdict "$ask_keys/dictation_during_a_check"
 
 # --- Run 2g: how soon the panel shows (spec 1049 AC-13, R-18) -------------------------------------
 

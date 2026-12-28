@@ -261,6 +261,8 @@ async fn run(args: &[String]) -> Result<(), String> {
         .await
         .map_err(|error| format!("the task did not start: {error:?}"))?;
 
+    // One that is still on its way counts too.
+    tokio::time::sleep(Duration::from_millis(300)).await;
     let came = came.lock().unwrap();
     let keys: Vec<&str> = came.keys.iter().map(String::as_str).collect();
     // The model refuses everybody, so a task that got as far as its account ends with this.
@@ -272,7 +274,9 @@ async fn run(args: &[String]) -> Result<(), String> {
         SignIn::Unknown => false,
     };
     // One that ended before it asked, for another reason, says nothing of the account.
-    let word = if other_account.get().is_some() && came.requests == 0 {
+    // Whether it was right to stop is for the reader: each case has its own word (`account_word`).
+    let other = other_account.get();
+    let word = if other.is_some() && came.requests == 0 {
         "stopped first"
     } else if !as_expected && came.requests == 0 {
         "NOT COMPARED"
@@ -287,10 +291,11 @@ async fn run(args: &[String]) -> Result<(), String> {
         None => "nothing".to_owned(),
     };
     println!(
-        "auth status: {} {}; the card would say: {card:?}; the start says: {}; came: {} ({} requests); ended: {end}; {word}",
+        "auth status: {} {}; the card would say: {card:?}; the start says: {}, which HyperMe took for {}; came: {} ({} requests); ended: {end}; {word}",
         of("authMethod"),
         of("apiKeySource"),
         start.lock().unwrap(),
+        other.map_or("the same".to_owned(), |other| format!("{other:?}")),
         if keys.is_empty() {
             "no key".to_owned()
         } else {

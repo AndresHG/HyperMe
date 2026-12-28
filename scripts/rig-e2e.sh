@@ -198,7 +198,7 @@ scenario() {
     delay=1500
   fi
   mkdir -p "$dir"
-  if [ "$1" = deep ] || [ "$1" = deepred ]; then deep_folders "$dir" "$(dirname "$binary")"; fi
+  if [ "$1" = deep ] || [ "$1" = deepred ]; then deep_set_up "$dir" "$(dirname "$binary")"; fi
   if [ "$1" = deepred ]; then
     red_folders "$dir"
     red_seed "$root/rig/google/two-threads.toml" > "$dir/seed.toml"
@@ -483,6 +483,8 @@ launch() {
   # #1429: the `rebuild` start's rebuild is made long.
   hold_ms=$(rebuild_hold_ms_of "$started")
   if [ -n "$hold_ms" ]; then idle_env+=("HYPERME_RIG_REBUILD_HOLD_MS=$hold_ms"); fi
+  # Spec 507-check-it, AC-18a: a key of the shell HyperMe was started from, which Claude Code never gets.
+  if [ "$started" = deep ]; then idle_env+=("ANTHROPIC_API_KEY=$deep_shell_key"); fi
   # #1301: stand-ins for the tools the app starts, none of which may run.
   other_tools "$work/other-tools" "$work/other-tools.txt"
   # A new app counts from none (meet_closed).

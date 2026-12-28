@@ -25,7 +25,7 @@ use crate::voice_commands::{Said, Step as Command};
 
 #[cfg(test)]
 pub use app::tests::marked_runs;
-pub use app::{launch, main, pick, pressed, quit, with_servers};
+pub use app::{installed, launch, main, pick, pressed, quit, with_servers};
 pub use ask::{AskPress, Asking, Pressed};
 
 /// The second button of a quick Draft's card.

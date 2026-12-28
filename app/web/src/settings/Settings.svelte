@@ -8,6 +8,7 @@
   import About from './About.svelte';
   import Advanced from './Advanced.svelte';
   import Connectors from './connectors/Connectors.svelte';
+  import Deep from './deep/Deep.svelte';
   import Diagnostics from './Diagnostics.svelte';
   import General from './General.svelte';
   import Meetings from './Meetings.svelte';
@@ -40,6 +41,7 @@
     ...(s.view?.roles.some((r) => r.role === 'commands') ? [{ id: 'commands', title: 'Voice commands' }] : []),
     'Setup',
     { id: 'connectors', title: 'Connectors' },
+    ...(s.deep ? [{ id: 'deep-tasks', title: 'Deep tasks' }] : []),
     { id: 'privacy', title: 'Privacy' },
     { id: 'diagnostics', title: 'Diagnostics' },
     { id: 'advanced', title: 'Advanced' },
@@ -106,6 +108,7 @@
     {#if s.meetings}<Meetings m={s.meetings} on={shown('meetings')} />{/if}
     <Providers {shown} />
     <Connectors on={shown('connectors')} />
+    <Deep on={shown('deep-tasks')} />
     <Privacy on={shown('privacy')} />
     <Diagnostics on={shown('diagnostics')} />
     <Advanced on={shown('advanced')} />

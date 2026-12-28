@@ -54,6 +54,13 @@ for (const [query, words, button] of [
   });
 }
 
+// R-22: a check that did not begin says why beside its button, which stays.
+test('deep-tasks says why no check began', async ({ page }) => {
+  await open(page, 'not-checked&busy=A+deep+task+is+running.+Check+it+when+it+ends.');
+  await expect(claude(page).getByRole('alert')).toHaveText('A deep task is running. Check it when it ends.');
+  await expect(page.getByRole('button', { name: 'Check it' })).toBeVisible();
+});
+
 // AC-3, R-10: the switch needs a check that counts and a folder, and says which is missing. A switch
 // that is on can always be turned off, whatever the check says.
 test('deep-tasks turns on only when nothing is missing', async ({ page }) => {
@@ -113,4 +120,114 @@ test('deep-tasks lists its folders', async ({ page }) => {
   await open(page, 'passed&folders=4');
   await expect(page.getByRole('button', { name: 'Add folder…' })).toBeDisabled();
   await expect(page.locator('#deep-tasks')).toContainText('At most 4 folders.');
+});
+
+// The page in Settings, asking the app for each change. `window.__deep` is what the app would say, and
+// a refusal is what a command answers with. That the app does each change is the end to end tests'.
+async function openInSettings(page, view, { refuses = {}, picks = '/Users/sam/Projects/recipes' } = {}) {
+  await page.setViewportSize({ width: 900, height: 760 });
+  await page.addInitScript(({ view, refuses, picks }) => {
+    window.__deep = { claude: { is: 'not-checked', may_ask: false }, folders: [], most_folders: 4, on: false, ...view };
+    window.__asked = [];
+    const does = (name, change) => (args) => {
+      window.__asked.push([name, ...Object.values(args ?? {})].join(' '));
+      if (refuses[name]) throw refuses[name];
+      return change?.(args ?? {}) ?? null;
+    };
+    window.__mockOverrides = {
+      deep_tasks_view: () => structuredClone(window.__deep),
+      deep_tasks_check: does('check'),
+      deep_tasks_cancel: does('cancel'),
+      deep_tasks_pick_folder: () => picks,
+      deep_tasks_add_folder: does('add', ({ folder }) => void window.__deep.folders.push({ name: folder.split('/').pop(), path: folder })),
+      deep_tasks_remove_folder: does('remove', ({ name }) => void (window.__deep.folders = window.__deep.folders.filter((f) => f.name !== name))),
+      deep_tasks_turn: does('turn', ({ on }) => void (window.__deep.on = on)),
+    };
+  }, { view, refuses, picks });
+  await page.goto('home.html#home');
+  await page.waitForFunction(() => window.openSettings);
+  await page.evaluate(() => window.openSettings('deep-tasks'));
+  await expect(page.locator('#deep-tasks')).toBeVisible();
+}
+const said = (page) => page.evaluate(() => window.__asked.join(', '));
+const now = (page, claude) => page.evaluate((claude) => {
+  window.__deep.claude = claude;
+  window.__mockEmit('deep-tasks-changed', null);
+}, claude);
+
+// AC-3, R-1, R-4: from nothing to on. A check that begins or ends redraws the page by its event.
+test('deep-tasks in Settings goes from nothing to on', async ({ page }) => {
+  await openInSettings(page, {});
+  await expect(page.locator('.settings nav a.on')).toHaveText('Deep tasks');
+  await page.getByRole('button', { name: 'Check it' }).click();
+  await now(page, { is: 'checking', may_ask: false });
+  await expect(claude(page)).toHaveText('Checking Claude Code.');
+  await now(page, { is: 'passed', version: '2.1.355', path: '/Users/sam/claude' });
+  await expect(claude(page)).toContainText('2.1.355 passed');
+  await page.getByRole('button', { name: 'Add folder…' }).click();
+  await expect(page.getByRole('button', { name: 'Remove recipes' })).toBeVisible();
+  await page.getByRole('switch', { name: 'Deep tasks' }).click();
+  await expect(page.getByRole('switch', { name: 'Deep tasks' })).toBeChecked();
+  expect(await said(page)).toBe('check, add /Users/sam/Projects/recipes, turn true');
+  // AC-19, R-11: Privacy has its line while the switch is on.
+  await page.evaluate(() => window.openSettings('privacy'));
+  await expect(page.locator('#privacy-deep-tasks')).toContainText('go to your Claude Code and through it to Anthropic, under your own account');
+  await page.evaluate(() => window.openSettings('deep-tasks'));
+  await page.getByRole('switch', { name: 'Deep tasks' }).click();
+  await page.evaluate(() => window.openSettings('privacy'));
+  await expect(page.locator('#privacy')).toContainText('There is no telemetry');
+  await expect(page.locator('#privacy-deep-tasks')).toHaveCount(0);
+});
+
+// R-8, R-10, R-22: each refusal is said where it was asked, and what shows is what is saved.
+test('deep-tasks in Settings says each refusal', async ({ page }) => {
+  await openInSettings(page, { claude: { is: 'passed', version: '2.1.355', path: '/Users/sam/claude' }, folders: [{ name: 'recipes', path: '/Users/sam/recipes' }] }, {
+    refuses: { add: 'That is your home folder. Pick a project\'s folder inside it.', turn: 'Check Claude Code first.', check: 'A deep task is running. Check it when it ends.' },
+  });
+  await page.getByRole('button', { name: 'Add folder…' }).click();
+  await expect(page.getByRole('alert')).toHaveText("That is your home folder. Pick a project's folder inside it.");
+  await page.getByRole('switch', { name: 'Deep tasks' }).click();
+  await expect(page.locator('#error')).toHaveText('Check Claude Code first.');
+  await expect(page.getByRole('switch', { name: 'Deep tasks' })).not.toBeChecked();
+  await now(page, { is: 'not-finished' });
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(claude(page).getByRole('alert')).toHaveText('A deep task is running. Check it when it ends.');
+  await now(page, { is: 'checking', may_ask: false });
+  await expect(claude(page).getByRole('alert')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect.poll(() => said(page)).toContain('cancel');
+});
+
+// A panel closed with no choice changes nothing, and is no mistake.
+test('deep-tasks in Settings adds nothing when no folder was picked', async ({ page }) => {
+  await openInSettings(page, {}, { picks: null });
+  await page.getByRole('button', { name: 'Add folder…' }).click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(await said(page)).toBe('');
+});
+
+// AC-18: the page in each state, light and dark, as the machine draws it.
+test('settings-deep-tasks', async ({ page }) => {
+  const recipes = '&folders=1';
+  for (const [name, query] of [
+    ['not-installed', 'not-installed'], ['not-checked', 'not-checked-marked'], ['checking', 'checking-marked'], ['passed', `passed&on${recipes}`],
+    ['did-not-pass', `did-not-pass${recipes}`], ['broke-a-rule', `broke-a-rule&on${recipes}`], ['not-finished', 'not-finished'],
+    ['macos-kept-it-shut', 'macos-kept-it-shut'], ['refused', 'passed&error=That+is+your+home+folder.+Pick+a+project%27s+folder+inside+it.'],
+  ]) {
+    await open(page, query);
+    await expect(page).toHaveScreenshot(`settings-deep-tasks-${name}.png`);
+  }
+});
+
+// Design gate, 28 December 2026: in the smallest window the end of a page of Settings, here the switch,
+// and the end of its list of pages were under the window's edge, where nothing scrolls to them.
+test('deep-tasks in Settings shows its end in the smallest window', async ({ page }) => {
+  await openInSettings(page, { claude: { is: 'passed', version: '2.1.355', path: '/Users/sam/claude' }, folders: [{ name: 'recipes', path: '/Users/sam/recipes' }] });
+  await page.setViewportSize({ width: 720, height: 480 });
+  const edge = await page.locator('.settings').evaluate((sheet) => sheet.getBoundingClientRect().bottom);
+  for (const [scrolls, last] of [['.settings main', '#deep-tasks .row:last-of-type'], ['.settings nav', '.settings nav a:last-of-type']]) {
+    await page.locator(scrolls).evaluate((part) => (part.scrollTop = part.scrollHeight));
+    const box = await page.locator(last).last().boundingBox();
+    expect(box.y + box.height, last).toBeLessThanOrEqual(edge);
+  }
 });

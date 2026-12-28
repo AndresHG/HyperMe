@@ -4,12 +4,12 @@
   import '../home/home.css';
   import { Sheet } from '../lib/ui';
   import DeepTasks from '../settings/deep/DeepTasks.svelte';
-  import type { Checked, DeepTasks as View } from '../settings/deep/words';
+  import type { DeepClaude, DeepTasks as View } from '../lib/ipc';
   import '../settings/settings.css';
 
   const params = new URLSearchParams(location.search);
   const version = '2.1.355';
-  const states: Record<string, Checked> = {
+  const states: Record<string, DeepClaude> = {
     'not-installed': { is: 'not-installed' },
     'not-checked': { is: 'not-checked', may_ask: false },
     'not-checked-marked': { is: 'not-checked', may_ask: true },
@@ -59,6 +59,7 @@
       <DeepTasks
         {view}
         on
+        busy={params.get('busy') ?? ''}
         error={params.get('error') ?? ''}
         check={ask('check')}
         cancel={ask('cancel')}

@@ -343,6 +343,11 @@ fn find(account: &Account, given: Option<&str>) -> Option<PathBuf> {
     agent::find_program("claude", given.as_deref(), &account.home)
 }
 
+/// The same for the page of Settings, which looks while the switch is off too.
+pub fn installed(app: &AppHandle, config: &Config) -> Option<PathBuf> {
+    find(&account(app)?, config.deep_runs.claude_path.as_deref())
+}
+
 /// Claude Code as it is on this Mac now, and what to start when it is the one that passed the
 /// check. No other is started, nor asked anything.
 async fn look(

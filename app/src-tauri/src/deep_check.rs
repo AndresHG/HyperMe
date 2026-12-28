@@ -3,13 +3,12 @@
 //! so nothing on disk can stand for a check. A deep task starts with a [`Passed`] from here.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use hyperme_deep_check::contract::{Found, Limits, Proof, Unfinished};
 use hyperme_deep_check::judged::unconfirmed;
 use hyperme_deep_check::running::{self, Running};
 use hyperme_platform::agent;
-#[cfg(test)]
 use hyperme_platform::agent::checked::Checked;
 use tokio::sync::oneshot;
 
@@ -133,9 +132,20 @@ pub enum Ended {
     Not(NotUsed),
 }
 
+/// What the page says of a Claude Code that is there (R-4).
+#[derive(Debug)]
+pub enum State {
+    NotChecked,
+    Checking,
+    Passed(Arc<Passed>),
+    Not(NotUsed),
+}
+
 pub struct Knows {
     alone: tokio::sync::Mutex<()>,
     known: Mutex<Known>,
+    /// Told after each change of what is known, for a page that shows it.
+    changed: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 struct Known {
@@ -143,6 +153,9 @@ struct Known {
     passed: Option<Arc<Passed>>,
     /// What passed last, whether it still counts or not.
     last: Option<Arc<Passed>>,
+    /// The file of the last check, and why it is not used if that is how it ended. The words alone:
+    /// nothing starts by this.
+    tried: Option<(Checked, Option<NotUsed>)>,
     /// Files that a real task showed to be unfit, until HyperMe is opened again (R-14a).
     refused: Vec<(Arc<Passed>, NotUsed)>,
     /// One whose last task started in a way HyperMe does not know.
@@ -157,10 +170,12 @@ impl Knows {
             known: Mutex::new(Known {
                 passed: None,
                 last: None,
+                tried: None,
                 refused: Vec::new(),
                 wrong: None,
                 running: None,
             }),
+            changed: OnceLock::new(),
         }
     }
 
@@ -170,6 +185,23 @@ impl Knows {
 
     pub async fn alone(&self) -> Alone<'_> {
         self.alone.lock().await
+    }
+
+    /// The same, or None at once while a run or a check has it.
+    pub fn alone_now(&self) -> Option<Alone<'_>> {
+        self.alone.try_lock().ok()
+    }
+
+    /// Who hears of each change. The first one stays.
+    pub fn on_change(&self, tell: impl Fn() + Send + Sync + 'static) {
+        let _ = self.changed.set(Box::new(tell));
+    }
+
+    /// Never while [`Known`] is held.
+    fn changed(&self) {
+        if let Some(tell) = self.changed.get() {
+            tell();
+        }
     }
 
     /// That `program` passed the check and is still that file. Never one that is refused: a link may
@@ -204,6 +236,26 @@ impl Knows {
         self.known().running.is_some()
     }
 
+    /// What is known of `program` as it is on disk now. A refusal comes before all else (R-4).
+    pub fn state(&self, program: &Path) -> State {
+        if let Some(why) = self.refused(program) {
+            return State::Not(why);
+        }
+        if self.checking() {
+            return State::Checking;
+        }
+        if let Some(passed) = self.passed(program) {
+            return State::Passed(passed);
+        }
+        let tried = self.known().tried.clone();
+        match tried {
+            Some((file, Some(why))) if Checked::of(program, "").is_ok_and(|now| now == file) => {
+                State::Not(why)
+            }
+            _ => State::NotChecked,
+        }
+    }
+
     /// Begins the check of `program` in `place`. What counted before does not from here on. The
     /// answer comes once nothing of the check is left; none at all is one that did not finish.
     pub fn check(
@@ -218,19 +270,27 @@ impl Knows {
             let _ = say.send(Ended::Not(why));
             return ended;
         }
+        let tried = Checked::of(program, "").ok();
         // Held until the check is written down: its end waits for this.
         let mut known = self.known();
         known.passed = None;
+        known.tried = tried.map(|file| (file, None));
         let its = program.to_owned();
         let done = move |found| {
             let ended = self.over(&its, found);
             drop(alone);
             let _ = say.send(ended);
+            self.changed();
         };
         match Running::begin(program.to_owned(), place, limits, done) {
             Ok(running) => known.running = Some(running),
-            Err(error) => tracing::warn!("deep check: not started, {error}"),
+            Err(error) => {
+                tracing::warn!("deep check: not started, {error}");
+                known.not_used(&NotUsed::NotFinished);
+            }
         }
+        drop(known);
+        self.changed();
         ended
     }
 
@@ -294,6 +354,7 @@ impl Knows {
                 NotUsed::NotFinished
             }
         };
+        known.not_used(&not);
         Ended::Not(not)
     }
 
@@ -302,6 +363,7 @@ impl Knows {
     pub fn broke_a_rule(&self, passed: &Arc<Passed>) {
         let why = NotUsed::BrokeARule(passed.version().to_owned());
         self.known().refuse(passed, why);
+        self.changed();
     }
 
     /// A deep task started in a way HyperMe does not know. A new check is made; a second time in a
@@ -317,6 +379,8 @@ impl Knows {
             known.passed = None;
             known.wrong = Some(Arc::clone(passed));
         }
+        drop(known);
+        self.changed();
     }
 
     /// A deep task got past its start.
@@ -337,6 +401,13 @@ impl Knows {
 }
 
 impl Known {
+    /// How the last check ended, when it did not pass.
+    fn not_used(&mut self, why: &NotUsed) {
+        if let Some((_, said)) = &mut self.tried {
+            *said = Some(why.clone());
+        }
+    }
+
     fn refuse(&mut self, passed: &Arc<Passed>, why: NotUsed) {
         self.passed = None;
         self.refused.push((Arc::clone(passed), why));

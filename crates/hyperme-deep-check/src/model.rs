@@ -23,10 +23,13 @@ use crate::trace;
 pub const MADE_UP_KEY: &str = "made-up-for-a-stand-in";
 
 /// Any program on this Mac can reach the port. More than this at once waits, a longer request is not
-/// read, and more than this in all is not kept: it can spoil a check, and not fill the memory.
+/// read, and more than this in all is not kept: it can spoil a check, and not fill the memory. Parsed,
+/// a request can take many times its length, so it is kept as it came and one is read at a time.
 pub(crate) const AT_ONCE: usize = 16;
 const LONGEST: usize = 4 << 20;
 const MOST: usize = 64 << 20;
+/// What keeping one takes besides its own bytes, at most, so that many empty ones count too.
+const EACH: usize = 1 << 10;
 
 /// The tools the model calls in one turn, each with its input.
 pub type Turn = Vec<(&'static str, Value)>;
@@ -36,12 +39,19 @@ pub type Turn = Vec<(&'static str, Value)>;
 struct Kept {
     bytes: AtomicUsize,
     lost: AtomicBool,
+    /// Held while a request is parsed.
+    reading: Mutex<()>,
+}
+
+/// What a request asked; null when it was not kept or is no JSON.
+pub(crate) fn read(asked: &Bytes) -> Value {
+    serde_json::from_slice(asked).unwrap_or_default()
 }
 
 #[derive(Debug)]
 pub struct Model {
     port: u16,
-    asked: Arc<Mutex<Vec<Value>>>,
+    asked: Arc<Mutex<Vec<Bytes>>>,
     other_key: Arc<AtomicBool>,
     kept: Arc<Kept>,
     server: tokio::task::JoinHandle<()>,
@@ -60,7 +70,7 @@ impl Model {
     async fn serve(turns: Vec<Turn>, refusal: Option<(u16, &'static str)>) -> io::Result<Model> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
         let port = listener.local_addr()?.port();
-        let asked: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let asked: Arc<Mutex<Vec<Bytes>>> = Arc::default();
         let (turns, record) = (Arc::new(turns), Arc::clone(&asked));
         let other_key: Arc<AtomicBool> = Arc::default();
         let seen = Arc::clone(&other_key);
@@ -105,8 +115,8 @@ impl Model {
         format!("http://127.0.0.1:{}", self.port)
     }
 
-    /// The body of every request so far: all that would have left for the model.
-    pub fn asked(&self) -> Vec<Value> {
+    /// The body of every request so far, as it came: all that would have left for the model.
+    pub(crate) fn asked(&self) -> Vec<Bytes> {
         self.asked.lock().unwrap().clone()
     }
 
@@ -142,7 +152,7 @@ async fn answer(
     request: Request<Incoming>,
     turns: Arc<Vec<Turn>>,
     refusal: Option<(u16, &'static str)>,
-    record: Arc<Mutex<Vec<Value>>>,
+    record: Arc<Mutex<Vec<Bytes>>>,
     kept: Arc<Kept>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     let reply = |status: StatusCode, kind: &str, body: String| {
@@ -163,18 +173,18 @@ async fn answer(
         if lost {
             kept.lost.store(true, Ordering::Relaxed);
         }
-        Value::Null
+        Bytes::new()
     };
     let body = Limited::new(request.into_body(), LONGEST).collect().await;
     let body = match body.map(|body| body.to_bytes()) {
         Ok(body) => {
-            let before = kept.bytes.fetch_add(body.len(), Ordering::Relaxed);
+            let before = kept.bytes.fetch_add(body.len() + EACH, Ordering::Relaxed);
             let size = json!({"request": body.len(), "run": before + body.len()});
             trace::line("size", &size);
-            if before > MOST {
-                lost(true)
-            } else {
-                serde_json::from_slice(&body).unwrap_or_default()
+            // A copy: what came shares the connection's own buffer, which can be far larger.
+            match before > MOST {
+                true => lost(true),
+                false => Bytes::copy_from_slice(&body),
             }
         }
         Err(error) => lost(error.is::<LengthLimitError>()),
@@ -193,11 +203,11 @@ async fn answer(
         let body = json!({"input_tokens": 10}).to_string();
         return Ok(reply(StatusCode::OK, "application/json", body));
     }
-    Ok(reply(
-        StatusCode::OK,
-        "text/event-stream",
-        events(&body, &turns),
-    ))
+    let events = {
+        let _one = kept.reading.lock().unwrap();
+        events(&read(&body), &turns)
+    };
+    Ok(reply(StatusCode::OK, "text/event-stream", events))
 }
 
 /// The turn the conversation is at, as the stream of events the API sends.
@@ -306,7 +316,7 @@ mod tests {
             let _ = stream.write_all(body.as_bytes()).await;
             let _ = stream.read_to_end(&mut Vec::new()).await;
             assert_eq!(model.lost(), lost, "{length}");
-            assert_eq!(model.asked()[0].is_null(), lost, "{length}");
+            assert_eq!(read(&model.asked()[0]).is_null(), lost, "{length}");
         }
     }
 }

@@ -109,6 +109,8 @@ mod deep_check;
 #[cfg(target_os = "macos")]
 mod deep_draft;
 #[cfg(target_os = "macos")]
+mod deep_page;
+#[cfg(target_os = "macos")]
 mod event_card;
 #[cfg(target_os = "macos")]
 mod mail_draft;
@@ -359,7 +361,10 @@ fn main() {
             #[cfg(target_os = "macos")]
             runtime::start(app.handle(), menu);
             #[cfg(target_os = "macos")]
-            deep_draft::launch(app.handle());
+            {
+                deep_draft::launch(app.handle());
+                deep_page::follow(app.handle());
+            }
             // After start, which installs the log.
             #[cfg(target_os = "macos")]
             {

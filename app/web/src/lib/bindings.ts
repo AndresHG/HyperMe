@@ -542,6 +542,20 @@ export const commands = {
 	 *  at once, not kept until Home's window goes (R-14, R-22).
 	 */
 	calendarLeave: (options?: InvokeOptions) => __TAURI_INVOKE<null>("calendar_leave", undefined, options),
+	/**  What the page shows. It only looks for the file (R-2). */
+	deepTasksView: (options?: InvokeOptions) => __TAURI_INVOKE<DeepTasks>("deep_tasks_view", undefined, options),
+	/**  Check it: begins the check. How it goes comes with the event (R-4). */
+	deepTasksCheck: (options?: InvokeOptions) => __TAURI_INVOKE<null>("deep_tasks_check", undefined, options),
+	/**  Cancel. The state is a "not checked" afterwards (R-7). */
+	deepTasksCancel: (options?: InvokeOptions) => __TAURI_INVOKE<void>("deep_tasks_cancel", undefined, options),
+	/**  macOS's own folder panel: the folder chosen there, if one was. */
+	deepTasksPickFolder: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("deep_tasks_pick_folder", undefined, options),
+	/**  Adds the folder chosen in the panel, judged by its real path (R-8). */
+	deepTasksAddFolder: (folder: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("deep_tasks_add_folder", { folder }, options),
+	/**  Takes the project out. Without one left the switch goes off (R-10). */
+	deepTasksRemoveFolder: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("deep_tasks_remove_folder", { name }, options),
+	/**  The switch: on needs a check that counts and a folder (R-10). */
+	deepTasksTurn: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("deep_tasks_turn", { on }, options),
 	/**  The meetings' part of Settings. */
 	meetingsSettings: (options?: InvokeOptions) => __TAURI_INVOKE<MeetingSettings>("meetings_settings", undefined, options),
 	/**
@@ -772,6 +786,7 @@ export const events = {
 	chatProgress: makeEvent<ChatProgress, ChatProgress>("chat://progress"),
 	connectorApproval: makeEvent<ConnectorApproval_Serialize, ConnectorApproval_Deserialize>("connector-approval"),
 	connectorApprovalClosed: makeEvent<ConnectorApprovalClosed, ConnectorApprovalClosed>("connector-approval-closed"),
+	deepTasksChanged: makeEvent<DeepTasksChanged, DeepTasksChanged>("deep-tasks-changed"),
 	dictationPasted: makeEvent<DictationPasted, DictationPasted>("dictation-pasted"),
 	editText: makeEvent<EditText, EditText>("edit-text"),
 	homeAttention: makeEvent<HomeAttention, HomeAttention>("home://attention"),
@@ -1948,6 +1963,32 @@ export type DayView_Serialize = {
 	/**  The current-time line, in minutes, on today only (R-5). */
 	now: number | null,
 };
+
+/**  What HyperMe knows of the user's Claude Code (R-4). */
+export type DeepClaude = { is: "not-installed" } | 
+/**  `may_ask`: the file has macOS's download mark, so macOS may ask before it opens (R-17). */
+{ is: "not-checked"; may_ask: boolean } | { is: "checking"; may_ask: boolean } | { is: "passed"; version: string; path: string } | 
+/**  `why`: the words of each group with a row that does not hold (R-5). */
+{ is: "did-not-pass"; version: string; why: string[] } | { is: "broke-a-rule"; version: string } | { is: "started-wrong"; version: string } | { is: "not-finished" } | { is: "macos-kept-it-shut" } | { is: "cannot-start-safely" };
+
+/**  One project of the config: a folder added on the page, or written by hand, maybe with several. */
+export type DeepFolder = {
+	name: string,
+	path: string,
+};
+
+export type DeepTasks = {
+	claude: DeepClaude,
+	folders: DeepFolder[],
+	most_folders: number,
+	on: boolean,
+};
+
+/**
+ *  What HyperMe knows of the user's Claude Code changed: a check began or ended, or a deep task spoke
+ *  against it (specs/507-check-it, R-4).
+ */
+export type DeepTasksChanged = null;
 
 /**  An account switch with its words, such as "Default for events". */
 export type DefaultSwitch = {

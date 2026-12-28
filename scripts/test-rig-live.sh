@@ -1699,6 +1699,11 @@ good_folder() {
       echo > "$d/why.txt"
       printf 'keydown code=9\nkeydown code=53\n' > "$d/keys.txt"
       ;;
+    page)
+      : > "$d/ran"
+      echo > "$d/why.txt"
+      printf '%s\n' 31 90 48 40 62 > "$d/key.txt"
+      ;;
     focus)
       for n in before open keys after; do s5_state 1 1 4,0 4 > "$d/$n.state"; done
       echo yes > "$d/gone"
@@ -2245,6 +2250,13 @@ s5_case 1 "507 AC-46: an Esc the card should have taken is red" esc real_esc_ver
 s5_case 1 "507 R-45: no log of the fixture's keys is red" esc real_esc_verdict 'rm keys.txt'
 s5_case 1 "507 AC-46: what the check said is red" esc real_esc_verdict 'echo "Esc stopped the run" > why.txt'
 s5_case 1 "507 AC-46: a check that did not run is red" esc real_esc_verdict 'rm ran'
+s5_case 0 "507-check-it AC-12a: a check that ran and says nothing is ok" page deep_live_verdict
+s5_case 1 "507-check-it AC-12a: what the check said is red" page deep_live_verdict 'echo "the folder is not in the config" > why.txt'
+s5_case 1 "507-check-it AC-12a: a check that did not run is red" page deep_live_verdict 'rm ran'
+s5_case 0 "507-check-it AC-17a: five key-downs, the middle one 48 ms, are ok" page deep_dictation_verdict
+s5_case 1 "507-check-it AC-17a: a middle one of 51 ms is red" page deep_dictation_verdict "printf '%s\\n' 31 90 51 40 62 > key.txt"
+s5_case 1 "507-check-it AC-17a: four key-downs are red" page deep_dictation_verdict "sed -i '' 1d key.txt"
+s5_case 1 "507-check-it AC-17a: a dictation that is not whole is red" page deep_dictation_verdict 'echo "dictation 2: it is not whole" > why.txt'
 esc_set_up_failed() { # the reason is a folder up, and the check's own folder was never made
   mkdir -p "$scratch/esc-none" && echo "the driver did not answer" > "$scratch/esc-none/why.txt"
   real_esc_verdict "$scratch/esc-none/deep_draft_esc_key_stops" | grep -q "the driver did not answer"
@@ -2868,6 +2880,8 @@ verdict_for() {
     quitting_puts_the_clipboard_back) echo quit_restores_clipboard_verdict ;;
     ask_card_keys) echo ask_keys_verdict ;;
     deep_draft_esc_* | deep_ask_esc_* | deep_ask_during_a_dictation_leaves_its_esc) echo real_esc_verdict ;;
+    deep_folder_panel) echo deep_live_verdict ;;
+    dictation_during_a_check) echo deep_dictation_verdict ;;
     ending_pastes_nothing) echo ending_pastes_nothing_verdict ;;
     history_flick_keeps_place) echo flick_verdict ;;
     history_flick_reaches_top) echo flick_top_verdict ;;

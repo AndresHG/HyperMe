@@ -9140,6 +9140,28 @@ test('pill-draft-panel-restored-edit', async ({ page }) => {
   await expect(hint).toHaveCSS('opacity', '0');
 });
 
+// Spec 507-check-it AC-18: the card while Claude Code is checked before a deep task: it says why, warns of
+// macOS's question, and offers Stop and no Start.
+test('pill-deep-checking', async ({ page }) => {
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  const checking = (serial, lines) => page.evaluate((c) => window.__mockEmit('card', c), draftPanel({
+    serial, step: 'notice', title: 'Checking Claude Code first', main: null, draft: null, working: 'deep', lines,
+  }));
+  const panel = page.locator('#draft-panel');
+  for (const [name, serial, lines] of [
+    ['opened', 7, ['HyperMe checks it once each time it opens.']],
+    ['updated', 8, ['It was updated.', 'If macOS asks, press Open.']],
+  ]) {
+    await checking(serial, lines);
+    for (const line of lines) await expect(panel).toContainText(line);
+    await expect(panel.getByRole('button', { name: 'Stop' })).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Start' })).toHaveCount(0);
+    await settled(page);
+    expect(await layoutProblems(page)).toEqual([]);
+    await expect(page).toHaveScreenshot(`pill-deep-checking-${name}.png`);
+  }
+});
+
 // Spec 507 slice 5: a deep draft in the draft panel. AC-1: Deep task shows only when Rust offers
 // it. AC-3: the start card. AC-44, AC-45: the running card's lines change in place, its button
 // stops the run. AC-42 (R-32): the result's lists under ⌘K are plain text, never a link, with what to

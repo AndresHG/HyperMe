@@ -2,12 +2,14 @@
   // Settings, Deep tasks (specs/507-check-it, R-1 to R-10): Claude Code and its check, the folders,
   // the switch. It draws what it is given and asks for each change; the app decides.
   import { tick } from 'svelte';
+  import type { DeepTasks } from '../../lib/ipc';
   import { Button, Switch } from '../../lib/ui';
-  import { missing, said, type DeepTasks } from './words';
+  import { missing, said } from './words';
 
   let {
     view,
     on,
+    busy = '',
     error = '',
     check,
     cancel,
@@ -17,6 +19,8 @@
   }: {
     view: DeepTasks;
     on: boolean;
+    /** Why the check did not begin. */
+    busy?: string;
     /** Why the last folder was not added. */
     error?: string;
     check: () => void;
@@ -59,7 +63,7 @@
     <div class="rows-card">
       <div class="row" data-words="deep tasks claude code check version">
         <div class="what" role="status">
-          <span class={now.tone}>{now.title}</span>{#each now.lines as line (line)}<small class="ui-selectable">{line}</small>{/each}
+          <span class={now.tone}>{now.title}</span>{#each now.lines as line (line)}<small class="ui-selectable">{line}</small>{/each}{#if busy}<small class="bad" role="alert">{busy}</small>{/if}
         </div>
         {#if now.button}
           <Button variant={now.button === 'Check it' && !view.on ? 'primary' : 'default'} onclick={now.button === 'Cancel' ? cancel : check}>{now.button}</Button>

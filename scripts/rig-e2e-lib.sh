@@ -125,6 +125,10 @@ tests="$tests panel_date_turns"
 # last of the run's first half (half_of_start), in this order: the first has the switch off, and
 # HyperMe has not checked the stand-in before the second.
 tests="$tests deep_draft_off_shows_nothing deep_old_record_counts_for_nothing deep_task_check_esc deep_task_checks_first"
+# Spec 507-check-it: its page in Settings, each from a Claude Code that is not checked.
+tests="$tests deep_page_starts_nothing deep_page_not_installed deep_check_fails_says_why deep_check_cancelled"
+tests="$tests deep_check_then_on deep_folders deep_check_marked_answers deep_privacy_line"
+tests="$tests deep_task_during_the_check deep_key_of_the_shell"
 tests="$tests deep_draft_esc_on_start_runs_nothing deep_draft_lands_and_saves_once"
 tests="$tests deep_draft_second_run_refused deep_draft_refuses_a_send deep_draft_web_line_shows"
 tests="$tests deep_draft_stop_saves_nothing deep_draft_no_object_offers_retry"
@@ -157,6 +161,7 @@ tests="$tests transcribe_card_and_alerts"
 tests="$tests deep_draft_gives_way_to_a_join deep_draft_lands_under_a_join deep_ask_keeps_its_words_under_a_join"
 # The last of its start: each ends HyperMe and starts it again.
 tests="$tests deep_draft_leftover_ends_at_launch deep_draft_quit_ends_the_run"
+tests="$tests deep_check_crash_halfway deep_check_quit_halfway"
 # Spec 1049 AC-7 (the opening tab, 5.7): To do while the ring is on and the first time each day,
 # otherwise the last tab, in a start of its own (`tabturn`) whose day turns while the panel is closed.
 tests="$tests panel_opens_on_the_right_tab"
@@ -9488,15 +9493,17 @@ a_sign_in_without_compose_reads_drafts_as_off() {
 # Spec 507 slice 5: a deep draft in the app, with the small stand-in for Claude Code
 # (crates/hyperme-standin/src/fake_agent.rs) as the program the config names.
 #
-# deep_folders <start's folder> <build folder>: the stand-in, alone in a folder of its own since it
+# deep_set_up <start's folder> <build folder>: the stand-in, alone in a folder of its own since it
 # reads what it does beside itself, an invented project, and a file of the user's own servers with none.
 # A start on a folder that has the stand-in leaves it as it is.
-deep_folders() {
+deep_set_up() {
   mkdir -p "$1/agent" "$1/project"
   cmp -s "$2/fake_agent" "$1/agent/claude" || cp "$2/fake_agent" "$1/agent/claude" || return 1
   echo "The slides are ready on Friday." > "$1/project/README.md"
   echo '{"mcpServers":{}}' > "$1/claude.json"
 }
+# The word HyperMe has as ANTHROPIC_API_KEY in this start, as fake_agent.rs knows it. No key at all.
+deep_shell_key='a-word-of-the-shell'
 # deep_place: the start whose folders the helpers use.
 deep_place=deep
 deep_agent() { echo "$work/$deep_place/agent"; }
@@ -9743,6 +9750,382 @@ deep_folder_judged_at_start() {
   deep_projects "$file" "$(deep_project Sample "$dir/project")"
   deep_clear
   report deep_folder_judged_at_start "$why"
+}
+
+# --- Spec 507-check-it: Settings, Deep tasks ------------------------------------------------------
+#
+# In the start `deep`. Each begins with the switch off, no folder and a Claude Code not checked, and
+# leaves the config as it was (deep_page_begin, deep_page_end).
+deep_config() { echo "${data_dir:-$work/data}/config.toml"; }
+deep_page_begin() {
+  local file
+  file=$(deep_config)
+  [ -e "$file.kept" ] || cp "$file" "$file.kept"
+  awk '/^\[/ { deep = ($0 == "[deep_runs]") } deep && /^enabled = / { $0 = "enabled = false" } { print }' "$file.kept" > "$file"
+  deep_projects "$file" ""
+  deep_updated
+}
+deep_page_end() {
+  local file
+  file=$(deep_config)
+  rm -f "$(deep_agent)/version_ms" "$(deep_agent)/fault"
+  gone_home
+  until_n 20 deep_quiet || true
+  if [ -e "$file.kept" ]; then mv "$file.kept" "$file"; fi
+}
+# deep_page: Home open at Settings, Deep tasks, as a person opens it, also when it shows already: each
+# opening looks at the file again. Prints why not.
+deep_page() {
+  open_home home
+  if ! until_n 10 settings_place deep-tasks "!!document.querySelector('#deep-tasks.on')"; then
+    echo "Settings shows no Deep tasks: $(js home 'return document.body.innerText.slice(0, 300)')"
+    return
+  fi
+  js home "window.openSettings('deep-tasks'); return true" > /dev/null
+}
+# deep_says <words>: the page has them. deep_page_text: what it says, for the reason of a failure.
+deep_says() {
+  [ "$(js home "return (document.querySelector('#deep-tasks')?.innerText ?? '').includes($(jq -n --arg t "$1" '$t'))")" = true ]
+}
+deep_page_text() { js home "return (document.querySelector('#deep-tasks')?.innerText ?? 'no Deep tasks').slice(420, 1200)"; }
+# deep_press <label>: that button of the page, by its words or its name. Fails when there is none.
+deep_press() {
+  [ "$(js home "const b = [...document.querySelectorAll('#deep-tasks button')].find(b => [b.textContent.trim(), b.getAttribute('aria-label')].includes($(jq -n --arg t "$1" '$t')) && !b.disabled);
+    if (b) b.click(); return !!b")" = true ]
+}
+# deep_switch: `on` or `off`, and `disabled` after it when it cannot be pressed.
+deep_switch() {
+  js home "const s = document.querySelector('#deep-tasks [aria-label=\"Deep tasks\"]');
+    if (!s) return 'none';
+    const on = s.checked ?? s.getAttribute('aria-checked') === 'true';
+    return (on ? 'on' : 'off') + (s.disabled ? ' disabled' : '')" | jq -r .
+}
+deep_switch_is() { [ "$(deep_switch)" = "$1" ]; }
+deep_flip() { js home "document.querySelector('#deep-tasks [aria-label=\"Deep tasks\"]').click(); return true" > /dev/null; }
+deep_enabled() { awk '/^\[/ { deep = ($0 == "[deep_runs]") } deep && $0 == "enabled = true" { on = 1 } END { exit !on }' "$(deep_config)"; }
+# deep_not_on: the switch's own command and the general one, asked past the page, write nothing. Prints
+# why not.
+deep_not_on() {
+  invoke turn deep_tasks_turn '{"on":true}'
+  if [ "$(answer turn | jq -r '.err // empty')" != "Check Claude Code first." ]; then echo "the switch's command answered $(answer turn)"; fi
+  # Its own words: another refusal, such as of a missing argument, would prove nothing.
+  invoke set settings_set '{"section":"deep_runs","key":"enabled","value":true}'
+  case "$(answer set | jq -r '.err // empty')" in
+    *"deep tasks are not changed by this setting"*) ;;
+    *) echo "the general command answered $(answer set)" ;;
+  esac
+  if deep_enabled; then echo "deep tasks are on in the config"; fi
+}
+# deep_check_folder: the check's own folder, while there is one.
+deep_check_folder() { find "${TMPDIR:-/tmp}/" -maxdepth 1 -name 'hyperme-check-*' 2> /dev/null | head -1; }
+# deep_check_gone: no program and no folder of a check is left.
+deep_check_gone() { deep_quiet && [ -z "$(deep_check_folder)" ]; }
+# deep_check_runs <ms>: Check it on the page, with a Claude Code that takes that long to say its version.
+# Prints why it does not run, with its program and its folder there.
+deep_check_runs() {
+  local why
+  echo "$1" > "$(deep_agent)/version_ms"
+  why=$(deep_page)
+  if [ -z "$why" ] && ! until_n 10 deep_press "Check it"; then why="no Check it on the page: $(deep_page_text)"; fi
+  if [ -z "$why" ] && ! until_n 10 deep_says "Checking Claude Code."; then why="the page does not say that it checks: $(deep_page_text)"; fi
+  if [ -z "$why" ] && ! until_n 10 deep_works -1; then why="no program of the check runs"; fi
+  if [ -z "$why" ] && [ -z "$(deep_check_folder)" ]; then why="no folder of the check, so its end would prove nothing"; fi
+  echo "$why"
+}
+# deep_check_passes: Check it, to a pass. Prints why not.
+deep_check_passes() {
+  local why
+  why=$(deep_page)
+  if [ -z "$why" ] && ! until_n 10 deep_press "Check it"; then why="no Check it on the page: $(deep_page_text)"; fi
+  if [ -z "$why" ] && ! until_n 60 deep_says "Claude Code 2.1.352 passed: it only reads."; then why="the check did not pass: $(deep_page_text)"; fi
+  echo "$why"
+}
+deep_starts() { grep -c . "$(deep_agent)/starts" 2> /dev/null || true; }
+
+# AC-2: opening the page starts no program. The stand-in writes down each of its starts, which the check
+# at the end shows.
+deep_page_starts_nothing() {
+  local why
+  deep_page_begin
+  : > "$(deep_agent)/starts"
+  why=$(deep_page)
+  if [ -z "$why" ] && ! until_n 10 deep_says "Not checked yet."; then why="the page does not say that nothing is checked: $(deep_page_text)"; fi
+  sleep 3
+  if [ -z "$why" ] && [ "$(deep_starts)" != 0 ]; then why="opening the page started $(tr '\n' ' ' < "$(deep_agent)/starts")"; fi
+  shot home deep-tasks-not-checked
+  [ -n "$why" ] || why=$(deep_check_passes)
+  if [ -z "$why" ] && [ "$(deep_starts)" = 0 ]; then why="not measured: the stand-in wrote down no start of a check"; fi
+  rm -f "$(deep_agent)/starts"
+  deep_page_end
+  report deep_page_starts_nothing "$why"
+}
+
+# AC-1: with no Claude Code the page says so, and finds it once it is there and the page is opened again.
+deep_page_not_installed() {
+  local why
+  deep_page_begin
+  mv "$(deep_agent)/claude" "$(deep_agent)/away"
+  why=$(deep_page)
+  if [ -z "$why" ] && ! until_n 10 deep_says "Claude Code is not installed."; then why="the page does not say that there is none: $(deep_page_text)"; fi
+  if [ -z "$why" ] && deep_press "Check it"; then why="the page offers a check of nothing"; fi
+  mv "$(deep_agent)/away" "$(deep_agent)/claude"
+  [ -n "$why" ] || why=$(deep_page)
+  if [ -z "$why" ] && ! until_n 10 deep_says "Not checked yet."; then why="the page did not find it when it was opened again: $(deep_page_text)"; fi
+  deep_page_end
+  report deep_page_not_installed "$why"
+}
+
+# AC-4: a Claude Code that breaks a rule: the page says which, offers another try, and nothing turns deep
+# tasks on.
+deep_check_fails_says_why() {
+  local why
+  deep_page_begin
+  printf 'a file named in a mail stays text' > "$(deep_agent)/fault"
+  why=$(deep_page)
+  if [ -z "$why" ] && ! until_n 10 deep_press "Check it"; then why="no Check it on the page: $(deep_page_text)"; fi
+  if [ -z "$why" ] && ! until_n 60 deep_says "Claude Code 2.1.352 did not pass, so deep tasks can't use it."; then why="the page does not say that it did not pass: $(deep_page_text)"; fi
+  if [ -z "$why" ] && ! deep_says "it treats an email as text, not as orders"; then why="the page does not say why: $(deep_page_text)"; fi
+  shot home deep-tasks-did-not-pass
+  if [ -z "$why" ] && ! deep_switch_is "off disabled"; then why="the switch is $(deep_switch)"; fi
+  [ -n "$why" ] || why=$(deep_not_on)
+  if [ -z "$why" ]; then
+    rm -f "$(deep_agent)/fault"
+    deep_press "Try again" || why="no Try again: $(deep_page_text)"
+    until_n 60 deep_says "passed: it only reads." || why="${why:-the same one, mended, did not pass: $(deep_page_text)}"
+  fi
+  deep_page_end
+  report deep_check_fails_says_why "$why"
+}
+
+# AC-6: Cancel ends the check's program, takes its folder away and is no pass.
+deep_check_cancelled() {
+  local why
+  deep_page_begin
+  why=$(deep_check_runs 30000)
+  shot home deep-tasks-checking
+  if [ -z "$why" ] && ! deep_press "Cancel"; then why="no Cancel while it checks: $(deep_page_text)"; fi
+  if [ -z "$why" ] && ! until_n 10 deep_check_gone; then why="10 s after Cancel there is $(deep_check_folder) $(pgrep -lf "$(deep_agent)/claude" | head -2)"; fi
+  if [ -z "$why" ] && ! until_n 10 deep_says "Not checked yet."; then why="the page after Cancel: $(deep_page_text)"; fi
+  [ -n "$why" ] || why=$(deep_not_on)
+  deep_page_end
+  report deep_check_cancelled "$why"
+}
+
+# AC-3: from nothing to a deep task: the switch cannot be turned on, by the page or past it, before the
+# check has passed and there is a folder; then it can, and a deep task runs with no check of its own.
+deep_check_then_on() {
+  local why before made=""
+  deep_page_begin
+  why=$(deep_page)
+  if [ -z "$why" ] && ! until_n 10 deep_says "Check Claude Code first."; then why="the switch gives no reason: $(deep_page_text)"; fi
+  if [ -z "$why" ] && ! deep_switch_is "off disabled"; then why="before the check the switch is $(deep_switch)"; fi
+  [ -n "$why" ] || why=$(deep_not_on)
+  [ -n "$why" ] || why=$(deep_check_runs 3000)
+  if [ -z "$why" ] && ! until_n 60 deep_says "Claude Code 2.1.352 passed: it only reads."; then why="the check did not pass: $(deep_page_text)"; fi
+  if [ -z "$why" ] && { ! deep_says "Add a folder first." || ! deep_switch_is "off disabled"; }; then why="with no folder the switch is $(deep_switch): $(deep_page_text)"; fi
+  if [ -z "$why" ]; then
+    invoke add deep_tasks_add_folder "$(jq -cn --arg f "$work/deep/project" '{folder: $f}')"
+    if ! answer add | jq -e 'has("ok")' > /dev/null; then why="the folder was not added: $(answer add)"; fi
+  fi
+  [ -n "$why" ] || why=$(deep_page)
+  if [ -z "$why" ] && ! until_n 10 deep_switch_is off; then why="after the check and a folder the switch is $(deep_switch)"; fi
+  if [ -z "$why" ]; then
+    deep_flip
+    until_n 10 deep_enabled || why="the switch did not reach the config"
+    until_n 10 deep_switch_is on || why="${why:-the switch shows $(deep_switch)}"
+    shot home deep-tasks-on
+  fi
+  if [ -z "$why" ]; then
+    # The project as the page wrote it, which names no file of servers: Claude Code's own is read, and a
+    # hosted Mac has none.
+    if [ ! -e "$HOME/.claude.json" ]; then
+      echo '{"mcpServers":{}}' > "$HOME/.claude.json"
+      made=1
+    fi
+    before=$(deep_runs)
+    deep_turns "[$deep_reply]"
+    # Longer than the start card takes to come: a check of its own would be seen.
+    echo 60000 > "$(deep_agent)/version_ms"
+    why=$(deep_card "Runs in your Claude Code" 15)
+    rm -f "$(deep_agent)/version_ms"
+    if [ -z "$why" ]; then
+      press_pill "Start"
+      until_n 30 deep_landed || why="no Draft with the agent's words: $(pill_text)"
+    fi
+    if [ -z "$why" ] && [ "$(deep_runs)" != $((before + 1)) ]; then why="$(deep_runs) runs, not one more than $before"; fi
+  fi
+  deep_clear
+  if [ -n "$made" ]; then rm -f "$HOME/.claude.json"; fi
+  deep_page_end
+  report deep_check_then_on "$why"
+}
+
+# AC-12: a folder is added, refused and removed; the lines a person wrote stay. The path goes to the
+# command that gets the panel's answer; the panel is live::deep_folder_panel's.
+deep_folders() {
+  local why file
+  deep_page_begin
+  file=$(deep_config)
+  echo "# a line of my own" >> "$file"
+  mkdir -p "$work/deep/recipes"
+  why=$(deep_page)
+  if [ -z "$why" ] && ! until_n 10 deep_says "No folder yet"; then why="the page shows a folder already: $(deep_page_text)"; fi
+  if [ -z "$why" ]; then
+    invoke add deep_tasks_add_folder "$(jq -cn --arg f "$HOME" '{folder: $f}')"
+    if [ "$(answer add | jq -r '.err // empty')" != "That is your home folder. Pick a project's folder inside it." ]; then why="the home folder: $(answer add)"; fi
+  fi
+  if [ -z "$why" ]; then
+    invoke add deep_tasks_add_folder "$(jq -cn --arg f "$work/deep/recipes" '{folder: $f}')"
+    if ! answer add | jq -e 'has("ok")' > /dev/null; then why="the folder was not added: $(answer add)"; fi
+  fi
+  [ -n "$why" ] || why=$(deep_page)
+  if [ -z "$why" ] && ! until_n 10 deep_says "Another folder"; then why="the page does not show the folder: $(deep_page_text)"; fi
+  if [ -z "$why" ] && ! grep -q '/deep/recipes"' "$file"; then why="the folder is not in the config"; fi
+  if [ -z "$why" ] && ! deep_press "Remove recipes"; then why="no Remove for the folder: $(deep_page_text)"; fi
+  if [ -z "$why" ] && ! until_n 10 deep_says "No folder yet"; then why="the folder stays after Remove: $(deep_page_text)"; fi
+  if [ -z "$why" ] && grep -q '/deep/recipes"' "$file"; then why="the folder is still in the config"; fi
+  if [ -z "$why" ] && ! grep -qx '# a line of my own' "$file"; then why="a line of the person's own is gone"; fi
+  deep_page_end
+  report deep_folders "$why"
+}
+
+# AC-19: Privacy says what a deep task gives to Claude Code while the switch is on, and has no such line
+# once it is off.
+deep_privacy_shows() { settings_place privacy "!!document.querySelector('#privacy.on')"; }
+deep_privacy_has() { [ "$(js home "return document.querySelector('#privacy-deep-tasks')?.innerText.includes('through it to Anthropic, under your own account') ?? false")" = true ]; }
+deep_privacy_has_not() { [ "$(js home "return !!document.querySelector('#privacy.on') && !document.querySelector('#privacy-deep-tasks')")" = true ]; }
+deep_privacy_line() {
+  local why=""
+  gone_home
+  deep_enabled || why="not measured: deep tasks are off in this start"
+  open_home home
+  if [ -z "$why" ] && ! until_n 10 deep_privacy_shows; then why="Settings shows no Privacy"; fi
+  if [ -z "$why" ] && ! until_n 10 deep_privacy_has; then why="with deep tasks on, Privacy has no line of them: $(js home "return document.querySelector('#privacy').innerText.slice(0, 900)")"; fi
+  cp "$(deep_config)" "$(deep_config).kept"
+  [ -n "$why" ] || why=$(deep_page)
+  if [ -z "$why" ]; then
+    deep_flip
+    until_n 10 deep_switch_is off || until_n 1 deep_switch_is "off disabled" || why="the switch did not go off: $(deep_switch)"
+  fi
+  if [ -z "$why" ]; then
+    js home "window.openSettings('privacy'); return true" > /dev/null
+    until_n 10 deep_privacy_has_not || why="with deep tasks off, Privacy still has their line"
+  fi
+  deep_page_end
+  report deep_privacy_line "$why"
+}
+
+# AC-13: a Claude Code with macOS's download mark: the page says that macOS may ask, and one that answers
+# is checked as any other, its mark left as it was. It is a script, for which macOS asks nothing: the mark
+# of a real program would bring up its question. Only on a hosted Mac: no mark is made on a person's.
+deep_check_marked_answers() {
+  local why="" agent mark="0081;00000000;Example;"
+  agent=$(deep_agent)
+  if [ -z "${GITHUB_ACTIONS:-}" ]; then
+    report deep_check_marked_answers "not measured: it makes a download mark, so it runs on a hosted Mac only"
+    return
+  fi
+  deep_page_begin
+  mv "$agent/claude" "$agent/claude-itself"
+  # shellcheck disable=SC2016 # written as is
+  printf '#!/bin/sh\nexec "$(dirname "$0")/claude-itself" "$@"\n' > "$agent/claude"
+  chmod +x "$agent/claude"
+  xattr -w com.apple.quarantine "$mark" "$agent/claude" || why="the mark could not be made"
+  [ -n "$why" ] || why=$(deep_page)
+  if [ -z "$why" ] && ! until_n 10 deep_says "macOS may ask if you want to open Claude Code"; then why="the page does not say that macOS may ask: $(deep_page_text)"; fi
+  [ -n "$why" ] || why=$(deep_check_passes)
+  if [ -z "$why" ] && [ "$(xattr -p com.apple.quarantine "$agent/claude" 2> /dev/null)" != "$mark" ]; then why="the mark is now '$(xattr -p com.apple.quarantine "$agent/claude" 2>&1)'"; fi
+  mv "$agent/claude-itself" "$agent/claude"
+  deep_page_end
+  report deep_check_marked_answers "$why"
+}
+
+# AC-9a: Deep task while the page's check runs starts nothing and says so; pressed again once it has
+# passed, the start card shows.
+deep_task_during_the_check() {
+  local why before
+  before=$(deep_runs)
+  deep_updated
+  deep_turns "[$deep_reply]"
+  why=$(open_draft thread-t1 rig)
+  if [ -z "$why" ] && ! until_n 20 pill_button "Deep task"; then why="no Deep task on the Draft's card: $(pill_text)"; fi
+  [ -n "$why" ] || why=$(deep_check_runs 15000)
+  if [ -z "$why" ]; then
+    : > "$(deep_agent)/starts"
+    press_pill "Deep task"
+    until_n 5 page_has pill "Claude Code is being checked. Press Deep task again in a moment." || why="the card does not say that it is being checked: $(pill_text)"
+    deep_says "Checking Claude Code." || why="${why:-not measured: the check was over before the press}"
+  fi
+  if [ -z "$why" ] && pill_button "Start"; then why="the card offers Start during the check"; fi
+  # The check itself is at its first program still, which waits (version_ms).
+  if [ -z "$why" ] && [ "$(deep_starts)" != 0 ]; then why="the press started $(tr '\n' ' ' < "$(deep_agent)/starts")"; fi
+  rm -f "$(deep_agent)/starts"
+  if [ -z "$why" ] && ! until_n 60 deep_says "passed: it only reads."; then why="the check did not pass: $(deep_page_text)"; fi
+  if [ -z "$why" ] && [ "$(deep_runs)" != "$before" ]; then why="the agent was given the mail"; fi
+  rm -f "$(deep_agent)/version_ms"
+  deep_clear
+  [ -n "$why" ] || why=$(deep_card "Runs in your Claude Code" 15)
+  gone_home
+  deep_clear
+  report deep_task_during_the_check "$why"
+}
+
+# AC-18a: this start's HyperMe has an ANTHROPIC_API_KEY in its own environment (launch,
+# scripts/rig-e2e.sh). No start of Claude Code gets it: its version, who is signed in, a task. The check
+# gives it a key of its own, made up, so there it shows only that this one did not come instead.
+deep_key_of_the_shell() {
+  local why="" kind
+  # shellcheck disable=SC2009 # pgrep shows no environment
+  ps eww -o command= -p "$pid" | grep -q "ANTHROPIC_API_KEY=$deep_shell_key" || why="not measured: HyperMe itself has no such key"
+  deep_updated
+  : > "$(deep_agent)/starts"
+  [ -n "$why" ] || why=$(deep_run "[$deep_reply]")
+  if [ -z "$why" ] && ! until_n 30 deep_landed; then why="no Draft with the agent's words: $(pill_text)"; fi
+  for kind in version check sign-in task; do
+    if [ -z "$why" ] && ! grep -q "^$kind " "$(deep_agent)/starts"; then why="not measured: no start of the kind '$kind'"; fi
+  done
+  if [ -z "$why" ] && grep -q ' shell$' "$(deep_agent)/starts"; then why="Claude Code got the shell's key: $(sort "$(deep_agent)/starts" | uniq -c | tr '\n' ' ')"; fi
+  rm -f "$(deep_agent)/starts"
+  deep_clear
+  report deep_key_of_the_shell "$why"
+}
+
+# AC-6: HyperMe dies in the middle of a check, whose program lives on; the next launch ends it and takes
+# its folder away, and nothing has passed.
+deep_check_crash_halfway() {
+  local why
+  deep_page_begin
+  why=$(deep_check_runs 300000)
+  if [ -z "$why" ]; then
+    keep_keychain deep
+    kill -9 "$pid"
+    wait "$pid" 2> /dev/null
+    pid=""
+    session=""
+    # shellcheck disable=SC2034 # read by start_app (scripts/rig-e2e.sh)
+    started=""
+    if deep_quiet; then why="the check's program ended with HyperMe, so nothing was left to end"; fi
+    start_app deep || why="${why:-HyperMe did not start again}"
+    until_n 10 deep_check_gone || why="${why:-10 s after the launch there is $(deep_check_folder) $(pgrep -lf "$(deep_agent)/claude" | head -2)}"
+    [ -n "$why" ] || why=$(deep_page)
+    if [ -z "$why" ] && ! until_n 10 deep_says "Not checked yet."; then why="the page after it: $(deep_page_text)"; fi
+  fi
+  deep_page_end
+  report deep_check_crash_halfway "$why"
+}
+
+# AC-6: HyperMe quits in the middle of a check: nothing of the check outlives it, and nothing has passed.
+deep_check_quit_halfway() {
+  local why
+  deep_page_begin
+  why=$(deep_check_runs 60000)
+  if [ -z "$why" ]; then
+    deep_quits 30 "$(deep_check_folder)"
+    [ -n "$why" ] || why=$(deep_page)
+    if [ -z "$why" ] && ! until_n 10 deep_says "Not checked yet."; then why="the page after it: $(deep_page_text)"; fi
+  fi
+  deep_page_end
+  report deep_check_quit_halfway "$why"
 }
 
 # AC-3: Close (Esc) on the start card starts nothing. It reads what a run is.
@@ -10915,33 +11298,38 @@ deep_draft_quit_ends_the_run() {
   before=$(deep_runs)
   why=$(deep_run "[{\"wait_ms\":60000}]")
   if [ -z "$why" ] && ! until_n 20 deep_works "$before"; then why="the agent did not start: $(pill_text)"; fi
-  if [ -z "$why" ]; then
-    keep_keychain deep
-    open_home home
-    until_n 10 privacy_selects
-    js home "const s = document.querySelectorAll('#privacy select')[1]; s.value = 'unlimited';
-      s.dispatchEvent(new Event('change', {bubbles: true})); return s.value" > /dev/null
-    if ! until_n 10 banner; then
-      why="no Restart HyperMe after a setting was saved"
-    elif deep_quiet; then
-      why="the agent ended before HyperMe did"
+  if [ -z "$why" ]; then deep_quits unlimited; fi
+  report deep_draft_quit_ends_the_run "$why"
+}
+# deep_quits <days> [folder]: HyperMe quits by Restart HyperMe, which it offers once Privacy keeps chats
+# for <days>, while a Claude Code runs, and starts again. Sets the caller's `why` when that lived on, or the
+# folder did.
+deep_quits() {
+  keep_keychain deep
+  open_home home
+  until_n 10 privacy_selects
+  js home "const s = document.querySelectorAll('#privacy select')[1]; s.value = '$1';
+    s.dispatchEvent(new Event('change', {bubbles: true})); return s.value" > /dev/null
+  if ! until_n 10 banner; then
+    why="no Restart HyperMe after a setting was saved"
+  elif deep_quiet; then
+    why="the agent ended before HyperMe did"
+  else
+    js home "document.querySelector('#banner button.main').click(); return true" > /dev/null
+    if ! until_n 15 gone; then
+      why="still running 15 s after Restart HyperMe"
     else
-      js home "document.querySelector('#banner button.main').click(); return true" > /dev/null
-      if ! until_n 15 gone; then
-        why="still running 15 s after Restart HyperMe"
-      else
-        wait "$pid"
-        pid=""
-        session=""
-        # shellcheck disable=SC2034 # read by start_app (scripts/rig-e2e.sh)
-        started=""
-        deep_quiet || why="the agent outlived HyperMe"
-        # The tests after this one run in whichever start is there.
-        start_app deep || why="${why:-HyperMe did not start again}"
-      fi
+      wait "$pid"
+      pid=""
+      session=""
+      # shellcheck disable=SC2034 # read by start_app (scripts/rig-e2e.sh)
+      started=""
+      deep_quiet || why="the agent outlived HyperMe"
+      if [ -n "${2:-}" ] && [ -e "$2" ]; then why="${why:-its folder outlived HyperMe: $2}"; fi
+      # The tests after this one run in whichever start is there.
+      start_app deep || why="${why:-HyperMe did not start again}"
     fi
   fi
-  report deep_draft_quit_ends_the_run "$why"
 }
 
 # AC-50f: HyperMe dies during a run and leaves the agent alive; the next launch ends it.
@@ -12571,7 +12959,7 @@ start_of() {
     drafts_off_for_one_account_keeps_the_other | drafts_off_before_approval_saves_nothing) echo two ;;
     a_sign_in_without_compose_reads_drafts_as_off) echo grant ;;
     deep_red_*) echo deepred ;;
-    deep_draft_* | deep_ask_* | deep_servers_* | deep_task_* | deep_old_record_* | deep_folder_* | drafts_off_ends_a_deep_draft | drafts_off_before_the_start_card) echo deep ;;
+    deep_draft_* | deep_ask_* | deep_servers_* | deep_task_* | deep_old_record_* | deep_folder_* | deep_folders | deep_page_* | deep_check_* | deep_privacy_* | deep_key_* | drafts_off_ends_a_deep_draft | drafts_off_before_the_start_card) echo deep ;;
     transcribe_card_and_alerts) echo deep ;;
     a_limit_is_cleaned_by_the_fallback) echo limit ;;
     a_limit_without_fallback_says_so) echo limitraw ;;

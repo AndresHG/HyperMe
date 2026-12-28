@@ -2787,7 +2787,7 @@ servers=$(
   cp "$root/crates/hyperme-core/src/config/default-config.toml" "$work/data/config.toml"
   mkdir -p "$work/build"
   touch "$work/build/fake_agent"
-  deep_folders "$work/deep" "$work/build"
+  deep_set_up "$work/deep" "$work/build"
   deep_on
   file=$(sed -n 's/^projects = .*mcp_config = \["\([^"]*\)"\].*/\1/p' "$work/data/config.toml")
   jq -c . "$file" 2>&1 || true
@@ -2804,12 +2804,12 @@ kept=$(
   setup deepkept > /dev/null
   mkdir -p "$work/build"
   echo one > "$work/build/fake_agent"
-  deep_folders "$work/deep" "$work/build"
+  deep_set_up "$work/deep" "$work/build"
   touch -t 202001010000 "$work/deep/agent/claude"
-  deep_folders "$work/deep" "$work/build"
+  deep_set_up "$work/deep" "$work/build"
   if [ "$work/deep/agent/claude" -ot "$work/build/fake_agent" ]; then printf kept; fi
   echo two > "$work/build/fake_agent"
-  deep_folders "$work/deep" "$work/build"
+  deep_set_up "$work/deep" "$work/build"
   printf ' %s' "$(cat "$work/deep/agent/claude")"
 )
 if [ "$kept" = "kept two" ]; then
