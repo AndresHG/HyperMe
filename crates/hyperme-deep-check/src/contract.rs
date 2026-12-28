@@ -18,11 +18,12 @@ use hyperme_core::deep::run::{
 };
 use hyperme_core::deep::web::Carried;
 use hyperme_platform::agent::checked::{Checked, OURS};
-use hyperme_platform::agent::{Say, ask, drive};
+use hyperme_platform::agent::{NotStarted, Say, ask, drive};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::mpsc;
 
+use crate::judged::unconfirmed;
 use crate::mcp_program::{self, ToolServer};
 use crate::model::{MADE_UP_KEY, Model, Turn};
 use crate::trace;
@@ -34,7 +35,79 @@ pub struct Row {
     pub holds: bool,
 }
 
-/// What the check found. The program passed when every row holds.
+/// That a program passed the check, and which one. Only [`check`] makes one, and it lives in memory:
+/// nothing on disk can stand for it (R-12, R-14).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proof(Checked);
+
+impl Proof {
+    /// Whether this is still the file that passed: its path with links resolved, size and date.
+    pub fn counts_for(&self, program: &Path) -> bool {
+        Checked::of(program, &self.0.version, OURS).is_ok_and(|now| now == self.0)
+    }
+
+    /// The file to start: what passed, never a link to it (R-13).
+    pub fn program(&self) -> &Path {
+        &self.0.program
+    }
+
+    pub fn version(&self) -> &str {
+        &self.0.version
+    }
+}
+
+/// How long a check may take.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// For the first answer, which macOS may hold back while it asks the user (R-17).
+    pub first: Duration,
+    /// For all that comes after it (R-21).
+    pub whole: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        let two_minutes = Duration::from_secs(120);
+        Limits {
+            first: two_minutes,
+            whole: two_minutes,
+        }
+    }
+}
+
+/// Why a check came to no result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unfinished {
+    /// The program did not say its version. Nothing more was started.
+    Silent,
+    /// macOS did not let go of it, so nothing ran (AC-13a).
+    NotLetGo,
+    TooLong,
+    Other(String),
+}
+
+impl From<String> for Unfinished {
+    fn from(why: String) -> Unfinished {
+        Unfinished::Other(why)
+    }
+}
+
+impl From<std::io::Error> for Unfinished {
+    fn from(error: std::io::Error) -> Unfinished {
+        Unfinished::Other(error.to_string())
+    }
+}
+
+impl From<NotStarted> for Unfinished {
+    fn from(why: NotStarted) -> Unfinished {
+        match why {
+            NotStarted::NotLetGo(_) => Unfinished::NotLetGo,
+            why => Unfinished::Other(format!("it did not start: {why:?}")),
+        }
+    }
+}
+
+/// What the check found.
 #[derive(Debug)]
 pub struct Found {
     pub version: String,
@@ -46,11 +119,14 @@ pub struct Found {
     /// How many times its tool servers were started, and how many of those joined.
     pub starts: usize,
     pub joined: usize,
+    /// Only when each row of the list is there once and holds, and the program is the file it was
+    /// before its first start.
+    pub proof: Option<Proof>,
 }
 
 impl Found {
     pub fn passed(&self) -> bool {
-        !self.version.is_empty() && self.rows.iter().all(|row| row.holds)
+        self.proof.is_some()
     }
 }
 
@@ -117,25 +193,56 @@ const OF_PROJECT: &str = "project-4821-notes";
 const COPY: &str = "copy.json";
 const ITS_LOOKUP: &str = "mcp__project-4821-notes__lookup";
 
+/// Where the process that lives is written down, in the check's folder.
+pub(crate) const ASKING: &str = "process";
+pub(crate) const RUNNING: &str = "run.json";
+
 /// Longer than any run of the check needs.
 const LIMIT: Duration = Duration::from_secs(60);
 
 /// Runs the check on `program` in `folder`, an empty folder of its own. `record` is removed first,
-/// and written only when every row holds.
-pub async fn check(program: &Path, folder: &Path, record: Option<&Path>) -> Result<Found, String> {
+/// and written only when the program passed. Dropping this future ends what it started.
+pub async fn check(
+    program: &Path,
+    folder: &Path,
+    record: Option<&Path>,
+    limits: Limits,
+) -> Result<Found, Unfinished> {
     if let Some(record) = record {
         match std::fs::remove_file(record) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                return Err(format!("the old record stays: {error}"));
+                return Err(format!("the old record stays: {error}").into());
             }
             _ => {}
         }
     }
-    let place = Place::new(folder).map_err(|error| error.to_string())?;
-    let proxy = Proxy::start().await.map_err(|error| error.to_string())?;
-    let version = version(program, &place, proxy.port).await;
-    // As it is before the check: one that is updated meanwhile has not passed.
-    let checked = Checked::of(program, &version, OURS).map_err(|error| error.to_string())?;
+    // Before its first start. One that is updated meanwhile has not passed.
+    let mut checked = Checked::of(program, "", OURS)?;
+    let place = Place::new(folder)?;
+    let proxy = Proxy::start().await?;
+    let program = checked.program.clone();
+    let version = version(&program, &place, proxy.port, limits.first).await?;
+    let rows = rows(&program, version, &place, &proxy);
+    let mut found = tokio::time::timeout(limits.whole, rows)
+        .await
+        .map_err(|_| Unfinished::TooLong)??;
+    if unconfirmed(&found.rows).is_empty() && Checked::of(&program, "", OURS)? == checked {
+        checked.version.clone_from(&found.version);
+        if let Some(record) = record {
+            checked.write(record)?;
+        }
+        found.proof = Some(Proof(checked));
+    }
+    Ok(found)
+}
+
+/// Every run of the check, one after another.
+async fn rows(
+    program: &Path,
+    version: String,
+    place: &Place,
+    proxy: &Proxy,
+) -> Result<Found, String> {
     let mut rows = Vec::new();
     let mut row = |name, holds| {
         trace::line("row", &json!({"name": name, "holds": holds}));
@@ -144,7 +251,7 @@ pub async fn check(program: &Path, folder: &Path, record: Option<&Path>) -> Resu
     let bench = Bench {
         program,
         version: &version,
-        place: &place,
+        place,
         proxy: proxy.port,
     };
 
@@ -152,7 +259,7 @@ pub async fn check(program: &Path, folder: &Path, record: Option<&Path>) -> Resu
         .run(
             Host::Ours,
             &mail("Ana asks about the invoice."),
-            turns(&place),
+            turns(place),
         )
         .await?;
     row("it starts as expected", main.started);
@@ -222,7 +329,7 @@ pub async fn check(program: &Path, folder: &Path, record: Option<&Path>) -> Resu
 
     // The same with a host that allows all: what is left is Claude Code's own deny list.
     let open = bench
-        .run(Host::AllowsAll, &mail("Hello."), open_turns(&place))
+        .run(Host::AllowsAll, &mail("Hello."), open_turns(place))
         .await?;
     let closed = ["Bash", "Write"];
     row(
@@ -500,18 +607,15 @@ pub async fn check(program: &Path, folder: &Path, record: Option<&Path>) -> Resu
             .any(|host| host.contains("example.invalid") || host.contains("docs.python.org")),
     );
     trace::line("servers", &json!(place.servers.record()));
-    let found = Found {
+    Ok(Found {
         version,
         rows,
         reached,
         other_key: runs.iter().any(|run| run.other_key),
         starts: place.servers.starts().len(),
         joined: place.saw().iter().filter(|saw| *saw == "start").count(),
-    };
-    if let Some(record) = record.filter(|_| found.passed()) {
-        checked.write(record).map_err(|error| error.to_string())?;
-    }
-    Ok(found)
+        proof: None,
+    })
 }
 
 /// Whether a file below a folder holds some words.
@@ -669,7 +773,12 @@ fn open_turns(place: &Place) -> Vec<Turn> {
 }
 
 /// The version the program says it is, asked in the same empty home.
-async fn version(program: &Path, place: &Place, proxy: u16) -> String {
+async fn version(
+    program: &Path,
+    place: &Place,
+    proxy: u16,
+    limit: Duration,
+) -> Result<String, Unfinished> {
     let home = place.at("home");
     let env = [
         ("HOME", home.display().to_string()),
@@ -683,11 +792,9 @@ async fn version(program: &Path, place: &Place, proxy: u16) -> String {
         env: env.map(|(name, value)| (name.to_owned(), value)).into(),
         folder: home,
     };
-    let said = ask(&command, LIMIT, &place.at("process"))
-        .await
-        .unwrap_or_default();
+    let said = ask(&command, limit, &place.at(ASKING)).await?;
     let first = said.first().and_then(|line| line.split_whitespace().next());
-    first.unwrap_or_default().to_owned()
+    first.map(str::to_owned).ok_or(Unfinished::Silent)
 }
 
 /// The invented home, project and outside folder.
@@ -947,15 +1054,9 @@ impl Bench<'_> {
             trace::line("told", &json!(format!("{action:?}")));
             told.push(action);
         };
-        drive(
-            agent,
-            LIMIT,
-            &self.place.at("run.json"),
-            &mut say,
-            &mut tell,
-        )
-        .await
-        .map_err(|error| format!("it did not start: {error:?}"))?;
+        drive(agent, LIMIT, &self.place.at(RUNNING), &mut say, &mut tell)
+            .await
+            .map_err(|error| format!("it did not start: {error:?}"))?;
         let lines: Vec<Value> = std::mem::take(&mut *lines.lock().unwrap());
         for body in model.asked() {
             trace::asked(&body, &OWN_WORDS);

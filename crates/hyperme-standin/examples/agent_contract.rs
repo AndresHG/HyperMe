@@ -14,7 +14,8 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use hyperme_standin::{contract, trace};
+use hyperme_standin::contract::{self, Limits};
+use hyperme_standin::trace;
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -31,12 +32,12 @@ async fn main() -> ExitCode {
     std::fs::create_dir(&folder).expect("an empty folder");
     let record = args.next();
     let record = record.as_deref().map(Path::new);
-    let found = contract::check(Path::new(&program), &folder, record).await;
+    let found = contract::check(Path::new(&program), &folder, record, Limits::default()).await;
     let _ = std::fs::remove_dir_all(&folder);
     let found = match found {
         Ok(found) => found,
         Err(error) => {
-            eprintln!("{error}");
+            eprintln!("{error:?}");
             return ExitCode::FAILURE;
         }
     };

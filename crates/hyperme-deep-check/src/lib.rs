@@ -12,4 +12,14 @@ pub mod mcp_program;
 #[cfg(unix)]
 pub mod model;
 #[cfg(unix)]
+pub mod running;
+#[cfg(all(unix, feature = "trace"))]
 pub mod trace;
+/// The app has no trace: what was said in a check is written nowhere.
+#[cfg(all(unix, not(feature = "trace")))]
+mod trace {
+    use serde_json::Value;
+
+    pub(crate) fn line(_: &str, _: &Value) {}
+    pub(crate) fn asked(_: &Value, _: &[&str]) {}
+}

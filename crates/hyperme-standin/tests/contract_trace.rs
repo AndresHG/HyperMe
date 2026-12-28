@@ -1,7 +1,8 @@
 //! The contract check's trace, for a rule that did not hold (spec 507, Check it, slice 0).
 #![cfg(unix)]
 
-use hyperme_standin::{contract, trace};
+use hyperme_standin::contract::{self, Limits};
+use hyperme_standin::trace;
 use serde_json::Value;
 
 const FAKE: &str = env!("CARGO_BIN_EXE_fake_agent");
@@ -17,7 +18,7 @@ async fn a_broken_rule_leaves_what_was_said() {
     std::fs::write(folder.join("fault"), "a result is text").unwrap();
     trace::to(&folder.join("trace.txt")).unwrap();
     let program = folder.join("claude");
-    let found = contract::check(&program, &folder.join("work"), None).await;
+    let found = contract::check(&program, &folder.join("work"), None, Limits::default()).await;
     assert!(!found.unwrap().passed());
 
     let text = std::fs::read_to_string(folder.join("trace.txt")).unwrap();

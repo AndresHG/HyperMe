@@ -41,7 +41,7 @@ pub use google::Seed;
 /// The contract check is a crate of its own, which the app has too; the tests and examples here run
 /// it against the stand-in for Claude Code.
 #[cfg(all(unix, feature = "contract"))]
-pub use hyperme_deep_check::{contract, judged, mcp_program, model, trace};
+pub use hyperme_deep_check::{contract, judged, mcp_program, model, running, trace};
 use record::{Marks, Record};
 pub use script::{Failure, Script};
 use script::{Scripts, Turn};

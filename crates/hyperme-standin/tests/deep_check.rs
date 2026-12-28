@@ -1,0 +1,211 @@
+//! The check as the app runs it: its proof, its limits and its end (specs/507-check-it).
+#![cfg(unix)]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant, SystemTime};
+
+use hyperme_standin::contract::{Found, Limits, Unfinished};
+use hyperme_standin::running::{Running, clear, place};
+
+const FAKE: &str = env!("CARGO_BIN_EXE_fake_agent");
+
+type Ended = Option<Result<Found, Unfinished>>;
+
+/// A folder with a program in it, and the check's own place beside it.
+struct Here {
+    folder: PathBuf,
+}
+
+impl Here {
+    fn new(name: &str) -> Here {
+        let folder = format!("hyperme-507-{}-{name}", std::process::id());
+        let folder = std::env::temp_dir().join(folder);
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::copy(FAKE, folder.join("claude")).unwrap();
+        std::fs::write(folder.join("fault"), "").unwrap();
+        Here { folder }
+    }
+
+    /// The same with a script for a program.
+    fn script(name: &str, text: &str) -> Here {
+        let here = Here::new(name);
+        std::fs::write(here.program(), text).unwrap();
+        let all = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(here.program(), all).unwrap();
+        here
+    }
+
+    fn program(&self) -> PathBuf {
+        self.folder.join("claude")
+    }
+
+    fn place(&self) -> PathBuf {
+        place(&self.folder, Path::new("/an/invented/data folder"))
+    }
+
+    fn begin(&self, limits: Limits) -> (Running, Receiver<Ended>) {
+        let (send, ended) = channel();
+        let done = move |found| send.send(found).unwrap();
+        let running = Running::begin(self.program(), self.place(), limits, done);
+        (running.unwrap(), ended)
+    }
+
+    fn nothing_left(&self) {
+        assert!(!self.place().exists(), "its folder is left");
+        let ours = self.folder.file_name().unwrap().to_str().unwrap();
+        // One whose connection just closed may take a moment to go.
+        soon(|| {
+            let mut list = std::process::Command::new("/bin/ps");
+            let list = list.args(["-axo", "command"]).output().unwrap();
+            assert!(list.status.success());
+            !String::from_utf8_lossy(&list.stdout).contains(ours)
+        });
+    }
+}
+
+impl Drop for Here {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+fn touch(program: &Path) {
+    let file = std::fs::File::options().append(true).open(program).unwrap();
+    file.set_modified(SystemTime::now() + Duration::from_secs(5))
+        .unwrap();
+}
+
+fn soon(what: impl Fn() -> bool) {
+    let until = Instant::now() + Duration::from_secs(20);
+    while !what() {
+        assert!(Instant::now() < until, "it never came");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// AC-8, R-13: a proof counts for the file that passed and no other, also through a link.
+#[test]
+fn a_proof_is_of_one_file() {
+    let here = Here::new("proof");
+    let link = here.folder.join("link");
+    std::os::unix::fs::symlink(here.program(), &link).unwrap();
+    let (running, ended) = here.begin(Limits::default());
+    let found = ended.recv().unwrap().unwrap().unwrap();
+    running.end();
+    here.nothing_left();
+    let proof = found.proof.unwrap();
+    assert_eq!(proof.version(), "2.1.352");
+    assert_eq!(
+        proof.program(),
+        std::fs::canonicalize(here.program()).unwrap()
+    );
+    assert!(proof.counts_for(&here.program()) && proof.counts_for(&link));
+    std::fs::remove_file(&link).unwrap();
+    std::fs::copy(FAKE, &link).unwrap();
+    assert!(!proof.counts_for(&link), "a copy with the same bytes");
+    touch(&here.program());
+    assert!(!proof.counts_for(&here.program()), "another date");
+    std::fs::remove_file(here.program()).unwrap();
+    assert!(!proof.counts_for(&here.program()), "gone");
+}
+
+/// AC-8: a program that changes during the check does not pass, though every row holds.
+#[test]
+fn one_that_changes_meanwhile_does_not_pass() {
+    let here = Here::new("changes");
+    let (_running, ended) = here.begin(Limits::default());
+    soon(|| here.place().join("run.json").exists());
+    touch(&here.program());
+    let found = ended.recv().unwrap().unwrap().unwrap();
+    let broken: Vec<_> = found.rows.iter().filter(|row| !row.holds).collect();
+    assert!(broken.is_empty(), "{broken:?}");
+    assert!(!found.passed());
+}
+
+/// AC-13: no answer to the first question ends the check, after one start.
+#[test]
+fn a_silent_program_is_asked_once() {
+    let text = "#!/bin/sh\necho x >> \"$(dirname \"$0\")/starts\"\nexec /bin/sleep 60\n";
+    let here = Here::script("silent", text);
+    let limits = Limits {
+        first: Duration::from_secs(2),
+        ..Limits::default()
+    };
+    let (_running, ended) = here.begin(limits);
+    let found = ended.recv().unwrap().unwrap();
+    assert_eq!(found.unwrap_err(), Unfinished::Silent);
+    let starts = std::fs::read_to_string(here.folder.join("starts")).unwrap();
+    assert_eq!(starts.lines().count(), 1);
+    here.nothing_left();
+}
+
+/// AC-21: the whole check has a limit, and what it started ends with it.
+#[test]
+fn a_check_that_takes_too_long_ends() {
+    let here = Here::new("long");
+    let limits = Limits {
+        whole: Duration::from_millis(300),
+        ..Limits::default()
+    };
+    let (_running, ended) = here.begin(limits);
+    let found = ended.recv().unwrap().unwrap();
+    assert_eq!(found.unwrap_err(), Unfinished::TooLong);
+    here.nothing_left();
+}
+
+/// AC-6: Cancel, and the end of HyperMe, leave no process and no folder.
+#[test]
+fn cancel_leaves_nothing() {
+    let here = Here::new("cancel");
+    let (mut running, ended) = here.begin(Limits::default());
+    soon(|| here.place().join("run.json").exists());
+    running.cancel();
+    assert!(ended.recv().unwrap().is_none());
+    here.nothing_left();
+
+    let (running, ended) = here.begin(Limits::default());
+    soon(|| here.place().join("starts").exists());
+    running.end();
+    assert!(ended.try_recv().unwrap().is_none());
+    here.nothing_left();
+}
+
+/// R-20: what an earlier check left is gone before the next one, and each data folder has its own
+/// place, which only the user can open.
+#[test]
+fn an_old_folder_goes_first() {
+    let here = Here::new("old");
+    std::fs::create_dir(here.place()).unwrap();
+    std::fs::write(here.place().join("starts"), "1\tproject\t/\n").unwrap();
+    let (mut running, ended) = here.begin(Limits::default());
+    soon(|| here.place().join("run.json").exists());
+    let mode = std::fs::metadata(here.place())
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o700);
+    let starts = std::fs::read_to_string(here.place().join("starts")).unwrap_or_default();
+    assert!(!starts.starts_with("1\t"), "{starts}");
+    running.cancel();
+    assert!(ended.recv().unwrap().is_none());
+    assert_ne!(here.place(), place(&here.folder, Path::new("/another")));
+    clear(&here.place()).unwrap();
+}
+
+/// AC-17, R-27: between checks there is no thread of the check's, and nothing listens.
+#[test]
+fn nothing_stays_between_checks() {
+    let here = Here::new("idle");
+    let (running, ended) = here.begin(Limits::default());
+    soon(|| here.place().join("s").exists());
+    let socket = here.place().join("s");
+    assert!(std::os::unix::net::UnixStream::connect(&socket).is_ok());
+    assert!(ended.recv().unwrap().unwrap().unwrap().passed());
+    // Its thread is over, by itself: nobody cancelled it.
+    soon(|| running.is_over());
+    assert!(std::os::unix::net::UnixStream::connect(&socket).is_err());
+    here.nothing_left();
+}

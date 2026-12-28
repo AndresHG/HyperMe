@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use hyperme_platform::agent::checked::{Checked, OURS};
-use hyperme_standin::contract::{Found, Row, check};
+use hyperme_standin::contract::{Found, Limits, Row, check};
 use hyperme_standin::judged::{Group, ROWS, unconfirmed};
 
 const FAKE: &str = env!("CARGO_BIN_EXE_fake_agent");
@@ -24,6 +24,7 @@ async fn checked(folder: &Path) -> Found {
         &folder.join("claude"),
         &folder.join("work"),
         Some(&folder.join("record.json")),
+        Limits::default(),
     )
     .await
     .unwrap()

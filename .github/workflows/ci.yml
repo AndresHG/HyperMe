@@ -524,9 +524,9 @@ jobs:
         env:
           NEXTEST_PROFILE: ci
         run: |
-          cargo clippy -p hyperme-standin --all-targets --features contract --locked -- -D warnings
+          cargo clippy -p hyperme-standin -p hyperme-deep-check --all-targets --features hyperme-standin/contract --locked -- -D warnings
           status=0
-          cargo nextest run -p hyperme-standin --features contract --locked --no-fail-fast -E 'binary(agent_contract) or binary(deep_red_team) or binary(contract_trace) or kind(lib)' || status=$?
+          cargo nextest run -p hyperme-standin -p hyperme-deep-check --features hyperme-standin/contract --locked --no-fail-fast -E 'binary(agent_contract) or binary(deep_check) or binary(deep_red_team) or binary(contract_trace) or kind(lib)' || status=$?
           cp target/nextest/ci/junit.xml target/rig-reports/linux/agent-contract.junit.xml
           exit "$status"
 

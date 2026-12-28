@@ -107,7 +107,7 @@ first (section 5).
   opened again: a default the owner can veto.
 - **R-15.** A switch that is on, in the page or by hand in the file, starts nothing by itself: without a proof there is
   no run. No build has a way round this, the rig's included: its stand-in for Claude Code passes the same check in the app.
-- **R-16.** The app runs the check there is, `contract::check`. There is no second one and no shorter one.
+- **R-16.** The app runs the check there is, `contract::check`. There is no second one and no shorter one. What was said in a check is written nowhere: the part that can write it is built only for the tests and the hosted run.
 
 ## 5. Requirements: after Claude Code or HyperMe changed
 
@@ -196,8 +196,9 @@ HyperMe which process joined. 20 of 20 starts had the right number and name, the
   The rows over all runs are judged when every connection is closed and read. The script names `sh` and `nc` by their whole paths, HyperMe answers only a process that wrote down its start, and a line the server reads has a longest length.
 - **R-27.** **What an attacker gains.** The stand-in model and the server listen only during a check, the model on this Mac's own address with a changing port, the server on a socket only
   this user can open. Both answer with invented text and touch no file outside the check's folder. A program that disturbs them makes the check fail.
-- **R-28.** **Budgets.** App size: at most 1 MB more (50 MB today); measured in slice 1, before the rest, and brought back if it is more.
-  Idle: unchanged within 1 MB and near 0% CPU, since nothing of this lives between checks but the proof, some hundred bytes. During a check:
+- **R-28.** **Budgets.** App size: at most 1.5 MB more, as a release ships it, with its symbols. Measured on 28 December 2026, before the rest: 1.22 MB more on 59.8 MB, 2%, about 0.4 MB of download
+  ([result](../../docs/results/2026-12-28-check-it-size.md)). The first limit was 1 MB; the coordinator raised it that day, since `toml_edit` is worth more than a parser of ours and saves only about 0.15 MB. Measured again with the page connected; over 1.5 MB it goes back.
+  Idle: unchanged within 1 MB and near 0% CPU, since nothing of this lives between checks but the proof, some hundred bytes: no thread, no timer and no server. During a check:
   Claude Code's own memory, about as in a deep task, for those seconds.
 
 ## 8. Which covered files change
@@ -299,9 +300,9 @@ check". The non-goal "running the contract check from the app". "Before 0.4 give
   version and the rows, and holds a release until somebody has read it. (R-20, R-23) [job: deep-check-real.yml]
 - **AC-15a.** The same job runs the check with each of R-24's keys and with all that hold together: none is open, and each gives the result (holds or closed) that is written down for it.
   For each closed one, a real task's start with it gives the result written down for it; only a refusal before the mail counts as safe by login. Another address for the model is not one of these: it is R-24's question for the coordinator. (R-24) [job: deep-check-real.yml]
-- **AC-16.** A release holds the check and neither `hyperme-standin`, `fake_agent` nor the server half of `rmcp`, looked for in a listing that must show the check itself; it is at most 1 MB bigger. (R-25, R-28)
-  [check: release_build::no_rig_in_a_release] [record: docs/results/2026-12-check-it-size.md]
-- **AC-17.** Idle memory and CPU with deep tasks on, after a check, are as before within 1 MB. (R-28) [job: idle-compare.yml]
+- **AC-16.** A release holds the check and neither `hyperme-standin`, `fake_agent` nor the server half of `rmcp`, looked for in a listing that must show the check itself; it is at most 1.5 MB bigger. (R-25, R-28)
+  [check: release_build::no_rig_in_a_release] [record: docs/results/2026-12-28-check-it-size.md]
+- **AC-17.** Idle memory and CPU with deep tasks on, after a check, are as before within 1 MB, and no thread, timer or server of the check is left. (R-28) [job: idle-compare.yml] [check: deep_check::nothing_stays_between_checks]
 - **AC-17a.** Key-down to recording stays under 50 ms while a check runs, and a dictation is whole. (R-22a) [check: live::dictation_during_a_check]
 - **AC-18.** The page in each state, and the start card while checking, light and dark, match approved images. (R-1, R-3, R-4) [check:
   pages::settings-deep-tasks, pages::pill-deep-checking]
