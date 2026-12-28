@@ -573,7 +573,7 @@ async fn kept_and_not_yet_there() {
     assert_eq!(count(&mac).unwrap(), 0);
 
     // Stopped with the change in the folder's log, which cannot be written now: a no comes too late.
-    let mac = mac();
+    let mac = kb_mac::mac();
     learn(&mac, vec![plain("Ana Ruiz", "leads the pilot")]).await;
     let shown = row(&mac, "leads the pilot").seen;
     let mut store = mac.0.home.store();
@@ -1093,6 +1093,9 @@ impl tracing::Subscriber for Log {
 async fn no_words_in_the_log() {
     let log = Arc::new(Mutex::new(String::new()));
     let _log = tracing::subscriber::set_default(Log(log.clone()));
+    // With one listener alive, tracing asks only the thread that first meets a line, and another
+    // test's thread, which has none, would turn that line off here too. With two it asks them all.
+    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new());
     let mac = mac();
     let facts = vec![
         plain("Ana Ruiz", "juggles oranges"),
