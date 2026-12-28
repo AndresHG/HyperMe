@@ -258,13 +258,13 @@ live_mirror=""
 # goes to the other device, where nobody has a microphone open: in the tap's mix the two are silence.
 # live_listen_best says whether it is so on this Mac.
 live_speak() {
-  local how
+  local played
   [ -n "$live_voice" ] && kill "$live_voice" 2> /dev/null && wait "$live_voice" 2> /dev/null
   live_voice=""
   [ -n "${1:-}" ] || return 0
-  how=(call --device "BlackHole 16ch" --channel 3)
-  [ -z "$live_mirror" ] || how=(voice --by "$live_mirror")
-  "$live_dir/meet" "${how[@]}" --tone "$1" --secs 2400 >> "$live_dir/voice.jsonl" 2>&1 &
+  played=(call --device "BlackHole 16ch" --channel 3)
+  [ -z "$live_mirror" ] || played=(voice --by "$live_mirror")
+  "$live_dir/meet" "${played[@]}" --tone "$1" --secs 2400 >> "$live_dir/voice.jsonl" 2>&1 &
   live_voice=$!
 }
 # live_mute <file>: whether the Mac's sound is muted, five times a second for 6 s.
