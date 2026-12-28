@@ -23,7 +23,8 @@ use crate::knowledge_store::{Disk, Done, KnowledgeStore, StoreError};
 use crate::learned::{self, Row, State};
 use crate::learning::{Outcome, Place};
 use crate::questions::{App, chat_of, chats, rfc3339};
-use crate::remembering::{Moment, Why, commit, file, told_apart, with};
+pub use crate::remembering::Why;
+use crate::remembering::{Moment, commit, file, told_apart, with};
 
 /// All there is to show, as it is now.
 #[derive(Default, Clone, PartialEq, Eq)]
@@ -121,6 +122,8 @@ pub struct Side {
     /// Since when it is true, as its line says.
     pub dates: Option<String>,
     pub told: bool,
+    /// The exact words it comes from.
+    pub said: String,
     pub source: Option<From>,
 }
 
@@ -515,6 +518,7 @@ fn disagree(rows: &[Row], settled: &HashSet<[String; 2]>, base: &Base<'_>) -> Ve
                 page: name.map(|k| k.name.clone()).unwrap_or_default(),
                 dates: fact.dates,
                 told: fact.told,
+                said: row.map(|row| row.said.clone()).unwrap_or_default(),
                 source: row.and_then(|row| row.source.clone()),
             })
         })

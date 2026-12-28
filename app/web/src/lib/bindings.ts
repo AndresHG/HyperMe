@@ -156,6 +156,21 @@ export const commands = {
 	 *  goes, as an answer card's thread does (R-20; review of PR 348).
 	 */
 	chatClose: (thread: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_close", { thread }, options),
+	/**  How many facts wait, for Home's line and its dot (R-122). */
+	knowledgeWaiting: (options?: InvokeOptions) => __TAURI_INVOKE<number>("knowledge_waiting", undefined, options),
+	/**  What waits, all of it, and the newest `limit` of what was learned, with these words in them. */
+	knowledgeView: (query: string, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<KnowledgeView>("knowledge_view", { query, limit }, options),
+	knowledgeAnswer: (seen: SeenFact, answer: RowAnswer, options?: InvokeOptions) => __TAURI_INVOKE<ClickDid>("knowledge_answer", { seen, answer }, options),
+	/**  How many got the yes. */
+	knowledgeKeepAll: (seen: SeenFact[], options?: InvokeOptions) => __TAURI_INVOKE<number>("knowledge_keep_all", { seen }, options),
+	knowledgeAct: (seen: SeenFact, act: FactAct, options?: InvokeOptions) => __TAURI_INVOKE<ClickDid>("knowledge_act", { seen, act }, options),
+	/**  Two that do not agree: `right` is, or both are. */
+	knowledgeChoose: (right: SeenFact, other: SeenFact, both: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ClickDid>("knowledge_choose", { right, other, both }, options),
+	knowledgeTakeBack: (undo: number, options?: InvokeOptions) => __TAURI_INVOKE<ClickDid>("knowledge_take_back", { undo }, options),
+	/**  The page was left. */
+	knowledgeLeft: (options?: InvokeOptions) => __TAURI_INVOKE<null>("knowledge_left", undefined, options),
+	/**  Show in Finder. It makes no folder (R-113). */
+	knowledgeReveal: (options?: InvokeOptions) => __TAURI_INVOKE<null>("knowledge_reveal", undefined, options),
 	/**
 	 *  Every number on the Insights page (R-15). `page` 0 is the grid's last 26 weeks, 1 the 26
 	 *  before, and so on. Every boundary is a local date in the Mac's zone, read here.
@@ -1187,6 +1202,14 @@ export type ChoiceView = {
 	label: string,
 	deny: boolean,
 };
+
+export type ClickDid = {
+	what: ClickEnd,
+	undo: number | null,
+	left: string[],
+};
+
+export type ClickEnd = "done" | "not_yet" | "asks_more" | "known" | "wrong" | "owes_nothing" | "changed" | "chat_gone" | "no_history" | "off";
 
 /**  What Today asks after a mirrored issue is ticked done (spec 92 slice 11, D-5). */
 export type CloseOfferView = {
@@ -2254,6 +2277,36 @@ export type EventRow_Serialize = {
 	link_text: string | null,
 };
 
+export type FactAct = { act: "undo" } | { act: "wrong" } | { act: "link"; said: string; was: string | null; to: string | null } | { act: "not_private" };
+
+/**  A name in the words, and the page it leads to. */
+export type FactName = {
+	said: string,
+	/**  `None` when it leads nowhere yet. */
+	page: KnownPage | null,
+	/**  The words that settled it. */
+	why: string | null,
+};
+
+/**  One of two that do not agree. */
+export type FactSide = {
+	seen: SeenFact,
+	page: string,
+	/**  The exact words it comes from; none for what the user told Hyper. */
+	said: string | null,
+	dates: string | null,
+	told: boolean,
+	source: FactSource | null,
+};
+
+export type FactSource = {
+	/**  `chat`, `mail`, `meeting` or `task`. */
+	kind: string,
+	title: string,
+	/**  `2026-12-18`. */
+	day: string,
+};
+
 export type FallbackView = {
 	provider: string,
 	name: string,
@@ -2546,6 +2599,24 @@ export type KeysView = {
 	cleanup: boolean,
 };
 
+export type KnowledgeView = {
+	closed: string | null,
+	waiting: WaitingFact[],
+	disagree: [FactSide, FactSide][],
+	learned: LearnedFact[],
+	/**  There are more learned facts than these. */
+	more: boolean,
+	pages: KnownPage[],
+	unread: number,
+	missing: string[],
+};
+
+export type KnownPage = {
+	id: string,
+	/**  With what tells it apart, where it is an answer. */
+	name: string,
+};
+
 /**  Later on an alert: the to-dos it puts off, and its choices while they are open. */
 export type LaterView = {
 	/**  The to-dos this card names: a click sends them back, so it never puts off another's. */
@@ -2561,6 +2632,22 @@ export type LaterView = {
 export type Learned = {
 	written: string,
 	heard: string,
+};
+
+export type LearnedFact = {
+	seen: SeenFact,
+	at_ms: number,
+	page: string,
+	/**  `current`, `replaced` or `wrong`. */
+	state: string,
+	private: boolean,
+	stays_out: boolean,
+	said: string,
+	/**  `None` when the user told Hyper. */
+	source: FactSource | null,
+	chat: number | null,
+	names: FactName[],
+	replaced: string | null,
 };
 
 /**  The microphone level while recording, 0 to 1. */
@@ -2840,6 +2927,8 @@ export type OutcomeCount = {
 	week: number,
 	all: number,
 };
+
+export type PageKind = "person" | "company" | "project" | "me";
 
 /**  What Paste again did, for the page. */
 export type PasteOutcome = PasteOutcome_Serialize | PasteOutcome_Deserialize;
@@ -3198,6 +3287,11 @@ export type RoleView_Serialize = {
 	language_hints: boolean,
 };
 
+/**  The answer to a row that waits. */
+export type RowAnswer = { say: "keep" } | { say: "is"; kind: PageKind } | { say: "of"; page: string } | { say: "discard" };
+
+export type RowAsks = { what: "who_is"; name: string; kinds: PageKind[] } | { what: "whose"; title: string; pages: KnownPage[] } | { what: "private" } | { what: "of_you" } | { what: "not_yet" } | { what: "shown" };
+
 /**  The samples row in Settings → Privacy (R-12). */
 export type SamplesView = {
 	count: number,
@@ -3213,6 +3307,15 @@ export type Section = {
 	page: string,
 	/**  ⌘1 to ⌘9, by position (spec 271, R-7). */
 	shortcut: string,
+};
+
+/**  What the user saw of a row when they clicked. */
+export type SeenFact = {
+	fact: string,
+	words: string,
+	page: string | null,
+	ends: string | null,
+	against: string | null,
 };
 
 /**  What the page shows. Never holds a key: only whether one is set. */
@@ -3717,6 +3820,16 @@ export type UndoOutcome = "undone" |
 "nothing_left";
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };
+
+export type WaitingFact = {
+	seen: SeenFact,
+	page: string | null,
+	said: string,
+	source: FactSource,
+	asks: RowAsks,
+	private: boolean,
+	of_you: boolean,
+};
 
 /**  Where a waiting item comes from (R-17). */
 export type WaitingFrom = "connector" | "stale_task" | "dictionary" | "proposals";

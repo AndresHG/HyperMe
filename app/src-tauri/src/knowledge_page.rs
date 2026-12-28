@@ -1,0 +1,517 @@
+//! The Knowledge page's commands (spec 12, `learned.md`, R-105 to R-122): the turn on the folder, the
+//! clock and the places. What a row asks and what a click does are `hyperme_platform::knowledge_page`'s.
+//! The words cross to the page and are kept here only to take a click back; none reaches a log, so no
+//! type here has a `Debug`.
+
+use std::sync::{LazyLock, Mutex};
+
+use hyperme_core::knowledge::change::{From as Source, SourceKind};
+use hyperme_core::knowledge::page::Kind;
+use hyperme_platform::knowledge_page::{self as page, Asks, Did, Do, Held, Say, Seen, Side, What};
+use hyperme_platform::learned::State;
+use serde::{Deserialize, Serialize};
+use tauri::AppHandle;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+
+use crate::learn_questions::Here;
+use crate::remember_card::{on, places};
+
+/// What a wrong click needs, until the page is left. Always taken before the turn on the folder, never
+/// while holding it.
+static HELD: LazyLock<Mutex<Held>> = LazyLock::new(Mutex::default);
+
+/// What the user saw of a row when they clicked.
+#[derive(Serialize, Deserialize, specta::Type)]
+pub struct SeenFact {
+    fact: String,
+    words: String,
+    page: Option<String>,
+    ends: Option<String>,
+    against: Option<String>,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PageKind {
+    Person,
+    Company,
+    Project,
+    Me,
+}
+
+#[derive(Serialize, specta::Type)]
+pub struct KnownPage {
+    id: String,
+    /// With what tells it apart, where it is an answer.
+    name: String,
+}
+
+#[derive(Serialize, specta::Type)]
+pub struct FactSource {
+    /// `chat`, `mail`, `meeting` or `task`.
+    kind: &'static str,
+    title: String,
+    /// `2026-12-18`.
+    day: String,
+}
+
+#[derive(Serialize, specta::Type)]
+#[serde(tag = "what", rename_all = "snake_case")]
+pub enum RowAsks {
+    WhoIs {
+        name: String,
+        kinds: Vec<PageKind>,
+    },
+    Whose {
+        title: String,
+        pages: Vec<KnownPage>,
+    },
+    Private,
+    OfYou,
+    NotYet,
+    Shown,
+}
+
+#[derive(Serialize, specta::Type)]
+pub struct WaitingFact {
+    seen: SeenFact,
+    page: Option<String>,
+    said: String,
+    source: FactSource,
+    asks: RowAsks,
+    private: bool,
+    of_you: bool,
+}
+
+/// One of two that do not agree.
+#[derive(Serialize, specta::Type)]
+pub struct FactSide {
+    seen: SeenFact,
+    page: String,
+    /// The exact words it comes from; none for what the user told Hyper.
+    said: Option<String>,
+    dates: Option<String>,
+    told: bool,
+    source: Option<FactSource>,
+}
+
+/// A name in the words, and the page it leads to.
+#[derive(Serialize, specta::Type)]
+pub struct FactName {
+    said: String,
+    /// `None` when it leads nowhere yet.
+    page: Option<KnownPage>,
+    /// The words that settled it.
+    why: Option<String>,
+}
+
+#[derive(Serialize, specta::Type)]
+pub struct LearnedFact {
+    seen: SeenFact,
+    at_ms: f64,
+    page: String,
+    /// `current`, `replaced` or `wrong`.
+    state: &'static str,
+    private: bool,
+    stays_out: bool,
+    said: String,
+    /// `None` when the user told Hyper.
+    source: Option<FactSource>,
+    chat: Option<i64>,
+    names: Vec<FactName>,
+    replaced: Option<String>,
+}
+
+#[derive(Serialize, specta::Type)]
+pub struct KnowledgeView {
+    closed: Option<String>,
+    waiting: Vec<WaitingFact>,
+    disagree: Vec<[FactSide; 2]>,
+    learned: Vec<LearnedFact>,
+    /// There are more learned facts than these.
+    more: bool,
+    pages: Vec<KnownPage>,
+    unread: usize,
+    missing: Vec<String>,
+}
+
+/// The answer to a row that waits.
+#[derive(Deserialize, specta::Type)]
+#[serde(tag = "say", rename_all = "snake_case")]
+pub enum RowAnswer {
+    Keep,
+    Is { kind: PageKind },
+    Of { page: String },
+    Discard,
+}
+
+#[derive(Deserialize, specta::Type)]
+#[serde(tag = "act", rename_all = "snake_case")]
+pub enum FactAct {
+    Undo,
+    Wrong,
+    Link {
+        said: String,
+        was: Option<String>,
+        to: Option<String>,
+    },
+    NotPrivate,
+}
+
+#[derive(Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ClickEnd {
+    Done,
+    NotYet,
+    AsksMore,
+    Known,
+    Wrong,
+    OwesNothing,
+    Changed,
+    ChatGone,
+    NoHistory,
+    Off,
+}
+
+#[derive(Serialize, specta::Type)]
+pub struct ClickDid {
+    what: ClickEnd,
+    undo: Option<u32>,
+    left: Vec<String>,
+}
+
+impl From<Seen> for SeenFact {
+    fn from(seen: Seen) -> Self {
+        let Seen {
+            fact,
+            words,
+            page,
+            ends,
+            against,
+        } = seen;
+        Self {
+            fact,
+            words,
+            page,
+            ends,
+            against,
+        }
+    }
+}
+
+impl From<SeenFact> for Seen {
+    fn from(seen: SeenFact) -> Self {
+        let SeenFact {
+            fact,
+            words,
+            page,
+            ends,
+            against,
+        } = seen;
+        Self {
+            fact,
+            words,
+            page,
+            ends,
+            against,
+        }
+    }
+}
+
+impl From<PageKind> for Kind {
+    fn from(kind: PageKind) -> Self {
+        match kind {
+            PageKind::Person => Self::Person,
+            PageKind::Company => Self::Organisation,
+            PageKind::Project => Self::Context,
+            PageKind::Me => Self::Me,
+        }
+    }
+}
+
+/// A meeting is never an answer to "who is".
+fn kind(kind: Kind) -> Option<PageKind> {
+    match kind {
+        Kind::Person => Some(PageKind::Person),
+        Kind::Organisation => Some(PageKind::Company),
+        Kind::Context => Some(PageKind::Project),
+        Kind::Me => Some(PageKind::Me),
+        Kind::Meeting => None,
+    }
+}
+
+fn source(from: Source) -> FactSource {
+    FactSource {
+        kind: match from.kind {
+            SourceKind::Question => "chat",
+            SourceKind::Mail => "mail",
+            SourceKind::Meeting => "meeting",
+            SourceKind::Task => "task",
+        },
+        title: from.title,
+        day: from.day,
+    }
+}
+
+fn known((name, id): (String, String)) -> KnownPage {
+    KnownPage { id, name }
+}
+
+fn waiting(row: page::Waiting) -> WaitingFact {
+    WaitingFact {
+        seen: row.seen.into(),
+        page: row.page,
+        said: row.said,
+        source: source(row.source),
+        asks: match row.asks {
+            Asks::WhoIs { name, kinds } => RowAsks::WhoIs {
+                name,
+                kinds: kinds.into_iter().filter_map(kind).collect(),
+            },
+            Asks::Whose { title, pages } => RowAsks::Whose {
+                title,
+                pages: pages.into_iter().map(known).collect(),
+            },
+            Asks::Private => RowAsks::Private,
+            Asks::OfYou => RowAsks::OfYou,
+            Asks::NotYet => RowAsks::NotYet,
+            Asks::Shown => RowAsks::Shown,
+        },
+        private: row.private,
+        of_you: row.of_you,
+    }
+}
+
+fn side(side: Side) -> FactSide {
+    FactSide {
+        seen: side.seen.into(),
+        page: side.page,
+        said: side.source.is_some().then_some(side.said),
+        dates: side.dates,
+        told: side.told,
+        source: side.source.map(source),
+    }
+}
+
+fn learned(learned: page::Learned) -> LearnedFact {
+    let row = learned.row;
+    let at = OffsetDateTime::parse(&row.at, &Rfc3339).map_or(0, OffsetDateTime::unix_timestamp);
+    let links = row.links.into_iter().map(|link| FactName {
+        said: link.said,
+        page: Some(known(link.page)),
+        why: link.why,
+    });
+    let open = row.open.into_iter().map(|open| FactName {
+        said: open.said,
+        page: None,
+        why: None,
+    });
+    LearnedFact {
+        seen: SeenFact {
+            fact: row.fact,
+            words: row.words,
+            page: Some(row.page.1),
+            ends: None,
+            against: None,
+        },
+        at_ms: at as f64 * 1000.0,
+        page: row.page.0,
+        state: match row.state {
+            State::Current => "current",
+            State::Past => "replaced",
+            State::Wrong => "wrong",
+        },
+        private: row.private,
+        stays_out: learned.stays_out,
+        said: row.said,
+        source: row.source.map(source),
+        chat: learned.chat,
+        names: links.chain(open).collect(),
+        replaced: row.replaced,
+    }
+}
+
+fn did(did: Did) -> ClickDid {
+    ClickDid {
+        what: match did.what {
+            What::Done => ClickEnd::Done,
+            What::NotYet => ClickEnd::NotYet,
+            What::AsksMore => ClickEnd::AsksMore,
+            What::Known => ClickEnd::Known,
+            What::Wrong => ClickEnd::Wrong,
+            What::OwesNothing => ClickEnd::OwesNothing,
+            What::Changed => ClickEnd::Changed,
+            What::ChatGone => ClickEnd::ChatGone,
+            What::NoHistory => ClickEnd::NoHistory,
+            What::Off => ClickEnd::Off,
+        },
+        undo: did.undo,
+        left: did.left,
+    }
+}
+
+/// Off the app's own threads: it reads files, and waits for whatever else is at the folder.
+async fn away<T: Send + 'static>(
+    app: AppHandle,
+    work: impl FnOnce(&Here, &mut Held) -> Result<T, page::Why> + Send + 'static,
+) -> Result<T, String> {
+    if !on() {
+        return Err("The knowledge base is off".into());
+    }
+    tokio::task::spawn_blocking(move || {
+        let mut held = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        work(&Here(app), &mut held).map_err(|why| why.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// How many facts wait, for Home's line and its dot (R-122).
+#[tauri::command(async)]
+#[specta::specta]
+pub async fn knowledge_waiting(app: AppHandle) -> Result<usize, String> {
+    away(app, |here, _| page::count(here)).await
+}
+
+/// What waits, all of it, and the newest `limit` of what was learned, with these words in them.
+#[tauri::command(async)]
+#[specta::specta]
+pub async fn knowledge_view(
+    app: AppHandle,
+    query: String,
+    limit: usize,
+) -> Result<KnowledgeView, String> {
+    let mut all = away(app, |here, _| page::open(here)).await?;
+    page::search(&mut all, &query);
+    let more = all.learned.len() > limit;
+    let pages = all.pages.into_iter();
+    Ok(KnowledgeView {
+        closed: all.closed,
+        waiting: all
+            .waiting
+            .into_iter()
+            .chain(all.kept)
+            .map(waiting)
+            .collect(),
+        disagree: all.disagree.into_iter().map(|two| two.map(side)).collect(),
+        learned: all.learned.into_iter().take(limit).map(learned).collect(),
+        more,
+        pages: pages.map(|page| known((page.name, page.id))).collect(),
+        unread: all.unread,
+        missing: all.missing,
+    })
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub async fn knowledge_answer(
+    app: AppHandle,
+    seen: SeenFact,
+    answer: RowAnswer,
+) -> Result<ClickDid, String> {
+    let say = match answer {
+        RowAnswer::Keep => Say::Keep,
+        RowAnswer::Is { kind } => Say::Is(kind.into()),
+        RowAnswer::Of { page } => Say::Of(page),
+        RowAnswer::Discard => Say::Discard,
+    };
+    let seen = seen.into();
+    away(app, move |here, held| page::answer(here, held, &seen, &say))
+        .await
+        .map(did)
+}
+
+/// How many got the yes.
+#[tauri::command(async)]
+#[specta::specta]
+pub async fn knowledge_keep_all(app: AppHandle, seen: Vec<SeenFact>) -> Result<usize, String> {
+    let all: Vec<Seen> = seen.into_iter().map(Seen::from).collect();
+    away(app, move |here, _| page::keep_all(here, &all)).await
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub async fn knowledge_act(
+    app: AppHandle,
+    seen: SeenFact,
+    act: FactAct,
+) -> Result<ClickDid, String> {
+    let act = match act {
+        FactAct::Undo => Do::Undo,
+        FactAct::Wrong => Do::Wrong,
+        FactAct::Link { said, was, to } => Do::Link { said, was, to },
+        FactAct::NotPrivate => Do::NotPrivate,
+    };
+    let seen = seen.into();
+    away(app, move |here, held| page::act(here, held, &seen, &act))
+        .await
+        .map(did)
+}
+
+/// Two that do not agree: `right` is, or both are.
+#[tauri::command(async)]
+#[specta::specta]
+pub async fn knowledge_choose(
+    app: AppHandle,
+    right: SeenFact,
+    other: SeenFact,
+    both: bool,
+) -> Result<ClickDid, String> {
+    let (right, other) = (right.into(), other.into());
+    away(app, move |here, held| {
+        if both {
+            page::both(here, held, &right, &other)
+        } else {
+            page::is_right(here, held, &right, &other)
+        }
+    })
+    .await
+    .map(did)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub async fn knowledge_take_back(app: AppHandle, undo: u32) -> Result<ClickDid, String> {
+    away(app, move |here, held| page::take_back(here, held, undo))
+        .await
+        .map(did)
+}
+
+/// The page was left.
+#[tauri::command(async)]
+#[specta::specta]
+pub async fn knowledge_left(app: AppHandle) -> Result<(), String> {
+    away(app, |_, held| {
+        held.clear();
+        Ok(())
+    })
+    .await
+}
+
+/// Show in Finder. It makes no folder (R-113).
+#[tauri::command(async)]
+#[specta::specta]
+pub fn knowledge_reveal(app: AppHandle) -> Result<(), String> {
+    if !on() {
+        return Err("The knowledge base is off".into());
+    }
+    let (folder, _) = places(&app)?;
+    hyperme_core::tools::command(hyperme_core::tools::Tool::Open)
+        .arg(&folder)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// Home's window is gone, and the page with it, on whatever thread that is said.
+pub fn closed(app: &AppHandle) {
+    if on() {
+        tauri::async_runtime::spawn(knowledge_left(app.clone()));
+    }
+}
+
+/// Something was learned, taken back or deleted: an open page and Home's line read it again.
+pub fn changed(app: &AppHandle) {
+    crate::home::refresh(app, "knowledge");
+}

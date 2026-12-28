@@ -6,7 +6,7 @@ use hyperme_core::config::FromQuestions;
 use hyperme_core::schedule::Zone;
 use hyperme_core::traits::Error;
 use hyperme_platform::history::SqliteHistory;
-use hyperme_platform::learning::Home;
+use hyperme_platform::learning::{Home, Outcome};
 use hyperme_platform::power::{MacPower, is_low};
 use hyperme_platform::presence::MacClock;
 use hyperme_platform::questions::{self, App};
@@ -38,6 +38,7 @@ pub fn deleted(app: &AppHandle) {
         if let Err(error) = questions::drop_gone(&here) {
             tracing::warn!("what waits from deleted chats: {error}");
         }
+        crate::knowledge_page::changed(&here.0);
     });
 }
 
@@ -52,7 +53,7 @@ pub fn start(app: &AppHandle) {
     });
 }
 
-struct Here(AppHandle);
+pub struct Here(pub AppHandle);
 
 impl Zone for Here {
     fn offset_at(&self, at: UtcDateTime) -> UtcOffset {
@@ -104,6 +105,12 @@ impl App for Here {
 
     fn now(&self) -> UtcDateTime {
         UtcDateTime::now()
+    }
+
+    fn ended(&self, outcome: Outcome) {
+        if matches!(outcome, Outcome::Read { .. }) {
+            crate::knowledge_page::changed(&self.0);
+        }
     }
 
     #[cfg(feature = "rig")]

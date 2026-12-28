@@ -26,7 +26,7 @@ pub struct Section {
 /// is the day, History the dictations (V0.1 redesign, owner, 27 November 2026).
 /// The Dictionary appears only while the app holds a dictionary (R-21); Style and Meetings come
 /// with their own changes.
-pub fn sections(dictionary_present: bool) -> Vec<Section> {
+pub fn sections(dictionary_present: bool, knowledge: bool) -> Vec<Section> {
     const KEYS: [&str; 9] = ["⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6", "⌘7", "⌘8", "⌘9"];
     // Spec 271, R-7 (CH-4): Chat second; #231: Commands after History.
     let mut list = vec![
@@ -40,8 +40,12 @@ pub fn sections(dictionary_present: bool) -> Vec<Section> {
     }
     // Spec 235, R-7: Insights after the Dictionary.
     list.push(("insights", "Insights", "home.html"));
-    // Spec 232, R-1: Calendar last.
+    // Spec 232, R-1: Calendar after them.
     list.push(("calendar", "Calendar", "home.html"));
+    // Spec 12, L-1: Knowledge last, so that no key changes, and only while it is on (R-105).
+    if knowledge {
+        list.push(("knowledge", "Knowledge", "home.html"));
+    }
     list.into_iter()
         .zip(KEYS)
         .map(|((id, title, page), shortcut)| Section {
@@ -470,7 +474,7 @@ mod window {
     }
 
     fn sections_now(app: &AppHandle) -> Vec<Section> {
-        sections(has_dictionary(app))
+        sections(has_dictionary(app), crate::remember_card::on())
     }
 
     /// The window's size and position, kept between openings (R-4).
@@ -641,7 +645,10 @@ mod window {
                     }
                     // The user went to another app: that is where Paste again goes back to.
                     WindowEvent::Focused(false) => record_front_app(&handle),
-                    WindowEvent::Destroyed => closed(&handle),
+                    WindowEvent::Destroyed => {
+                        closed(&handle);
+                        crate::knowledge_page::closed(&handle);
+                    }
                     _ => {}
                 });
                 let _ = window.set_focus();
@@ -1566,9 +1573,9 @@ mod tests {
         let ids = |list: Vec<Section>| -> Vec<(&str, &str)> {
             list.iter().map(|s| (s.id, s.shortcut)).collect()
         };
-        assert_eq!(ids(sections(false))[4], ("insights", "⌘5"));
+        assert_eq!(ids(sections(false, false))[4], ("insights", "⌘5"));
         assert_eq!(
-            ids(sections(true)),
+            ids(sections(true, false)),
             [
                 ("home", "⌘1"),
                 ("chat", "⌘2"),
@@ -1579,6 +1586,10 @@ mod tests {
                 ("calendar", "⌘7")
             ]
         );
+        // Spec 12, AC-73 (L-1): Knowledge is the last, so no key that is known changes.
+        let with = ids(sections(true, true));
+        assert_eq!(with[..7], ids(sections(true, false)));
+        assert_eq!(with[7..], [("knowledge", "⌘8")]);
         // R-9: no Home block ships; the day is the Home page itself.
         assert!(blocks().is_empty());
     }
@@ -1587,7 +1598,7 @@ mod tests {
     /// anything else the Home page.
     #[test]
     fn targets_resolve() {
-        let s = sections(false);
+        let s = sections(false, false);
         let brief = [Block {
             id: "brief",
             title: "Brief",
@@ -1608,7 +1619,7 @@ mod tests {
     /// id, not the newest thread; a thread not known yet opens Chat as before.
     #[test]
     fn an_answer_opens_chat_at_its_own_thread() {
-        let on = sections(false);
+        let on = sections(false, false);
         assert_eq!(thread_hash(42, &on), "chat/42");
         assert_eq!(thread_hash(0, &on), "chat");
         assert_eq!(thread_hash(-3, &on), "chat");
@@ -1618,7 +1629,7 @@ mod tests {
     /// that dictation by its id; no id opens History as before.
     #[test]
     fn a_dictation_opens_history_at_it() {
-        let on = sections(false);
+        let on = sections(false, false);
         assert_eq!(dictation_hash(41, &on), "history/41");
         assert_eq!(dictation_hash(0, &on), "history");
     }

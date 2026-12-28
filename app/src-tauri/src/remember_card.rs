@@ -302,8 +302,9 @@ async fn on_folder<T: Send + 'static>(
     app: &AppHandle,
     work: impl FnOnce(&mut KnowledgeStore, Moment<'_>) -> Result<T, Why> + Send + 'static,
 ) -> Result<T, String> {
-    let app = app.clone();
-    tokio::task::spawn_blocking(move || {
+    let at = app.clone();
+    let done = tokio::task::spawn_blocking(move || {
+        let app = at;
         let _one = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let (root, writer) = places(&app)?;
         let config = crate::runtime::config(&app).map_err(|e| e.to_string())?;
@@ -321,7 +322,11 @@ async fn on_folder<T: Send + 'static>(
             .map_err(|why| why.to_string())
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    if done.is_ok() {
+        crate::knowledge_page::changed(app);
+    }
+    done
 }
 
 #[cfg(test)]
