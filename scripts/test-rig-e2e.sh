@@ -1816,7 +1816,7 @@ capture_with() { # <what tcpdump says when it is stopped> <what reading the file
   (
     setup "capture-$RANDOM" > /dev/null
     mkdir -p "$work/fakes"
-    printf '#!/bin/bash\nshift\n[ "$1" = sysctl ] || exec "$@"\n' > "$work/fakes/sudo"
+    printf '#!/bin/bash\nshift\n[ "$1" = /usr/sbin/sysctl ] || exec "$@"\n' > "$work/fakes/sudo"
     cat > "$work/fakes/tcpdump" << FAKE
 #!/bin/bash
 echo "\$*" >> "$work/tcpdump.args"

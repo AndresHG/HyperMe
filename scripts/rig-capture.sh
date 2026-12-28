@@ -17,7 +17,7 @@ rig_capture_start() {
   rig_capture_dir=$1
   # The most a buffer may hold is half a MB until it is raised. The Mac is thrown away after the job.
   # shellcheck disable=SC2024 # the file is the job user's
-  sudo -n sysctl -w debug.bpf_maxbufsize=16777216 > "$1/bpf.txt" 2>&1 || true
+  sudo -n /usr/sbin/sysctl -w debug.bpf_maxbufsize=16777216 > "$1/bpf.txt" 2>&1 || true
   # shellcheck disable=SC2024,SC2016
   sudo -n sh -c 'echo $$ > "$1/tcpdump.pid"; exec tcpdump -i "pktap,$2" -n -s 512 -B 16384 -P -w -' capture "$1" "$2" \
     > "$1/packets.pcapng" 2> "$1/tcpdump.err" &
