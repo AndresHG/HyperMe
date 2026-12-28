@@ -291,6 +291,7 @@ adds already works (owner, 26 November 2026).
 | --- | --- | --- |
 | What may leave the Mac | Audio, transcript, dictionary, app name and the text before the cursor, to the providers the user configured, under the user's keys; the selected text when the user asks Hyper to edit it, to their cleanup provider only | `CLAUDE.md`; owner, 27 November 2026 ([spec 151](../specs/151-voice-edits/spec.md)) |
 | Behind a switch, off by default | Window text, screenshots | `CLAUDE.md` |
+| Learning from Chat, off by default | When the user turns on learning from Chat, the questions of a chat that names somebody or something Hyper knows may go to the provider they chose for learning, with what Hyper knows about them and about the user, except what is marked private | Owner, 28 December 2026 (spec 12, #12) |
 | Never | Password fields; telemetry; any destination the user did not configure | `CLAUDE.md`, spec R-17, R-29 |
 | On disk | Dictation history, audio and text, on by default, 30 days or unlimited, under a size limit (default 1 GB); audio of a failed dictation kept for retry even with history off | Owner, 26 November 2026; spec R-18, R-31 |
 | Keys | OS keychain only; never in files, logs or the web view | Spec R-25 |

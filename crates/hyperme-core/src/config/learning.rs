@@ -1,6 +1,6 @@
 //! `[learning]`: what HyperMe may learn from by itself, with which model and for how much
-//! (specs/12-knowledge-base/intake.md, R-82 and R-83). The default file does not show it while the
-//! knowledge base is not for users yet.
+//! (specs/12-knowledge-base/intake.md, R-82 and R-83). The default file does not show it:
+//! Settings, Knowledge writes it.
 
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;

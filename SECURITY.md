@@ -19,6 +19,9 @@ From `docs/SPEC.md` and `CLAUDE.md`:
 - Audio, transcript, dictionary, app name and the text before the cursor may leave the machine,
   only to the providers the user configured with their own keys. Window text and screenshots
   only behind a visible switch that is off by default. Never password fields.
+- When the user turns on learning from Chat, which is off by default, the questions of a chat that
+  names somebody or something Hyper knows may go to the provider they chose for learning, with what
+  Hyper knows about them and about the user, except what is marked private.
 - Anything that creates, sends or posts outside the app shows a preview and waits for
   confirmation.
 
