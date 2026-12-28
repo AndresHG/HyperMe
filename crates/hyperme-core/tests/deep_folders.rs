@@ -354,6 +354,23 @@ fn only_its_own_way_writes_the_section() {
     }
 }
 
+/// R-10: one edit writes one line. Each of the three parts is refused by itself, in any section, and
+/// not only where the file's own guard of `[deep_runs]` would stop it later.
+#[test]
+fn an_edit_over_several_lines_is_refused() {
+    // Without the line, as in an older file: a second one would be refused for being a second.
+    let (before, answers) = DEFAULT_CONFIG.split_once("\n[answers]\n").unwrap();
+    let line = answers.find("deadline_ms = ").unwrap();
+    let after = &answers[line + answers[line..].find('\n').unwrap() + 1..];
+    let older = format!("{before}\n[answers]\n{}{after}", &answers[..line]);
+    let set = |key: &str, value: &str| set_value(&older, "answers", key, value);
+    assert!(set("deadline_ms", "6000").is_ok());
+    assert!(set("deadline_ms = 6000\n#", "1").is_err());
+    assert!(set("deadline_ms", "6000\n# more").is_err());
+    assert!(set("deadline_ms", "6000\r\n# more").is_err());
+    assert!(set_value(DEFAULT_CONFIG, "answers]\n#", "deadline_ms", "6000").is_err());
+}
+
 /// AC-3: a line planted in a string of an older file, without the section, does not come to life
 /// when the switch is turned on.
 #[test]
