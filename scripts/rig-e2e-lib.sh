@@ -9760,7 +9760,8 @@ deep_page_begin() {
   local file
   file=$(deep_config)
   [ -e "$file.kept" ] || cp "$file" "$file.kept"
-  sed 's/^enabled = true$/enabled = false/; s/^projects = .*/projects = []/' "$file.kept" > "$file.new" && mv "$file.new" "$file"
+  awk '/^\[/ { deep = ($0 == "[deep_runs]") } deep && /^enabled = / { $0 = "enabled = false" } { print }' "$file.kept" > "$file"
+  deep_projects "$file" ""
   deep_updated
 }
 deep_page_end() {
@@ -9800,7 +9801,7 @@ deep_switch() {
 }
 deep_switch_is() { [ "$(deep_switch)" = "$1" ]; }
 deep_flip() { js home "document.querySelector('#deep-tasks [aria-label=\"Deep tasks\"]').click(); return true" > /dev/null; }
-deep_enabled() { grep -qx 'enabled = true' "$(deep_config)"; }
+deep_enabled() { awk '/^\[/ { deep = ($0 == "[deep_runs]") } deep && $0 == "enabled = true" { on = 1 } END { exit !on }' "$(deep_config)"; }
 # deep_not_on: the switch's own command and the general one, asked past the page, write nothing. Prints
 # why not.
 deep_not_on() {
