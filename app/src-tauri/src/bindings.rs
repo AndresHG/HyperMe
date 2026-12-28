@@ -163,6 +163,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::meetings::meetings_keep_sound,
         crate::meetings::meetings_list,
         crate::meetings::meetings_page,
+        crate::meetings::meetings_live,
         crate::meetings::meetings_stop,
         crate::meetings::meetings_keep,
         crate::meetings::meetings_go_on,

@@ -10,7 +10,8 @@
 //! recorder. So there is no window, no timer and no other icon.
 
 use std::cell::OnceCell;
-use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use hyperme_core::geometry::{Place, Size, sign_place};
@@ -25,6 +26,7 @@ use tokio::sync::oneshot;
 
 use super::Place as AskedIn;
 use super::mac::{Meetings, delete, go_on, keep, macos_asks, stop};
+use super::wiring::Live;
 use crate::call_sense::now;
 use crate::permission_notice::mac::microphone_off;
 use crate::pill::{AlertView, Card};
@@ -111,6 +113,41 @@ pub fn refresh() {
     }
 }
 
+/// The words of live text changed. It sets them on the open sign and nothing else: it moves nothing,
+/// and asks nobody where the sign is (6.2b, L-2). From any thread; one waits at most.
+pub(super) fn words() {
+    static WAITS: AtomicBool = AtomicBool::new(false);
+    let Some(app) = APP.get() else { return };
+    if !state().held.is_open() || WAITS.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    on_main(move || {
+        WAITS.store(false, Ordering::Relaxed);
+        let Some(live) = app.try_state::<Arc<Live>>() else {
+            return;
+        };
+        let words = live.words();
+        let words = {
+            let mut state = state();
+            if !state.held.is_open() {
+                return;
+            }
+            state.held.words = words.clone();
+            // Only where there are words now: a question or an explanation stays.
+            let drawn = state.drawn.as_mut().filter(|sign| !sign.words().is_empty());
+            drawn.map(|sign| {
+                sign.live = words;
+                sign.words()
+            })
+        };
+        WINDOW.with(|made| {
+            if let (Some(Some(window)), Some(words)) = (made.get(), words) {
+                window.words(&words);
+            }
+        });
+    });
+}
+
 /// Says that a recording stopped by a fault, or did not start, in an ordinary alert: what could not
 /// be shown was the sign.
 pub fn told(told: &[Told]) {
@@ -151,6 +188,7 @@ pub(super) fn alert(card: AlertView) {
 fn show(app: &AppHandle) -> Option<SignSeen> {
     let meetings = app.try_state::<Meetings>()?;
     let shown = meetings.inbox.shown();
+    let live = app.try_state::<Arc<Live>>();
     let (sign, serial, icon_is_red) = {
         let mut state = state();
         let recorded = |id: &MeetingId| {
@@ -160,6 +198,16 @@ fn show(app: &AppHandle) -> Option<SignSeen> {
         let asks = |id: &MeetingId| meetings.asked.asks(id, recorded(id));
         state.held.seen(shown.as_ref(), now(), asks);
         state.held.asking = macos_asks();
+        if let Some(live) = live {
+            let open = state.held.is_open();
+            live.sign(open);
+            // Kept no longer than they show (L-4).
+            state.held.words = if open {
+                live.words()
+            } else {
+                Default::default()
+            };
+        }
         let sign = sign(shown.as_ref(), &state.held, now());
         let acts = |sign: &Option<Sign>| sign.as_ref().map(|sign| sign.acts.clone());
         if acts(&sign) != acts(&state.drawn) {
@@ -214,7 +262,7 @@ fn draw(app: &AppHandle, window: &window::Sign, sign: &Sign, serial: u32) -> boo
     let acts: Vec<_> = sign.acts.iter().map(Act::label).collect();
     let model = serde_json::json!({
         "red": sign.red, "above": sign.above, "line": sign.line, "text": sign.text, "acts": acts,
-        "serial": serial,
+        "serial": serial, "boxed": sign.boxed, "live": sign.words(),
     });
     let size = window.draw(model.to_string().as_bytes());
     let Some((x, y, size)) = size.and_then(|size| place(app, size)) else {

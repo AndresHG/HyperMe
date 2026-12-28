@@ -4,6 +4,7 @@
   // said, so it is only ever drawn as text, never as HTML.
   import { onDestroy, onMount } from 'svelte';
   import { commands, on, type MeetingLine, type MeetingPage, type NotesButton } from '../lib/ipc';
+  import LiveText from '../lib/pieces/LiveText.svelte';
   import MeetingItem from '../lib/pieces/MeetingItem.svelte';
   import MeetingQuotes from '../lib/pieces/MeetingQuotes.svelte';
   import { Button, Card, Sheet, Switch } from '../lib/ui';
@@ -19,10 +20,13 @@
     other_button: 'Your settings changed, so nothing was sent. Look at who would read it now.',
     nothing_to_read: 'There is nothing to read.',
     no_recognizer: 'The recognizer for this language is not on this Mac yet.',
+    kept_notes: 'The new notes left out as much or more, so the ones you had stay.',
     not_changed: 'The language could not be changed now.',
   };
   const LANGUAGES: Record<string, string> = { es: 'Spanish', en: 'English' };
   const NO_SERVER = 'Only a server on this Mac may read this meeting, and none is chosen for the notes. Choose one in Settings.';
+  const NO_OTHER = 'To use another service here, choose it in Settings, for Voice commands or as the Language model.';
+  const NO_OTHER_HERE = 'Only a server on this Mac may read this meeting, and no other one is chosen.';
   const CHANGED = 'The notes changed since this page showed them, so nothing was done.';
 
   let view = $state.raw<MeetingPage | null>(null);
@@ -35,6 +39,8 @@
   // The same, until the store answers after the press: from then on it says where the steps are.
   let pressed = $state<'' | 'read' | 'notes'>('');
   let stopping = $state(false);
+  // Live text, only after a press for this meeting.
+  let liveFor = $state('');
   // The question on screen: a plain delete, or the one after Stop and delete.
   let asking = $state<'' | 'delete' | 'stopped'>('');
   // An answer to it is on its way.
@@ -233,7 +239,10 @@
   const makeNotes = (named: NotesButton) => run('notes', () => commands.meetingsMakeNotes(id, named));
 
   function pressLabel(button: NotesButton): string {
-    const what = notes?.state === 'failed' ? 'Try again' : notes?.older ? 'Make the notes again' : 'Make notes';
+    const failed = notes?.state === 'failed' || notes?.state === 'too_long';
+    if (notes?.state === 'failed' && notes.service === button.provider) return `Try again with ${button.name}`;
+    // After a failure there may be no notes yet, whatever the text was then.
+    const what = (notes?.older && !failed) || notes?.state === 'unmended' ? 'Make the notes again' : 'Make notes';
     return `${what} with ${button.name}`;
   }
 
@@ -352,6 +361,14 @@
           {:else if view.switch_blocked === 'press'}
             <p class="facts">With your settings nobody reads the text by itself. You can press Make notes here after the call.</p>
           {/if}
+          {#if !view.to_delete}
+            <div>
+              <Button onclick={() => (liveFor = liveFor === id ? '' : id)}>{liveFor === id ? 'Hide live text' : 'Show live text'}</Button>
+            </div>
+            {#if liveFor === id && !stopping}
+              {#key id}<LiveText {id} who={WHO} />{/key}
+            {/if}
+          {/if}
         </div>
       </Card>
     {:else if view.state === 'cut'}
@@ -407,18 +424,31 @@
             <p>Nothing decided or left open was found.</p>
           {/if}
           {#if notes?.left_out}
-            <p class="facts">Left out of the notes, because the text does not hold them: {notes.left_out === 1 ? '1 line' : `${notes.left_out} lines`}.</p>
+            {@const lines = notes.left_out === 1 ? '1 line' : `${notes.left_out} lines`}
+            {#if notes.state === 'unmended'}
+              <p>Left out of the notes: {lines} that HyperMe could not match to the text. It could not get {notes.by} to correct the quotes.</p>
+            {:else if notes.state === 'done' || notes.state === 'empty'}
+              <p class="facts">Left out of the notes, because the text does not hold them: {lines}.</p>
+            {:else}
+              <!-- Of the notes made before: why is not known any more. -->
+              <p class="facts">Left out of the notes: {lines}.</p>
+            {/if}
           {/if}
           {#if !reading}
-            {#each view.button as button (button.endpoint + button.model)}
+            {#if notes?.state === 'too_long'}
+              <p>This call is more than {notes.by} takes in one request. Its text is kept.</p>
+              {#if !view.button.length && !view.no_server}<p class="facts">{view.only_here ? NO_OTHER_HERE : NO_OTHER}</p>{/if}
+            {/if}
+            {#each view.button as button, n (button.provider + button.endpoint + button.model)}
               <Card>
-                <div class="block" id="make-notes">
+                <div class="block make-notes">
                   <p>
                     {button.on_this_mac
                       ? `${button.name} (${button.model}), a server on this Mac, reads the text of this meeting.`
                       : `The text of this meeting, other people's words included, goes to ${button.name} (${button.model}).`}
+                    {#if button.card_named}If you sent the others the message about transcribing, it named {button.card_named}.{/if}
                   </p>
-                  <div><Button variant="primary" disabled={busy !== ''} onclick={() => makeNotes(button)}>{pressLabel(button)}</Button></div>
+                  <div><Button variant={n === 0 ? 'primary' : undefined} disabled={busy !== ''} onclick={() => makeNotes(button)}>{pressLabel(button)}</Button></div>
                 </div>
               </Card>
             {/each}

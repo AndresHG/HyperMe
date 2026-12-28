@@ -26,7 +26,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use time::{Date, OffsetDateTime, UtcOffset};
 use tokio::sync::mpsc;
 
-use crate::config::{Config, ResolvedTask, Task};
+use crate::config::{Config, ResolvedTask};
 use crate::llm::{Event, LanguageModel, Request};
 use crate::meeting_access::{Button, MayRead, who_may_read};
 use crate::meeting_notes::{self, Ask, Notes};
@@ -140,6 +140,8 @@ pub enum Pressed {
     NothingToRead,
     /// The language's model is not on this Mac yet (R-26).
     NoRecognizer,
+    /// The notes were made again and were no better, so those of before stay (R-33).
+    KeptNotes,
 }
 
 /// Runs the steps. One for the whole app, since it knows which are running.
@@ -287,7 +289,11 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
         let left = self.line(id, step)?.is_some_and(|line| {
             let ended = matches!(
                 line.state,
-                StepState::Done | StepState::Empty | StepState::Failed
+                StepState::Done
+                    | StepState::Empty
+                    | StepState::Unmended
+                    | StepState::Failed
+                    | StepState::TooLong
             );
             line.by_itself && !ended
         });
@@ -513,13 +519,26 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
             self.host.changed(id);
             return Ok(Pressed::Ran);
         }
+        if matches!(&made, Err(e) if e.kind == ErrorKind::TooLong) {
+            // Not an error of the press: the page says it for as long as it is so.
+            let ended = self.store.end_step(&run, StepState::TooLong);
+            self.host.changed(id);
+            // When the meeting changed under it, the store has said what comes next.
+            let _ = ended?;
+            return Ok(Pressed::Ran);
+        }
         let saved = made
             .and_then(|notes| notes.ok_or_else(|| failed("the user is asked whether to delete it")))
             .and_then(|notes| self.store.save_notes(&run, &notes));
+        let kept = saved == Ok(Saved::Kept);
         let settled = self.settle(&run, saved);
         self.host.changed(id);
         settled?;
-        Ok(Pressed::Ran)
+        Ok(if kept {
+            Pressed::KeptNotes
+        } else {
+            Pressed::Ran
+        })
     }
 
     /// `None` when a request was held back because [`StepsHost::waits`].
@@ -541,7 +560,7 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
             day: day(&meeting.start)?,
             me: &self.host.me(),
             guests: &guests,
-            reasoning: &config.task_wire(Task::MeetingNotes),
+            reasoning: &config.wire_of(task),
             form: config
                 .listed_model(&task.provider, &task.model)
                 .is_some_and(|m| m.json_schema),
@@ -600,7 +619,7 @@ impl<S: MeetingStore, R: MeetingReader, H: StepsHost> Steps<S, R, H> {
         };
         match self.store.end_step(run, StepState::Failed)? {
             Saved::Yes => Err(error),
-            Saved::WaitsAgain | Saved::No => Ok(false),
+            Saved::WaitsAgain | Saved::No | Saved::Kept => Ok(false),
         }
     }
 }

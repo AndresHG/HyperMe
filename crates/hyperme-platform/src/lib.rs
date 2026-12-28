@@ -27,6 +27,7 @@ pub mod keychain;
 pub mod log_file;
 pub mod meeting_capture;
 pub mod meeting_files;
+pub mod meeting_live;
 pub mod meeting_loop;
 pub mod meeting_reader;
 #[cfg(target_os = "macos")]

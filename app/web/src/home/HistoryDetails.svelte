@@ -141,13 +141,12 @@
   </div>
   {#if item.has_audio}
     <div class="player">
-      <!-- A click keeps the focus where it is, so the editor keeps its caret. Held, it keeps the
-           focus too (`toggle` plays nothing then): off, the focus went on to Delete, and Space with it. -->
+      <!-- A click keeps the focus where it is, so the editor keeps its caret. -->
       <button
         class="play"
         aria-label={mine && player.playing ? 'Pause' : 'Play'}
         title={player.held ? HELD : mine && player.playing ? 'Pause' : 'Play'}
-        aria-disabled={player.held}
+        disabled={player.held}
         onmousedown={(e) => editing && e.preventDefault()}
         onkeydown={(e) => {
           // Only Space alone plays: with a modifier it is another shortcut, should it reach the page (#1493).
@@ -262,7 +261,7 @@
   .meta { color: var(--color-label-secondary); font-size: var(--text-callout); text-align: right; }
   .player { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-card); background: var(--color-fill); }
   .play { flex: none; width: var(--control-height-large); height: var(--control-height-large); border: 0; padding: 0; border-radius: var(--radius-capsule); background: var(--color-accent); color: var(--color-on-accent); display: flex; align-items: center; justify-content: center; }
-  .play[aria-disabled='true'] { background: transparent; color: var(--color-label-tertiary); }
+  .play:disabled { background: transparent; color: var(--color-label-tertiary); }
   input[type='range'] { flex: 1; min-width: 0; margin: 0; accent-color: var(--color-accent); }
   .clock { flex: none; font-size: var(--text-callout); color: var(--color-label-secondary); font-variant-numeric: tabular-nums; }
   .label { font-size: var(--text-subheadline); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--color-label-secondary); margin: 0 0 var(--space-1); }

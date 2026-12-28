@@ -72,7 +72,8 @@ words!(step_text, step_in, Step,
     Step::Read => "read", Step::Clean => "clean", Step::Notes => "notes", Step::Facts => "facts");
 words!(state_text, state_in, StepState,
     StepState::Waiting => "waiting", StepState::Running => "running", StepState::Done => "done",
-    StepState::Empty => "empty", StepState::Failed => "failed", StepState::CutOff => "cut_off");
+    StepState::Empty => "empty", StepState::Unmended => "unmended", StepState::Failed => "failed", StepState::TooLong => "too_long",
+    StepState::CutOff => "cut_off");
 words!(kind_text, kind_in, Kind,
     Kind::Summary => "summary", Kind::Decision => "decision", Kind::Open => "open");
 words!(item_state_text, item_state_in, ItemState,
@@ -230,11 +231,14 @@ fn raise(tx: &Transaction<'_>, id: &MeetingId) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Marks these steps as made from words that have changed.
+/// Marks these steps as made from words that have changed. One that ended because the text was too
+/// long has only failed now: that was said of the text before.
 fn older_words(tx: &Transaction<'_>, id: &MeetingId, steps: &[Step]) -> rusqlite::Result<()> {
     for step in steps {
         tx.execute(
-            "UPDATE meeting_step SET from_older_words = 1 WHERE meeting = ?1 AND step = ?2",
+            "UPDATE meeting_step SET from_older_words = 1,
+                 state = CASE state WHEN 'too_long' THEN 'failed' ELSE state END
+             WHERE meeting = ?1 AND step = ?2",
             params![id.0, step_text(*step)],
         )?;
     }
@@ -330,6 +334,26 @@ fn set_state(tx: &Transaction<'_>, run: &Run, state: StepState) -> rusqlite::Res
         params![run.meeting.0, step_text(run.step), state_text(state)],
     )?;
     Ok(())
+}
+
+/// Whether there are lines that wait for an answer, of today's words, in notes that left out fewer
+/// than these, or as many when these are not mended. A press makes notes of the same words again only
+/// when those are [`StepState::Unmended`], to get lines back, so it must not take others away.
+fn no_better(
+    tx: &Transaction<'_>,
+    id: &str,
+    left_out: usize,
+    unmended: bool,
+) -> rusqlite::Result<bool> {
+    tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM meeting_step
+                        WHERE meeting = ?1 AND step = 'notes' AND NOT from_older_words
+                          AND (left_out < ?2 OR (?3 AND left_out = ?2)))
+            AND EXISTS (SELECT 1 FROM meeting_item
+                        WHERE meeting = ?1 AND state = 'proposed' AND owner_by IS NULL)",
+        params![id, left_out as i64, unmended],
+        |r| r.get(0),
+    )
 }
 
 /// The run saved: its step is of today's words.
@@ -806,6 +830,13 @@ impl MeetingStore for SqliteMeetingStore {
         now_ms: i64,
     ) -> Result<Option<Run>, Error> {
         self.write(|tx| {
+            let before = tx
+                .query_row(
+                    "SELECT service, model FROM meeting_step WHERE meeting = ?1 AND step = ?2 AND run > 0",
+                    params![id.0, step_text(step)],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
             let begun = tx.execute(
                 &format!(
                     "INSERT INTO meeting_step (meeting, step, state, service, model, at_ms, reading,
@@ -851,6 +882,7 @@ impl MeetingStore for SqliteMeetingStore {
                         number: r.get(0)?,
                         revision: r.get(1)?,
                         reading: r.get(2)?,
+                        before,
                     })
                 },
             )
@@ -1144,6 +1176,25 @@ impl MeetingStore for SqliteMeetingStore {
                 return Ok(saved);
             }
             let id = &run.meeting.0;
+            // The words of a turn that is not shown now, or is forgotten, do not come back.
+            let (lines, lost): (Vec<Line>, Vec<Line>) =
+                notes.lines.iter().cloned().partition(|line| {
+                    let shown = |q: &Quote| turns.iter().any(|t| t.id == q.turn && !t.erased);
+                    line.quotes.iter().all(shown)
+                });
+            let left_out = notes.dropped + lost.len();
+            if no_better(tx, id, left_out, notes.unmended)? {
+                // Who made those, not who tried now.
+                if let Some((service, model)) = &run.before {
+                    tx.execute(
+                        "UPDATE meeting_step SET service = ?2, model = ?3
+                         WHERE meeting = ?1 AND step = 'notes'",
+                        params![id, service, model],
+                    )?;
+                }
+                set_state(tx, run, StepState::Unmended)?;
+                return Ok(Saved::Kept);
+            }
             tx.execute(
                 "DELETE FROM meeting_item
                  WHERE meeting = ?1 AND state = 'proposed' AND owner_by IS NULL",
@@ -1164,13 +1215,6 @@ impl MeetingStore for SqliteMeetingStore {
             let mut quote = tx.prepare(
                 "INSERT INTO meeting_quote (item, turn, words, words_from) VALUES (?1, ?2, ?3, ?4)",
             )?;
-            // The words of a turn that is not shown now, or is forgotten, do not come back.
-            let (lines, lost): (Vec<Line>, Vec<Line>) =
-                notes.lines.iter().cloned().partition(|line| {
-                    let shown = |q: &Quote| turns.iter().any(|t| t.id == q.turn && !t.erased);
-                    line.quotes.iter().all(shown)
-                });
-            let left_out = notes.dropped + lost.len();
             let nothing = lines.is_empty() && left_out == 0;
             for line in not_answered(lines, &turns, &answered) {
                 let (owner, owner_said) = match line.owner {
@@ -1208,6 +1252,8 @@ impl MeetingStore for SqliteMeetingStore {
             older_words(tx, &run.meeting, &[Step::Facts])?;
             let state = if nothing {
                 StepState::Empty
+            } else if notes.unmended {
+                StepState::Unmended
             } else {
                 StepState::Done
             };

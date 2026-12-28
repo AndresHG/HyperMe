@@ -29,6 +29,9 @@ on:
       settle:
         description: Seconds between a copy's start and its count, on both sides (120 with meetings, whose look for a call tries again for about a minute on a Mac that cannot list what makes sound)
         default: "30"
+      todos:
+        description: To-dos with a time in the store of both sides, none due during the rounds (spec 1291, AC-34)
+        default: "0"
 
 permissions:
   contents: read
@@ -55,3 +58,4 @@ jobs:
       # the 100 MB budget (docs/results/2026-12-21-whole-app-idle.md).
       whole: true
       home: true
+      todos: ${{ inputs.todos || '0' }}

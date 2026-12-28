@@ -242,7 +242,7 @@ fn quotes() {
     ]);
     let notes = run(&script, &meeting()).unwrap();
     assert_eq!(texts(&notes), ["Real", "Altered"]);
-    assert_eq!(notes.dropped, 1);
+    assert_eq!((notes.dropped, notes.unmended), (1, false));
     assert_eq!(script.used.lock().unwrap()[..], [(10, 2), (10, 2)]);
     // Asked in the same talk, the lines as data too (R-35).
     let asked = script.asked.lock().unwrap();
@@ -308,7 +308,8 @@ fn a_second_quote_cannot_carry_an_invented_line() {
     }
 }
 
-/// 6.5 and R-33: when the second request fails or makes no sense, what was checked stays.
+/// 6.5 and R-33: when the second request fails or makes no sense, what was checked stays, and the
+/// notes say that it failed: that the text does not hold the rest is not known.
 #[test]
 fn a_failed_second_request_keeps_what_was_checked() {
     for second in [Err(broken()), Ok("not JSON".to_owned())] {
@@ -321,6 +322,7 @@ fn a_failed_second_request_keeps_what_was_checked() {
         ]);
         let notes = run(&script, &meeting()).unwrap();
         assert_eq!((texts(&notes), notes.dropped), (vec!["Real"], 1));
+        assert!(notes.unmended);
     }
 }
 
@@ -937,4 +939,22 @@ fn one_answer_hides_one_line() {
     let left = not_answered(new, std::slice::from_ref(&t), &[gone]);
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].text, "Enviar el informe");
+}
+
+/// 1618 AC-5: only a model told to think little gets less room, since hidden thinking counts and with
+/// no field the provider decides how much there is.
+#[test]
+fn little_thinking_asks_for_less_room() {
+    let effort = |word: &str| ReasoningWire::Effort(word.to_owned());
+    for little in [
+        effort("none"),
+        effort("minimal"),
+        effort("low"),
+        ReasoningWire::Disabled,
+    ] {
+        assert_eq!(room(&little), 4_000, "{little:?}");
+    }
+    for all in [ReasoningWire::Omit, effort("medium"), effort("high")] {
+        assert_eq!(room(&all), 16_000, "{all:?}");
+    }
 }

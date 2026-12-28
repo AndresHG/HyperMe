@@ -6,7 +6,7 @@
 //! that a crash left open: until then the sound runs to the end of the file, whatever the header
 //! says.
 
-use std::fs::{File, OpenOptions};
+use std::fs::{File, Metadata, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
@@ -106,6 +106,18 @@ pub(crate) fn next(file: &mut File, count: usize) -> io::Result<Vec<i16>> {
     Ok(decode(&bytes))
 }
 
+/// The next `count` samples of a file that is still recorded, from the sample at `place` on: fewer at
+/// its end, and none when it ends before that. By place, since the file may end in half a sample.
+pub(crate) fn next_at(file: &mut File, place: u64, count: usize) -> io::Result<Vec<i16>> {
+    file.seek(SeekFrom::Start(HEADER_BYTES + place * 2))?;
+    next(file, count)
+}
+
+/// How many samples a file has now, whatever its header says.
+pub(crate) fn length(file: &Metadata) -> u64 {
+    file.len().saturating_sub(HEADER_BYTES) / 2
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,6 +158,27 @@ mod tests {
             assert_eq!(number(&bytes, 40) as usize, kept);
             assert_eq!(number(&bytes, 4) as usize, bytes.len() - 8);
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// AC-30 (6.2b): a file read while it is written, cut in the middle of a sample, goes on with the
+    /// right samples, and one that got shorter gives nothing.
+    #[test]
+    fn a_file_that_grows_is_read_by_place() {
+        let dir = temp_dir("grows");
+        let path = dir.join("me.wav");
+        let mut file = create(&path, 16_000).unwrap();
+        append(&mut file, &[1, 2, 3]).unwrap();
+        file.write_all(&4_i16.to_le_bytes()[..1]).unwrap();
+        let mut read = open(&path, 16_000).unwrap().unwrap();
+        assert_eq!(next_at(&mut read, 0, 2).unwrap(), [1, 2]);
+        assert_eq!(next_at(&mut read, 2, 2).unwrap(), [3]);
+        assert_eq!(length(&read.metadata().unwrap()), 3);
+        file.write_all(&4_i16.to_le_bytes()[1..]).unwrap();
+        append(&mut file, &[5]).unwrap();
+        assert_eq!(next_at(&mut read, 3, 9).unwrap(), [4, 5]);
+        file.set_len(HEADER_BYTES + 4).unwrap();
+        assert!(next_at(&mut read, 5, 9).unwrap().is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

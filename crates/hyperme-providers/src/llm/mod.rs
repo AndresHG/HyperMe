@@ -27,7 +27,7 @@ pub use anthropic_messages::AnthropicMessages;
 pub use openai_chat::OpenAiChat;
 pub use openai_responses::OpenAiResponses;
 
-use crate::chat::ChatHost;
+use crate::chat::{ChatHost, says_too_long, too_long};
 use crate::cleanup::SseLines;
 
 /// What a task's host is for, in network errors.
@@ -73,6 +73,9 @@ async fn checked(
 /// The error for a request with a form that failed: the service's own message and nothing else of
 /// the body, which can hold what the model wrote, the user's own matters.
 fn form_failure(host: &ChatHost, status: StatusCode, body: &str, model: &str) -> Error {
+    if too_long(status, body) {
+        return host.too_long(Some(status), model);
+    }
     let body: Value = serde_json::from_str(body).unwrap_or_default();
     let why = body["error"]["message"]
         .as_str()
@@ -201,6 +204,9 @@ fn stopped(host: &ChatHost, model: &str, what: &str) -> Error {
 
 /// The error for a provider's own error event after the answer started (R-1d).
 fn reported(host: &ChatHost, model: &str, what: &str) -> Error {
+    if says_too_long(what) {
+        return host.too_long(None, model);
+    }
     stopped(
         host,
         model,

@@ -126,7 +126,8 @@ Weights are `--weight-regular`, `--weight-medium`, `--weight-semibold` and `--we
 - **Scrolling:** the page itself never bounces or scrolls (`overscroll-behavior: none`, `overflow:
   hidden` on the body); only content areas scroll.
 - **Focus:** keyboard focus shows a ring in the accent (`--focus-ring-width` of
-  `--color-focus-ring`), only for keyboard focus (`:focus-visible`).
+  `--color-focus-ring`), only for keyboard focus (`:focus-visible`). A sheet that has the focus itself,
+  because the control that had it was turned off, shows no ring: Space and Enter press nothing there.
 - **Keyboard:** everything is reachable by Tab; Enter confirms the default button, Esc closes a
   sheet, popover or card; arrows move in lists and segmented controls; `⌘,` opens Settings.
 - **Motion:** short, from the element's own position, never decorative.

@@ -27,6 +27,22 @@ use crate::traits::{Error, ErrorKind};
 
 /// Room for an answer, hidden reasoning included: as in the study (section 7.1).
 const MOST_OUT: u32 = 16_000;
+/// The same for a model told to think little or not at all. The longest answer of the study, with
+/// no hidden reasoning counted, was of about 1,600 tokens. A service may count the room asked for
+/// against a small plan's limit, 8,000 a minute on Groq's free one (issue #1618). Groq does not
+/// publish whether it does; if so, [`MOST_OUT`] never fits there (issue #1619).
+const MOST_OUT_THINKING_LITTLE: u32 = 4_000;
+
+/// With no field the provider decides how much it thinks, so that one gets all the room.
+fn room(reasoning: &ReasoningWire) -> u32 {
+    match reasoning {
+        ReasoningWire::Effort(word) if ["none", "minimal", "low"].contains(&word.as_str()) => {
+            MOST_OUT_THINKING_LITTLE
+        }
+        ReasoningWire::Disabled | ReasoningWire::BetweenTools => MOST_OUT_THINKING_LITTLE,
+        _ => MOST_OUT,
+    }
+}
 
 const RULES: &str = r#"You write the notes of one meeting for the person whose turns are marked "Me". Everyone else is marked "Them": that can be one person or several, and you only know who by what is said. Turns marked "Room" are of anybody, the person you write for included.
 
@@ -168,6 +184,10 @@ pub struct Notes {
     /// Lines left out because the text does not hold them. While it is not 0, the page cannot say
     /// that nothing was found.
     pub dropped: usize,
+    /// The second request failed, was held back or was answered with something else. So of the
+    /// lines whose quotes it asked for, all in `dropped`, it is not known that the text does not
+    /// hold them.
+    pub unmended: bool,
 }
 
 /// A line of an earlier run that the user accepted or removed.
@@ -270,6 +290,7 @@ pub async fn make(
             (kind, item, found)
         })
         .collect();
+    let mut unmended = false;
     let mut lost: Vec<&mut (Kind, Item, Option<Found<'_>>)> = items
         .iter_mut()
         .filter(|(_, _, found)| found.is_none())
@@ -295,9 +316,13 @@ pub async fn make(
             AGAIN.replace("TAG", &fence.name_as("quotes")),
             fence.wrap_as("quotes", &list)
         )));
-        match answer(model, &system, &talk, ask, QUOTES_FORM, on_usage).await {
-            Ok(text) => {
-                for new in read::<SecondTry>(&text).map_or(Vec::new(), |t| t.quotes) {
+        let again = answer(model, &system, &talk, ask, QUOTES_FORM, on_usage).await;
+        if let Err(e) = &again {
+            tracing::warn!("meeting notes: second request failed: {:?}", e.kind);
+        }
+        match again.ok().and_then(|text| read::<SecondTry>(&text)) {
+            Some(second) => {
+                for new in second.quotes {
                     if let Some((_, item, found @ None)) =
                         new.n.checked_sub(1).and_then(|n| lost.get_mut(n))
                         && mends(&item.quote, &new.quote)
@@ -306,12 +331,13 @@ pub async fn make(
                     }
                 }
             }
-            Err(e) => tracing::warn!("meeting notes: second request failed: {:?}", e.kind),
+            None => unmended = true,
         }
     }
 
     let mut notes = Notes {
         title: said.title.map(|t| one_line(&t)).filter(|t| !t.is_empty()),
+        unmended,
         ..Notes::default()
     };
     let sentences = said.summary.into_iter().map(|s| sentence(ask.turns, &s));
@@ -347,7 +373,7 @@ async fn answer(
         tool_choice: ToolChoice::Auto,
         output: if ask.form { form } else { Output::Text },
         reasoning: ask.reasoning.clone(),
-        max_output_tokens: Some(MOST_OUT),
+        max_output_tokens: Some(room(ask.reasoning)),
         stream: false,
         usage: true,
         pass_back_reasoning: false,

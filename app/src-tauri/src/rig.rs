@@ -24,6 +24,8 @@
 //! text = "Cada cuatro años."
 //! limited = false                 # issue #1036: model `rig` answers 429, retry-after 60
 //! fallback = "Cleaned elsewhere." # issue #1036: a cleanup fallback, model `rig-spare`
+//! too_long = "the attic ladder"  # issue #1618: a request with these words answers 413
+//! limited_has = "<untrusted_quotes_" # spec 1293 R-33: a request with these words answers 429
 //! [[keys]]                        # presses sent where the hotkey listener sends them
 //! at_ms = 2000
 //! hold_ms = 1600
@@ -297,6 +299,14 @@ pub struct Cleanup {
     /// answers with these words.
     #[serde(default)]
     pub fallback: Option<String>,
+    /// Issue #1618: a request that holds these words is more than the stand-in takes in one, which
+    /// it says as Groq does. The config then has a second service, [`OTHER`], which takes it.
+    #[serde(default)]
+    pub too_long: Option<String>,
+    /// Spec 1293 R-33: a request that holds these words answers `429`, with no `retry-after`, so
+    /// that the next request is sent.
+    #[serde(default)]
+    pub limited_has: Option<String>,
 }
 
 /// #971: an answer the cleanup stand-in gives only when the request's system message holds
@@ -337,6 +347,9 @@ impl Cleanup {
 
 /// The cleanup fallback's model on the cleanup stand-in (issue #1036).
 pub const SPARE: &str = "rig-spare";
+
+/// Issue #1618: the second service, and its model.
+const OTHER: &str = "rig-other";
 
 /// One press of the dictation key: down `at_ms` after the dictation is wired, up `hold_ms` later.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -1362,6 +1375,8 @@ fn prepare(scenario: &Scenario) -> Result<(), String> {
             .into_iter()
             .map(bind)
             .collect::<Result<Vec<_>, _>>()?
+    } else if scenario.cleanup.too_long.is_some() {
+        vec![bind(0)?]
     } else {
         Vec::new()
     };
@@ -1388,6 +1403,9 @@ fn prepare(scenario: &Scenario) -> Result<(), String> {
             )
             .map_err(|e| e.to_string())?;
         }
+        for other in &others {
+            text += &other_service(port_of(other)?);
+        }
         if let Some(g) = &scenario.google {
             text = google::with_accounts(&text, g)?;
         }
@@ -1404,6 +1422,24 @@ fn prepare(scenario: &Scenario) -> Result<(), String> {
     }
     stand_ins::start(speech, cleanup, others, scenario.clone());
     Ok(())
+}
+
+/// Issue #1618: the second service in the first config. No task uses it until a test chooses it.
+fn other_service(port: u16) -> String {
+    format!(
+        r#"
+[providers.{OTHER}]
+name = "Rig other"
+protocol = "openai-chat"
+endpoint = "http://127.0.0.1:{port}/v1"
+roles = ["tasks"]
+key_required = false
+
+[[providers.{OTHER}.models]]
+id = "{OTHER}"
+tools = true
+"#
+    )
 }
 
 /// Spec 1049 AC-10b: the first config with "Show while idle" off when the scenario hides Hyper;
@@ -2011,6 +2047,25 @@ mod stand_ins {
                 return tcp.shutdown().await;
             }
             let said = request.split_once("\r\n\r\n").map_or("", |(_, b)| b);
+            let holds = |words: &String| said.contains(words.as_str());
+            if cleanup.limited_has.as_ref().is_some_and(holds) {
+                let body = r#"{"error":{"message":"Rate limit reached","type":"tokens","code":"rate_limit_exceeded"}}"#;
+                let response = format!(
+                    "HTTP/1.1 429 Too Many Requests\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                tcp.write_all(response.as_bytes()).await?;
+                return tcp.shutdown().await;
+            }
+            if model != super::OTHER && cleanup.too_long.as_ref().is_some_and(holds) {
+                let body = r#"{"error":{"message":"Request too large for this model on tokens per minute (TPM): Limit 8000, Requested 17000","type":"tokens","code":"rate_limit_exceeded"}}"#;
+                let response = format!(
+                    "HTTP/1.1 413 Payload Too Large\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                tcp.write_all(response.as_bytes()).await?;
+                return tcp.shutdown().await;
+            }
             let mut text = cleanup.answer_for(&system, said);
             if model == super::SPARE {
                 text = cleanup.fallback.as_deref().unwrap_or(text);
@@ -2250,6 +2305,8 @@ mod tests {
                 replies: Vec::new(),
                 limited: false,
                 fallback: None,
+                too_long: None,
+                limited_has: None,
             },
             keys: vec![Press {
                 at_ms: 2000,
@@ -2630,6 +2687,8 @@ hold_ms = 1600
                         replies: Vec::new(),
                         limited: true,
                         fallback: fallback.map(str::to_owned),
+                        too_long: None,
+                        limited_has: None,
                     },
                 ));
                 let config =
@@ -3863,6 +3922,8 @@ reasoning = ["off"]
                     replies: Vec::new(),
                     limited: false,
                     fallback: None,
+                    too_long: None,
+                    limited_has: None,
                 },
             ));
             let send = |request: String| async move {

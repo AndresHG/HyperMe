@@ -26,6 +26,9 @@ pub enum ErrorKind {
     /// The provider's rate limit or quota for the model is reached (HTTP 429, issue #1036).
     /// Its host asks nothing more of that model until the wait it named is over.
     Limited,
+    /// The request is more than the provider takes in one, by the model's size or the plan's
+    /// limit: the same request fails again (issue #1618).
+    TooLong,
     /// A local device or OS service failed: microphone, clipboard.
     Device,
     /// Anything else the provider answered.
