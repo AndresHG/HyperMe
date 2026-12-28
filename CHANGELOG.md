@@ -35,13 +35,14 @@ All notable changes to HyperMe are recorded here. The format follows
   Code was updated or HyperMe was opened. In a deep task HyperMe allows Claude Code to read the folder
   you choose on its card and the web, and refuses files named like secrets, changes to files, commands,
   and tools whose name says that they send or change something. The draft is saved only when you press
-  Enter. The tool servers you added to Claude Code for all projects start with it, and HyperMe can't see what those really do; the folder's
-  own start only after your yes, asked again if they change. A tool HyperMe doesn't know runs only if
-  it says it only reads and you allow it. Up to the last three messages of the thread, your name, your
-  words and what it reads go to Anthropic; web searches, the addresses it opens and what it asks a tool
-  server leave your Mac too. Claude Code keeps the conversation on your Mac. Before it starts, its card
-  says whether Claude Code reports a plan or a key; if it then reports the other kind, HyperMe stops
-  it before it gets the mail. HyperMe can't tell one plan, or one key, from another (#507).
+  Enter. The tool servers you added to Claude Code for all projects start
+  with it; the folder's own start only after your yes, asked again if their settings change. HyperMe
+  can't see what any of them really do. A tool HyperMe doesn't know runs only if it says it only reads
+  and you allow it. Up to the last three messages of the thread, your name, your words and what it
+  reads go to Anthropic; web searches, the addresses it opens and what it asks a tool server can leave
+  your Mac too. Claude Code also keeps the conversation on your Mac. Before it starts, its card says
+  whether Claude Code reports a plan or a key; if it then reports the other kind, HyperMe stops it
+  before it gets the mail. HyperMe can't tell one plan, or one key, from another (#507).
 - "Hyper, remind me to call Ana on Thursday" adds a to-do that comes back then, and "remind me of the
   budget in half an hour" does the same with one you have, in English or Spanish. If two fit, Hyper
   asks which. After an alert, "remind me of it tomorrow" is enough (#1291).
@@ -120,7 +121,8 @@ All notable changes to HyperMe are recorded here. The format follows
   (#1616).
 - A deep task checks each web search and address for keys and refuses the ones it recognises, but it
   can miss some, above all a key that is short, has no known format or is written in an unusual way, so
-  a key it comes across could still leave in an address or a search.
+  a key it comes across could still leave in an address or a search. It does not look for anything
+  else it has read, such as words of the mail.
 - If you go back to 0.3.5 after opening 0.4.0, your to-dos don't show there. They are not lost: they
   are back when you open 0.4.0 again.
 - HyperMe does not notice that nobody is speaking: a call left open and empty is recorded until you
