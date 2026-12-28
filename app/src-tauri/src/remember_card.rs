@@ -594,7 +594,7 @@ mod tests {
         };
         assert_eq!(run(Ok(None), Ok(None)), (Ok(None), false));
         // Taken back, though a page could not be read: the other must stay.
-        let left = Ok(Some("It may still be on: Notes"));
+        let left = Ok(Some("The fact may still be on: Notes"));
         assert_eq!(run(left, Ok(None)), (owned(left), false));
         assert_eq!(run(Err("edited"), Ok(None)), (Err("edited".into()), true));
         let both = "edited\nIt is saved as both: gone";

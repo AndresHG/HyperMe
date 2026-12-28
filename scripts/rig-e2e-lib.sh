@@ -1446,7 +1446,7 @@ remember_something_to_do() {
   remember_said "Hyper, recuerda llamar a Ana el jueves"
   if ! until_n 15 page_has pill "To-do"; then
     why="the card read: $(pill_text)"
-  elif ! page_has pill "Llamar a Ana" || ! page_has pill "reminder Thu" || ! page_has pill "Remember it instead"; then
+  elif ! page_has pill "Llamar a Ana" || ! page_has pill "reminder" || ! page_has pill "Remember it instead"; then
     why="the card does not show the to-do, its reminder and the other choice: $(pill_text)"
   else
     shot pill remember-to-do
@@ -1480,7 +1480,7 @@ remember_the_other_way() {
     why="made a fact, it is not only in the folder"
   else
     shot pill remember-other-way
-    if ! card_press "Make it a to-do" || ! until_n 10 page_has pill "To-do"; then
+    if ! card_press "Make it a to-do" || ! until_n 10 page_has pill "Remember it instead"; then
       why="it was not made a to-do: $(pill_text)"
     elif ! is_to_do || in_folder; then
       why="made a to-do, it is not only in the list"

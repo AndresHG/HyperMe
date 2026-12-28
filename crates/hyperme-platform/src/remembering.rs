@@ -426,7 +426,7 @@ pub fn give_up<D: Disk>(
 
 /// What is said of the pages [`undo`] gives.
 pub fn may_still_be_on(left: &[String]) -> String {
-    format!("It may still be on: {}", left.join(", "))
+    format!("The fact may still be on: {}", left.join(", "))
 }
 
 /// Makes the change, and says which pages it could not be written to and whether it waits in the log.

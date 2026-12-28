@@ -506,7 +506,7 @@ fn a_fact_given_up_is_gone_though_a_page_cannot_be_read() {
     let time = "2026-12-24T10:00:02.2Z";
     let second = saved(tell(&mut home.store, &prefers(), CALLS, at(time)).unwrap()).changes;
     let left = give_up(&mut home.store, &second, at("2026-12-24T10:00:03.4Z"));
-    assert_eq!(left, Ok(Some("It may still be on: Kim".to_owned())));
+    assert_eq!(left, Ok(Some("The fact may still be on: Kim".to_owned())));
     let now = home.read(ALEX);
     assert!(!now.contains("prefers a call"), "{now}");
 }

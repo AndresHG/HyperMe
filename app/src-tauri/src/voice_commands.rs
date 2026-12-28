@@ -1281,6 +1281,9 @@ async fn work_out_in<H: CommandHost>(
         Stage1::Miss { .. } => None,
     };
     let tasks_row = row.as_deref() == Some("tasks");
+    // Something to do needs no model to know it (spec 12, R-132), where a task may be added at all.
+    let sure_to_do = registry.get("add_tasks").is_some()
+        && crate::remember_card::is_sure_to_do(&command.text, context.today());
     let now_ms = (now - time::UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
     let today = context.today();
     // #476 (owner, 4 December 2026): once the router is sure the words are a ticket, the
@@ -1309,9 +1312,7 @@ async fn work_out_in<H: CommandHost>(
         Understood::TooLong => return Err(Handed::Failed(TOO_LONG.to_owned())),
         // R-22: offline, a task command still saves the words, to check the date.
         Understood::Failed(error)
-            if error.kind == ErrorKind::Network
-                && (tasks_row
-                    || crate::remember_card::is_sure_to_do(&command.text, context.today())) =>
+            if error.kind == ErrorKind::Network && (tasks_row || sure_to_do) =>
         {
             Act::OfflineTask
         }

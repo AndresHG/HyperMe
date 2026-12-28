@@ -4761,9 +4761,9 @@ test('pill-time-line', async ({ page }) => {
 // the other; what a fact may replace comes after, and Undo is there in both.
 test('pill-remember-cards', async ({ page }) => {
   // pill.rs `Card::size`: the padding, the title, the lines, the choices and the keys.
-  const card = async (serial, title, lines, options) => {
-    await open(page, 'pill.html', { width: 360, height: 40 + 24 + 20 * lines.length + 32 * options.length + 42 });
-    await page.evaluate((c) => window.__mockEmit('card', c), { kind: 'command', serial, step: 'done', title, lines, options, main: 'Undo', second: null, attention: null, similar: [], note: null });
+  const card = async (serial, title, lines, options, note = null) => {
+    await open(page, 'pill.html', { width: 360, height: 40 + 24 + 20 * (lines.length + (note ? 1 : 0)) + 32 * options.length + 42 });
+    await page.evaluate((c) => window.__mockEmit('card', c), { kind: 'command', serial, step: 'done', title, lines, options, main: 'Undo', second: null, attention: null, similar: [], note });
     await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
     await expect(page.locator('#card h1')).toHaveText(title);
     await expect(page.locator('#card .keys button', { hasText: 'Undo' })).toHaveText('Undo\u2318Z');
@@ -4780,6 +4780,10 @@ test('pill-remember-cards', async ({ page }) => {
   await expect(page).toHaveScreenshot('pill-remember-fact.png');
   await page.locator('#card button', { hasText: 'Make it a to-do' }).click();
   expect(await picked()).toEqual([{ serial: 4, n: 1 }]);
+
+  // A fact made a to-do, with a page in the folder that nobody could read.
+  await card(5, 'To-do', ['El viernes entregamos el informe', 'Reminder Fri 1 Jan, 09:00'], ['Remember it instead'], 'The fact may still be on: Kim');
+  await expect(page).toHaveScreenshot('pill-remember-to-do-left.png');
 });
 
 // #539 AC-1, AC-3, AC-6 (spec 27, R-15 and R-23 as amended 5 December 2026): a command's done
