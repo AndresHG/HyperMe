@@ -127,6 +127,8 @@ All notable changes to HyperMe are recorded here. The format follows
   thing said in other words.
 - If you go back to 0.3.5 after opening 0.4.0, your to-dos don't show there. They are not lost: they
   are back when you open 0.4.0 again.
+- If you end a meeting in the same instant the call ends, a moment said after the hang-up can stay in
+  it; about 2 seconds at most (#1293).
 - HyperMe does not notice that nobody is speaking: a call left open and empty is recorded until you
   press Stop, or until it asks "Still in the meeting?", after two hours at most (#1293).
 - HyperMe does not download Apple's speech model. If your Mac lacks the one for the call's language,
