@@ -4422,7 +4422,7 @@ const asked = (page, cmd) => page.evaluate((cmd) => window.__mockInvokes.filter(
 const mockKnowledgeSettings = (page, more = {}) => page.addInitScript((more) => {
   window.__mockSettingsPatch = { knowledge: true };
   const model = (model) => ({ provider: 'anthropic', provider_name: 'Anthropic', model });
-  const state = { folder: 'HyperMe, in your home folder', made: true, models: [model('claude-haiku-5-5'), model('claude-sonnet-5-5')], model: null, month_usd: null, spent_usd: 0, chat: 'no_model', stopped: null, ...more };
+  const state = { folder: 'HyperMe, in your home folder', made: true, models: [model('claude-haiku-5-5'), model('claude-sonnet-5-6'), model('claude-sonnet-5-5')], model: null, month_usd: null, spent_usd: 0, chat: 'no_model', stopped: null, ...more };
   window.__learning = state;
   window.__mockOverrides = {
     ...window.__mockOverrides,
@@ -4468,7 +4468,7 @@ test('knowledge-settings', async ({ page }) => {
   await expect(notYet.locator('input, button, select, a')).toHaveCount(0);
   for (const row of await notYet.all()) await row.click();
   expect(await sent()).toEqual([]);
-  await model.selectOption({ label: 'Anthropic claude-sonnet-5-5' });
+  await model.selectOption({ label: 'Anthropic claude-sonnet-5-6' });
   await expect(chat).toBeDisabled();
   // No limit is no number: it is not saved, and the field goes back.
   await limit.fill('three');
@@ -4499,9 +4499,9 @@ test('knowledge-settings', async ({ page }) => {
   await expect(chat).not.toBeChecked();
   await expect(chat).toBeDisabled();
   expect(await sent()).toEqual([
-    { set: 'model', provider: 'anthropic', model: 'claude-sonnet-5-5' },
+    { set: 'model', provider: 'anthropic', model: 'claude-sonnet-5-6' },
     { set: 'month', usd: 3.5 },
-    { set: 'chat_on', provider: 'anthropic', model: 'claude-sonnet-5-5' },
+    { set: 'chat_on', provider: 'anthropic', model: 'claude-sonnet-5-6' },
     { set: 'model', provider: 'anthropic', model: 'claude-haiku-5-5' },
     { set: 'chat_on', provider: 'anthropic', model: 'claude-haiku-5-5' },
     { set: 'month', usd: null },
@@ -4510,7 +4510,7 @@ test('knowledge-settings', async ({ page }) => {
 
 // A yes that was refused leaves the switch off on the screen too.
 test('knowledge-settings-change-refused', async ({ page }) => {
-  const model = { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-sonnet-5-5' };
+  const model = { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-sonnet-5-6' };
   await mockKnowledgeSettings(page, { model, month_usd: 3, chat: 'off' });
   await openKnowledgeSettings(page);
   await page.evaluate(() => (window.__learningRefuses = 'the model changed meanwhile'));
@@ -4522,7 +4522,7 @@ test('knowledge-settings-change-refused', async ({ page }) => {
 
 // A change that was written and then could not be read: the page does not say that learning is off.
 test('knowledge-settings-unread', async ({ page }) => {
-  const model = { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-sonnet-5-5' };
+  const model = { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-sonnet-5-6' };
   await mockKnowledgeSettings(page, { model, month_usd: 3, spent_usd: null, chat: 'off' });
   await openKnowledgeSettings(page);
   const at = page.locator('#knowledge');
@@ -4541,7 +4541,7 @@ test('knowledge-settings-unread', async ({ page }) => {
 
 // AC-85: a change keeps the keyboard where it is, and an answer that comes while he types leaves his words.
 test('knowledge-settings-keyboard', async ({ page }) => {
-  const model = { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-sonnet-5-5' };
+  const model = { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-sonnet-5-6' };
   await mockKnowledgeSettings(page, { model, month_usd: 3, chat: 'off' });
   await openKnowledgeSettings(page);
   const chat = page.getByRole('checkbox', { name: 'Learn from Chat' });
@@ -4576,7 +4576,7 @@ for (const [why, more, says] of [
   ['no-provider', { chat: 'model_gone', models: [] }, 'None of your providers can do it yet. Add a key in Language model first.'],
 ]) {
   test(`knowledge-settings-${why}`, async ({ page }) => {
-    const model = { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-sonnet-5-5' };
+    const model = { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-sonnet-5-6' };
     await mockKnowledgeSettings(page, { model, month_usd: 3, spent_usd: 2.98, ...more });
     await openKnowledgeSettings(page);
     await expect(page.locator('#knowledge')).toContainText(says);
