@@ -35,6 +35,7 @@ on:
       - "Cargo.toml"
       - "scripts/rig-e2e.sh"
       - "scripts/rig-e2e-lib.sh"
+      - "scripts/rig-capture.sh"
       - "scripts/test-rig-e2e.sh"
       - "scripts/rig-ledger.sh"
       # #1318: its `reopen` part, which installs the build this run made.

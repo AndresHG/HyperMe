@@ -12561,11 +12561,10 @@ tests_of() {
   echo "${own# }"
 }
 
-# AC-32: the packet capture, as scripts/rig-app-start.sh runs it: every interface, with the
-# process of each packet. tcpdump writes its own pid first, since sudo does not pass on a signal
-# from this script's process group. Started by scripts/rig-e2e.sh before the app.
+# AC-32: the packet capture, scripts/rig-capture.sh. Started by scripts/rig-e2e.sh before the app.
+# shellcheck source=scripts/rig-capture.sh
+. "$(dirname "${BASH_SOURCE[0]}")/rig-capture.sh"
 capture_pid=""
-capture_job=""
 capture_start() {
   # Every interface but loopback, where the app talks to its stand-ins and the driver all run
   # long (the first run's capture held none of this script's own request among that traffic).
@@ -12575,25 +12574,14 @@ capture_start() {
   ifs=$(ifconfig -lu | tr ' ' '\n' | grep -vx lo0 | paste -sd, -)
   if [ -z "$ifs" ] || [ "$(echo "$ifs" | tr ',' '\n' | grep -c .)" -gt 8 ]; then ifs=all; fi
   say "#   capturing on pktap,$ifs"
-  # shellcheck disable=SC2024,SC2016
-  sudo -n sh -c 'echo $$ > "$1"; exec tcpdump -i "pktap,$2" -k -n -l -U' capture "$work/tcpdump.pid" "$ifs" \
-    > "$work/packets.txt" 2> "$work/tcpdump.err" &
-  capture_job=$!
-  sleep 3
-  capture_pid=$(cat "$work/tcpdump.pid" 2> /dev/null || true)
-  if [ -z "$capture_pid" ] || ! kill -0 "$capture_job" 2> /dev/null; then
-    capture_pid=""
+  if rig_capture_start "$work" "$ifs"; then
+    capture_pid=$rig_capture_pid
+  else
     say "#   tcpdump did not start: $(tr '\n' ' ' < "$work/tcpdump.err" 2> /dev/null)"
   fi
 }
 capture_stop() {
-  [ -n "$capture_pid" ] || return 0
-  sudo -n kill -INT "$capture_pid" 2> /dev/null || true
-  for _ in $(seq 1 100); do
-    kill -0 "$capture_job" 2> /dev/null || break
-    sleep 0.1
-  done
-  kill -0 "$capture_job" 2> /dev/null && sudo -n kill -KILL "$capture_pid" 2> /dev/null
+  rig_capture_stop
   capture_pid=""
 }
 # A packet line names its interface first, then its process and the one it acts for: "(en0,
@@ -12639,6 +12627,8 @@ nothing_forbidden() {
     not_ok "$t" "the real Keychain was called in an earlier start, or its count was not read (start and count: $earlier)"
   elif [ "${capture_ran:-}" != yes ]; then
     not_ok "$t" "no packet capture ran"
+  elif [ -n "$(rig_capture_lost "$work")" ]; then
+    not_ok "$t" "$(rig_capture_lost "$work")"
   elif ! capture_saw_curl; then
     not_ok "$t" "the capture did not see this script's own request: it cannot vouch for the app's ($(grep -c . "$work/packets.txt" 2> /dev/null) lines, $(grep -c curl "$work/packets.txt" 2> /dev/null) with curl; tcpdump: $(tail -3 "$work/tcpdump.err" 2> /dev/null | tr '\n' ' '); first: $(head -1 "$work/packets.txt" 2> /dev/null | cut -c1-160))"
   elif [ -n "$(app_packets "$app_pid")" ]; then

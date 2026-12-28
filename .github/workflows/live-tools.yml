@@ -18,6 +18,7 @@ on:
       - scripts/rig-tone.py
       - scripts/test-rig-live.sh
       - scripts/rig-e2e-lib.sh
+      - scripts/rig-capture.sh
       - scripts/live-report.sh
       - scripts/sample-lib.sh
       - scripts/rig-windows.swift

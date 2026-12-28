@@ -1758,12 +1758,14 @@ curl_out='12:00:00.000000 (en0, proc curl:4001, svc BE, out) IP 10.0.0.2.50000 >
 app_lo='12:00:01.000000 (lo0, proc hyperme:4242, svc BE, out) IP 127.0.0.1.50001 > 127.0.0.1.50002'
 app_out='12:00:02.000000 (en0, proc hyperme:4242, svc BE, out) IP 10.0.0.2.50003 > 142.250.0.1.443'
 helper_out='12:00:03.000000 (en0, proc com.apple.WebKit.Networking:4300, eproc hyperme:4242, svc BE, out) IP 10.0.0.2.50004 > 142.250.0.1.443'
-nothing_forbidden() { # record, packets, keychain calls -> the test's line
+lost_none='tcpdump: data link type PKTAP\n97539 packets captured\n97611 packets received by filter\n0 packets dropped by kernel\n'
+nothing_forbidden() { # record, packets, keychain calls, [tcpdump's last words] -> the test's line
   (
     setup forbidden > /dev/null
     pid=4242
     printf '%s\n' "$1" | grep . > "$work/data/google-calls.jsonl"
     printf '%s\n' "$2" | grep . > "$work/packets.txt"
+    printf '%b' "${4-$lost_none}" > "$work/tcpdump.err"
     capture_pid=1
     capture_stop() { capture_pid=""; }
     keychain=$3
@@ -1794,6 +1796,62 @@ if [ "$got" = "no no no no no no no ok ok" ]; then
 else
   fail "the Google run's end check (empty record, forbidden, keychain, empty capture, loopback only, app out, helper out, clean, clean and large under pipefail: $got, not no no no no no no no ok ok)"
 fi
+# Issue 1600: a capture that lost a packet, or did not say how many, cannot vouch for the app.
+got="$(nothing_forbidden "$calls" "$curl_out" 0 "$lost_none")"
+got="$got $(nothing_forbidden "$calls" "$curl_out" 0 '97539 packets captured\n72 packets dropped by kernel\n')"
+got="$got $(nothing_forbidden "$calls" "$curl_out" 0 '97539 packets captured\n1 packet dropped by kernel\n')"
+got="$got $(nothing_forbidden "$calls" "$curl_out" 0 '10 packets dropped by kernel\n')"
+got="$got $(nothing_forbidden "$calls" "$curl_out" 0 'tcpdump: data link type PKTAP\n')"
+got="$got $(nothing_forbidden "$calls" "$curl_out" 0 '')"
+got="$got $(nothing_forbidden "$calls" "$curl_out" 0 "${lost_none}tcpdump: truncated dump file; tried to read 32 captured bytes, only got 8\n")"
+if [ "$got" = "ok no no no no no no" ]; then
+  pass "1600 AC-1, AC-3: the end check is red when the capture lost a packet, gave no count or was cut short"
+else
+  fail "1600 AC-1, AC-3: the end check is red when the capture lost a packet, gave no count or was cut short (none, 72, 1, 10, no count, nothing, cut short: $got, not ok no no no no no no)"
+fi
+# AC-2: the packets go to a file as they are and become text at the end; the file itself is not kept.
+# sudo and tcpdump are stand-ins: nothing is captured here.
+# shellcheck disable=SC2016,SC2033 # the stand-ins' own words; the real kill
+capture_with() { # <what tcpdump says when it is stopped> <what reading the file says> -> what the capture lacks
+  (
+    setup "capture-$RANDOM" > /dev/null
+    mkdir -p "$work/fakes"
+    printf '#!/bin/bash\nshift\n[ "$1" = sysctl ] || exec "$@"\n' > "$work/fakes/sudo"
+    cat > "$work/fakes/tcpdump" << FAKE
+#!/bin/bash
+echo "\$*" >> "$work/tcpdump.args"
+case " \$* " in
+  *" -r "*) printf '%s\n' '$curl_out'; printf 'reading from PCAP-NG file\n$2' >&2 ;;
+  *) trap 'printf "$1" >&2; exit 0' INT TERM; echo raw; while :; do /bin/sleep 0.1; done ;;
+esac
+FAKE
+    chmod +x "$work/fakes/sudo" "$work/fakes/tcpdump"
+    PATH="$work/fakes:$PATH"
+    unset -f sleep
+    rig_capture_start "$work" en0 || { echo "did not start: $(cat "$work/tcpdump.err")"; exit; }
+    [ -s "$work/packets.txt" ] && echo "text while it runs;"
+    sudo -n kill -TERM "$rig_capture_pid"
+    rig_capture_stop
+    [ "$(cat "$work/packets.txt")" = "$curl_out" ] || echo "no text at the end;"
+    [ ! -e "$work/packets.pcapng" ] || echo "the packets are kept;"
+    grep -q -- '-i pktap,en0 .*-w -' "$work/tcpdump.args" || echo "not to a file: $(cat "$work/tcpdump.args");"
+    rig_capture_lost "$work"
+  )
+}
+got="$(capture_with '0 packets dropped by kernel\n' '')|$(capture_with '7 packets dropped by kernel\n' '')|$(capture_with '0 packets dropped by kernel\n' 'tcpdump: truncated dump file\n')|$(capture_with '' '' | cut -c1-49)"
+want="|the capture lost 7 packets, and any of them could be the app's|the capture was cut short: tcpdump: truncated dump file|the capture did not say how many packets it lost:"
+if [ "$got" = "$want" ]; then
+  pass "1600 AC-2: the packets are saved as they come, read as text at the end, and not kept"
+else
+  fail "1600 AC-2: the packets are saved as they come, read as text at the end, and not kept (got: $got)"
+fi
+# AC-4: both scripts capture through the one file, and neither starts tcpdump by itself.
+if [ "$(grep -lE '^[^#]*tcpdump -' "$root"/scripts/*.sh | sed 's|.*/||' | grep -v '^test-' | tr '\n' ' ')" = "rig-capture.sh " ] \
+  && [ "$(grep -lE '^[^#]*rig_capture_lost ' "$root"/scripts/rig-e2e-lib.sh "$root"/scripts/rig-app-start.sh | grep -c .)" = 2 ]; then
+  pass "1600 AC-4: the app start check follows the same rule, through the same capture"
+else
+  fail "1600 AC-4: the app start check follows the same rule, through the same capture"
+fi
 # Issue 1496, AC-2: the first half's end check reads the same, and the tools the app started, which
 # the whole run reads in the_apps_tools_are_the_systems, a test of the second half.
 first_half_end() { # packets, tools that ran -> the test's line
@@ -1802,6 +1860,7 @@ first_half_end() { # packets, tools that ran -> the test's line
     pid=4242
     echo "$calls" > "$work/data/google-calls.jsonl"
     printf '%s\n' "$1" > "$work/packets.txt"
+    printf '%b' "$lost_none" > "$work/tcpdump.err"
     printf '%s' "$2" > "$work/other-tools.txt"
     capture_pid=1
     capture_stop() { capture_pid=""; }
@@ -1948,6 +2007,7 @@ earlier_starts() { # earlier Keychain count, earlier record, last record -> the 
     printf '%s\n' "$2" | grep . > "$work/slow/data/google-calls.jsonl"
     printf '%s\n' "$3" | grep . > "$work/two/data/google-calls.jsonl"
     printf '%s\n' "$curl_out" > "$work/packets.txt"
+    printf '%b' "$lost_none" > "$work/tcpdump.err"
     capture_pid=1
     capture_stop() { capture_pid=""; }
     curl() { echo 0; }
