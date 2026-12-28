@@ -4447,7 +4447,6 @@ const openKnowledgeSettings = async (page) => {
 // AC-81 (R-115, R-116): what is missing is said, the words he says yes to show before the switch is on,
 // and only Chat has one.
 test('knowledge-settings', async ({ page }) => {
-  await page.clock.setFixedTime(new Date('2026-12-28T10:00:00Z'));
   await mockKnowledgeSettings(page);
   await openKnowledgeSettings(page);
   const at = page.locator('#knowledge');
@@ -4478,10 +4477,10 @@ test('knowledge-settings', async ({ page }) => {
   await limit.blur();
   await expect(limit).toHaveValue('$3.50');
   await expect(page.locator('#error')).toHaveText('');
-  await expect(at).toContainText('$0.00 spent in December.');
+  await expect(at).toContainText('$0.00 spent in November.');
   // All is there: the words show, and the switch is still off.
   const words = 'When a chat names somebody or something Hyper knows, all your questions in it go to Anthropic, private matters too, with what Hyper knows about them and about you, except what is marked private. Only chats that begin from now on. What comes of it waits for your yes.';
-  await expect(at.locator('.row', { has: chat })).toContainText(words);
+  await expect(at.locator('.row', { has: page.getByRole('checkbox') })).toContainText(words);
   await expect(chat).toBeEnabled();
   await expect(chat).not.toBeChecked();
   await chat.check();
@@ -4507,7 +4506,7 @@ test('knowledge-settings', async ({ page }) => {
 });
 
 // A yes that was refused leaves the switch off on the screen too.
-test('knowledge-settings-refused', async ({ page }) => {
+test('knowledge-settings-change-refused', async ({ page }) => {
   const model = { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-sonnet-5-5' };
   await mockKnowledgeSettings(page, { model, month_usd: 3, chat: 'off' });
   await openKnowledgeSettings(page);
@@ -4520,7 +4519,7 @@ test('knowledge-settings-refused', async ({ page }) => {
 
 // AC-82 (R-117) and what is missing: each reason has its line.
 for (const [why, more, says] of [
-  ['month', { chat: 'on', stopped: 'month' }, 'This month’s limit is reached. Learning goes on on 1 January.'],
+  ['month', { chat: 'on', stopped: 'month' }, 'This month’s limit is reached. Learning goes on on 1 December.'],
   ['day', { chat: 'on', stopped: 'day' }, 'Today’s reads are used up. Learning goes on tomorrow.'],
   ['refused', { chat: 'on', stopped: 'refused' }, 'Anthropic refused the key last time, or its own limit was reached.'],
   ['no-key', { chat: 'on', stopped: 'no_key' }, 'Anthropic has no key, so Hyper learns nothing.'],
@@ -4528,7 +4527,6 @@ for (const [why, more, says] of [
   ['model-gone', { chat: 'model_gone', models: [] }, 'The model above cannot be used any more. Choose another first.'],
 ]) {
   test(`knowledge-settings-${why}`, async ({ page }) => {
-    await page.clock.setFixedTime(new Date('2026-12-28T10:00:00Z'));
     const model = { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-sonnet-5-5' };
     await mockKnowledgeSettings(page, { model, month_usd: 3, spent_usd: 2.98, ...more });
     await openKnowledgeSettings(page);

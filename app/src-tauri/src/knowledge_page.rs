@@ -8,12 +8,12 @@ use std::sync::{LazyLock, Mutex};
 use hyperme_core::config::{self, ConfigError, FromChat, SetLearning};
 use hyperme_core::knowledge::change::{From as Source, SourceKind};
 use hyperme_core::knowledge::page::Kind;
-use hyperme_core::traits::SecretStore;
+use hyperme_core::secrets::SecretStore;
 use hyperme_platform::knowledge_page::{
     self as page, Asks, Did, Do, Held, Say, Seen, Side, Stopped, What,
 };
 use hyperme_platform::learned::State;
-use hyperme_platform::questions::{App, rfc3339};
+use hyperme_platform::questions::rfc3339;
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 use time::OffsetDateTime;

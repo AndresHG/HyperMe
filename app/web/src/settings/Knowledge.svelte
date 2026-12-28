@@ -29,7 +29,7 @@
   });
   const set = (change: LearningChange) => read(commands.knowledgeSettingsSet(change));
 
-  const id = (m: { provider: string; model: string } | null) => (m ? JSON.stringify([m.provider, m.model]) : '');
+  const id = (m: { provider: string; model: string } | null | undefined) => (m ? JSON.stringify([m.provider, m.model]) : '');
   const listed = $derived(view?.models.some((m) => id(m) === id(view!.model)));
   function choose(value: string) {
     const [provider, model] = JSON.parse(value);
@@ -50,7 +50,8 @@
     const now = new Date();
     return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + more, 1)).toLocaleDateString('en-GB', { month: 'long', timeZone: 'UTC' });
   };
-  const spent = $derived(view && (view.month_usd !== null || view.spent_usd > 0) ? `${money(view.spent_usd)} spent in ${month(0)}. ` : 'In dollars. ');
+  const cost = $derived(view?.spent_usd ?? 0);
+  const spent = $derived(view?.month_usd != null || cost > 0 ? `${money(cost)} spent in ${month(0)}. ` : 'In dollars. ');
   const ready = $derived(view?.chat === 'on' || view?.chat === 'off');
   const name = $derived(view?.model?.provider_name ?? '');
   const FIRST: Record<string, string> = {
@@ -88,8 +89,9 @@
       <div class="row" data-words="knowledge learning model provider">
         <div class="what">
           Model<small
-            >Reads what is turned on below, and writes down the facts.{#if view && !view.models.length}
-              None of your providers with a key can do it yet.{/if}</small
+            >Reads what is turned on below, and writes down the facts.{view && !view.models.length
+              ? ' None of your providers with a key can do it yet.'
+              : ''}</small
           >
         </div>
         {#key answers}
@@ -105,7 +107,7 @@
         {#key answers}
           <input
             type="text" class="ui-field limit" inputmode="decimal" placeholder="$" aria-label="Monthly limit in dollars" autocomplete="off"
-            value={view && view.month_usd !== null ? money(view.month_usd) : ''} onchange={limit}
+            value={view?.month_usd != null ? money(view.month_usd) : ''} onchange={limit}
           />
         {/key}
       </div>

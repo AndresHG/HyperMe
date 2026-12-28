@@ -171,6 +171,9 @@ export const commands = {
 	knowledgeLeft: (options?: InvokeOptions) => __TAURI_INVOKE<null>("knowledge_left", undefined, options),
 	/**  Show in Finder. It makes no folder (R-113). */
 	knowledgeReveal: (options?: InvokeOptions) => __TAURI_INVOKE<null>("knowledge_reveal", undefined, options),
+	/**  Settings, Knowledge (R-115). */
+	knowledgeSettings: (options?: InvokeOptions) => __TAURI_INVOKE<KnowledgeSettings_Serialize>("knowledge_settings", undefined, options),
+	knowledgeSettingsSet: (set: LearningChange_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<KnowledgeSettings_Serialize>("knowledge_settings_set", { set }, options),
 	/**  Everything that forgetting this fact would erase, and what it would not. Erases nothing. */
 	knowledgeForgetCard: (fact: string, options?: InvokeOptions) => __TAURI_INVOKE<ForgetSays_Serialize>("knowledge_forget_card", { fact }, options),
 	/**  The user's yes to the card with this number, with the choices they ticked. */
@@ -2732,6 +2735,34 @@ export type KeysView = {
 	cleanup: boolean,
 };
 
+export type KnowledgeSettings = KnowledgeSettings_Serialize | KnowledgeSettings_Deserialize;
+
+export type KnowledgeSettings_Deserialize = {
+	/**  Where the folder is, in words, and whether it is there yet. */
+	folder: string,
+	made: boolean,
+	models: LearnModel[],
+	/**  The one chosen, which may not be among them any more. */
+	model?: LearnModel | null,
+	month_usd?: number | null,
+	spent_usd: number | null,
+	chat: LearnsFromChat,
+	stopped?: LearningStopped | null,
+};
+
+export type KnowledgeSettings_Serialize = {
+	/**  Where the folder is, in words, and whether it is there yet. */
+	folder: string,
+	made: boolean,
+	models: LearnModel[],
+	/**  The one chosen, which may not be among them any more. */
+	model: LearnModel | null,
+	month_usd: number | null,
+	spent_usd: number | null,
+	chat: LearnsFromChat,
+	stopped: LearningStopped | null,
+};
+
 export type KnowledgeView = KnowledgeView_Serialize | KnowledgeView_Deserialize;
 
 export type KnowledgeView_Deserialize = {
@@ -2745,6 +2776,8 @@ export type KnowledgeView_Deserialize = {
 	unread: number,
 	missing: string[],
 	not_gone: NotForgotten_Deserialize[],
+	/**  Learning from Chat is on. */
+	learns: boolean,
 };
 
 export type KnowledgeView_Serialize = {
@@ -2758,6 +2791,8 @@ export type KnowledgeView_Serialize = {
 	unread: number,
 	missing: string[],
 	not_gone: NotForgotten_Serialize[],
+	/**  Learning from Chat is on. */
+	learns: boolean,
 };
 
 export type KnownPage = {
@@ -2772,6 +2807,13 @@ export type LaterView = {
 	todos: number[],
 	/**  Empty while closed. */
 	choices: RemindChoice[],
+};
+
+/**  A model that can write down facts, of a provider the user has a key for (R-83). */
+export type LearnModel = {
+	provider: string,
+	provider_name: string,
+	model: string,
 };
 
 /**
@@ -2816,6 +2858,28 @@ export type LearnedFact_Serialize = {
 	names: FactName_Serialize[],
 	replaced: string | null,
 };
+
+export type LearningChange = LearningChange_Serialize | LearningChange_Deserialize;
+
+export type LearningChange_Deserialize = 
+/**  With the provider and the model whose names were on the screen. */
+{ set: "chat_on"; provider: string; model: string } | { set: "chat_off" } | { set: "model"; provider: string; model: string } | 
+/**  Dollars a month; `None` when the field is emptied. */
+{ set: "month"; usd?: number | null };
+
+export type LearningChange_Serialize = 
+/**  With the provider and the model whose names were on the screen. */
+{ set: "chat_on"; provider: string; model: string } | { set: "chat_off" } | { set: "model"; provider: string; model: string } | 
+/**  Dollars a month; `None` when the field is emptied. */
+{ set: "month"; usd: number | null };
+
+/**  Why it learns nothing though it is on (R-117). */
+export type LearningStopped = "month" | "day" | "refused" | 
+/**  The key of its provider was taken away. */
+"no_key";
+
+/**  Whether Hyper learns from Chat, and if not, what is missing first. */
+export type LearnsFromChat = "on" | "off" | "no_model" | "model_gone" | "no_limit" | "no_chats";
 
 /**  The microphone level while recording, 0 to 1. */
 export type Level = number | null;
@@ -3541,6 +3605,8 @@ export type SettingsView_Deserialize = {
 	commands?: CommandsView_Deserialize | null,
 	setup: SetupView_Deserialize,
 	version: string,
+	/**  Settings has the Knowledge page (spec 12, R-105). */
+	knowledge: boolean,
 	/**  The native bubble is on screen (macOS): General shows "Reset position" (spec 391, R-11). */
 	bubble: boolean,
 };
@@ -3565,6 +3631,8 @@ export type SettingsView_Serialize = {
 	commands: CommandsView_Serialize | null,
 	setup: SetupView_Serialize,
 	version: string,
+	/**  Settings has the Knowledge page (spec 12, R-105). */
+	knowledge: boolean,
 	/**  The native bubble is on screen (macOS): General shows "Reset position" (spec 391, R-11). */
 	bubble: boolean,
 };
