@@ -581,7 +581,7 @@ async fn kept_and_not_yet_there() {
     fact[0].1.accept("ana", false);
     store.accept(&fact, "yes").unwrap();
     let stops = Stops {
-        left: 1,
+        left: 2,
         after: false,
     };
     let mut folder = KnowledgeStore::with_disk(path(&mac, ""), "this-mac", stops);

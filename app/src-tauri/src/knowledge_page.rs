@@ -109,7 +109,7 @@ pub struct FactName {
 #[derive(Serialize, specta::Type)]
 pub struct LearnedFact {
     seen: SeenFact,
-    at_ms: f64,
+    at_ms: i64,
     page: String,
     /// `current`, `replaced` or `wrong`.
     state: &'static str,
@@ -315,7 +315,7 @@ fn learned(learned: page::Learned) -> LearnedFact {
             ends: None,
             against: None,
         },
-        at_ms: at as f64 * 1000.0,
+        at_ms: at * 1000,
         page: row.page.0,
         state: match row.state {
             State::Current => "current",

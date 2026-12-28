@@ -82,6 +82,10 @@
       if (mine !== loads) return;
       view = read;
       error = '';
+      // What was kept and is on its page now shows below, with its own Undo.
+      for (const [key, note] of Object.entries(notes)) {
+        if (note.item && note.undo === null && read.learned.some((f) => f.seen.fact === key)) delete notes[key];
+      }
       // The open fact went away: it was taken back, or its page changed.
       if (openId && !read.learned.some((f) => f.seen.fact === openId)) openId = null;
     } catch (e) {
@@ -111,9 +115,14 @@
       error = String(e);
     }
     busy = false;
-    // The button that was pressed is gone: the keyboard goes on from its row. A sheet keeps its own.
+    await focusRow(key);
+  }
+
+  /** The button that was pressed is gone: the keyboard goes on from its row, and never from another
+   *  button of it, which a held Enter would press. A sheet keeps its own. */
+  async function focusRow(key: string) {
     await tick();
-    if (!openId && document.activeElement === document.body) document.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"] button`)?.focus();
+    if (!openId && document.activeElement === document.body) document.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus();
   }
 
   const answer = (row: WaitingFact, done: string, say: RowAnswer, more?: string) =>
@@ -128,7 +137,10 @@
     busy = true;
     try {
       const did = await commands.knowledgeTakeBack(note.undo);
-      if (did.what === 'done') delete notes[key];
+      // Not taken back everywhere, or not now: it can be pressed again (R-111).
+      if (did.left.length) notes[key] = { ...note, text: `Not taken back everywhere. It may still stand on: ${did.left.join(', ')}` };
+      else if (did.what === 'done') delete notes[key];
+      else if (did.what === 'no_history') notes[key] = { ...note, text: 'History cannot be read, so it was not taken back' };
       else notes[key] = { ...note, undo: null, text: ENDS[did.what] || note.text };
       await load();
       changed();
@@ -136,6 +148,7 @@
       error = String(e);
     }
     busy = false;
+    await focusRow(key);
   }
 
   async function keepAll() {
@@ -243,14 +256,14 @@
       <div class="head">
         <h2>Waiting for you</h2>
         <span class="meta" role="status">{kept}</span>
-        {#if together.length >= SHOWN}<Button size="small" disabled={busy} onclick={keepAll}>Keep all</Button>{/if}
+        {#if together.length >= SHOWN}<Button size="small" disabled={busy} onclick={keepAll}>Keep all {together.length}</Button>{/if}
       </div>
     {/if}
     {#if items.length}
       <div class="card" id="knowledge-waiting">
         {#each onScreen as item (item.key)}
           {@const still = waiting.some((w) => w.key === item.key)}
-          <div class="row top" data-key={item.key}>
+          <div class="row top" data-key={item.key} tabindex="-1">
             {#if item.row}
               {@const row = item.row}
               {@const asks = row.asks}
@@ -333,11 +346,13 @@
               <span class="fact">{#if fact.state === 'current'}{fact.seen.words}{:else}<s>{fact.seen.words}</s>{/if}{#if fact.private}<span class="tag">Private</span>{/if}</span>
               <span class="meta"><b>{fact.page}</b> · {fact.source ? from(fact.source) : 'you told Hyper'}</span>
               <!-- A press on what the note offers is not a press on the row. -->
-              <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-              <span onclick={(e) => e.stopPropagation()}>{@render note(fact.seen.fact)}</span>
+              {#if notes[fact.seen.fact] && !notes[fact.seen.fact]?.item}
+                <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+                <span onclick={(e) => e.stopPropagation()}>{@render note(fact.seen.fact)}</span>
+              {/if}
             </span>
             {#if fact.state === 'current'}
-              {#if !notes[fact.seen.fact]?.undo}<Button size="small" disabled={busy} onclick={(e: MouseEvent) => { e.stopPropagation(); act(fact, 'Taken back', { act: 'undo' }); }}>Undo</Button>{/if}
+              {#if !(notes[fact.seen.fact]?.undo && !notes[fact.seen.fact]?.item)}<Button size="small" disabled={busy} onclick={(e: MouseEvent) => { e.stopPropagation(); act(fact, 'Taken back', { act: 'undo' }); }}>Undo</Button>{/if}
             {:else}
               <span class="tag">{fact.state === 'wrong' ? 'Wrong' : 'Replaced'}</span>
             {/if}
@@ -359,6 +374,7 @@
       <h2>Hyper knows</h2>
       <p class="words">{#if fact.state === 'current'}{fact.seen.words}{:else}<s>{fact.seen.words}</s>{/if}</p>
       <p class="meta">On the page of {fact.page} · {fact.state}</p>
+      {#if error}<p class="error" role="alert">{error}</p>{/if}
       {@render note(fact.seen.fact)}
       <h2>Where it comes from</h2>
       <p><q>{fact.said}</q></p>
@@ -373,7 +389,7 @@
         <h2>Names in it</h2>
         {#each fact.names as name, n (n)}
           {@const key = `name ${n}`}
-          <p class="name">
+          <p class="name to">
             <span>{name.page ? `${name.said} → ${name.page.name}` : name.said}{#if name.why}<span class="meta">{` · ${name.why}`}</span>{/if}</span>
             {#if fact.state === 'current'}
               {#if name.page}
@@ -425,6 +441,7 @@
   .row:last-child { border-bottom: 0; }
   .row.top { align-items: flex-start; }
   .row.press:hover { background: var(--color-hover); }
+  .row.press:active { background: var(--color-pressed); }
   .time { color: var(--color-label-secondary); font-size: var(--text-subheadline); flex: none; width: 36px; }
   .what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); overflow-wrap: anywhere; }
   .fact { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
@@ -442,6 +459,8 @@
   .details p { margin: 0 0 var(--space-1); }
   .words { font-size: var(--text-title3); line-height: var(--leading-title3); -webkit-user-select: text; user-select: text; }
   .name { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+  .name.to { justify-content: flex-start; }
+  .name.to :global(button) { color: var(--color-accent-text); }
   .acts { display: grid; grid-template-columns: 96px 1fr; gap: var(--space-2) var(--space-3); align-items: center; }
   .foot { display: flex; justify-content: flex-end; margin-top: var(--space-4); }
 </style>

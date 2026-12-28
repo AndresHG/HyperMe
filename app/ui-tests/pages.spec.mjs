@@ -4439,7 +4439,7 @@ test('knowledge', async ({ page }) => {
   const row = (key) => page.locator(`#knowledge-waiting > [data-key="${key}"]`);
   const button = (at, name) => at.getByRole('button', { name, exact: true });
   await expect(rows).toHaveCount(3);
-  await expect(button(page, 'Keep all')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Keep all/ })).toHaveCount(0);
   await expect(page).toHaveScreenshot('home-knowledge.png');
   expect(await layoutProblems(page)).toEqual([]);
   await button(page, 'Show all 8').click();
@@ -4457,7 +4457,7 @@ test('knowledge', async ({ page }) => {
   await expect(row('d1 d2')).toContainText('You told Hyper, 3 November');
   await expect(row('d1 d2')).toContainText('Chat, yesterday · now that Acme pays in 60 days');
   // Keep all takes neither a private one nor one that ends another.
-  await button(page, 'Keep all').click();
+  await button(page, 'Keep all 3').click();
   expect((await asked(page, 'knowledge_keep_all'))[0].seen.map((s) => s.fact)).toEqual(['w5', 'w6', 'w7']);
   await expect(page.locator('.head')).toContainText('Kept 3');
   // The yes carries what it ends.
@@ -4467,7 +4467,11 @@ test('knowledge', async ({ page }) => {
   await expect(row('w1')).toContainText('Kept, on a new page of Kim Sample');
   await button(row('w2'), 'Someone else…').click();
   await expect(page.getByRole('textbox', { name: 'Whose page' })).toBeFocused();
-  await page.keyboard.type('alex s');
+  await page.keyboard.type('alex');
+  await expect(row('w2').locator('.pick').getByRole('button', { name: 'Alex Sample' })).toBeVisible();
+  await expect(page).toHaveScreenshot('home-knowledge-someone-else.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.keyboard.type(' s');
   await button(row('w2'), 'Alex Sample').click();
   await expect(row('w2')).toContainText('Kept, on the page of Alex Sample');
   await button(row('w3'), 'Keep as private').click();
@@ -4487,6 +4491,7 @@ test('knowledge-wrong-click', async ({ page }) => {
   const before = await keys();
   await rows.nth(1).getByRole('button', { name: 'Discard' }).click();
   await expect(rows.nth(1)).toContainText('Discarded');
+  await expect(rows.nth(1)).toBeFocused();
   await expect(rows.nth(1).getByRole('button')).toHaveText(['Undo']);
   await rows.nth(0).getByRole('button', { name: 'Discard' }).click();
   await expect(rows.nth(0)).toContainText('Discarded');
@@ -4500,6 +4505,16 @@ test('knowledge-wrong-click', async ({ page }) => {
   await expect(rows.nth(7)).toContainText('“Pays in 60 days” is right');
   const [choice] = await asked(page, 'knowledge_choose');
   expect([choice.right.fact, choice.other.fact, choice.both]).toEqual(['d2', 'd1', false]);
+  // An Undo that did not work says so, and can be pressed again.
+  for (const [did, words] of [
+    [{ what: 'done', undo: null, left: ['Acme'] }, 'Not taken back everywhere. It may still stand on: Acme'],
+    [{ what: 'no_history', undo: null, left: [] }, 'History cannot be read, so it was not taken back'],
+  ]) {
+    await page.evaluate((did) => (window.__knowledgeSays = { knowledge_take_back: did }), did);
+    await rows.nth(7).getByRole('button', { name: 'Undo' }).click();
+    await expect(rows.nth(7).getByRole('status')).toContainText(words);
+    await expect(rows.nth(7).getByRole('button', { name: 'Undo' })).toBeEnabled();
+  }
   // Its chat was deleted before the Undo.
   await page.evaluate(() => (window.__knowledgeSays = { knowledge_take_back: { what: 'chat_gone', undo: null, left: [] } }));
   await rows.nth(7).getByRole('button', { name: 'Undo' }).click();
@@ -4554,11 +4569,14 @@ test('knowledge-fact', async ({ page }) => {
   await sheet.getByRole('button', { name: 'Wrong' }).click();
   await expect(sheet).toHaveCount(0);
   await expect(row('l2')).toContainText('Crossed out');
+  await expect(page).toHaveScreenshot('home-knowledge-wrong.png');
   await row('l2').getByRole('button', { name: 'Undo' }).click();
   await expect(sheet).toHaveCount(0);
   await expect(row('l2')).not.toContainText('Crossed out');
   // The private mark is taken off only here, and the page says when the words stay out all the same.
   await row('l4').click();
+  await expect(sheet).toContainText('Not used in drafts or summaries.');
+  await expect(page).toHaveScreenshot('home-knowledge-private.png');
   await sheet.getByRole('button', { name: 'Not private' }).click();
   await expect(sheet).toContainText('Not marked private, but its words are about something private');
   await expect(sheet.getByRole('status')).toContainText('No longer private');
@@ -4568,6 +4586,30 @@ test('knowledge-fact', async ({ page }) => {
   await page.keyboard.press('Enter');
   await expect(row('l1')).toHaveCount(0);
   await expect(sheet).toHaveCount(0);
+});
+
+// The smallest Home, with long words; and an error is said in the open fact, not behind it.
+test('knowledge-small', async ({ page }) => {
+  await mockKnowledge(page);
+  await page.addInitScript(() => {
+    const [first] = window.__knowledge.learned;
+    first.page = 'Ayuntamiento de Villanueva del Ejemplo y alrededores';
+    first.seen.words = 'Prefiere que las reuniones de seguimiento sean por la tarde, después de comer, y nunca los viernes si se puede evitar';
+    first.names = [{ said: 'Ayuntamiento de Villanueva', page: { id: 'v', name: first.page }, why: 'the only company that fits' }];
+    window.__knowledge.waiting = [];
+    window.__knowledge.disagree = [];
+  });
+  await open(page, 'home.html#knowledge', { width: 720, height: 480 });
+  await expect(page).toHaveScreenshot('home-knowledge-small.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.locator('.press[data-key="l1"]').click();
+  const sheet = page.locator('#knowledge-fact');
+  await page.evaluate(() => (window.__mockOverrides.knowledge_act = () => { throw 'Your knowledge folder cannot be read'; }));
+  await sheet.getByRole('button', { name: 'Not this one' }).click();
+  await expect(sheet.getByRole('alert')).toHaveText('Your knowledge folder cannot be read');
+  await expect(page).toHaveScreenshot('home-knowledge-small-fact.png');
+  expect(await layoutProblems(page, '.sheet')).toEqual([]);
+  expect(await edgeProblems(page)).toEqual([]);
 });
 
 // AC-80, R-113, R-114, R-106.
