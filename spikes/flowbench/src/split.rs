@@ -85,6 +85,23 @@ pub struct Setup {
     pub option: String,
     pub router: Router,
     pub fields: Candidate,
+    /// Asked with the knowledge base's `remember` tool, in [`Options::remember_world`].
+    pub remember: bool,
+}
+
+impl Setup {
+    /// This setup as `--remember`'s arm C, or, with `on` false, its arm A.
+    pub fn in_arm(mut self, on: bool) -> Setup {
+        let (arm, with) = if on {
+            ("C", "remember")
+        } else {
+            ("A", "no remember")
+        };
+        self.option = arm.to_owned();
+        self.label = format!("{}, {with}", self.label);
+        self.remember = on;
+        self
+    }
 }
 
 /// The option a setup stands for: `router` is stage 2's spec, `None` when joined.
@@ -162,6 +179,7 @@ pub fn setup(spec: &str, http: &reqwest::Client) -> Result<Setup> {
         label,
         router,
         fields,
+        remember: false,
     })
 }
 
@@ -371,6 +389,8 @@ pub struct Outcome {
 
 pub struct Options<'a> {
     pub world: &'a World,
+    /// `--remember`: the world of its setups that offer the tool. Every run then asks every case.
+    pub remember_world: Option<&'a World>,
     pub fixtures: &'a [Fixture],
     pub setups: &'a [Setup],
     pub skipped: &'a [String],
@@ -387,6 +407,15 @@ pub struct Options<'a> {
     pub dictionary_terms: usize,
     /// Stop asking once the calls' price passes this many USD (AC-14's paid run); None: no cap.
     pub cap_usd: Option<f64>,
+}
+
+impl<'a> Options<'a> {
+    fn world_of(&self, setup: &Setup) -> &'a World {
+        match self.remember_world {
+            Some(world) if setup.remember => world,
+            _ => self.world,
+        }
+    }
 }
 
 /// #1037, AC-14: the dictionary line the app puts in a command's context. As the app does
@@ -432,7 +461,7 @@ async fn one(
     shared: &Shared,
     choices: &[(String, String)],
 ) -> Outcome {
-    let world = opts.world;
+    let world = opts.world_of(setup);
     let stage2 = Stage2 {
         router: &setup.router,
         shared,
@@ -494,7 +523,7 @@ async fn one(
         _ => None,
     };
     let scored = score(fixture, &understood, &context);
-    let routed = stage2::routed(opts.world, fixture);
+    let routed = stage2::routed(world, fixture);
     Outcome {
         id: fixture.id.clone(),
         run,
@@ -566,7 +595,8 @@ pub async fn run(opts: Options<'_>) -> Result<(String, String)> {
                     break 'runs;
                 }
             }
-            if run > 1 && !stage2::routed(opts.world, fixture) {
+            let every_run = opts.remember_world.is_some();
+            if run > 1 && !every_run && !stage2::routed(opts.world, fixture) {
                 continue;
             }
             let shared: Shared = Mutex::new(HashMap::new());
@@ -706,6 +736,12 @@ connections opened before the run. The app's deadline from key release to the ca
             "Dictionary: the built-in name and {n} terms from --dictionary, the app's line.\n\n"
         ),
     });
+    if opts.remember_world.is_some() {
+        out.push_str(
+            "With --remember every run asks every case. A has no `remember` tool, so a fact cannot be \
+right there; judge/remember_rule.py applies the decision rule to the calls.\n\n",
+        );
+    }
     for line in opts.skipped {
         out.push_str(&format!("Not run: {line}.\n\n"));
     }
@@ -922,6 +958,7 @@ mod tests {
     fn options<'a>(world: &'a World, setups: &'a [Setup]) -> Options<'a> {
         Options {
             world,
+            remember_world: None,
             fixtures: &[],
             setups,
             skipped: &[],
@@ -955,6 +992,7 @@ mod tests {
             option: "a, joined".to_owned(),
             router: Router::Joined,
             fields: chat(&base),
+            remember: false,
         }];
         let fixtures = [routed_case(), routed_case()];
         let mut opts = options(&world, &setups);
@@ -964,6 +1002,66 @@ mod tests {
         assert_eq!(handle.await.unwrap().len(), 2);
         assert_eq!(calls.lines().count(), 1, "{calls}");
         assert!(report.contains("Stopped at the cap"), "{report}");
+    }
+
+    // specs/12-knowledge-base/remember-or-todo.md: arm C offers `remember` and arm A does not, a
+    // keyword's case is asked in every run, and the calls keep what the model itself chose.
+    #[tokio::test]
+    async fn remember_asks_every_case_in_both_arms() {
+        let (without, with) = (
+            world(),
+            stage2::owner_world_in(false).unwrap().with_remember(),
+        );
+        let owed = r#"{"sentence": "we owe Kim an answer", "about": {"said": "we"}, "kind": "commitment", "sensitive": false}"#;
+        let task = r#"{"tasks": [{"title": "we owe Kim an answer"}]}"#;
+        let warm = || testserver::ok("application/json", r#"{"data": []}"#);
+        let mut fixture = routed_case();
+        fixture.text = "Hyper, remember that we owe Kim an answer".to_owned();
+        fixture.tasks = None;
+        let answers = |tool, body| vec![warm(), tool_answer(tool, body), tool_answer(tool, body)];
+        let (a, a_asked) = testserver::serve(answers("add_tasks", task)).await;
+        let (c, c_asked) = testserver::serve(answers("remember", owed)).await;
+        let arm = |base: &str, on| {
+            Setup {
+                label: "joined".to_owned(),
+                option: "a, joined".to_owned(),
+                router: Router::Joined,
+                fields: chat(base),
+                remember: false,
+            }
+            .in_arm(on)
+        };
+        let setups = [arm(&a, false), arm(&c, true)];
+        let fixtures = [fixture];
+        assert!(!stage2::routed(&with, &fixtures[0]));
+        let mut opts = options(&without, &setups);
+        opts.remember_world = Some(&with);
+        opts.fixtures = &fixtures;
+        opts.runs = 2;
+        let (_, calls) = run(opts).await.unwrap();
+        for (asked, offered) in [(a_asked, false), (c_asked, true)] {
+            for request in &asked.await.unwrap()[1..] {
+                assert_eq!(request.contains(r#""remember""#), offered);
+            }
+        }
+        let calls: Vec<Value> = calls
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(calls.len(), 4);
+        for call in calls {
+            let raw = if call["option"] == "C" {
+                "remember"
+            } else {
+                "add_tasks"
+            };
+            assert_eq!(call["call"]["tool"], raw);
+            // R-134: what we owe ends as a to-do all the same.
+            assert_eq!(
+                (&call["tool"], &call["verdict"]),
+                (&json!("add_tasks"), &json!("right"))
+            );
+        }
     }
 
     // A cap the bench cannot count is refused before any call.
@@ -977,6 +1075,7 @@ mod tests {
             option: "a, joined".to_owned(),
             router: Router::Joined,
             fields,
+            remember: false,
         }];
         let mut opts = options(&world, &setups);
         opts.cap_usd = Some(2.0);
@@ -999,6 +1098,7 @@ mod tests {
             option: "a, joined".to_owned(),
             router: Router::Joined,
             fields: chat(&base),
+            remember: false,
         }];
         let (line, n) = dictionary_line(Some("# terms\nKubernetes\nZentrix: sentrix\n")).unwrap();
         assert_eq!(n, 2);
@@ -1048,6 +1148,7 @@ mod tests {
             option: "a, joined".to_owned(),
             router: Router::Joined,
             fields: chat(&base),
+            remember: false,
         }];
         let opts = options(&world, &setups);
         let shared = Mutex::new(HashMap::new());
@@ -1087,6 +1188,7 @@ mod tests {
                 option: "a, joined".to_owned(),
                 router: Router::Joined,
                 fields: chat(&base),
+                remember: false,
             },
             Setup {
                 label: "separate".to_owned(),
@@ -1096,6 +1198,7 @@ mod tests {
                     model: Box::new(chat(&base)),
                 },
                 fields: chat(&base),
+                remember: false,
             },
         ];
         let opts = options(&world, &setups);
@@ -1133,6 +1236,7 @@ mod tests {
                 model: Box::new(chat(&base)),
             },
             fields: chat(&base),
+            remember: false,
         };
         let setups = [setup("one"), setup("two")];
         let opts = options(&world, &setups);
@@ -1169,6 +1273,7 @@ mod tests {
             option: "a, joined".to_owned(),
             router: Router::Joined,
             fields: chat(&base),
+            remember: false,
         }];
         let opts = options(&world, &setups);
         let shared = Mutex::new(HashMap::new());

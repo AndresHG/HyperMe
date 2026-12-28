@@ -592,6 +592,22 @@ target/release/flowbench --runs 3 --in-mail --joined-context --commands-file thr
   --split sep:same+anthropic-messages:claude-haiku-5-5:low
 ```
 
+## 9d. "Remember": a to-do or a fact (spec 12)
+
+`--remember` asks every `--split` setup twice: arm A without the knowledge base's `remember` tool, arm C with it. Every run asks
+every case. The set is `remember.json` (68 invented cases, half of them only to judge) beside the 480 of section 9c, and the
+decision rule, written before any run, is in `specs/12-knowledge-base/remember-or-todo.md`. Only the owner starts the paid run:
+3,288 calls, about 1.25 USD, hard stop at 3.
+
+```sh
+target/release/flowbench --remember --runs 3 --pace-ms 300 --cap-usd 3 \
+  --commands-file remember.json --commands-file commands.json --commands-file routing.json \
+  --commands-file wide.json --split joined:anthropic-messages:claude-haiku-5-5:low
+python3 judge/remember_rule.py target/split.jsonl remember.json commands.json routing.json wide.json
+```
+
+`judge/remember_rule.py --self-test` checks the rule on made-up answers, with no key.
+
 ### OpenRouter, one host per model (issue #1074)
 
 - **Why a relay.** The app's chat client cannot send OpenRouter's routing fields. With
