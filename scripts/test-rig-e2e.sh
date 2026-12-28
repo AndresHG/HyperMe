@@ -2268,7 +2268,8 @@ for words in "$MEET_LIVE" "$MEET_ME_LATER"; do
   meet_says_of 1 "the end of '$words' is found" : kept_as data/live.txt "$(awk '{ print toupper($(NF - 1) " " $NF) }' <<< "$words")"
 done
 meet_says_of 0 "words that nobody said live are not taken for them" : kept_as data/live.txt "$MEET_THEM"
-meet_says_of 1 "live words that were sent are seen" 'said="{\"1\":[\"{the kettle belongs\"]}"' meet_live_kept
+meet_says_of 1 "live words that were sent are seen" 'said="{\"1\":{\"chat\":[\"{The Kettle\"]}}"' meet_live_kept
+meet_says_of 0 "a request with other words is not taken for them" 'said="{\"1\":{\"chat\":[\"{The ferry\"]}}"' meet_live_kept
 meet_says_of 1 "requests that cannot be read are no proof about live words" 'said=""' meet_live_kept
 elsewhere() { kept_as data/hyperme.sqlite3 "$MEET_LIVE" > /dev/null; meet_live_elsewhere; }
 meet_says_of 0 "once read, the words are in the store" "$live_store" elsewhere

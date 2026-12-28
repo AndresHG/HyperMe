@@ -12149,13 +12149,14 @@ sleeps upstairs
 the kettle
 kettle belongs
 my neighbour"
+meet_sent_in_any_case() { rig_get /rig/said | jq -er --arg w "$1" '[.[][][] | select(ascii_downcase | contains($w))] | length' 2> /dev/null; }
 # meet_live_kept [grep options]: where any of it is, in a file or a request; nothing when it is nowhere.
 meet_live_kept() {
   local part
   while read -r part; do
     if [ -n "$(meet_in_files "$part" "$@")" ]; then echo "'$part' is in $(meet_in_files "$part" "$@" | tr '\n' ' ')"; return; fi
     # What is read after the call may be sent, where the user chose that.
-    if [ $# = 0 ] && [ "$(meet_sent "$part")" != 0 ]; then echo "'$part' was sent"; return; fi
+    if [ $# = 0 ] && [ "$(meet_sent_in_any_case "$part")" != 0 ]; then echo "'$part' was sent"; return; fi
   done <<< "$MEET_LIVE_PARTS"
 }
 # meet_live_elsewhere: the same once the text is there: in a file that is not the store, or in a table of it

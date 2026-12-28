@@ -525,12 +525,13 @@ mod tests {
             card: None,
             call: None,
         }));
-        live.sign(true);
         let running = live.clone();
         tauri::async_runtime::spawn(async move { running.run().await });
         let step = Duration::from_millis(50);
         let reads = async {
             while timeout(step, live.gone()).await.is_ok() {
+                // Said each time the sign is drawn, since a meeting that is new to it forgets it.
+                live.sign(true);
                 sleep(step).await;
             }
         };
