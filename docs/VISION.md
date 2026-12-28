@@ -133,7 +133,7 @@ before. Proposed, not decided by him: open source stays among the first things s
 | V-9 | People and companies | Facts save themselves; a new person or company, or a merge, waits for a yes |
 | V-10 | Storage and design | Markdown folder on the Mac in principle; research the best build (graph or not, links) and review it with the owner |
 | V-11 | First use | Asking it; better work and meeting prep with only the relevant knowledge, settled in the definition |
-| V-12 | When | 0.6, before 1.0 |
+| V-12 | When | 0.6, before 1.0. Amended: its core opens 0.5 (owner, 28 December 2026: "Sí, adelántala") |
 | V-13 | Deep runs, after 1.0 | Deep runs 0.4 and delegation 0.5 unchanged; after 1.0 all four directions wanted, order open |
 | V-14 | The story | Open with the vision, then what works today; claims only when earned; the name in branding |
 

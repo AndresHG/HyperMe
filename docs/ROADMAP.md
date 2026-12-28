@@ -5,7 +5,7 @@
 under way. On 26 November 2026 the owner also asked to start phase 2 work in parallel: see
 [the plan for phases 1 and 2](plans/2026-11-26-phases-1-2.md). The first public release still waits for both gates. The weeks of daily use in the gates are important checks, but development does not stop to wait for them (owner, 27 November 2026).
 
-Versions, dates and how a new ask finds its version: [RELEASES.md](RELEASES.md). The version order is set there: dictation (0.1), voice commands and the to-do list (0.2), email (0.3), meetings (0.4), agents (0.5), the personal knowledge base (0.6), then 1.0 (owner, 27 November 2026; 0.5 added by the owner, 21 December 2026; 0.6 on 22 December 2026, when memory and contexts moved before 1.0). Where the product is going and why: [VISION.md](VISION.md).
+Versions, dates and how a new ask finds its version: [RELEASES.md](RELEASES.md). The version order is set there: dictation (0.1), voice commands and the to-do list (0.2), email (0.3), meetings (0.4), agents (0.5), the personal knowledge base (0.6), then 1.0 (owner, 27 November 2026; 0.5 added by the owner, 21 December 2026; 0.6 on 22 December 2026, when memory and contexts moved before 1.0; the core of 0.6 opens 0.5 since 28 December 2026). Where the product is going and why: [VISION.md](VISION.md).
 
 ## Where we stand against Wispr Flow
 
