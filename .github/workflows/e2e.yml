@@ -205,6 +205,7 @@ jobs:
             ${{ runner.temp }}/e2e/*/data/google-calls.jsonl
             ${{ runner.temp }}/e2e/packets.txt
             ${{ runner.temp }}/e2e/tcpdump.err
+            ${{ runner.temp }}/e2e/bpf.txt
             ${{ runner.temp }}/e2e/shots
             ${{ runner.temp }}/e2e/reader
             ${{ runner.temp }}/e2e/panel

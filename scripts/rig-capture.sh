@@ -43,7 +43,8 @@ rig_capture_stop() {
     echo "it did not end in 20 s and was killed" >> "$rig_capture_dir/tcpdump.err"
   fi
   rig_capture_pid=""
-  tcpdump -k -n -r "$rig_capture_dir/packets.pcapng" > "$rig_capture_dir/packets.txt" 2> "$rig_capture_dir/read.err" || true
+  tcpdump -k -n -r "$rig_capture_dir/packets.pcapng" > "$rig_capture_dir/packets.txt" 2> "$rig_capture_dir/read.err" \
+    || echo "error: the packets could not all be read" >> "$rig_capture_dir/read.err"
   grep -v '^reading from ' "$rig_capture_dir/read.err" >> "$rig_capture_dir/tcpdump.err" || true
   # The text is the evidence that goes up; the packets themselves never do.
   rm -f "$rig_capture_dir/packets.pcapng"

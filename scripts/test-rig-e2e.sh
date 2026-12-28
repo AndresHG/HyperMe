@@ -1812,7 +1812,7 @@ fi
 # AC-2: the packets go to a file as they are and become text at the end; the file itself is not kept.
 # sudo and tcpdump are stand-ins: nothing is captured here.
 # shellcheck disable=SC2016,SC2033 # the stand-ins' own words; the real kill
-capture_with() { # <what tcpdump says when it is stopped> <what reading the file says> -> what the capture lacks
+capture_with() { # <what tcpdump says when it is stopped> <what reading the file says> [its exit] -> what the capture lacks
   (
     setup "capture-$RANDOM" > /dev/null
     mkdir -p "$work/fakes"
@@ -1821,7 +1821,7 @@ capture_with() { # <what tcpdump says when it is stopped> <what reading the file
 #!/bin/bash
 echo "\$*" >> "$work/tcpdump.args"
 case " \$* " in
-  *" -r "*) printf '%s\n' '$curl_out'; printf 'reading from PCAP-NG file\n$2' >&2 ;;
+  *" -r "*) printf '%s\n' '$curl_out'; printf 'reading from PCAP-NG file\n$2' >&2; exit ${3:-0} ;;
   *) trap 'printf "$1" >&2; exit 0' INT TERM; echo raw; while :; do /bin/sleep 0.1; done ;;
 esac
 FAKE
@@ -1838,8 +1838,8 @@ FAKE
     rig_capture_lost "$work"
   )
 }
-got="$(capture_with '0 packets dropped by kernel\n' '')|$(capture_with '7 packets dropped by kernel\n' '')|$(capture_with '0 packets dropped by kernel\n' 'tcpdump: truncated dump file\n')|$(capture_with '' '' | cut -c1-49)"
-want="|the capture lost 7 packets, and any of them could be the app's|the capture was cut short: tcpdump: truncated dump file|the capture did not say how many packets it lost:"
+got="$(capture_with '0 packets dropped by kernel\n' '')|$(capture_with '7 packets dropped by kernel\n' '')|$(capture_with '0 packets dropped by kernel\n' 'tcpdump: truncated dump file\n')|$(capture_with '0 packets dropped by kernel\n' 'tcpdump: unknown file format\n' 1)|$(capture_with '' '' | cut -c1-49)"
+want="|the capture lost 7 packets, and any of them could be the app's|the capture was cut short: tcpdump: truncated dump file|the capture was cut short: error: the packets could not all be read|the capture did not say how many packets it lost:"
 if [ "$got" = "$want" ]; then
   pass "1600 AC-2: the packets are saved as they come, read as text at the end, and not kept"
 else
