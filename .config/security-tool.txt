@@ -12,6 +12,7 @@ crates/hyperme-providers/examples/test_account.rs          6  its own ai.hyperme
 docs/RELEASING.md                                          1  the updater's key
 docs/results/2026-11-25-summary.md                         1  words about an old run
 docs/results/2026-12-04-linear-live-check-owner.md         1  its own ai.hyperme.livecheck
+rig/probe/run-claude-code.sh                               4  Claude Code's own entries, invented ones, on a GitHub-hosted runner only
 rig/rehearsal/fake-release.sh                              1  a stand-in, no Keychain
 scripts/release-macos.sh                                   1  the updater's key
 scripts/test-release-rehearsal.sh                          2  a stand-in's log
