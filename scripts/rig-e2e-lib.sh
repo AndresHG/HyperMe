@@ -94,6 +94,8 @@ tests="$tests remember_not_in_their_folder remember_unknown_name remember_a_fact
 # Spec 12 AC-57: a question in Chat teaches nothing with the switch off, and with it on puts a fact in
 # what waits; in the same start, in this order: each starts the app again, the second with the switch.
 tests="$tests learning_is_off learn_from_a_question"
+# Spec 12 AC-83: the Knowledge page, on the fact that the test before it left waiting.
+tests="$tests knowledge_page"
 # #1146: a key saved on the Language model page keeps its Works line, in a start of its own
 # (`keysave`, Automatic's config as `auto`'s) whose scored stand-in has no key until the test
 # saves it: no other start's test then sees that key.
@@ -1942,6 +1944,43 @@ learn_from_a_question() {
   fi
   clear_pill
   report learn_from_a_question "$why"
+}
+# knowledge_press <button> <list>: presses that button on the row of the Knowledge page with the fact,
+# in `#knowledge-waiting` or in `.press`, what was learned; fails while there is none.
+knowledge_press() {
+  [ "$(js home "const row = [...document.querySelectorAll('$2[data-key]')].find(r => r.innerText.includes('$LEARN_FACT'));
+    const b = row && [...row.querySelectorAll('button')].find(b => b.innerText.trim() === '$1' && !b.disabled);
+    if (b) b.click(); return !!b")" = true ]
+}
+# AC-83: Home says that the fact waits, Keep on the Knowledge page saves it on its page, and Undo takes
+# it off.
+knowledge_page() {
+  local why="" page="people/Alex Example.md"
+  if ! open_home home || ! until_n 15 page_has home "1 fact waits for you"; then
+    why="Home does not say that a fact waits: $(js home 'return document.body.innerText.slice(0, 300)')"
+  else
+    shot home knowledge-home-line
+    js home "document.querySelector('#facts-line a').click(); return true" > /dev/null
+    if ! until_n 15 page_has home "now that Alex Example $LEARN_FACT"; then
+      why="the page does not show the exact words: $(js home 'return location.hash + " " + document.body.innerText.slice(0, 300)')"
+    elif known_has "$page" "$LEARN_FACT"; then
+      why="the page of the folder had it before the yes"
+    else
+      shot home knowledge-waits
+      if ! knowledge_press Keep "#knowledge-waiting " || ! until_n 10 known_has "$page" "- $LEARN_FACT"; then
+        why="Keep did not save it on its page: $(js home 'return document.body.innerText.slice(0, 300)')"
+      elif [ "$(learn_waiting "$LEARN_FACT")" != "0 0" ]; then
+        why="it still waits after Keep: $(learn_waiting "$LEARN_FACT")"
+      elif ! until_n 10 knowledge_press Undo .press; then
+        why="no Undo on what was learned: $(js home 'return document.body.innerText.slice(0, 300)')"
+      elif ! until_n 10 known_lacks "$page" "$LEARN_FACT"; then
+        why="Undo left it on its page"
+      fi
+      shot home knowledge-undone
+    fi
+  fi
+  gone_home
+  report knowledge_page "$why"
 }
 
 # M-9 of docs/results/0-3-1-hands-on-steps.md, typed in the quick sheet's box: a question after
@@ -10555,7 +10594,7 @@ start_of() {
     a_long_dictation_is_pasted_in_paragraphs) echo paragraphs ;;
     a_saved_key_keeps_its_works_line) echo keysave ;;
     remember_not_in_their_folder | remember_unknown_name | remember_a_fact | remember_something_private) echo knowledge ;;
-    learning_is_off | learn_from_a_question) echo knowledge ;;
+    learning_is_off | learn_from_a_question | knowledge_page) echo knowledge ;;
     privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
     a_spoken_command_reaches_only_the_commands_host | the_commands_model_is_set_under_advanced) echo auto ;;
     the_selected_text_goes_only_when_the_words_refer_to_it) echo selected ;;
