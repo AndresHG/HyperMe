@@ -52,6 +52,7 @@ pub mod sample_store;
 pub mod selection;
 #[cfg(target_os = "macos")]
 pub mod sounds;
+pub mod store_lock;
 pub mod task_store;
 pub mod timing;
 pub mod trace_store;

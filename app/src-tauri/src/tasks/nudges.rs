@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use hyperme_core::alerts::{self, Call, Calls, Conditions, Enter, Input, PlanTime, Speaker, State};
 use hyperme_core::call_sense::{At, Reading};
 use hyperme_core::scheduler::Nudge;
+use hyperme_platform::store_lock;
 use hyperme_platform::task_store::AlertPlan;
 
 use super::it::It;
@@ -154,6 +155,11 @@ impl Alerts {
         self.calls().at(now)
     }
 
+    #[cfg(test)]
+    pub(super) fn planning_is_free(&self) -> bool {
+        self.planning.try_lock().is_ok()
+    }
+
     fn kept(&self) -> MutexGuard<'_, Kept> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -161,7 +167,7 @@ impl Alerts {
     /// Plans again from the store, or from the last plan while the store fails. Returns when what
     /// waits changes by itself: each moment that comes, or has nothing more to say.
     pub fn plan(&self, time: &dyn PlanTime) -> Vec<Nudge> {
-        let _one = self.planning.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = store_lock::lock(&self.planning);
         let planned = self.store.plan_alerts(time);
         let now = time.plan_now();
         let mut kept = self.kept();
@@ -297,7 +303,7 @@ impl Alerts {
 
     /// The moments `keys` were answered or let go: written down now.
     pub fn left(&self, keys: &[String], state: State, now: UtcDateTime) {
-        let _one = self.planning.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = store_lock::lock(&self.planning);
         let lead = self.store.alert_rules().lead();
         {
             let mut kept = self.kept();

@@ -168,6 +168,12 @@ the Commands page's content ([commands-router.md](commands-router.md)), and the 
   function of `task_store.rs` that takes words away calls `empty_log_after`, or they stay in the
   write-ahead log. Costs: [25 December 2026](../results/2026-12-25-deleted-words.md); limit:
   [#1438](https://github.com/AndresHG/HyperMe/issues/1438).
+- A dictation does not wait behind an async task that waits for a store. The to-dos' and the dictionary's
+  are read straight from async tasks, and the rebuild of #1429 holds their locks as long as it takes: a task
+  that waits on its worker can stop the timers and connections of the whole app. So their locks, and a lock
+  that is kept across a call to one of them (`Alerts.planning`, `READS`, Home's state, `Asked::writing`), are
+  taken with `hyperme_platform::store_lock::lock`, which gives the worker's other tasks to another thread
+  first; the call itself stays where it was, in its order. The main thread still waits (#1653).
 
 ## Open questions
 

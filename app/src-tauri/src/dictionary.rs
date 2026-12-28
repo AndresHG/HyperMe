@@ -6,13 +6,14 @@
 //! `dictionary.txt`) is imported once into an empty store (R-14) and then left alone.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 
 use hyperme_core::config::Config;
 use hyperme_core::dictation::Pasted;
 use hyperme_core::dictionary::{Corrected, Dictionary, Term, is_common_word, key};
 use hyperme_core::traits::{self, Added, Correction, Error, ErrorKind, Refusal};
 use hyperme_platform::dictionary_store::{DictionaryStore, Source, Suggestion};
+use hyperme_platform::store_lock;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
@@ -63,12 +64,12 @@ fn import_once(store: &mut DictionaryStore, file: &Path) -> Result<bool, String>
     store.import_text_once(&text)
 }
 
-fn with_store<T>(
-    app: &AppHandle,
+fn with_store<R: tauri::Runtime, T>(
+    app: &AppHandle<R>,
     f: impl FnOnce(&mut DictionaryStore, &Path) -> Result<T, String>,
 ) -> Result<T, String> {
     let shared = app.state::<Shared>();
-    let mut state = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut state = store_lock::lock(&shared);
     let State { path, store } = &mut *state;
     match store {
         Ok(store) => f(store, path),
@@ -199,7 +200,7 @@ fn saved(
 #[specta::specta]
 pub fn dictionary_view(app: AppHandle) -> View {
     let shared = app.state::<Shared>();
-    let state = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    let state = store_lock::lock(&shared);
     match &state.store {
         Ok(store) => match store.dictionary() {
             Ok(d) => view_of(store, &state.path, &d),
@@ -474,6 +475,36 @@ mod tests {
             std::env::temp_dir().join(format!("hyperme-dictionary-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    /// #1429: the rebuild holds the store. Who reads the suggestions meanwhile, as the mark on Hyper
+    /// does after each card, holds nothing up: with one worker, a timer still ends.
+    #[test]
+    fn who_waits_for_the_dictionary_holds_nothing_up() {
+        use std::sync::mpsc;
+        let path = temp_dir("held").join("dictionary.sqlite");
+        let app = tauri::test::mock_app();
+        app.manage::<Shared>(Mutex::new(State {
+            store: DictionaryStore::open(&path),
+            path,
+        }));
+        let (holds, held) = mpsc::channel();
+        let (keep, let_go) = mpsc::channel::<()>();
+        let handle = app.handle().clone();
+        let rebuild = std::thread::spawn(move || {
+            with_store(&handle, |_, _| {
+                holds.send(()).unwrap();
+                let _ = let_go.recv();
+                Ok(())
+            })
+        });
+        held.recv().unwrap();
+        let handle = app.handle().clone();
+        let in_time = crate::tasks::store_wait_tests::a_timer_ends_while(keep, move || {
+            let _ = with_store(&handle, |store, _| store.suggestions());
+        });
+        assert_eq!(rebuild.join().unwrap(), Ok(()));
+        assert!(in_time, "the timer ended while the dictionary was held");
     }
 
     fn fix(heard: &str, wanted: &str, confirmed_common: bool) -> Correction {

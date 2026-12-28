@@ -147,7 +147,8 @@ finish() {
 # whose nudge rises ten minutes before, at the time in cards/nudge.at; it keeps the quiet time of
 # two minutes, since its panel stays open about a minute. #1333's `historyoff`, no press of its own and no
 # Google account: history is off over a store of failed dictations (start_app). #1429's `rebuild`, no
-# timed press: its second launch is over old stores (start_app). `idle` is `chat`
+# timed press: its second launch is over old stores (start_app); `rebuildmorning` is the same, for the test
+# with the morning card. `idle` is `chat`
 # with no thread and a quiet time of PANEL_IDLE_S (HYPERME_RIG_SHEET_IDLE_MS). `size` (spec 1049
 # slice 6), no press, no Google account and no task: its test saves the panel's size and starts the
 # app again on the same folder. `pause` (spec 1291 slice 7), the same: its test pauses the alerts and
@@ -371,9 +372,9 @@ CALLS
     fi
     # Spec 1049 AC-7's empty To do (`empty`): no Google account, so no event, no mail and nothing
     # waiting; no task either. Nor `pause`'s, `dayturn`'s, `tabturn`'s, `dictations`', `chat`'s, `idle`'s,
-    # `cards`', `historyoff`'s, `rebuild`'s (a mail would add to-dos to its store), `size`'s, `update`'s
+    # `cards`', `historyoff`'s, `rebuild`'s and `rebuildmorning`'s (a mail would add to-dos to its store), `size`'s, `update`'s
     # or `meetings`'.
-    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ] && [ "$1" != historyoff ] && [ "$1" != rebuild ] && [ "$1" != size ] && [ "$1" != update ] && [ "$1" != meetings ] && [ "$1" != pause ]; then
+    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ] && [ "$1" != historyoff ] && [ "$1" != rebuild ] && [ "$1" != rebuildmorning ] && [ "$1" != size ] && [ "$1" != update ] && [ "$1" != meetings ] && [ "$1" != pause ]; then
     echo "[google]"
     case "$1" in
       panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;
@@ -443,8 +444,8 @@ start_app() {
     automatic_config "$data_dir/config.toml" || { say "#   no cleanup stand-in in $data_dir/config.toml"; return 1; }
     launch "$file" || return 1
   fi
-  # #1429: `rebuild` starts again over files with to-dos and words that HyperMe removed before the fix.
-  if [ "$1" = rebuild ]; then
+  # #1429: `rebuild` and `rebuildmorning` start again over files with to-dos and words that HyperMe removed before the fix.
+  if [ "$1" = rebuild ] || [ "$1" = rebuildmorning ]; then
     until_n 30 to_dos_store_open || { say "#   no empty store of to-dos in $data_dir"; return 1; }
     keep_keychain "$1"
     stop
@@ -480,7 +481,7 @@ launch() {
   # every other start keeps two minutes.
   idle_ms=$(sheet_idle_ms_of "$started")
   if [ -n "$idle_ms" ]; then idle_env=("HYPERME_RIG_SHEET_IDLE_MS=$idle_ms"); fi
-  # #1429: the `rebuild` start's rebuild is made long.
+  # #1429: the rebuild of `rebuild` and `rebuildmorning` is made long.
   hold_ms=$(rebuild_hold_ms_of "$started")
   if [ -n "$hold_ms" ]; then idle_env+=("HYPERME_RIG_REBUILD_HOLD_MS=$hold_ms"); fi
   # Spec 507-check-it, AC-18a: a key of the shell HyperMe was started from, which Claude Code never gets.

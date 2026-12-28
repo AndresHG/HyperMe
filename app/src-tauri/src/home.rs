@@ -405,7 +405,7 @@ pub use window::*;
 #[cfg(target_os = "macos")]
 mod window {
     use std::path::PathBuf;
-    use std::sync::{Mutex, PoisonError};
+    use std::sync::Mutex;
 
     use std::time::{Duration, Instant};
 
@@ -471,10 +471,8 @@ mod window {
     type State = Mutex<HomeState>;
 
     fn state<R: tauri::Runtime>(app: &AppHandle<R>) -> std::sync::MutexGuard<'_, HomeState> {
-        app.state::<State>()
-            .inner()
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        // Fix a word keeps it while it waits for the dictionary's store.
+        hyperme_platform::store_lock::lock(app.state::<State>().inner())
     }
 
     /// Registers Home's state. Called once at setup.
@@ -1575,6 +1573,51 @@ mod window {
             assert!(state(app).asks(End::Quit, false));
             assert!(state(app).asks(End::Restart, false), "Settings' Restart");
             assert_eq!(state(app).ending, End::Restart);
+        }
+
+        /// #1429: Fix a word keeps Home's state while it waits for the dictionary's store. Today's
+        /// part of the mark, set meanwhile from a task, waits for it and holds nothing else up.
+        #[test]
+        fn who_waits_for_fix_a_word_holds_nothing_up() {
+            use std::sync::mpsc;
+
+            use hyperme_core::traits::{Added, Correction};
+
+            /// A dictionary whose store is held until the test lets it go.
+            struct Held(mpsc::Sender<()>, mpsc::Receiver<()>);
+            impl Dictionary for Held {
+                fn add_correction(&mut self, _: Correction) -> Result<Added, Error> {
+                    self.0.send(()).unwrap();
+                    let _ = self.1.recv();
+                    Ok(Added::Added)
+                }
+            }
+            let app = tauri::test::mock_app();
+            app.manage(State::default());
+            let (holds, held) = mpsc::channel();
+            let (keep, let_go) = mpsc::channel::<()>();
+            state(app.handle()).dictionary = Some(Box::new(Held(holds, let_go)));
+            let handle = app.handle().clone();
+            let fixes = std::thread::spawn(move || {
+                let mut home = state(&handle);
+                let dictionary = home.dictionary.as_deref_mut().unwrap();
+                fix_word(
+                    dictionary,
+                    1,
+                    "a hyperme b",
+                    None,
+                    "hyperme",
+                    "HyperMe",
+                    true,
+                )
+            });
+            held.recv().unwrap();
+            let handle = app.handle().clone();
+            let in_time = crate::tasks::store_wait_tests::a_timer_ends_while(keep, move || {
+                state(&handle).today_new = true;
+            });
+            assert!(fixes.join().unwrap().is_ok());
+            assert!(in_time, "the timer ended while the word was being fixed");
         }
 
         /// #634, AC-3: Quit asks only while Home is open with a correction the page reported

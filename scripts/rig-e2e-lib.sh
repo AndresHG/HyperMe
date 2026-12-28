@@ -189,6 +189,8 @@ tests="$tests undo_outlasts_what_rises"
 # #1429: neither the app's start nor a dictation waits for the one rebuild of an old file, in a start
 # of its own (`rebuild`) over a seeded store of to-dos, whose rebuild the rig makes 40 s long.
 tests="$tests a_dictation_does_not_wait_for_the_rebuild"
+# The same with the morning card of a workday, at whatever hour the run is made (`rebuildmorning`).
+tests="$tests a_dictation_after_the_morning_card_does_not_wait_for_the_rebuild"
 # Spec 1049 AC-7 (Dictations, slice 4): rows, copy, ↵, ⌘↵, Retry and History, in a start of its
 # own (`dictations`) that dictates three times through the stand-ins, the third failed.
 tests="$tests panel_dictation_actions"
@@ -11362,7 +11364,7 @@ REBUILD_HOLD_S=40
 # How long before the stores were free the dictation must have been done: less, and it may have waited.
 REBUILD_MARGIN_S=5
 # rebuild_hold_ms_of <start>: how long that start's app holds the rebuild; empty for no hold.
-rebuild_hold_ms_of() { if [ "$1" = rebuild ]; then echo $((REBUILD_HOLD_S * 1000)); fi; }
+rebuild_hold_ms_of() { case "$1" in rebuild | rebuildmorning) echo $((REBUILD_HOLD_S * 1000)) ;; esac; }
 to_dos_store_open() { [ "$(sqlite3 "$data_dir/hyperme.sqlite3" "SELECT count(*) FROM task" 2> /dev/null)" = 0 ]; }
 # old_stores_seeded <the rig's data folder>, with the app stopped: 10,000 invented finished to-dos
 # stay and 10,000 are removed as HyperMe did before #1429, and so are 2,000 words of the dictionary:
@@ -11441,6 +11443,57 @@ a_dictation_does_not_wait_for_the_rebuild() {
     fi
   fi
   report a_dictation_does_not_wait_for_the_rebuild "$why"
+}
+# The same dictation with the morning card of a workday on the screen (the `rebuildmorning` start). From
+# that card's hour on, each change of the panel reads the to-dos' store, and a card that gives its place
+# to a dictation has the mark on Hyper read it too: those reads, waiting for the rebuild, can keep the
+# dictation waiting (store_wait_tests.rs). It fits run 52231540011, the first one made on a workday past
+# 6:00, whose cause was not proven. The app's clock goes to the next workday's 8:00, so the card is there
+# whatever the hour, and red without it. The rebuild keeps its own minute, which that clock does not move.
+a_dictation_after_the_morning_card_does_not_wait_for_the_rebuild() {
+  local t=a_dictation_after_the_morning_card_does_not_wait_for_the_rebuild
+  local why="" day pressed done_at=0 gone
+  clear_pill
+  day=$(next_workday "$(alert_now)" 08:00)
+  if a_store_is_rebuilt; then
+    why="the app answered only after a rebuild: its start waited"
+  elif ! alert_go "${day:-0}"; then
+    why="the clock did not move to the next workday"
+  elif ! morning_comes "$(date -r "$day" +%F)" || ! until_n 5 morning_up; then
+    why="no morning card at 8:00 of the next workday: $(pill_text)"
+  else
+    # As above: the store's minute is over 60 s from the driver's first answer.
+    sleep 65
+    if ! morning_up; then
+      why="the morning card was gone before the key was pressed: $(pill_text)"
+    elif a_store_is_rebuilt; then
+      why="the rebuild was over before the key was pressed: it proves nothing"
+    else
+      say "#   the morning card is up, and the key is pressed"
+      pressed=$(date +%s)
+      if ! press; then
+        why="the rig sent no press"
+      else
+        if until_n 30 rebuild_dictated; then done_at=$(date +%s); fi
+        if [ "$done_at" = 0 ]; then
+          why="no dictation in 30 s: '$(newest_done_text)'"
+        elif ! until_n 60 a_store_is_rebuilt; then
+          why="the deleted words are still in both files"
+        else
+          gone=$(date +%s)
+          say "#   dictated $((done_at - pressed)) s after the press, the words gone after $((gone - pressed)) s"
+          if until_n 30 both_stores_are_rebuilt; then
+            why=$(rebuild_verdict "$pressed" "$done_at" "$gone" \
+              "$(task_db "SELECT count(*) FROM task WHERE title LIKE 'kept%'")")
+          else
+            why="the deleted words are still in $(words_left "${data_dir:-$work/data}")"
+          fi
+        fi
+      fi
+    fi
+  fi
+  clear_pill
+  report "$t" "$why"
 }
 
 # --- #1333: History with history off, a page at a time -------------------------------------------
@@ -13032,6 +13085,7 @@ start_of() {
     history_off_loads_in_pages | a_cancelled_dictation_leaves_nothing_with_history_off) echo historyoff ;;
     undo_outlasts_what_rises) echo historyoff ;;
     a_dictation_does_not_wait_for_the_rebuild) echo rebuild ;;
+    a_dictation_after_the_morning_card_does_not_wait_for_the_rebuild) echo rebuildmorning ;;
     panel_dictation_actions | panel_dictations_follow_new_ones | a_failed_dictation_offers_retry_in_the_menu) echo dictations ;;
     esc_after_the_release_can_be_undone) echo dictations ;;
     panel_chat_shows_the_thread | panel_chat_click_copies | panel_ask_reaches_chat) echo chat ;;
@@ -13100,7 +13154,7 @@ half_of_start() {
   case "$1" in
     main | slow | two | name | languages | assemblyai | grant | lang | limit | limitraw) echo 1 ;;
     paragraphs | auto | nokey | keysave | panel | dayturn) echo 1 ;;
-    giveway | countdown | stall) echo 1 ;;
+    giveway | countdown | stall | rebuildmorning) echo 1 ;;
     # deepred is the last start, and the run's own end tests go with it.
     rebuild | selected | deepred) echo 2 ;;
     tabturn | panel-twelve | panel-http | empty | historyoff | dictations | chat) echo 2 ;;

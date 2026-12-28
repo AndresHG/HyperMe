@@ -775,7 +775,8 @@ impl Asked {
     }
 
     fn writing(&self) -> MutexGuard<'_, ()> {
-        self.writing.lock().unwrap_or_else(PoisonError::into_inner)
+        // It is held while the store is waited for, and the answers are commands, on the workers.
+        hyperme_platform::store_lock::lock(&self.writing)
     }
 
     /// Only here, not for the next launch: [`Asked::stop`] writes it down. Does not undo a Delete.
@@ -2247,6 +2248,34 @@ mod tests {
 
         drop(deleting);
         assert_eq!(told.recv_timeout(LONG), Ok(0));
+    }
+
+    /// #1429, AC-17: the question is still being written down, since the rebuild holds the store. The
+    /// answer waits for that, on a worker of the runtime as every command, and holds nothing else up.
+    #[test]
+    fn an_answer_that_waits_for_the_question_holds_nothing_up() {
+        let id = MeetingId("m1".into());
+        let asked = Asked::default();
+        let (holds, held) = mpsc::channel();
+        let (keep, let_go) = mpsc::channel::<()>();
+        let write = move || {
+            holds.send(()).unwrap();
+            let _ = let_go.recv();
+            Ok(())
+        };
+        let place = Some(Place::Page);
+        let stopped = asked.stop_within(Duration::ZERO, &id, place, write, || {}, || Ok(()));
+        assert_eq!(stopped, Ok(()));
+        held.recv().unwrap();
+        let (answers, answered) = mpsc::channel();
+        let in_time = crate::tasks::store_wait_tests::a_timer_ends_while(keep, move || {
+            answers.send(asked.free(&id, || Ok(()))).unwrap();
+        });
+        assert!(
+            in_time,
+            "the timer ended while the question was being written"
+        );
+        assert_eq!(answered.recv_timeout(LONG), Ok(Ok(true)));
     }
 
     /// AC-38 (R-21): somebody objected, and Stop and delete was pressed on the sign. Home closes, or

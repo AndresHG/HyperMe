@@ -1047,6 +1047,59 @@ rebuild_run_says "#1429: the dictionary's rebuild not started is red" \
 rebuild_run_says "#1429: the to-dos' rebuild not started is red" \
   "not ok $check # the deleted words are still in hyperme.sqlite3" dictionary.sqlite
 rebuild_run_says "#1429: no rebuild started is red" "not ok $check # the deleted words are still in both files"
+# The same with the morning card of the next workday (start `rebuildmorning`): the rebuild ends 35 s after
+# the press, and <dictated> is how long after the press the text came.
+morning_run() { # <card noted: 0 or 1> <card up at the press: yes or no> <s: dictated> <to-dos left> [store not rebuilt]
+  local noted=$1 stays=$2 after=$3 left=$4 not=${5:-}
+  setup morningrun > /dev/null
+  reply="Thanks, Thursday at one works."
+  echo 0 > "$work/clock"
+  rm -f "$work/pressed"
+  date() { case "$*" in +%s) cat "$work/clock" ;; *) echo 2026-12-29 ;; esac; }
+  sleep() {
+    local by=$1
+    if [ "$by" != 65 ]; then by=1; fi
+    echo $(($(cat "$work/clock") + by)) > "$work/clock"
+  }
+  since() { [ -e "$work/pressed" ] && [ $(($(cat "$work/clock") - $(cat "$work/pressed"))) -ge "$1" ]; }
+  next_workday() { echo 1000; }
+  alert_go() { [ "$1" = 1000 ]; }
+  presence() { :; }
+  clear_pill() { :; }
+  pill_text() { echo "the pill"; }
+  morning_up() { [ "$noted" = 1 ] && { [ "$stays" = yes ] || [ "$(cat "$work/clock")" -lt 60 ]; }; }
+  task_db() { case "$1" in *day_log*) echo "$noted" ;; *) echo "$left" ;; esac; }
+  press() { cat "$work/clock" > "$work/pressed"; }
+  newest_done_text() { if since "$after"; then echo "$reply"; fi; }
+  words_left() { if since 35; then echo "$not"; else echo "$OLD_STORES"; fi; }
+  forbidden_lines() { :; }
+  a_dictation_after_the_morning_card_does_not_wait_for_the_rebuild > /dev/null
+  # What it says of a good way there is not the verdict.
+  grep -v 'the key is pressed\|after the press' "$tap" | tr -s '\n ' ' '
+}
+morning_run_says() { # <case> <what the check prints> <morning_run's...>
+  local name=$1 want=$2 got
+  shift 2
+  got=$(morning_run "$@")
+  if [ "$got" = "$want " ]; then pass "$name"; else fail "$name (got '$got')"; fi
+}
+check=a_dictation_after_the_morning_card_does_not_wait_for_the_rebuild
+morning_run_says "#1429: a dictation done with the morning card up and the stores held is ok" "ok $check" 1 yes 3 10000
+morning_run_says "#1429: no morning card is red" \
+  "not ok $check # no morning card at 8:00 of the next workday: the pill" 0 yes 3 10000
+morning_run_says "#1429: a morning card gone before the press is red" \
+  "not ok $check # the morning card was gone before the key was pressed: the pill" 1 no 3 10000
+morning_run_says "#1429: with the card, a dictation that waited for the stores is red" \
+  "not ok $check # the dictation was done at 101, not well before the rebuild's end at 101" 1 yes 36 10000
+morning_run_says "#1429: with the card, a to-do lost is red" \
+  "not ok $check # 9999 to-dos after the rebuild, not 10000" 1 yes 3 9999
+morning_run_says "#1429: with the card, the to-dos' rebuild not started is red" \
+  "not ok $check # the deleted words are still in hyperme.sqlite3" 1 yes 3 10000 hyperme.sqlite3
+morning_run_says "#1429: with the card, the dictionary's rebuild not started is red" \
+  "not ok $check # the deleted words are still in dictionary.sqlite" 1 yes 3 10000 dictionary.sqlite
+rebuild_holds() { setup rebuildholds > /dev/null; [ "$(rebuild_hold_ms_of "$1")" = "$2" ]; }
+verdict_is 0 "#1429: the start with the morning card holds the stores too" rebuild_holds rebuildmorning 40000
+verdict_is 0 "#1429: any other start holds nothing" rebuild_holds main ""
 # Issue 1261: Retry in the menu-bar menu (a_failed_dictation_offers_retry_in_the_menu).
 tray_menu() { # <status line> <Retry enabled> [the menu's frame: closed when its size is 0]
   printf '%s' '{"depth":0,"role":"AXMenuBarItem","frame":[900,0,24,24]}\n{"depth":1,"role":"AXMenu","frame":'"${3:-[755,31,250,272]}"'}\n{"depth":2,"role":"AXMenuItem","title":"'"$1"'","enabled":false}\n{"depth":2,"role":"AXMenuItem","title":"Copy last dictation","enabled":true}\n{"depth":2,"role":"AXMenuItem","title":"Retry last dictation","enabled":'"$2"'}\n'

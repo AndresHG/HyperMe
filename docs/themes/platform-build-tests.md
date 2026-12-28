@@ -586,7 +586,8 @@ three rows together (run 52053218171, 27 December 2026) the parts took 30, 41 an
 to set up. Measured on the row with the live text (run 52177144222), the tests took 26, 28 and 25 minutes.
 The checks of Claude Code (spec 507-check-it) add about 19 tests to `deep`, so `deep` is a fourth
 part: about 20, 28 and 25 minutes of tests in the first three by that run, and 6 in the fourth before
-those tests, whose time is not measured yet.
+those tests, whose time is not measured yet. `rebuildmorning` (#1429 with the morning card
+up, about 3 minutes, not measured yet) went to part 1, the shortest of the first three.
 
 What read the whole run is read in each part: its Google record, its Keychain count, its packets and
 the tools the app started. The first part's check is `the_first_half_saw_nothing_forbidden`, the
