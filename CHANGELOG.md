@@ -121,8 +121,9 @@ All notable changes to HyperMe are recorded here. The format follows
   (#1616).
 - A deep task checks each web search and address for keys and refuses the ones it recognises, but it
   can miss some, above all a key that is short, has no known format or is written in an unusual way, so
-  a key it comes across could still leave in an address or a search. It does not look for anything
-  else it has read, such as words of the mail.
+  a key it comes across could still leave in an address or a search. It also
+  looks there for text copied from what the task has read, and can miss a short piece, or the same
+  thing said in other words.
 - If you go back to 0.3.5 after opening 0.4.0, your to-dos don't show there. They are not lost: they
   are back when you open 0.4.0 again.
 - HyperMe does not notice that nobody is speaking: a call left open and empty is recorded until you
