@@ -11452,8 +11452,12 @@ a_dictation_does_not_wait_for_the_rebuild() {
 # whatever the hour, and red without it. The rebuild keeps its own minute, which that clock does not move.
 a_dictation_after_the_morning_card_does_not_wait_for_the_rebuild() {
   local t=a_dictation_after_the_morning_card_does_not_wait_for_the_rebuild
-  local why="" day pressed done_at=0 gone
+  local why="" day ready pressed done_at=0 gone
+  ready=$(date +%s)
   clear_pill
+  # The card puts itself away after 60 s, and the key is pressed 65 s from here: it comes up halfway, while
+  # the stores are still free.
+  sleep 30
   day=$(next_workday "$(alert_now)" 08:00)
   if a_store_is_rebuilt; then
     why="the app answered only after a rebuild: its start waited"
@@ -11463,7 +11467,7 @@ a_dictation_after_the_morning_card_does_not_wait_for_the_rebuild() {
     why="no morning card at 8:00 of the next workday: $(pill_text)"
   else
     # As above: the store's minute is over 60 s from the driver's first answer.
-    sleep 65
+    sleep $((ready + 65 - $(date +%s)))
     if ! morning_up; then
       why="the morning card was gone before the key was pressed: $(pill_text)"
     elif a_store_is_rebuilt; then

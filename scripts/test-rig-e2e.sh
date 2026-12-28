@@ -1048,26 +1048,29 @@ rebuild_run_says "#1429: the to-dos' rebuild not started is red" \
   "not ok $check # the deleted words are still in hyperme.sqlite3" dictionary.sqlite
 rebuild_run_says "#1429: no rebuild started is red" "not ok $check # the deleted words are still in both files"
 # The same with the morning card of the next workday (start `rebuildmorning`): the rebuild ends 35 s after
-# the press, and <dictated> is how long after the press the text came.
+# the press, and <dictated> is how long after the press the text came. The card goes 60 s after it rose, as
+# the app's does (CARD_LINGER_MS): held for the store's whole minute it was gone at the press (run 52261571567).
 morning_run() { # <card noted: 0 or 1> <card up at the press: yes or no> <s: dictated> <to-dos left> [store not rebuilt]
   local noted=$1 stays=$2 after=$3 left=$4 not=${5:-}
   setup morningrun > /dev/null
   reply="Thanks, Thursday at one works."
   echo 0 > "$work/clock"
-  rm -f "$work/pressed"
+  rm -f "$work/pressed" "$work/rose"
   date() { case "$*" in +%s) cat "$work/clock" ;; *) echo 2026-12-29 ;; esac; }
   sleep() {
     local by=$1
-    if [ "$by" != 65 ]; then by=1; fi
+    case "$by" in [0-9] | *.*) by=1 ;; esac
     echo $(($(cat "$work/clock") + by)) > "$work/clock"
   }
   since() { [ -e "$work/pressed" ] && [ $(($(cat "$work/clock") - $(cat "$work/pressed"))) -ge "$1" ]; }
   next_workday() { echo 1000; }
-  alert_go() { [ "$1" = 1000 ]; }
+  alert_go() { [ "$1" = 1000 ] && cat "$work/clock" > "$work/rose"; }
   presence() { :; }
   clear_pill() { :; }
   pill_text() { echo "the pill"; }
-  morning_up() { [ "$noted" = 1 ] && { [ "$stays" = yes ] || [ "$(cat "$work/clock")" -lt 60 ]; }; }
+  morning_up() {
+    [ "$noted" = 1 ] && [ $(($(cat "$work/clock") - $(cat "$work/rose"))) -lt "$([ "$stays" = yes ] && echo 60 || echo 5)" ]
+  }
   task_db() { case "$1" in *day_log*) echo "$noted" ;; *) echo "$left" ;; esac; }
   press() { cat "$work/clock" > "$work/pressed"; }
   newest_done_text() { if since "$after"; then echo "$reply"; fi; }
