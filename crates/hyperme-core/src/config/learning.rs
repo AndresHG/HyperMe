@@ -152,6 +152,9 @@ impl Config {
 /// has another model with the old yes.
 pub fn set_learning(text: &str, set: SetLearning<'_>) -> Result<String, ConfigError> {
     let path = Path::new("config.toml");
+    // Whatever is missing may be what this change brings back.
+    let without = drop_old_yes(text)?;
+    let text = without.as_deref().unwrap_or(text);
     let before = Config::parse(text, path)?;
     let refused = |key: &str, message: &str| ConfigError::Invalid {
         path: path.to_owned(),

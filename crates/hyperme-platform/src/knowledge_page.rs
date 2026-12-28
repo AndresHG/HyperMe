@@ -151,7 +151,7 @@ pub enum Do {
 }
 
 /// What a click did.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Did {
     pub what: What,
     /// The number to take it back with (R-120).
@@ -217,6 +217,17 @@ macro_rules! no_words {
 no_words!(
     Page, Named, Seen, Waiting, Asks, Learned, Side, Say, Do, Held
 );
+
+/// The pages have people's names: only how many (R-79).
+impl std::fmt::Debug for Did {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Did")
+            .field("what", &self.what)
+            .field("undo", &self.undo)
+            .field("left", &self.left.len())
+            .finish()
+    }
+}
 
 impl Did {
     fn only(what: What) -> Self {
@@ -992,6 +1003,10 @@ fn unanswer<D: Disk>(
         Err(what) => return Ok(Did::only(what)),
     };
     store.finish(folder, &now.at)?;
+    // This answer did not save it and a later yes did: that one is taken back on the learned fact.
+    if saved.is_none() && Folder::read(folder)?.has(&first.id) {
+        return Ok(Did::only(What::Changed));
+    }
     // Back in the list first, so that a stop in between leaves it twice and not nowhere.
     if there {
         store.put_back(std::slice::from_ref(first), true)?;
