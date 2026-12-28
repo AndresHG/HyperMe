@@ -7,14 +7,14 @@
 //   meet default in|out NAME           makes the device whose name starts with NAME the default
 //   meet witness --secs N              which programs use the microphone or play sound: every notice
 //                                      macOS sends, and beside it a reading every 100 ms
-//   meet call --secs N [--mic] [--tone HZ] [--device NAME [--channel N [--mirror NAME [--mirror-by X] [--loose]]]] [--mute-at S --mute-for S]
+//   meet call --secs N [--mic] [--tone HZ] [--device NAME [--channel N]] [--mute-at S --mute-for S]
 //                                      a stand-in for a call app: opens the microphone, plays a tone,
-//                                      on that one channel of the device (from 1), or on all. With
-//                                      --mirror also its opposite, on the last channel of that device:
-//                                      a tap of the Mac's sound mixes the two and hears nothing, while
-//                                      whoever opens the first device as a microphone hears the tone.
-//                                      --mirror-by: how loud the opposite is beside the tone (1);
-//                                      --loose: the two devices' clocks are not brought together
+//                                      on that one channel of the device (from 1), or on all
+//   meet voice --tone HZ --by X --secs N
+//                                      a stand-in for the person's voice: the tone on channel 3 of
+//                                      BlackHole 16ch and its opposite, X as loud, on the last channel
+//                                      of BlackHole 2ch. A tap of the Mac's sound mixes the two and hears
+//                                      nothing, while whoever opens the first device as a microphone hears it
 //   meet record --secs N [--mic] [--mic-at S] [--tap] [--out DIR] [--skip PID] [--listen HZ,HZ]
 //                                      a stand-in for HyperMe: each side to its own WAV, with levels
 //   meet hear LOCALE FILE... [--alone] reads files with Apple's speech detector and recognizer
@@ -94,7 +94,7 @@ func device(named name: String) -> AudioObjectID? {
     ids(system, kAudioHardwarePropertyDevices).first { text($0, kAudioObjectPropertyName).hasPrefix(name) }
 }
 /// Two devices as one that only this program sees: the channels of the first, then those of the second.
-func together(_ first: AudioObjectID, _ second: AudioObjectID, loose: Bool) -> AudioObjectID {
+func together(_ first: AudioObjectID, _ second: AudioObjectID) -> AudioObjectID {
     let uids = [first, second].map { text($0, kAudioDevicePropertyDeviceUID) }
     var both = AudioObjectID(0)
     let s = AudioHardwareCreateAggregateDevice([
@@ -104,11 +104,53 @@ func together(_ first: AudioObjectID, _ second: AudioObjectID, loose: Bool) -> A
         kAudioAggregateDeviceIsPrivateKey: true,
         kAudioAggregateDeviceIsStackedKey: false,
         kAudioAggregateDeviceSubDeviceListKey: uids.enumerated().map {
-            [kAudioSubDeviceUIDKey: $1, kAudioSubDeviceDriftCompensationKey: $0 > 0 && !loose] as [String: Any]
+            [kAudioSubDeviceUIDKey: $1, kAudioSubDeviceDriftCompensationKey: $0 > 0] as [String: Any]
         },
     ] as CFDictionary, &both)
     if s != noErr { fail("two devices as one", s) }
     return both
+}
+/// The channels of each stream that a device plays, as Core Audio has them now.
+func buffers(_ id: AudioObjectID) -> [Int] {
+    var a = address(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput), size: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(id, &a, 0, nil, &size) == noErr, size > 0 else { return [] }
+    let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: 16)
+    defer { raw.deallocate() }
+    guard AudioObjectGetPropertyData(id, &a, 0, nil, &size, raw) == noErr else { return [] }
+    return UnsafeMutableAudioBufferListPointer(raw.assumingMemoryBound(to: AudioBufferList.self)).map { Int($0.mNumberChannels) }
+}
+/// Writes `x` on one channel of a device's output (-1: the last it has now); `clear` silences the others.
+func put(_ list: UnsafeMutablePointer<AudioBufferList>, _ at: Int, clear: Bool, _ x: (Int) -> Float) {
+    let all = UnsafeMutableAudioBufferListPointer(list)
+    let channel = at >= 0 ? at : all.reduce(0) { $0 + Int($1.mNumberChannels) } - 1
+    var first = 0
+    for b in all {
+        let n = Int(b.mNumberChannels)
+        guard n > 0, let data = b.mData else { first += n; continue }
+        if clear { memset(data, 0, Int(b.mDataByteSize)) }
+        if channel >= first, channel < first + n {
+            let p = data.assumingMemoryBound(to: Float.self)
+            for i in 0..<Int(b.mDataByteSize) / 4 / n { p[i * n + channel - first] = x(i) }
+        }
+        first += n
+    }
+}
+/// Leaves a device's inputs closed for one player: open, they make it a program that uses the microphone.
+func noInputs(_ id: AudioObjectID, _ proc: AudioDeviceIOProcID) -> OSStatus {
+    var a = address(kAudioDevicePropertyIOProcStreamUsage, kAudioObjectPropertyScopeInput), size: UInt32 = 0
+    var s = AudioObjectGetPropertyDataSize(id, &a, 0, nil, &size)
+    guard s == noErr, size > 0 else { return s }
+    let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: 16)
+    defer { raw.deallocate() }
+    memset(raw, 0, Int(size))
+    // AudioHardwareIOProcStreamUsage: the player, how many streams, and for each whether it is on.
+    raw.storeBytes(of: unsafeBitCast(proc, to: UnsafeMutableRawPointer.self), as: UnsafeMutableRawPointer.self)
+    s = AudioObjectGetPropertyData(id, &a, 0, nil, &size, raw)
+    if s != noErr { return s }
+    let count = Int(raw.load(fromByteOffset: MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mNumberStreams)!, as: UInt32.self))
+    let on = MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mStreamIsOn)!
+    for i in 0..<count { raw.storeBytes(of: 0, toByteOffset: on + 4 * i, as: UInt32.self) }
+    return AudioObjectSetPropertyData(id, &a, 0, nil, size, raw)
 }
 func defaultDevice(_ s: AudioObjectPropertySelector) -> AudioObjectID { read(system, s, AudioObjectID(0)) ?? 0 }
 
@@ -347,20 +389,13 @@ case "witness":
 
 case "call":
     let mic = flag("--mic"), hz = value("--tone").flatMap(Double.init), dev = value("--device")
-    let channel = value("--channel").flatMap(Int.init), mirror = value("--mirror")
-    let by = Float(value("--mirror-by") ?? "1")!, loose = flag("--loose")
+    let channel = value("--channel").flatMap(Int.init)
     let muteAt = Double(value("--mute-at") ?? "0")!, muteFor = Double(value("--mute-for") ?? "0")!
     var input: AVAudioEngine?
     if mic { input = try startMic(nil).0 }
     let player = AVAudioEngine()
     if let hz {
-        var target = dev.flatMap(device(named:))
-        if let mirror, channel != nil, let one = target {
-            guard let other = device(named: mirror) else { emit("error", ["at": "no device to mirror on"]); exit(3) }
-            target = together(one, other, loose: loose)
-            // A device just made is not ready at once.
-            try await Task.sleep(for: .milliseconds(500))
-        }
+        let target = dev.flatMap(device(named:))
         if dev != nil {
             guard var d = target else { emit("error", ["at": "no such device"]); exit(3) }
             let s = AudioUnitSetProperty(player.outputNode.audioUnit!, kAudioOutputUnitProperty_CurrentDevice,
@@ -382,8 +417,7 @@ case "call":
             for i in 0..<Int(count) {
                 let x = Float(sin(phase) * 0.2); phase += 2 * .pi * hz / 48000
                 for (c, b) in buffers.enumerated() {
-                    let opposite = mirror != nil && c == buffers.count - 1
-                    b.mData!.assumingMemoryBound(to: Float.self)[i] = channel == nil || c == channel! - 1 ? x : opposite ? -x * by : 0
+                    b.mData!.assumingMemoryBound(to: Float.self)[i] = channel == nil || c == channel! - 1 ? x : 0
                 }
             }
             return noErr
@@ -410,6 +444,34 @@ case "call":
         try await Task.sleep(for: .seconds(max(0, secs - muteAt - muteFor)))
     } else { try await Task.sleep(for: .seconds(secs)) }
     input?.stop(); player.stop(); emit("stopped")
+
+case "voice":
+    // By Core Audio itself: an AVAudioEngine given the joined device still says it has 2 channels (run 52396705483).
+    let hz = Double(value("--tone")!)!, by = Float(value("--by")!)!
+    guard let one = device(named: "BlackHole 16ch"), let two = device(named: "BlackHole 2ch") else { emit("error", ["at": "no such device"]); exit(3) }
+    let both = together(one, two)
+    // A device just made is not ready at once.
+    for _ in 0..<250 where buffers(both).reduce(0, +) != 18 { try await Task.sleep(for: .milliseconds(20)) }
+    var phase = 0.0, made: AudioDeviceIOProcID?
+    var s = AudioDeviceCreateIOProcIDWithBlock(&made, both, nil) { _, _, _, out, _ in
+        let from = phase, step = 2 * .pi * hz / 48000
+        var count = 0
+        put(out, 2, clear: true) { count = max(count, $0 + 1); return Float(sin(from + step * Double($0)) * 0.2) }
+        put(out, -1, clear: false) { -by * Float(sin(from + step * Double($0)) * 0.2) }
+        phase = (from + step * Double(count)).truncatingRemainder(dividingBy: 2 * .pi)
+    }
+    guard s == noErr, let proc = made else { fail("the voice's player", s) }
+    let closed = noInputs(both, proc)
+    s = AudioDeviceStart(both, proc)
+    if s != noErr { fail("the voice's start", s) }
+    emit("tone_started", ["hz": hz, "channels": buffers(both), "inputs_closed": code(closed)])
+    // What macOS says of this program, as HyperMe's sensor and the witness read it.
+    try await Task.sleep(for: .seconds(2))
+    let me = ids(system, kAudioHardwarePropertyProcessObjectList).first { (read($0, kAudioProcessPropertyPID, pid_t(0)) ?? 0) == getpid() }
+    let uses: UInt32 = me.flatMap { read($0, kAudioProcessPropertyIsRunningInput, UInt32(0)) } ?? 9
+    emit("voice_input", ["mic": uses == 0 ? "no" : uses == 9 ? "not known" : "yes"])
+    try await Task.sleep(for: .seconds(secs))
+    AudioDeviceStop(both, proc); AudioDeviceDestroyIOProcID(both, proc); emit("stopped")
 
 case "record":
     let dir = value("--out"), skip = (value("--skip") ?? "").split(separator: ",").compactMap { pid_t($0) }

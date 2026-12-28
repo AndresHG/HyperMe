@@ -214,13 +214,14 @@ live_prepare() {
 live_quiet() {
   jq -se --arg hz "$LIVE_ME" '[.[] | select(.ev == "tones" and .side == "system") | .db[$hz]][1:] | length >= 4 and all(.[]; . != null and . <= -56)' "$1" > /dev/null 2>&1
 }
-# live_listen_best: how the voice's opposite is played, by what the program that listens hears, before HyperMe
-# starts. A tap takes the mean of a device's channels (run 52295344166: one of 16 at -38 dB, both of 2 at
-# -14), so 2/16 as loud should be right; 1 if macOS takes the two devices as one. With none of them the
+# live_listen_best: whether the voice's opposite takes it out of the Mac's sound, by what the program that listens
+# hears, before HyperMe starts. A tap takes the mean of a device's channels, so on 2 of them the opposite is
+# 2/16 as loud as the voice on one of 16. Run 52396705483: at -75 dB or less in every try, also for a minute and
+# when the voice starts again; as loud as the voice, or by two players apart, it was heard. Without it the
 # voice stays in the Mac's sound: the check of each side's own file is red then, and the others are measured.
 live_listen_best() {
   local try heard n=0
-  for try in "--mirror-by 0.125" "--mirror-by 0.125 --loose" "--mirror-by 1" ""; do
+  for try in 0.125 ""; do
     n=$((n + 1))
     # shellcheck disable=SC2034 # live_speak reads it
     live_mirror=$try
@@ -230,14 +231,26 @@ live_listen_best() {
       echo "nothing is started again: $(grep -v ' none$' "$live_dir/looks.txt" | tail -1)"
       return 1
     fi
-    if [ "$heard" = yes ]; then
-      if live_quiet "$live_dir/ear.jsonl"; then echo "the voice is only in the microphone, with '$try'"; return 0; fi
-      if [ -z "$try" ]; then echo "THE VOICE IS IN THE MAC'S SOUND TOO: nothing took it out"; return 0; fi
-    elif [ -z "$try" ]; then
-      return 1
+    if [ -z "$try" ]; then
+      [ "$heard" = yes ] || return 1
+      echo "THE VOICE IS IN THE MAC'S SOUND TOO: nothing took it out"
+      return 0
+    fi
+    if [ "$heard" = yes ] && live_quiet "$live_dir/ear.jsonl" && live_voice_shut "$live_dir/voice.jsonl"; then
+      echo "the voice is only in the microphone, with its opposite at $try"
+      return 0
     fi
     mv "$live_dir/ear.jsonl" "$live_dir/ear-$n.jsonl" 2> /dev/null
   done
+}
+# live_voice_shut <the voice's log>: whether macOS says that the voice has no microphone open. The device it plays
+# on has inputs too, and with them open HyperMe and the witness would take it for a call.
+live_voice_shut() {
+  local last
+  last=$(grep '"ev":"voice_input"' "$1" 2> /dev/null | tail -1)
+  case "$last" in *'"mic":"no"'*) return 0 ;; esac
+  echo "the voice may be a program with the microphone open: '${last:-it did not say}'"
+  return 1
 }
 live_listen() {
   local left ear="$work/bundle/HyperMe Rig Ear.app"
