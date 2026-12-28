@@ -299,6 +299,8 @@ struct Bound {
 #[derive(Debug)]
 struct Hold {
     from: At,
+    /// When the release was heard of: the 2 seconds of R-14 count from here.
+    known: At,
     /// None in the first 2 seconds after a release (R-14).
     card: Option<Card>,
 }
@@ -550,7 +552,7 @@ impl Meeting {
     /// Opens a hold with its card.
     fn ask(&mut self, from: At, kind: CardKind, out: &mut Vec<Do>) {
         if let Phase::Recording(r) = &mut self.phase {
-            r.hold_from(from, out);
+            r.hold_from(from, from, out);
         }
         self.show(kind, self.now + HOLD, out);
     }
@@ -781,8 +783,12 @@ impl Meeting {
         let line = apps.iter().find(|a| a.app == bound.app);
         let Some(microphone) = line.and_then(|a| a.microphone) else {
             if bound.since.take().is_some() {
-                let from = line.and_then(|a| a.released).unwrap_or(bound.seen);
-                self.release(from.min(now), out);
+                // Cut where it was last seen in use: macOS's notice does not say when it let go, only
+                // that it has, and may come late.
+                let seen = line.and_then(|a| a.microphone_last_seen);
+                let seen = seen.map_or(bound.seen, |at| at.max(bound.seen));
+                let known = line.and_then(|a| a.released).unwrap_or(seen).min(now);
+                self.release(seen.min(known), known, out);
             }
             return;
         };
@@ -795,7 +801,7 @@ impl Meeting {
             // than R-14's 2 seconds, nobody knows if it is the same call.
             Some(since) if since != microphone.at => {
                 if microphone.at > last + BACK {
-                    self.release(last, out);
+                    self.release(last, last, out);
                 }
             }
             Some(_) => {}
@@ -815,14 +821,15 @@ impl Meeting {
         }
     }
 
-    /// The bound app let go at `end`. What a click kept stays: then nobody knows how long the app
-    /// has been gone, so the card does not wait for R-14's 2 seconds.
-    fn release(&mut self, end: At, out: &mut Vec<Do>) {
+    /// The bound app let go: it was last seen in use at `end`, and that it is gone is known since
+    /// `known`. What a click kept stays: then nobody knows how long the app has been gone, so the card
+    /// does not wait for R-14's 2 seconds.
+    fn release(&mut self, end: At, known: At, out: &mut Vec<Do>) {
         let Phase::Recording(r) = &mut self.phase else {
             return;
         };
-        let before_click = end < r.clicked;
-        r.hold_from(end.max(r.clicked), out);
+        let before_click = known < r.clicked;
+        r.hold_from(end.max(r.clicked), known.max(r.clicked), out);
         match r.hold.as_ref().and_then(|h| h.card) {
             // A question that was up becomes this one, and ends when it was going to.
             Some(card) if card.kind == CardKind::StillThere => {
@@ -846,11 +853,17 @@ impl Recording {
     }
 
     /// Opens the hold, or makes the open one begin earlier.
-    fn hold_from(&mut self, from: At, out: &mut Vec<Do>) {
+    fn hold_from(&mut self, from: At, known: At, out: &mut Vec<Do>) {
         match &mut self.hold {
             Some(hold) if hold.from <= from => return,
             Some(hold) => hold.from = from,
-            None => self.hold = Some(Hold { from, card: None }),
+            None => {
+                self.hold = Some(Hold {
+                    from,
+                    known,
+                    card: None,
+                })
+            }
         }
         self.hide_notice(out);
         out.push(Do::Hold { from });
@@ -942,7 +955,7 @@ impl Recording {
             Some(Hold {
                 card: Some(card), ..
             }) => rows.push((card.until, Row::HoldEnds)),
-            Some(hold) => rows.push((hold.from + BACK, Row::Released)),
+            Some(hold) => rows.push((hold.known + BACK, Row::Released)),
             None => self.questions(&mut rows),
         }
         rows.into_iter().min().map(|(at, row)| (at.max(now), row))

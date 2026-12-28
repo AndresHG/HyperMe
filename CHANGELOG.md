@@ -14,8 +14,9 @@ All notable changes to HyperMe are recorded here. The format follows
 - Meetings: HyperMe can turn a call into text and notes. When a call starts in Chrome or Brave it
   asks "Transcribe?"; for any other call, press **Start meeting** in the menu. Nothing is recorded
   without your yes, and a red sign shows while it records. It stops 30 seconds after the call ends,
-  unless you press Keep going, and when the Mac sleeps or locks. The sound becomes text on your Mac,
-  never leaves it, and is deleted after 30 days, or sooner if you choose so in Settings → Meetings;
+  unless you press Keep going, and when the Mac sleeps or locks. What is said after the call ends is
+  then deleted, and up to the last 2 seconds before its end can be missing too. The sound becomes text
+  on your Mac, never leaves it, and is deleted after 30 days, or sooner if you choose so in Settings → Meetings;
   sound that could not be read stays until you delete the meeting.
   Text and notes stay until you delete the meeting. The text goes to a service only if you press
   **Make notes** for it, on the meeting's page: your cleanup provider, or another one that you

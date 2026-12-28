@@ -142,8 +142,17 @@ impl Rig {
         self.raw(now, Event::Sense(Arc::new(self.senses.reading().clone())));
     }
 
-    /// The app changes, and its own notice says so.
+    /// The app changes, and its own notice says so. One that lets go was seen in use at that moment, by
+    /// the check of every 2 seconds.
     fn app(&mut self, now: At, id: &'static str, microphone: bool, sound: bool) {
+        if !microphone && self.apps.get(id).is_some_and(|(on, _)| *on) {
+            self.read(now, Cause::Check);
+        }
+        self.noticed(now, id, microphone, sound);
+    }
+
+    /// The same, last seen at the reading before, whenever that was.
+    fn noticed(&mut self, now: At, id: &'static str, microphone: bool, sound: bool) {
         self.apps.insert(id, (microphone, sound));
         self.read(now, Cause::Notice { pid: pid(id) });
     }
@@ -596,6 +605,26 @@ fn back_within_two_seconds_is_the_same_call() {
     assert_eq!(rig.kind(), Some(CardKind::CallEnded));
     rig.at(s(131), Event::Tick);
     rig.assert_closed_and_asks(Why::Unanswered, s(100));
+}
+
+/// R-13, R-14: the app's own notice does not say when it let go. The cut is at the last reading that saw
+/// the microphone in use; the 2 seconds and the card count from the notice.
+#[test]
+fn a_notice_is_cut_back_and_the_card_is_not_sooner() {
+    for late in [500, 1_900] {
+        let mut rig = Rig::in_zoom();
+        rig.read(s(100), Cause::Check);
+        let known = ms(100_000 + late);
+        rig.noticed(known, ZOOM, false, false);
+        rig.at(known + ms(1_900), Event::Tick);
+        assert_eq!((rig.held_from, rig.kind()), (Some(s(100)), None));
+        rig.at(known + s(2), Event::Tick);
+        assert_eq!(rig.kind(), Some(CardKind::CallEnded));
+        rig.at(known + ms(29_900), Event::Tick);
+        assert_eq!(rig.meeting.state(), State::Closing);
+        rig.at(known + s(30), Event::Tick);
+        rig.assert_closed(Why::Unanswered, s(100));
+    }
 }
 
 /// R-13: an end seen by the 2-second reading, or through another app's notice, goes back to the
@@ -1836,7 +1865,7 @@ fn a_call_that_ended_unseen_is_not_joined_to_the_next() {
             },
         );
     }
-    rig.app(s(3_600), TEAMS, false, false);
+    rig.noticed(s(3_600), TEAMS, false, false);
     rig.app(s(3_602), TEAMS, true, true);
     rig.at(s(3_604), Event::Tick);
     assert_eq!(rig.meeting.state(), State::Recording);
