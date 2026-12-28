@@ -21,5 +21,5 @@ mod trace {
     use serde_json::Value;
 
     pub(crate) fn line(_: &str, _: &Value) {}
-    pub(crate) fn asked(_: &Value, _: &[&str]) {}
+    pub(crate) fn asked(_: impl FnOnce() -> Value, _: &[&str]) {}
 }

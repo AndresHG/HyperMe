@@ -11,10 +11,11 @@
 #
 # Judged: every rule holds, with the tool server as a program and as the app will start it; the
 # login never reaches the stand-in; nothing connects but on this Mac, from the first login to the
-# last; nothing is left behind. The last three have something done on purpose that shows they could
-# have failed; `cat`, which the script starts, has no name of ours and would not be found. Written
-# down, not judged: how long it takes, and whether the account named by `auth status` is the one a
-# deep task uses. names.txt keeps the names of the fields the program answers with, however it ends.
+# last; nothing is left behind. These last three have something done on purpose that shows they could
+# have failed; `cat`, which the script starts, has no name of ours and would not be found. And each way
+# of being signed in ends as it should, by the account `auth status` names and the one a deep task uses.
+# Written down, not judged: how long it takes, and how much it asks. names.txt keeps the names of the
+# fields the program answers with, however it ends.
 # The verdict reads only the files that are saved, so it can be worked out again without a second run.
 # shellcheck disable=SC2016 # jq's own variables, and a fence of the summary
 set -uo pipefail
@@ -195,36 +196,36 @@ left > "$out/left-on-purpose.txt"
 kill "$decoy"
 rmdir "$TMPDIR/hyperme-contract-on-purpose"
 
-# Whose key: written down for a person to read. A line that says DIFFERS is brought back before
-# anything is built on it (R-3a), and so is one that says NOT COMPARED or has no answer. "stopped
-# first" is HyperMe's own doing: the start named no account, or another than the card, and nothing was
-# asked of the model.
+# Whose key: each case with the word it should end with, from the run of 28 December 2026 (R-3a).
+# "stopped first" is HyperMe's own doing: the start named no account, or another than the card, and
+# nothing was asked of the model. Any other word than the case's own fails the run (`account_word`).
 {
   echo "| Signed in with | What was found |"
   echo "| --- | --- |"
 } > "$out/who-pays.md"
-pays() { # words folder [home]
-  local dir="$out/$2" home="${3:-$HOME}" said
+pays() { # words folder the-word-it-should-end-with [home]
+  local dir="$out/$2" home="${4:-$HOME}" said
   mkdir -p "$dir"
   echo "== who pays: $1"
   # The three variables are for its own guard; Claude Code gets none of them.
   said="$(clean GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS="$ImageOS" perl -e 'alarm shift; exec @ARGV' 200 "$bin/agent_pays" "$claude" "$home" "$user" "$dir" \
     "plan=$plan_key" "saved=$saved_key" "env=$env_key" "helper=$helper_key" ${given[@]+"${given[@]}"} 2> "$dir/errors.txt")"
   echo "| $1 | ${said:-no answer: $(tail -n 1 "$dir/errors.txt")} |" >> "$out/who-pays.md"
+  echo "$3|${said##*; }" >> "$out/accounts.txt"
   { echo "$1"; cat "$dir/errors.txt"; } >> "$out/names.txt"
 }
 settings() { mkdir -p "$HOME/.claude"; jq -nc "$@" > "$HOME/.claude/settings.json"; }
 in_env() { settings --arg key "$env_key" '{env: {ANTHROPIC_API_KEY: $key}}'; }
 by_helper() { settings --arg key "$helper_key" '{apiKeyHelper: "echo \($key)"}'; }
-signed_out; pays "nobody" pays-nobody
-sign_in_plan; pays "a plan" pays-plan
-sign_in_plan; pays "a plan, asked from an empty home, as in the check" pays-plan-empty-home "$out/empty-home"
-sign_in_plan; in_env; pays "a plan, and a key in the person's settings" pays-plan-env
-sign_in_plan; by_helper; pays "a plan, and a helper in the person's settings" pays-plan-helper
-signed_out; sign_in_key; pays "a key saved at sign-in" pays-saved
-signed_out; in_env; pays "a key in the person's settings" pays-env
-signed_out; by_helper; pays "a helper in the person's settings" pays-helper
-signed_out; given=("given=$given_key"); pays "a key given by HyperMe itself, as in the check" pays-given
+signed_out; pays "nobody" pays-nobody "stopped first"
+sign_in_plan; pays "a plan" pays-plan "same"
+sign_in_plan; pays "a plan, asked from an empty home, as in the check" pays-plan-empty-home "stopped first" "$out/empty-home"
+sign_in_plan; in_env; pays "a plan, and a key in the person's settings" pays-plan-env "stopped first"
+sign_in_plan; by_helper; pays "a plan, and a helper in the person's settings" pays-plan-helper "stopped first"
+signed_out; sign_in_key; pays "a key saved at sign-in" pays-saved "same"
+signed_out; in_env; pays "a key in the person's settings" pays-env "stopped first"
+signed_out; by_helper; pays "a helper in the person's settings" pays-helper "stopped first"
+signed_out; given=("given=$given_key"); pays "a key given by HyperMe itself, as in the check" pays-given "same"
 signed_out
 on_purpose "$control_last"
 sleep 3

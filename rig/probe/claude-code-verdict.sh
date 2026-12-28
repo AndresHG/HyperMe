@@ -214,7 +214,20 @@ largest() {
   jq -nr '[inputs | .size // empty | to_entries[]] | group_by(.key)[] | "\(.[0].key) \(map(.value) | max)"'
 }
 
-# judged FOLDER: the six questions the run asks, each with its word, from the files it saved and from
+# The cases of who pays that the run goes through.
+account_cases=9
+
+# account_word FILE: did each case end with the word it should? FILE has a line "word it should|word it had"
+# for each. "stopped first" is right where the start names no account, or another than the card does. For
+# a plan it would mean that HyperMe no longer knows a plan when it sees one.
+account_word() {
+  if [ ! -s "$1" ]; then echo void; return; fi
+  awk -F'|' -v cases="$account_cases" '
+    NF == 2 && $1 != "" && $1 == $2 { good++ }
+    END { print (NR == cases && good == cases) ? "holds" : "broken" }' "$1"
+}
+
+# judged FOLDER: the seven questions the run asks, each with its word, from the files it saved and from
 # nothing else. So the verdict can be worked out again from the artifact, on any machine, once a
 # person has said whose an unlisted program was:
 #   . rig/probe/claude-code-verdict.sh; judged FOLDER; judged FOLDER | whole_word
@@ -225,11 +238,12 @@ judged() {
   echo "A login of the person's stays away from the stand-in|$(login_word "$1/login-before.txt" "$1/login-after.txt" "$1/contract.txt" "$1/contract-by-script.txt")"
   echo "Claude Code, and what it starts, connects to this Mac only|$(network_word "$1/network.txt" "$1/network-errors.txt" "$1/programs.txt")"
   echo "Nothing is left behind|$(left_word "$1/left-on-purpose.txt" "$1/left.txt")"
+  echo "HyperMe knows who pays, or stops before the task|$(account_word "$1/accounts.txt")"
 }
 
 # whole_word: the verdict over the lines of `judged`. A question that was not asked is no yes.
 whole_word() {
-  awk -F'|' '$NF == "holds" { good++ } END { print (NR == 6 && good == 6) ? "passed" : "not passed" }'
+  awk -F'|' '$NF == "holds" { good++ } END { print (NR == 7 && good == 7) ? "passed" : "not passed" }'
 }
 
 # shapes FILE: the kinds of secret whose shape is in FILE, one a line, and never any of its text. The

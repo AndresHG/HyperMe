@@ -35,10 +35,11 @@ pub fn to(path: &Path) -> std::io::Result<()> {
 /// A request to the model: its last message, the names of its tools, and where in all of it each of
 /// the check's `own` words stands. A text of the message with none of them is
 /// Claude Code's, and is left out; what a tool answered is kept.
-pub(crate) fn asked(body: &Value, own: &[&str]) {
+pub(crate) fn asked(body: impl FnOnce() -> Value, own: &[&str]) {
     if TO.lock().unwrap().is_none() {
         return;
     }
+    let body = &body();
     let list = |name: &str| body[name].as_array().map_or(&[][..], Vec::as_slice);
     let mut last = list("messages").last().cloned().unwrap_or_default();
     let ours = |text: &str| own.iter().any(|word| text.contains(word));
@@ -137,14 +138,14 @@ mod tests {
                 {"type": "text", "text": "ours: marker-one"},
             ]}],
         });
-        asked(&body, &["marker-one"]);
+        asked(|| body.clone(), &["marker-one"]);
         // Shapes nobody expects end nothing.
         for odd in [
             json!(null),
             json!({"messages": ["a"]}),
             json!({"messages": [{"content": ["a", 1]}]}),
         ] {
-            asked(&odd, &["marker-one"]);
+            asked(|| odd.clone(), &["marker-one"]);
         }
         line(
             "agent",

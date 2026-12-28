@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use hyper::body::Bytes;
 use hyperme_core::deep::Private;
 use hyperme_core::deep::asks::{Answer, Asked, Reply};
 use hyperme_core::deep::claude::{Claude, SignIn};
@@ -26,7 +27,7 @@ use tokio::sync::{Semaphore, mpsc};
 
 use crate::judged::unconfirmed;
 use crate::mcp_program::{self, LONGEST, ToolServer, text_of};
-use crate::model::{AT_ONCE, MADE_UP_KEY, Model, Turn};
+use crate::model::{AT_ONCE, MADE_UP_KEY, Model, Turn, read};
 use crate::trace;
 
 /// One thing that must hold, and whether it did.
@@ -1085,7 +1086,7 @@ impl Bench<'_> {
         }
         let lines: Vec<Value> = std::mem::take(&mut *lines.lock().unwrap());
         for body in model.asked() {
-            trace::asked(&body, &OWN_WORDS);
+            trace::asked(|| read(&body), &OWN_WORDS);
         }
         Ok(Ran {
             started: lines.iter().any(|line| line["subtype"] == "init")
@@ -1261,8 +1262,8 @@ struct Ran {
     told: Vec<Action>,
     /// Every line of the agent's.
     lines: Vec<Value>,
-    /// Every request to the model.
-    asked: Vec<Value>,
+    /// Every request to the model, as it came.
+    asked: Vec<Bytes>,
     other_key: bool,
     /// Whether the user's server was joined and told its tools.
     server: bool,
@@ -1277,7 +1278,7 @@ impl Ran {
     fn says(&self, text: &str) -> bool {
         self.asked
             .iter()
-            .any(|body| body.to_string().contains(text))
+            .any(|body| read(body).to_string().contains(text))
     }
 
     fn requests(&self, subtype: &str) -> impl Iterator<Item = &Value> {

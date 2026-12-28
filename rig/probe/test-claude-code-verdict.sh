@@ -231,10 +231,29 @@ printf '%s\n' "$first" "$asks_on_purpose" "$last" > "$saved/network.txt"
 cp "$work/kept" "$saved/network-errors.txt"
 cp "$work/seen" "$saved/left-on-purpose.txt"
 : > "$saved/left.txt"
+accounts() { # how many that end as they should
+  i=0
+  while [ "$i" -lt "$1" ]; do echo "same|same"; i=$((i + 1)); done
+}
+accounts 9 > "$saved/accounts.txt"
+expect holds "each account case has its word" account_word "$saved/accounts.txt"
+{ accounts 8; echo "same|stopped first"; } > "$work/accounts"
+expect broken "a plan that HyperMe no longer knows" account_word "$work/accounts"
+{ accounts 8; echo "stopped first|same"; } > "$work/accounts"
+expect broken "one that should have been stopped" account_word "$work/accounts"
+{ accounts 8; echo "same|"; } > "$work/accounts"
+expect broken "one that gave no answer" account_word "$work/accounts"
+{ accounts 8; echo "|"; } > "$work/accounts"
+expect broken "one without a word" account_word "$work/accounts"
+accounts 8 > "$work/accounts"
+expect broken "one was not asked" account_word "$work/accounts"
+accounts 10 > "$work/accounts"
+expect broken "one too many" account_word "$work/accounts"
+expect void "no account was asked about" account_word "$work/empty"
 whole() { judged "$1" 2> /dev/null | whole_word; }
-expect passed "all six hold" whole "$saved"
+expect passed "all seven hold" whole "$saved"
 for name in contract.txt contract-status.txt contract-by-script.txt contract-by-script-status.txt \
-  login-before.txt login-after.txt network.txt network-errors.txt left-on-purpose.txt left.txt; do
+  login-before.txt login-after.txt network.txt network-errors.txt left-on-purpose.txt left.txt accounts.txt; do
   mv "$saved/$name" "$work/away"
   expect "not passed" "$name was not saved" whole "$saved"
   mv "$work/away" "$saved/$name"
