@@ -5,8 +5,12 @@
 # runner's own agent, and nobody answers. A bundle started with `open` answers for itself, and inherits none
 # of what the image allows the shell.
 #
-# live_allow writes macOS's permission records, for this one identifier. Only on a GitHub-hosted Mac, which is
-# asked right before each write; NEVER on a person's Mac. What passes with it says nothing of macOS's questions.
+# live_allow writes macOS's permission records, for the two identifiers below and no other. Only on a
+# GitHub-hosted Mac, which is asked right before each write; NEVER on a person's Mac. What passes with it says
+# nothing of macOS's questions.
+#
+# Each program has an identifier of its own: macOS writes on a record the signature of the first program that
+# uses it, and asks for any other that comes with the same identifier (run 52289144631). live_apart refuses that.
 #
 # Its decisions are proven offline by scripts/test-rig-live.sh, with a made-up path and no real program.
 export HYPERME_REQUIRE_TEST_COPY=1
@@ -16,8 +20,17 @@ export HYPERME_REQUIRE_TEST_COPY=1
 . "$root/rig/probe/start-lib.sh"
 
 LIVE_BUNDLE_ID=org.hyperme.rig.meetings
-# Both sides; the paste (AC-14, AC-15); and the keys, or macOS puts a window of its own over the run (#855).
-LIVE_SERVICES="kTCCServiceMicrophone kTCCServiceAudioCapture kTCCServiceAccessibility kTCCServicePostEvent kTCCServiceListenEvent"
+# The program that listens first.
+LIVE_EAR_ID=org.hyperme.rig.ear
+# live_services <identifier>: what it may have; nothing for any other program.
+live_services() {
+  case "$1" in
+    # Both sides; the paste (AC-14, AC-15); and the keys, or macOS puts a window of its own over the run (#855).
+    "$LIVE_BUNDLE_ID") echo kTCCServiceMicrophone kTCCServiceAudioCapture kTCCServiceAccessibility kTCCServicePostEvent kTCCServiceListenEvent ;;
+    "$LIVE_EAR_ID") echo kTCCServiceMicrophone kTCCServiceAudioCapture ;;
+    *) echo "REFUSED: '$1' gets no permission"; return 2 ;;
+  esac
+}
 # The bundle that start_app opens, instead of the program itself; empty for every other run.
 live_app=""
 # Why live_launch failed; empty when it did not.
@@ -29,29 +42,53 @@ live_hosted() {
   case "$(sysctl -n hw.model 2> /dev/null)" in VirtualMac*) return 0 ;; *) return 1 ;; esac
 }
 
-# live_allow <database…>: LIVE_SERVICES for LIVE_BUNDLE_ID, in each; 5 s for one that macOS holds.
+# live_signed <bundle>: its identifier and its signature's hash, as macOS has them.
+live_signed() {
+  codesign -dvvv "$1" 2>&1 | awk -F= '$1 == "Identifier" { i = $2 } $1 == "CDHash" { h = $2 } END { if (i == "" || h == "") exit 1; print i, h }'
+}
+# live_apart <folder>: no two bundles in it share an identifier with different signatures.
+live_apart() {
+  local app said seen=" "
+  for app in "$1"/*.app; do
+    said=$(live_signed "$app") || { echo "REFUSED: no signature could be read of $app"; return 2; }
+    case "$seen" in
+      *" $said "*) ;;
+      *" ${said% *} "*) echo "REFUSED: two programs with different signatures are both '${said% *}'"; return 2 ;;
+    esac
+    seen="$seen$said "
+  done
+}
+# live_allow <bundle> <database…>: what live_services gives its identifier, in each; 5 s for one that macOS holds.
 live_allow() {
-  local db service
+  local db service services id app=$1
+  shift
+  live_hosted || { echo "REFUSED: permissions are written only on a GitHub-hosted Mac"; return 2; }
+  live_apart "${app%/*}" || return 2
+  id=$(live_signed "$app") || { echo "REFUSED: no signature could be read of $app"; return 2; }
+  id=${id% *}
+  services=$(live_services "$id") || { echo "$services"; return 2; }
   for db in "$@"; do
-    for service in $LIVE_SERVICES; do
+    for service in $services; do
       live_hosted || { echo "REFUSED: permissions are written only on a GitHub-hosted Mac"; return 2; }
-      sudo sqlite3 -cmd ".timeout 5000" "$db" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) values ('$service', '$LIVE_BUNDLE_ID', 0, 2, 4, 1, 'UNUSED', 0, strftime('%s', 'now'));" 2>&1 || return 1
+      sudo sqlite3 -cmd ".timeout 5000" "$db" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) values ('$service', '$id', 0, 2, 4, 1, 'UNUSED', 0, strftime('%s', 'now'));" 2>&1 || return 1
     done
   done
 }
-# live_allowed <database…>: each of them is there, as macOS will read it.
+# live_allowed <identifier> <database…>: each of them is there, as macOS will read it.
 live_allowed() {
-  local db service
+  local db service services id=$1
+  shift
   live_hosted || { echo "REFUSED: permissions are read only on a GitHub-hosted Mac"; return 2; }
+  services=$(live_services "$id") || { echo "$services"; return 2; }
   for db in "$@"; do
-    for service in $LIVE_SERVICES; do
-      [ "$(sudo sqlite3 -readonly -cmd ".timeout 5000" "$db" "select auth_value from access where service = '$service' and client = '$LIVE_BUNDLE_ID' and client_type = 0;" 2>&1)" = 2 ] \
-        || { echo "$service is not in $db"; return 1; }
+    for service in $services; do
+      [ "$(sudo sqlite3 -readonly -cmd ".timeout 5000" "$db" "select auth_value from access where service = '$service' and client = '$id' and client_type = 0;" 2>&1)" = 2 ] \
+        || { echo "$service of $id is not in $db"; return 1; }
     done
   done
 }
 
-# live_bundle <folder> <name> <program>: <folder>/<name>.app with that program, under LIVE_BUNDLE_ID.
+# live_bundle <folder> <name> <program> <identifier>: <folder>/<name>.app with that program.
 live_bundle() {
   local app="$1/$2.app" name
   name=$(basename "$3")
@@ -61,7 +98,7 @@ live_bundle() {
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>$LIVE_BUNDLE_ID</string>
+<key>CFBundleIdentifier</key><string>$4</string>
 <key>CFBundleExecutable</key><string>$name</string>
 <key>CFBundleName</key><string>$2</string>
 <key>CFBundlePackageType</key><string>APPL</string>
@@ -148,13 +185,15 @@ live_ready() {
   live_app="$work/bundle/HyperMe Rig.app"
 }
 live_prepare() {
-  local ear="$work/bundle/HyperMe Rig Ear.app" tcc="Library/Application Support/com.apple.TCC/TCC.db"
+  local app id ear="$work/bundle/HyperMe Rig Ear.app" tcc="Library/Application Support/com.apple.TCC/TCC.db"
   live_hosted || { echo "REFUSED: not a GitHub-hosted Mac"; return 1; }
-  live_bundle "$work/bundle" "HyperMe Rig" "$binary" || { echo "no bundle of HyperMe"; return 1; }
-  # The same identifier, so what it may hear HyperMe may too.
-  live_bundle "$work/bundle" "HyperMe Rig Ear" "$live_dir/meet" || { echo "no bundle to listen with"; return 1; }
-  live_allow "/$tcc" "$HOME/$tcc" || { echo "the permissions were not written"; return 1; }
-  live_allowed "/$tcc" "$HOME/$tcc" || return 1
+  live_bundle "$work/bundle" "HyperMe Rig" "$binary" "$LIVE_BUNDLE_ID" || { echo "no bundle of HyperMe"; return 1; }
+  # It shows that the devices and the tones work; that HyperMe hears is read from its own files.
+  live_bundle "$work/bundle" "HyperMe Rig Ear" "$live_dir/meet" "$LIVE_EAR_ID" || { echo "no bundle to listen with"; return 1; }
+  for app in "$work/bundle/HyperMe Rig.app" "$ear"; do
+    live_allow "$app" "/$tcc" "$HOME/$tcc" || { echo "the permissions were not written"; return 1; }
+  done
+  for id in "$LIVE_BUNDLE_ID" "$LIVE_EAR_ID"; do live_allowed "$id" "/$tcc" "$HOME/$tcc" || return 1; done
   live_speak "$LIVE_ME"
   live_call_on
   sleep 1
@@ -175,7 +214,7 @@ live_prepare() {
 live_permitted() {
   local why
   if [ "$(cat "$1/bundle.txt" 2> /dev/null)" != yes ]; then
-    echo "not measured: HyperMe's bundle could not hear both sides: '$(head -c 300 "$1/bundle.txt" 2> /dev/null)'"
+    echo "not measured: the program that listens first did not hear both sides: '$(head -c 300 "$1/bundle.txt" 2> /dev/null)'"
     return 3
   fi
   why=$(grep -v ' none$' "$1/looks.txt" 2> /dev/null | head -1)

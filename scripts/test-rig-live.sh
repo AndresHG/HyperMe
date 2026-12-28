@@ -2039,9 +2039,19 @@ allow_as() ( # <user> <model> <databases> [VAR=value…]
   id() { echo "$user"; }
   sysctl() { echo "$model"; }
   sudo() { echo "$*" >> "$scratch/sudo-asked"; }
+  live_signed() { signed_as "$1"; }
   # shellcheck disable=SC2086 # one argument per database
-  live_allow $databases
+  live_allow "${allow_app:-$scratch/signed/HyperMe Rig.app}" $databases
 )
+# The two bundles, with no program in them; signed_as says what codesign would.
+mkdir -p "$scratch/signed/HyperMe Rig.app" "$scratch/signed/HyperMe Rig Ear.app"
+signed_as() {
+  case "$1" in
+    *"/HyperMe Rig.app") echo "org.hyperme.rig.meetings aaa" ;;
+    *"/HyperMe Rig Ear.app") echo "${ear_signed-org.hyperme.rig.ear bbb}"; [ -n "${ear_signed-x}" ] ;;
+    *) return 1 ;;
+  esac
+}
 hosted_env="GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=macos26"
 refuses_to_allow() { # as allow_as: refused, said so, nothing asked of sudo and nothing at the path
   local said status=0
@@ -2071,13 +2081,54 @@ allows_five() {
   [ ! -e "$scratch/made-up" ]
 }
 expect 0 "#1630: a hosted Mac gets the five, for the bundle's identifier alone" allows_five
-# Asked before each write, not once: a guard that says no from the third on leaves two.
+# The program that listens first: two, under its own identifier.
+allows_two() {
+  local service allow_app="$scratch/signed/HyperMe Rig Ear.app"
+  # shellcheck disable=SC2086
+  allow_as runner VirtualMac2,1 "$scratch/made-up/a.db" $hosted_env || return 1
+  [ "$(grep -c . "$scratch/sudo-asked")" = 2 ] || return 1
+  for service in Microphone AudioCapture; do
+    grep -qF "values ('kTCCService$service', 'org.hyperme.rig.ear', 0, 2, " "$scratch/sudo-asked" || return 1
+  done
+}
+expect 0 "#1630: the program that listens gets two, under its own identifier" allows_two
+# What macOS asked about in run 52289144631: one identifier with two signatures. Neither program gets any.
+refuses_signed() { # <what codesign says of the program that listens> <the words>
+  local ear_signed=$1 allow_app said status
+  for allow_app in "$scratch/signed/HyperMe Rig.app" "$scratch/signed/HyperMe Rig Ear.app"; do
+    status=0
+    # shellcheck disable=SC2086
+    said=$(allow_as runner VirtualMac2,1 "$scratch/made-up/a.db" $hosted_env) || status=$?
+    [ "$status" = 2 ] && [[ "$said" == REFUSED:*"$2"* ]] && [ ! -s "$scratch/sudo-asked" ] || { echo "$status: $said"; return 1; }
+  done
+}
+expect 0 "#1630: two signatures under one identifier get no permission" refuses_signed "org.hyperme.rig.meetings bbb" "different signatures"
+expect 0 "#1630: nor does a program whose signature cannot be read" refuses_signed "" "no signature could be read"
+same_twice() { local ear_signed="org.hyperme.rig.meetings aaa"; live_signed() { signed_as "$1"; }; live_apart "$scratch/signed"; }
+expect 0 "#1630: one program in two bundles is one signature" same_twice
+no_other_program() {
+  local ear_signed="org.example.other bbb" allow_app="$scratch/signed/HyperMe Rig Ear.app" said
+  # shellcheck disable=SC2086
+  said=$(allow_as runner VirtualMac2,1 "$scratch/made-up/a.db" $hosted_env) && return 1
+  [[ "$said" == *"'org.example.other' gets no permission"* ]] && [ ! -s "$scratch/sudo-asked" ]
+}
+expect 0 "#1630: no other program gets any" no_other_program
+# What codesign prints, read.
+reads_signature() (
+  codesign() { printf 'Executable=/x\nIdentifier=org.hyperme.rig.ear\nCandidateCDHashFull sha256=zz\nCDHash=abc\nSignature=adhoc\n'; }
+  [ "$(live_signed /x)" = "org.hyperme.rig.ear abc" ] || return 1
+  codesign() { echo "/x: code object is not signed at all"; }
+  ! live_signed /x
+)
+expect 0 "#1630: a signature is its identifier and its hash" reads_signature
+# Asked before each write, not once: a guard that says no from the fourth on (the first is asked before any) leaves two.
 allow_asks_each_time() (
   asked=0
   : > "$scratch/sudo-asked"
-  live_hosted() { asked=$((asked + 1)); [ "$asked" -le 2 ]; }
+  live_hosted() { asked=$((asked + 1)); [ "$asked" -le 3 ]; }
   sudo() { echo "$*" >> "$scratch/sudo-asked"; }
-  ! live_allow "$scratch/made-up/TCC.db" && [ "$(grep -c . "$scratch/sudo-asked")" = 2 ]
+  live_signed() { signed_as "$1"; }
+  ! live_allow "$scratch/signed/HyperMe Rig.app" "$scratch/made-up/TCC.db" && [ "$(grep -c . "$scratch/sudo-asked")" = 2 ]
 )
 expect 0 "#1630: the guard is asked before each write" allow_asks_each_time
 # live_allowed: one that is missing, refused or cannot be read is a missing permission.
@@ -2085,9 +2136,11 @@ allowed_with() ( # <what the record of system sound says>
   answer=$1
   live_hosted() { return 0; }
   sudo() { case "$*" in *kTCCServiceAudioCapture*) echo "$answer" ;; *) echo 2 ;; esac; }
-  live_allowed "$scratch/made-up/TCC.db"
+  live_allowed "${2:-org.hyperme.rig.meetings}" "$scratch/made-up/TCC.db"
 )
 expect 0 "#1630: the five are there" allowed_with 2
+expect 0 "#1630: the two are there" allowed_with 2 org.hyperme.rig.ear
+expect 1 "#1630: another program's are not looked for" allowed_with 2 org.example.other
 expect 1 "#1630: one that is not there is missing" allowed_with ""
 expect 1 "#1630: one refused is missing" allowed_with 0
 expect 1 "#1630: records that cannot be read are missing" allowed_with "Error: unable to open database file"
