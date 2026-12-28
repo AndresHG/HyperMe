@@ -559,7 +559,9 @@ pub fn failure_view(failure: Failure, project: &DeepProject) -> CommandView {
         ),
         Failure::SecretShown => (
             "HyperMe stopped the deep task",
-            "A search showed a file that may hold secrets. Nothing was saved.".to_owned(),
+            "A search showed a file that may hold secrets. What it showed may already have gone to \
+             Anthropic. Nothing was saved."
+                .to_owned(),
         ),
         Failure::Garbled => (
             "HyperMe stopped the deep task",
@@ -590,7 +592,8 @@ pub fn failure_view(failure: Failure, project: &DeepProject) -> CommandView {
         ),
         Failure::Limit => (
             "No draft from the deep task",
-            "Your plan's limit is reached. Use the quick draft for now. Nothing was saved."
+            "The limit of your plan or key is reached. Use the quick draft for now. Nothing was \
+             saved."
                 .to_owned(),
         ),
         Failure::Agent => (

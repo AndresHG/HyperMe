@@ -83,8 +83,8 @@
       <div class="row" id="privacy-deep-tasks">
         <div class="what">Claude Code<small>Deep tasks</small></div>
         <span class="faint"
-          >Up to the last three messages of the email thread, your name, and what a deep task reads, go to your Claude Code and through it to Anthropic, under
-          your own account.</span
+          >Up to the last three messages of the email thread, your name, your words, and what a deep task reads, go to your Claude Code and through it to
+          Anthropic, under your own account.</span
         >
       </div>
     {/if}
