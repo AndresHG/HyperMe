@@ -22,6 +22,7 @@ Today that he sees and changes.
 - R-132. When "remember", "don't forget", "recuerda", "acuérdate de", "no olvides" or "no te olvides de" is followed by what to do ("to" in
   English, an infinitive in Spanish, a day between them or not), only the to-do tools shall be offered to the model. It
   cannot become a fact.
+  With no network it is saved as a to-do to check, as "remind me" is.
 - R-133. Otherwise both tools are offered, in the same one call, and their descriptions carry the rule above.
 - R-134. When the model answers `remember` with a commitment about the user, or with a day from today on about the user,
   code shall make it a to-do: its title is the user's own words after "remember that", not the model's sentence, and that day its
@@ -34,6 +35,10 @@ Today that he sees and changes.
   back the one shown. No model call.
   - The change is always key 1. What a fact may replace follows, from 2 on.
   - While the card asks whose a fact is, the to-do stays; closing the card leaves it.
+  - When a to-do comes back has its own line on the card, "Reminder Fri 1 Jan, 09:00": the title is all that was said, and a long
+    one would hide it.
+  - A fact taken back while a page cannot be read, or finished later, counts as gone: the to-do stays and the card says where the
+    fact may still be.
   - A fact made a to-do: the user's own words, the same as its title above, and its day.
   - A to-do made a fact: the words after "remember that". It goes to the page of the one known name in them; with none
     or two the card asks whose it is (R-25). Nobody has judged whether it is sensitive, so it is private (R-26).
