@@ -186,7 +186,7 @@ Settings) and does not rewrite it.
   after it has the message (seen in every probe).
   1. **Before any mail is written:** the answer to `initialize` must give the record's version, permission
      mode `default`, `hooks_applied: true` and `hook_on_failure_supported: true`. It must also name the
-     account the card said, or the run ends as spec 507-check-it, R-3a says. Otherwise the run is
+     kind of account the card said, a plan or a key, or the run ends as spec 507-check-it, R-3a says. Otherwise the run is
      killed: "Claude Code started in a way HyperMe does not know. Nothing was sent to it."
   2. **At `init`, before any call is answered:** no built-in tool beyond R-9's list and `StructuredOutput`,
      no plugin that is not built into Claude Code, and every MCP server with

@@ -9992,7 +9992,7 @@ deep_folders() {
 # AC-19: Privacy says what a deep task gives to Claude Code while the switch is on, and has no such line
 # once it is off.
 deep_privacy_shows() { settings_place privacy "!!document.querySelector('#privacy.on')"; }
-deep_privacy_has() { [ "$(js home "return document.querySelector('#privacy-deep-tasks')?.innerText.includes('through it to Anthropic, under your own account') ?? false")" = true ]; }
+deep_privacy_has() { [ "$(js home "return document.querySelector('#privacy-deep-tasks')?.innerText.includes('Up to the last three messages of the email thread, your name, your words, and what a deep task reads, go to your Claude Code and through it to Anthropic, under your own account.') ?? false")" = true ]; }
 deep_privacy_has_not() { [ "$(js home "return !!document.querySelector('#privacy.on') && !document.querySelector('#privacy-deep-tasks')")" = true ]; }
 deep_privacy_line() {
   local why=""
@@ -10287,7 +10287,7 @@ deep_draft_says_why_it_failed() {
   local why="" mark each turns words
   mark=$(record_count)
   for each in '{"error":"authentication_failed"}|Sign in to Claude Code first' \
-    "{\"error\":\"rate_limit\"}|Your plan's limit is reached" \
+    "{\"error\":\"rate_limit\"}|The limit of your plan or key is reached" \
     '{"ends":"error_max_budget_usd"}|Stopped at the $' '{"ends":"error_max_turns"}|Stopped after'; do
     [ -z "$why" ] || break
     turns=${each%%|*}
@@ -10431,10 +10431,10 @@ deep_draft_failure_during_a_dictation() {
   if [ -z "$why" ]; then
     why=$(deep_hold)
     why="${why:-$(deep_ended_during)}"
-    if page_has pill "Your plan's limit is reached"; then why="${why:-the card came over the dictation}"; fi
+    if page_has pill "The limit of your plan or key is reached"; then why="${why:-the card came over the dictation}"; fi
     until_n 60 newer_done "${was:-0}" || why="${why:-the dictation it came during is not whole}"
   fi
-  if [ -z "$why" ] && ! until_n 20 page_has pill "Your plan's limit is reached"; then why="no word of why after the dictation: $(pill_text)"; fi
+  if [ -z "$why" ] && ! until_n 20 page_has pill "The limit of your plan or key is reached"; then why="no word of why after the dictation: $(pill_text)"; fi
   if [ -z "$why" ]; then
     clear_pill
     until_n 5 deep_back || why="the quick draft is not back: $(pill_text)"

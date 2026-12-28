@@ -14,7 +14,7 @@ export interface Said {
 }
 
 const REFUSED = "HyperMe won't use it again until Claude Code is updated or HyperMe is opened again.";
-const TRIES = 'HyperMe tries your Claude Code on an invented project, to see that it only reads. It costs nothing.';
+const TRIES = 'HyperMe tries your Claude Code on an invented project, to see that it only reads. HyperMe itself answers it on this Mac, in place of the real model.';
 const MAY_ASK = 'macOS may ask if you want to open Claude Code, because it was downloaded. Press Open to go on.';
 
 export function said({ claude: c, on }: DeepTasks): Said {

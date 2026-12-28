@@ -51,12 +51,14 @@
 <section id="deep-tasks" class:on>
   <h1>Deep tasks</h1>
   <p class="lead">
-    A deep task gives one email, and what it needs to answer it, to your own Claude Code. It can read the folders you add here, your Claude Code tools and
-    the web. It can't change files or send anything.
+    A deep task gives up to the last three messages of an email thread, your name, your words, and what it needs to answer, to your own Claude Code. Each
+    task can read the folder chosen on its card, your Claude Code tools and the web. HyperMe refuses commands, changes to files, and tools whose name says
+    they send or change something. Your tool servers start with the task, and HyperMe can't see what they do by themselves.
   </p>
   <p class="lead">
-    What it reads goes to Anthropic through your own account and counts towards your plan or key. Claude Code keeps the conversation on this Mac. If your
-    company manages Claude Code, its own rules and hooks still run.
+    What Claude Code gets and reads goes to Anthropic through your own account and counts towards your plan or key. Web searches, the addresses it opens and
+    what it asks your tool servers can leave this Mac too. Claude Code also keeps the conversation on this Mac. If your company manages Claude Code, its own
+    rules and hooks still run.
   </p>
   <div class="rows-group">
     <h2>Claude Code</h2>
@@ -71,8 +73,8 @@
       </div>
     </div>
     <p class="lead">
-      Deep tasks use the account your Claude Code is signed in with. A key in your Terminal isn't used. Before you press Enter, the card says what Claude
-      Code tells HyperMe about it.
+      Deep tasks use the account your Claude Code is signed in with. A key in your Terminal isn't used. Before the task starts, its card says whether
+      Claude Code reports a plan or a key. HyperMe can't tell one plan, or one key, from another.
     </p>
   </div>
 
@@ -88,7 +90,7 @@
       <div class="row" data-words="deep tasks add folder project">
         <div class="what">
           {view.folders.length ? 'Another folder' : 'No folder yet'}<small
-            >{view.folders.length >= view.most_folders ? `At most ${view.most_folders} folders.` : 'Files that usually hold passwords or keys stay closed.'}</small
+            >{view.folders.length >= view.most_folders ? `At most ${view.most_folders} folders.` : 'HyperMe refuses files named like those that hold passwords or keys.'}</small
           >{#if error}<small class="bad" role="alert">{error}</small>{/if}
         </div>
         <Button disabled={view.folders.length >= view.most_folders} onclick={add}>Add folder…</Button>

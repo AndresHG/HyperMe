@@ -11,7 +11,7 @@ const open = async (page, query) => {
 const claude = (page) => page.getByRole('status');
 const asked = (page) => page.locator('output').textContent();
 const REFUSED = "HyperMe won't use it again until Claude Code is updated or HyperMe is opened again.";
-const TRIES = 'Not checked yet.HyperMe tries your Claude Code on an invented project, to see that it only reads. It costs nothing.';
+const TRIES = 'Not checked yet.HyperMe tries your Claude Code on an invented project, to see that it only reads. HyperMe itself answers it on this Mac, in place of the real model.';
 
 // AC-18, R-4: each state's words and its one button, none where nothing can be done here.
 for (const [query, words, button] of [
@@ -53,6 +53,17 @@ for (const [query, words, button] of [
     expect(await page.locator('.settings main').evaluate((main) => main.scrollWidth - main.clientWidth)).toBe(0);
   });
 }
+
+// AC-18, R-3, R-3a: what goes to Claude Code, what HyperMe refuses and can't see, and what it knows of who pays.
+test('deep-tasks says what a task gives and who pays', async ({ page }) => {
+  await open(page, 'not-checked');
+  await expect(page.locator('#deep-tasks .lead')).toHaveText([
+    "A deep task gives up to the last three messages of an email thread, your name, your words, and what it needs to answer, to your own Claude Code. Each task can read the folder chosen on its card, your Claude Code tools and the web. HyperMe refuses commands, changes to files, and tools whose name says they send or change something. Your tool servers start with the task, and HyperMe can't see what they do by themselves.",
+    'What Claude Code gets and reads goes to Anthropic through your own account and counts towards your plan or key. Web searches, the addresses it opens and what it asks your tool servers can leave this Mac too. Claude Code also keeps the conversation on this Mac. If your company manages Claude Code, its own rules and hooks still run.',
+    "Deep tasks use the account your Claude Code is signed in with. A key in your Terminal isn't used. Before the task starts, its card says whether Claude Code reports a plan or a key. HyperMe can't tell one plan, or one key, from another.",
+  ]);
+  await expect(page.locator('#deep-tasks')).toContainText('HyperMe refuses files named like those that hold passwords or keys.');
+});
 
 // R-22: a check that did not begin says why beside its button, which stays.
 test('deep-tasks says why no check began', async ({ page }) => {
@@ -171,7 +182,9 @@ test('deep-tasks in Settings goes from nothing to on', async ({ page }) => {
   expect(await said(page)).toBe('check, add /Users/sam/Projects/recipes, turn true');
   // AC-19, R-11: Privacy has its line while the switch is on.
   await page.evaluate(() => window.openSettings('privacy'));
-  await expect(page.locator('#privacy-deep-tasks')).toContainText('go to your Claude Code and through it to Anthropic, under your own account');
+  await expect(page.locator('#privacy-deep-tasks')).toContainText(
+    'Up to the last three messages of the email thread, your name, your words, and what a deep task reads, go to your Claude Code and through it to Anthropic, under your own account.',
+  );
   await page.evaluate(() => window.openSettings('deep-tasks'));
   await page.getByRole('switch', { name: 'Deep tasks' }).click();
   await page.evaluate(() => window.openSettings('privacy'));

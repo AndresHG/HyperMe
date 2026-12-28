@@ -9,7 +9,7 @@ esperen". 0.4 waits for a button with which anyone can check deep tasks and turn
 
 ## 1. Problem
 
-A deep task hands one mail to the person's own Claude Code, which may only read. HyperMe starts no Claude Code that has not
+A deep task hands up to the last three messages of one mail thread to the person's own Claude Code, which may only read. HyperMe starts no Claude Code that has not
 passed the **contract check**: 43 things that must hold, tried on an invented project with a stand-in for the model. Today a
 developer runs that check in a terminal and it leaves a file. Deep tasks have no page in Settings either: the switch and the
 projects are written by hand in `config.toml`. So nobody but the owner could use them, and a button alone would not be enough:
@@ -34,16 +34,17 @@ first (section 5).
   Code, the folders, the switch. The words are "deep task", never "draft" or "run".
 - **R-2.** Opening the page starts no program and shows no question of macOS's. It only looks for the file. So it says no version
   before a check.
-- **R-3.** The first lines, always there: "A deep task gives one email, and what it needs to answer it, to your own Claude Code. It
-  can read the folders you add here, your Claude Code tools and the web. It can't change files or send anything." and "What it reads goes to
-  Anthropic through your own account and counts towards your plan or key. Claude Code keeps the conversation on this Mac. If your
-  company manages Claude Code, its own rules and hooks still run."
+- **R-3.** The first lines, always there: "A deep task gives up to the last three messages of an email thread, your name, your words, and what it needs to answer, to your own Claude Code.
+  Each task can read the folder chosen on its card, your Claude Code tools and the web. HyperMe refuses commands, changes to files, and tools whose name says they send or
+  change something. Your tool servers start with the task, and HyperMe can't see what they do by themselves." and "What Claude Code gets and reads goes to Anthropic through
+  your own account and counts towards your plan or key. Web searches, the addresses it opens and what it asks your tool servers can leave this Mac too. Claude Code
+  also keeps the conversation on this Mac. If your company manages Claude Code, its own rules and hooks still run."
 - **R-4.** The part "Claude Code" is in exactly one of these states:
 
 | State | What it says | Button |
 | --- | --- | --- |
 | Not installed | Claude Code is not installed. Get it at claude.com/claude-code. (The page looks again each time it is opened.) | none |
-| Not checked | Not checked yet. HyperMe tries your Claude Code on an invented project, to see that it only reads. It costs nothing. | **Check it** |
+| Not checked | Not checked yet. HyperMe tries your Claude Code on an invented project, to see that it only reads. HyperMe itself answers it on this Mac, in place of the real model. | **Check it** |
 | Not checked, macOS may ask (R-17) | The same, and: macOS may ask if you want to open Claude Code, because it was downloaded. Press Open to go on. | **Check it** |
 | Not checked, the switch is on | HyperMe checks Claude Code at your next deep task, once each time HyperMe opens. | Check it |
 | Checking | Checking Claude Code. (With macOS's mark: If macOS asks, press Open.) | Cancel |
@@ -56,7 +57,7 @@ first (section 5).
 | Can't be let go (the trial's R-72) | Deep tasks can't start safely on this version of macOS, so nothing was started. | none |
 
   When two fit, a refused file comes before every other state, then macOS's question, then the switch. Being signed out is said on the start card, as today, before anything is started. "Passed" is compared with the file (R-13) each time the page shows it, so it never stays after an update.
-- **R-3a.** **Who pays.** The page says: "Deep tasks use the account your Claude Code is signed in with. A key in your Terminal isn't used. Before you press Enter, the card says what Claude Code tells HyperMe about it."
+- **R-3a.** **Who pays.** The page says: "Deep tasks use the account your Claude Code is signed in with. A key in your Terminal isn't used. Before the task starts, its card says whether Claude Code reports a plan or a key. HyperMe can't tell one plan, or one key, from another."
   Shown today: HyperMe starts Claude Code with a closed list of variables (`claude::environment`, the runner clears the rest), so an `ANTHROPIC_API_KEY` of the shell never reaches it, although with `-p` such a key would always be used
   ([authentication](https://code.claude.com/docs/en/authentication), read 27 December 2026). The start card asks `claude auth status` with the same variables and says "Counts against your Claude plan", "Up to $1.00 on your API key",
   or, for an answer it does not know, "Counts against your Claude account, up to $1.00".
@@ -64,7 +65,7 @@ first (section 5).
   invented logins, in eight cases: they agree for nobody, a plan, a plan from an empty home and a key saved at sign-in. With a key or an `apiKeyHelper` in the person's settings the card said "key", and the task used the plan, or nothing where there was none.
   No case used an account the person had not signed in with.
   **So each start is compared (decided 27 December 2026).** Claude Code names its account in its answer to the first request (`account`), before anything of the task is given. The adapter reads three names of it: a plan (`subscriptionType`), a key
-  (`apiKeySource`), or neither with `tokenSource` "none". One that names two, or a token, is not known. When it is not the account the card said, when there is no answer, or when it is one HyperMe does not know (another provider's included), the run stops: nothing is sent to it and nothing is
+  (`apiKeySource`), or neither with `tokenSource` "none". One that names two, or a token, is not known. When it is not the kind the card said (a plan or a key: another plan, or another key, is not noticed), when there is no answer, or when it is one HyperMe does not know (another provider's included), the run stops: nothing is sent to it and nothing is
   charged. The card comes back and says "Claude Code would use your Claude plan, not your API key. Nothing was sent to it.", with the right account and Start. While HyperMe is open the next cards say the right one from the start, and every start still compares.
   With no account to use, the card says so, and to sign in with `/login`. With one HyperMe does not know the card says that, with Retry: so whoever's company sends Claude Code to another provider can't use deep tasks yet. What a company's settings
   make it answer was not tried (R-24). A stop of this kind is not a wrong start for R-14a. Covered files that change for it: `deep/claude.rs`, and one line of `contract.rs`, whose own runs now also ask for the made-up key by name.
@@ -87,8 +88,8 @@ first (section 5).
 - **R-10.** **The switch** can be turned on only with a check that counts (R-12) and at least one folder. Until then it is
   disabled and says what is missing: "Check Claude Code first" or "Add a folder first". The rule is in the one command that writes it; the
   place where the config file is written refuses a change of `[deep_runs]` from every other edit, `settings_set` included (`ConfigFile::rewrite`; the other way in is `rewrite_deep_runs`). The move of an older file at start, which writes by itself, refuses it too. A switch that is already on stays on without a proof, starts nothing (R-15), and off always works, at once. Removing the last folder turns it off.
-- **R-11.** While the switch is on, Settings, Privacy has a line that says that deep tasks give the email and what they read to Claude Code,
-  and with it to Anthropic, under the person's own account. The page says today that text goes only to the providers it lists.
+- **R-11.** While the switch is on, Settings, Privacy says: "Up to the last three messages of the email thread, your name, your words, and what a deep task reads, go to your Claude Code and through it
+  to Anthropic, under your own account." The page says today that text goes only to the providers it lists.
 
 ## 4. Requirements: the proof
 
@@ -312,7 +313,7 @@ check". The non-goal "running the contract check from the app". "Before 0.4 give
 - **AC-18.** The page in each state, and the start card while checking, light and dark, match approved images. (R-1, R-3, R-4) [check:
   pages::settings-deep-tasks, pages::pill-deep-checking]
 - **AC-18a.** With an `ANTHROPIC_API_KEY` in HyperMe's own environment, neither the check's Claude Code, nor `auth status`, nor a deep task's has it. The fake agent writes down whether it got the variable, and answers "key" when it did, so the card would show it. (R-3a, R-30) [check: e2e::deep_key_of_the_shell]
-- **AC-18b.** In each of the eight ways to be signed in that slice 0 tried, a deep task starts only if the account Claude Code names at its start is the one the card said. Otherwise nothing of the mail is given: the card
+- **AC-18b.** In each of the eight ways to be signed in that slice 0 tried, a deep task starts only if the account Claude Code names at its start is of the kind the card said, a plan or a key. Otherwise nothing of the mail is given: the card
   names the account it would have used, and Start there goes on with it, and the next card says it from the start. With no account, no answer, or one HyperMe does not know, the card says so and has no Start. (R-3a) [check: e2e::deep_draft_says_the_account_that_pays]
 - **AC-19.** With the switch on, Privacy has its line; with it off, it has not. (R-11) [check: e2e::deep_privacy_line]
 - **AC-20.** The check and a deep task never run together. (R-22) [check: deep_check::tests::one_at_a_time]

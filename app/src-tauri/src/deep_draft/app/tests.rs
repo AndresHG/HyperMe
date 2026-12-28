@@ -328,7 +328,7 @@ async fn a_run_says_why_there_is_no_draft() {
     assert!(view.main.is_none() && view.draft.is_none());
     for (kind, words) in [
         ("authentication_failed", "Sign in to Claude Code first"),
-        ("rate_limit", "Your plan's limit is reached"),
+        ("rate_limit", "The limit of your plan or key is reached"),
     ] {
         let said = json!({"type": "assistant", "error": kind,
             "message": {"role": "assistant", "content": []}});

@@ -9298,6 +9298,12 @@ test('pill-deep-draft', async ({ page }) => {
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-deep-draft-sign-in.png');
+  // Longer since it says what may have left: whole here, and below as the note of the quick draft.
+  const secret = 'A search showed a file that may hold secrets. What it showed may already have gone to Anthropic. Nothing was saved.';
+  await emit({ ...start, serial: 12, main: 'Retry', tone: 'failed', title: 'HyperMe stopped the deep task', lines: [secret] });
+  await expect(panel.locator('.state-line')).toHaveText(secret);
+  expect(await panel.locator('.state-line').evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  expect(await layoutProblems(page)).toEqual([]);
   await emit({ ...start, serial: 13, step: 'notice', main: null, title: 'Reply to Alex', lines: ['This mail needs no reply', 'Claude Code says: A receipt for an order.', 'Searched · receipt formats'] });
   await holdsKeys(page, 'esc Close');
   await settled(page);
@@ -9337,9 +9343,8 @@ test('pill-deep-draft', async ({ page }) => {
   await expect(page).toHaveScreenshot('pill-deep-draft-stopped.png');
   // The longest reason is read whole. A draft that came back holds no keys (R-45), so the image has no
   // hint; the note leaves room for one all the same.
-  const reason = `No draft from the deep task. ${signIn}`;
-  await emit(draftPanel({ serial: 17, second: 'Deep task', note: reason }, { restored: true }));
-  for (const keys of [null, 'held']) {
+  for (const [reason, keys] of [`No draft from the deep task. ${signIn}`, `HyperMe stopped the deep task. ${secret}`].flatMap((reason) => [[reason, null], [reason, 'held']])) {
+    await emit(draftPanel({ serial: reason.includes(secret) ? 18 : 17, second: 'Deep task', note: reason }, { restored: true }));
     await page.evaluate((keys) => window.__mockEmit('card-keys', keys), keys);
     await expect(panel.locator('.note')).toHaveText(reason);
     expect(await panel.locator('.note').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
@@ -9348,6 +9353,7 @@ test('pill-deep-draft', async ({ page }) => {
     expect(await layoutProblems(page)).toEqual([]);
     if (keys) continue;
     await expect(panel.locator('.hint')).toBeHidden();
+    if (reason.includes(secret)) continue;
     await expect(page).toHaveScreenshot('pill-deep-draft-reason.png');
   }
 });

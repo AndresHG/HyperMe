@@ -319,7 +319,7 @@ fn an_end_with_nothing_says_why() {
         ),
         (
             Failure::SecretShown,
-            "A search showed a file that may hold secrets.",
+            "A search showed a file that may hold secrets. What it showed may already have gone to Anthropic.",
         ),
     ] {
         let view = failure_view(failure, &project());
