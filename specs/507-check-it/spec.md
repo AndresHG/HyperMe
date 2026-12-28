@@ -196,7 +196,7 @@ HyperMe which process joined. 20 of 20 starts had the right number and name, the
   The rows over all runs are judged when every connection is closed and read. The script names `sh` and `nc` by their whole paths, HyperMe answers only a process that wrote down its start, and a line the server reads has a longest length.
 - **R-27.** **What an attacker gains.** The stand-in model and the server listen only during a check, the model on this Mac's own address with a changing port, the server on a socket only
   this user can open. Both answer with invented text and touch no file outside the check's folder. A program that disturbs them makes the check fail.
-  Any program on this Mac can reach the two ports, so each takes 16 connections at once and reads a limited length; a request that was too long to keep ends the check, since what it held is not known.
+  Any program on this Mac can reach the two ports, so each takes 16 connections at once and reads a limited length; a request that was too long to keep ends the check, since what it held is not known. How much is kept in all is set from what a real run needs, before the page is connected.
   A rule about the user's server counts only when that server was joined in that run: one that was not there shows nothing. No look at a file waits for a pipe that a program put in its place,
   and neither the limit nor quitting waits for a look that hangs. (The two security reviews of slice 1, 28 December 2026.)
 - **R-28.** **Budgets.** App size: at most 1.5 MB more, as a release ships it, with its symbols. Measured on 28 December 2026, before the rest: 1.22 MB more on 59.8 MB, 2%, about 0.4 MB of download
