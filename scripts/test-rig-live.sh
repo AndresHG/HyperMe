@@ -2251,6 +2251,35 @@ expect 0 "#1630: only the three runs of meetings use the bundle" bundle_alone
 # shellcheck disable=SC2016 # the workflow's own line
 no_sound_kept() { ! sed -n "/Keep the run's evidence/,/retention-days/p" "$wf" | grep -E '^ *\$' | grep -vxF '            ${{ runner.temp }}/live/busy-*.wav' | grep -E 'wav|/data|/real-(streams|lock|budgets)(/\*)?$'; }
 expect 0 "#1630: no sound goes out with the evidence" no_sound_kept
+# The invented sound of one meeting goes out on its own, for three days: its folder and no other, and in that
+# folder the two files of the meeting with tones and what the other program heard beside it.
+# shellcheck disable=SC2016 # the workflow's own lines and the script's
+invented_sound_only() {
+  local step
+  step=$(sed -n "/Keep the invented sound/,/if-no-files-found/p" "$wf")
+  [ "$(grep '^ *\$' <<< "$step" | tr -d ' ' | sort | tr '\n' ' ')" = '${{runner.temp}}/live-retry/real-streams/kept/*.wav ${{runner.temp}}/live/real-streams/kept/*.wav ' ] \
+    && grep -qx ' *retention-days: 3' <<< "$step" \
+    && [ "$(grep -c '/kept' "$here/scripts/rig-live-meetings.sh")" = 3 ] \
+    && [ "$(cat "$here"/scripts/rig-live*.sh | grep -c 'live_dir/kept/')" = 2 ]
+}
+expect 0 "#1630: the sound that goes out is of the meeting with tones, for three days" invented_sound_only
+# A stand-in's voice is a program's sound: its opposite takes it out of the Mac's, and the microphone keeps it.
+# shellcheck disable=SC2016 # the script's own line
+voice_mirrored() { grep -A6 '^live_speak()' "$here/scripts/rig-live-meetings.sh" | grep -q -- '--device "BlackHole 16ch" --channel 3 ${live_mirror:+--mirror "$live_mirror"}' && grep -qx 'live_mirror="BlackHole 2ch"' "$here/scripts/rig-live-meetings.sh"; }
+expect 0 "#1630: the voice is sent with its opposite" voice_mirrored
+# With no sound from the two devices together, the other five checks are still worth their Mac.
+listened() { # <times that it hears both sides, from the end: 0 never, 1 the second time only, 2 the first>
+  local n=0 live_mirror=x live_dir="$scratch/listened"
+  mkdir -p "$live_dir"
+  eval "live_listen() { n=\$((n + 1)); [ $1 = 2 ] || { [ $1 = 1 ] && [ -z \"\$live_mirror\" ]; }; }"
+  live_listen_twice > /dev/null; echo "$? $n '$live_mirror'"
+}
+listened_is() { [ "$(listened "$1")" = "$2" ]; }
+expect 0 "#1630: heard at once, the voice keeps its opposite" listened_is 2 "0 1 'x'"
+expect 0 "#1630: heard only without it, the run goes on without it" listened_is 1 "0 2 ''"
+expect 0 "#1630: never heard, there is no run" listened_is 0 "1 2 ''"
+beside_no_microphone() { local said; said=$(live_dir="$scratch/beside-ear" pid=77 work=/w GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=macos26; open() { echo "$*"; }; live_beside 45); [[ "$said" == *"/w/bundle/HyperMe Rig Ear.app --args record --secs 45 --tap --skip 77 "* && "$said" != *--mic* ]]; }
+expect 0 "#1630: beside HyperMe it opens no microphone and leaves HyperMe's sounds out" beside_no_microphone
 # The two tools: a stream by another program, one that began before the stretch, and a tone in a file.
 streams_tool() (
   d="$scratch/streams-tool"

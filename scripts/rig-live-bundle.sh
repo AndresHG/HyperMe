@@ -143,6 +143,18 @@ live_end_app() {
   kill -9 $(live_pids "$exe") 2> /dev/null
 }
 
+# live_ear <arguments>: the program that listens, in its own bundle.
+live_ear() {
+  open -g -n --env "GITHUB_ACTIONS=$GITHUB_ACTIONS" --env "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" --env "ImageOS=$ImageOS" "$work/bundle/HyperMe Rig Ear.app" --args "$@"
+}
+# live_beside <seconds>: it takes the Mac's sound beside HyperMe, with HyperMe's own left out as HyperMe does,
+# into heard/system.wav. Whatever only one of the two files has is that program's. No microphone, and no
+# verdict reads it. It ends by itself.
+live_beside() {
+  mkdir -p "$live_dir/heard"
+  live_ear record --secs "$1" --tap --skip "$pid" --out "$live_dir/heard" --listen "$LIVE_ME,$LIVE_THEM" --log "$live_dir/heard.jsonl" 2>> "$live_dir/tools.txt" || true
+}
+
 # live_heard <log of `meet record`>: whether that program heard the call's tone in the Mac's sound and the
 # user's in the microphone, 3 seconds of each at least, at -50 dB as tones.py has it.
 live_heard() {
@@ -185,23 +197,36 @@ live_ready() {
   live_app="$work/bundle/HyperMe Rig.app"
 }
 live_prepare() {
-  local app id ear="$work/bundle/HyperMe Rig Ear.app" tcc="Library/Application Support/com.apple.TCC/TCC.db"
+  local app id tcc="Library/Application Support/com.apple.TCC/TCC.db"
   live_hosted || { echo "REFUSED: not a GitHub-hosted Mac"; return 1; }
   live_bundle "$work/bundle" "HyperMe Rig" "$binary" "$LIVE_BUNDLE_ID" || { echo "no bundle of HyperMe"; return 1; }
   # It shows that the devices and the tones work; that HyperMe hears is read from its own files.
   live_bundle "$work/bundle" "HyperMe Rig Ear" "$live_dir/meet" "$LIVE_EAR_ID" || { echo "no bundle to listen with"; return 1; }
-  for app in "$work/bundle/HyperMe Rig.app" "$ear"; do
+  for app in "$work/bundle/HyperMe Rig.app" "$work/bundle/HyperMe Rig Ear.app"; do
     live_allow "$app" "/$tcc" "$HOME/$tcc" || { echo "the permissions were not written"; return 1; }
   done
   for id in "$LIVE_BUNDLE_ID" "$LIVE_EAR_ID"; do live_allowed "$id" "/$tcc" "$HOME/$tcc" || return 1; done
+  live_listen_twice
+}
+# live_listen_twice: without the voice's opposite if it is not heard with it. The check of each side's own file
+# is then red, and the others are still measured.
+live_listen_twice() {
+  live_listen && return 0
+  mv "$live_dir/ear.jsonl" "$live_dir/ear-mirror.jsonl" 2> /dev/null
+  echo "the voice was not heard with its opposite: once more without"
+  # shellcheck disable=SC2034 # live_speak reads it
+  live_mirror=""
+  live_listen
+}
+live_listen() {
+  local left ear="$work/bundle/HyperMe Rig Ear.app"
   live_speak "$LIVE_ME"
   live_call_on
   sleep 1
-  open -g -n --env "GITHUB_ACTIONS=$GITHUB_ACTIONS" --env "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" --env "ImageOS=$ImageOS" "$ear" --args record --secs 6 --mic --tap --listen "$LIVE_ME,$LIVE_THEM" --log "$live_dir/ear.jsonl"
+  live_ear record --secs 6 --mic --tap --listen "$LIVE_ME,$LIVE_THEM" --log "$live_dir/ear.jsonl"
   until_n 30 grep -qs '"ev":"end"' "$live_dir/ear.jsonl"
   live_look ready
   # With a question on the screen it never ends by itself.
-  local left
   left=$(live_pids "$ear/Contents/MacOS/meet")
   # shellcheck disable=SC2086 # one argument per pid
   [ -z "$left" ] || kill $left

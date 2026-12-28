@@ -342,6 +342,20 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+      # The one meeting whose sound leaves the Mac, for a hole or a strange sound to be heard (#1630). It is
+      # invented: two tones that the rig plays, on a Mac with no microphone and no person. Nothing private
+      # can be in it. Three days, and these files only.
+      - name: Keep the invented sound of the meetings' check
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-invented-sound
+          path: |
+            ${{ runner.temp }}/live/real-streams/kept/*.wav
+            ${{ runner.temp }}/live-retry/real-streams/kept/*.wav
+          retention-days: 3
+          if-no-files-found: ignore
+
       # Also on a red run: the ledger reads a failed check as failed, never as missing.
       - name: Keep the report for the ledger
         if: always() && !inputs.sense_starts && !inputs.meeting_budgets && !inputs.busy_starts

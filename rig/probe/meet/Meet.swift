@@ -7,9 +7,12 @@
 //   meet default in|out NAME           makes the device whose name starts with NAME the default
 //   meet witness --secs N              which programs use the microphone or play sound: every notice
 //                                      macOS sends, and beside it a reading every 100 ms
-//   meet call --secs N [--mic] [--tone HZ] [--device NAME [--channel N]] [--mute-at S --mute-for S]
+//   meet call --secs N [--mic] [--tone HZ] [--device NAME [--channel N [--mirror NAME]]] [--mute-at S --mute-for S]
 //                                      a stand-in for a call app: opens the microphone, plays a tone,
-//                                      on that one channel of the device (from 1), or on all
+//                                      on that one channel of the device (from 1), or on all. With
+//                                      --mirror also its opposite, on the last channel of that device:
+//                                      a tap of the Mac's sound mixes the two and hears nothing, while
+//                                      whoever opens the first device as a microphone hears the tone
 //   meet record --secs N [--mic] [--mic-at S] [--tap] [--out DIR] [--skip PID] [--listen HZ,HZ]
 //                                      a stand-in for HyperMe: each side to its own WAV, with levels
 //   meet hear LOCALE FILE... [--alone] reads files with Apple's speech detector and recognizer
@@ -87,6 +90,23 @@ func text(_ id: AudioObjectID, _ s: AudioObjectPropertySelector) -> String {
 }
 func device(named name: String) -> AudioObjectID? {
     ids(system, kAudioHardwarePropertyDevices).first { text($0, kAudioObjectPropertyName).hasPrefix(name) }
+}
+/// Two devices as one that only this program sees: the channels of the first, then those of the second.
+func together(_ first: AudioObjectID, _ second: AudioObjectID) -> AudioObjectID {
+    let uids = [first, second].map { text($0, kAudioDevicePropertyDeviceUID) }
+    var both = AudioObjectID(0)
+    let s = AudioHardwareCreateAggregateDevice([
+        kAudioAggregateDeviceNameKey: "HyperMe rig voice",
+        kAudioAggregateDeviceUIDKey: UUID().uuidString,
+        kAudioAggregateDeviceMainSubDeviceKey: uids[0],
+        kAudioAggregateDeviceIsPrivateKey: true,
+        kAudioAggregateDeviceIsStackedKey: false,
+        kAudioAggregateDeviceSubDeviceListKey: uids.enumerated().map {
+            [kAudioSubDeviceUIDKey: $1, kAudioSubDeviceDriftCompensationKey: $0 > 0] as [String: Any]
+        },
+    ] as CFDictionary, &both)
+    if s != noErr { fail("two devices as one", s) }
+    return both
 }
 func defaultDevice(_ s: AudioObjectPropertySelector) -> AudioObjectID { read(system, s, AudioObjectID(0)) ?? 0 }
 
@@ -325,14 +345,21 @@ case "witness":
 
 case "call":
     let mic = flag("--mic"), hz = value("--tone").flatMap(Double.init), dev = value("--device")
-    let channel = value("--channel").flatMap(Int.init)
+    let channel = value("--channel").flatMap(Int.init), mirror = value("--mirror")
     let muteAt = Double(value("--mute-at") ?? "0")!, muteFor = Double(value("--mute-for") ?? "0")!
     var input: AVAudioEngine?
     if mic { input = try startMic(nil).0 }
     let player = AVAudioEngine()
     if let hz {
-        if let dev {
-            guard var d = device(named: dev) else { emit("error", ["at": "no such device"]); exit(3) }
+        var target = dev.flatMap(device(named:))
+        if let mirror, channel != nil, let one = target {
+            guard let other = device(named: mirror) else { emit("error", ["at": "no device to mirror on"]); exit(3) }
+            target = together(one, other)
+            // A device just made is not ready at once.
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        if dev != nil {
+            guard var d = target else { emit("error", ["at": "no such device"]); exit(3) }
             let s = AudioUnitSetProperty(player.outputNode.audioUnit!, kAudioOutputUnitProperty_CurrentDevice,
                                          kAudioUnitScope_Global, 0, &d, UInt32(MemoryLayout<AudioObjectID>.size))
             if s != noErr { fail("output device", s) }
@@ -352,7 +379,8 @@ case "call":
             for i in 0..<Int(count) {
                 let x = Float(sin(phase) * 0.2); phase += 2 * .pi * hz / 48000
                 for (c, b) in buffers.enumerated() {
-                    b.mData!.assumingMemoryBound(to: Float.self)[i] = channel == nil || c == channel! - 1 ? x : 0
+                    let opposite = mirror != nil && c == buffers.count - 1
+                    b.mData!.assumingMemoryBound(to: Float.self)[i] = channel == nil || c == channel! - 1 ? x : opposite ? -x : 0
                 }
             }
             return noErr
@@ -364,7 +392,7 @@ case "call":
         if !player.isRunning { try player.start(); emit("tone_started_again") }
         NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: player, queue: .main) { _ in
             // macOS puts the tone back on the default device: it goes where it was told to.
-            if let dev, var d = device(named: dev) {
+            if var d = target {
                 AudioUnitSetProperty(player.outputNode.audioUnit!, kAudioOutputUnitProperty_CurrentDevice,
                                      kAudioUnitScope_Global, 0, &d, UInt32(MemoryLayout<AudioObjectID>.size))
             }

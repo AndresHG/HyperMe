@@ -252,17 +252,17 @@ live_call_on() {
   live_call=$!
 }
 live_call_off() { [ -n "$live_call" ] && kill "$live_call" 2> /dev/null && wait "$live_call" 2> /dev/null; live_call=""; }
-# live_speak <hz>: that tone into the microphone, until the next.
+live_mirror="BlackHole 2ch"
+# live_speak <hz>: that tone into the microphone, until the next. A person's voice is played by no program, and
+# this one is: the tap of every other program heard it on one channel too (run 52295344166). So its opposite
+# goes to the other device, where nobody has a microphone open: in the tap's mix the two are silence.
 live_speak() {
   [ -n "$live_voice" ] && kill "$live_voice" 2> /dev/null && wait "$live_voice" 2> /dev/null
   live_voice=""
   [ -n "${1:-}" ] || return 0
-  # shellcheck disable=SC2086 # the channel is two words, or none
-  "$live_dir/meet" call --tone "$1" --device "BlackHole 16ch" $LIVE_VOICE_CHANNEL --secs 2400 >> "$live_dir/voice.jsonl" 2>&1 &
+  "$live_dir/meet" call --tone "$1" --device "BlackHole 16ch" --channel 3 ${live_mirror:+--mirror "$live_mirror"} --secs 2400 >> "$live_dir/voice.jsonl" 2>&1 &
   live_voice=$!
 }
-# On one channel of the 16, so that the tap of every other program does not take it (the probe of #1630).
-LIVE_VOICE_CHANNEL="--channel 3"
 # live_mute <file>: whether the Mac's sound is muted, five times a second for 6 s.
 live_mute() {
   local n
@@ -389,6 +389,7 @@ meetings_with_real_streams() {
     if live_yes; then echo yes > "$live_dir/started"; fi
     yes=${live_yes_at:-$(live_now)}
     id=$(meet_now .meeting)
+    live_beside 45
     sleep 12
     from=$(live_now)
     live_dictate "$live_dir/mute-inside.txt" "$live_dir/dictated.txt"
@@ -417,6 +418,11 @@ meetings_with_real_streams() {
     find "$(meet_folder "$id")" -type f -exec basename {} \; 2> /dev/null | sort | tr '\n' ' ' | sed 's/ $//' > "$live_dir/files"
     live_tones "$(meet_folder "$id")/me.wav" > "$live_dir/me.json"
     live_tones "$(meet_folder "$id")/them.wav" > "$live_dir/them.json"
+    live_tones "$live_dir/heard/system.wav" > "$live_dir/heard.json"
+    # Only made-up tones are in them: kept for a few days, to see whose a hole or a strange sound is.
+    mkdir -p "$live_dir/kept"
+    cp "$(meet_folder "$id")/me.wav" "$(meet_folder "$id")/them.wav" "$live_dir/kept/" 2>> "$live_dir/tools.txt"
+    cp "$live_dir/heard/system.wav" "$live_dir/kept/heard-system.wav" 2>> "$live_dir/tools.txt"
 
     # Its loop held for 12 s: the streams close by themselves.
     live_speak "$LIVE_ME"
