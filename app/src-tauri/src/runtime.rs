@@ -1986,6 +1986,17 @@ pub fn withdraw_own_card(app: &AppHandle, key: &str) {
     });
 }
 
+/// What was forgotten (spec 12 R-130) is on no card any more: neither on the one on screen nor on one
+/// that waits to rise after it, which go first.
+pub fn close_cards_saying(app: &AppHandle, has: &dyn Fn(&str) -> bool) {
+    {
+        let mut shared = lock(app);
+        shared.held.retain(|(card, _)| !card.says(has));
+        shared.gave_way.take_if(|card| card.says(has));
+    }
+    crate::chats::close_saying(app, has);
+}
+
 /// Issue 692: the card that rose on its own under `key` is replaced by `card` while it is on
 /// screen or held; otherwise nothing shows.
 pub fn replace_own_card(app: &AppHandle, key: &str, card: pill::Card) {

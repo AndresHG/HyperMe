@@ -444,6 +444,23 @@ fn end_box(todo: &mut Todo, chat: &mut Chat) {
     chat.closed();
 }
 
+/// Nothing the panel holds, open or closed, `has` what was forgotten (spec 12 R-130). A field for a day
+/// goes with its to-do, or when the words that the box kept for after it have that.
+fn forget(
+    todo: &mut Todo,
+    dictations: &mut Dictations,
+    chat: &mut Chat,
+    has: &dyn Fn(&str) -> bool,
+) {
+    let pick = todo.pick.as_ref();
+    if pick.is_some_and(|pick| has(&pick.line) || has(&pick.kept.0)) {
+        end_pick(todo, chat);
+    }
+    todo.forget(has);
+    dictations.forget(has);
+    chat.forget(has);
+}
+
 /// A question failed ([`Chat::ask_failed`]). While the box asks for a day and time, its words go back
 /// to the box's own, which return when the field goes, and never into the field.
 fn ask_failed(todo: &mut Todo, chat: &mut Chat, text: &str, thread: Option<i64>, why: String) {
@@ -2913,6 +2930,25 @@ pub mod mac {
                 dictations_refresh(&app);
             }
         });
+    }
+
+    /// Something was forgotten (spec 12 R-130): the panel loses what `has` it, and reads again. The web
+    /// sheet, whose page has its own, closes.
+    pub fn forget(app: &AppHandle, has: &dyn Fn(&str) -> bool) {
+        lock_asks().retain(|(_, title)| !has(title));
+        {
+            let mut t = todo();
+            let t = &mut *t;
+            super::forget(&mut t.todo, &mut t.dictations, &mut t.chat, has);
+        }
+        if !enabled() {
+            crate::runtime::close_sheet(app, Close::Page);
+            return;
+        }
+        draw(app);
+        refresh(app);
+        chat_refresh(app);
+        dictations_refresh(app);
     }
 
     /// Runs what Dictations asked (R-13): the same commands Home's History uses, then draws.
@@ -7686,5 +7722,72 @@ mod tests {
         );
         panel.tab = 1;
         assert_eq!(key(&mut panel, &mut todo, &mut d), Then::PopOut);
+    }
+
+    /// Spec 12 AC-97: what was forgotten is on no tab and in no box, open or closed, and no Retry
+    /// sends it; what has none of it stays.
+    #[test]
+    fn the_panel_keeps_nothing_that_was_forgotten() {
+        use panel_chat::{Act, Asked, Thread, Turn};
+        let words = "Ana Ruiz runs the support team";
+        let has = |text: &str| text.contains("runs the support team");
+        let turn = |question: &str, answer: &str| Turn {
+            id: 1,
+            question: question.to_owned(),
+            answer: Some(answer.to_owned()),
+            state: Asked::Answered,
+            message: None,
+        };
+        let thread = |turn| Thread {
+            id: 4,
+            mail: false,
+            turns: vec![turn],
+        };
+        let dictation = |id, text: &str| panel_dictations::Dictation {
+            id,
+            at: "09:42".to_owned(),
+            text: Some(text.to_owned()),
+            failed: false,
+            message: None,
+            has_audio: true,
+        };
+        let (mut todo, mut dictations, mut chat) =
+            (todo_put_off(), Dictations::default(), Chat::default());
+        let mut told = todo.list.rows[0].clone();
+        told.0.title = words.to_owned();
+        let rows = todo.list.rows.clone();
+        todo.list.rows.push(told);
+        dictations.read(Some(vec![
+            dictation(1, words),
+            dictation(2, "Buy oat milk"),
+        ]));
+        for turn in [turn(words, "Yes"), turn("Who is Ana?", words)] {
+            chat.read(Ok(Some(thread(turn))));
+            forget(&mut todo, &mut dictations, &mut chat, &has);
+            assert!(chat.view().turns.is_empty());
+        }
+        assert_eq!(todo.list.rows, rows);
+        let left: Vec<_> = dictations.rows().into_iter().map(|row| row.title).collect();
+        assert_eq!(left, ["Buy oat milk"]);
+
+        // It could not be asked: its words are in the box again, and behind Retry.
+        chat.asked(words, None);
+        chat.ask_failed(words, None, "No connection".to_owned());
+        forget(&mut todo, &mut dictations, &mut chat, &has);
+        assert_eq!((chat.ask.text.as_str(), &chat.note), ("", &None));
+        assert_eq!(chat.intent("ask", "retry"), Act::Nothing);
+
+        // Kept while the box asks for a day.
+        assert!(todo.pick_on(12, (words.to_owned(), 4), 0));
+        chat.ask.edited("thurs".to_owned(), 5);
+        forget(&mut todo, &mut dictations, &mut chat, &has);
+        assert_eq!((&todo.pick, chat.ask.text.as_str()), (&None, ""));
+
+        chat.read(Ok(Some(thread(turn("Who is Ana?", "Ana Ruiz")))));
+        chat.asked("Who sells?", Some(4));
+        chat.ask_failed("Who sells?", Some(4), "No connection".to_owned());
+        let before = (todo.clone(), dictations.clone(), chat.clone());
+        forget(&mut todo, &mut dictations, &mut chat, &has);
+        assert_eq!((todo, dictations, chat), before);
     }
 }

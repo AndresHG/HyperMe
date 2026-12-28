@@ -2363,6 +2363,20 @@ impl Card {
         matches!(self, Card::Command(view) if view.sheet_frame)
     }
 
+    /// Whether one of the card's texts `has` something: all that the page gets of it, so that no
+    /// field is left out.
+    pub fn says(&self, has: &dyn Fn(&str) -> bool) -> bool {
+        fn any(json: &serde_json::Value, has: &dyn Fn(&str) -> bool) -> bool {
+            match json {
+                serde_json::Value::String(text) => has(text),
+                serde_json::Value::Array(some) => some.iter().any(|one| any(one, has)),
+                serde_json::Value::Object(some) => some.values().any(|one| any(one, has)),
+                _ => false,
+            }
+        }
+        serde_json::to_value(self).is_ok_and(|card| any(&card, has))
+    }
+
     /// Whether the card holds an edit's text ([`edited_card`]).
     #[cfg(target_os = "macos")]
     pub fn is_text(&self) -> bool {

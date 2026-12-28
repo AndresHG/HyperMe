@@ -60,6 +60,13 @@ pub struct Stay {
     pub words: String,
 }
 
+impl Plan {
+    /// Whether a text has what is forgotten, or what the user said when they told it.
+    pub(crate) fn are_in(&self, text: &str) -> bool {
+        self.seek.are_in(text) || self.heard.iter().any(|heard| text.contains(heard))
+    }
+}
+
 /// No word of a fact reaches a log (R-79).
 impl std::fmt::Debug for Plan {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

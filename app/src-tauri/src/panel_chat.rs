@@ -470,6 +470,22 @@ impl Chat {
         }
     }
 
+    /// What `has` something forgotten goes: the thread until it is read again, the question on its
+    /// way, the one that failed with its Retry, and what is in the box (spec 12 R-130).
+    pub fn forget(&mut self, has: &dyn Fn(&str) -> bool) {
+        let says = |t: &Turn| has(&t.question) || t.answer.as_deref().is_some_and(has);
+        self.thread.take_if(|t| t.turns.iter().any(says));
+        self.pending
+            .take_if(|p| has(&p.question) || p.answer.as_deref().is_some_and(has));
+        if self.failed_ask.take_if(|(text, _)| has(text)).is_some() {
+            self.note = None;
+            self.retry = false;
+        }
+        if has(&self.ask.text) {
+            self.ask.clear();
+        }
+    }
+
     /// A new opening of the panel: New is forgotten and the lines go; the thread, and a question
     /// whose answer is still coming, stay until this opening's read (5.7).
     pub fn opened(&mut self) {

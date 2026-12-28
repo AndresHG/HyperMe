@@ -155,8 +155,11 @@ impl App for Here {
         crate::chats::cancel_answer();
     }
 
-    fn erased(&self, all: &[Item]) {
+    fn erased(&self, all: &[Item], has: &dyn Fn(&str) -> bool) {
         let app = &self.0;
+        // First, so that no Retry is left to press.
+        runtime::close_cards_saying(app, has);
+        crate::quick_panel::mac::forget(app, has);
         // The traces of what is gone go with it.
         if let Err(why) = runtime::with_history_mut(app, |_| Ok(())) {
             tracing::warn!("the traces of what was forgotten: {why}");
@@ -167,7 +170,6 @@ impl App for Here {
         if any(|item| matches!(item, Item::Question(_))) {
             crate::mail_summary::prune(app);
             crate::learn_questions::deleted(app);
-            crate::quick_panel::mac::refresh(app);
         }
         if any(|item| matches!(item, Item::Command(_))) {
             crate::home::refresh(app, "commands");

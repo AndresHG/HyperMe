@@ -60,6 +60,8 @@ struct Desk {
     took: Mutex<Vec<Duration>>,
     samples_took: Mutex<Vec<Duration>>,
     erased: Mutex<Vec<Item>>,
+    /// What the cards and panels that are open say.
+    says: Mutex<Vec<String>>,
     stopped: AtomicU32,
 }
 
@@ -141,9 +143,10 @@ impl card::App for Desk {
     fn stop_answer(&self) {
         self.stopped.fetch_add(1, Relaxed);
     }
-    fn erased(&self, all: &[Item]) {
+    fn erased(&self, all: &[Item], has: &dyn Fn(&str) -> bool) {
         // It takes History's lock itself, so none is held.
         assert!(self.mac.0.history.try_lock().is_ok());
+        self.says.lock().unwrap().retain(|said| !has(said));
         self.erased.lock().unwrap().extend_from_slice(all);
     }
 }
@@ -172,6 +175,7 @@ fn desk() -> Desk {
         took: Mutex::default(),
         samples_took: Mutex::default(),
         erased: Mutex::default(),
+        says: Mutex::default(),
         stopped: AtomicU32::new(0),
         mac,
     }
@@ -538,6 +542,13 @@ async fn no_way_back() {
     let undo = undo.unwrap().undo.unwrap();
     let spoken = format!("Hyper, remember that Ana {FACT}");
     *desk.last.lock().unwrap() = Some(spoken.clone());
+    // On screen: the question, its answer, and one that has nothing of it.
+    let says = [
+        ASKED.to_owned(),
+        format!("Ana {FACT}."),
+        "Who sells?".into(),
+    ];
+    says.clone_into(&mut desk.says.lock().unwrap());
 
     let card = card::open(&desk, &mut held, &fact).unwrap();
     desk.command.store(true, Relaxed);
@@ -546,6 +557,7 @@ async fn no_way_back() {
     assert_eq!(no.why, "Close the card of your last command first");
     assert_eq!(desk.all(), before);
     assert_eq!(desk.last.lock().unwrap().as_deref(), Some(&*spoken));
+    assert_eq!(*desk.says.lock().unwrap(), says);
 
     // So it is when the command comes while the yes waits for its turn.
     desk.command.store(false, Relaxed);
@@ -561,6 +573,7 @@ async fn no_way_back() {
     let end = card::yes(&desk, &mut held, card.number, &all).unwrap();
     assert!(end == End::Forgotten, "{end:?}");
     assert_eq!(*desk.last.lock().unwrap(), None);
+    assert_eq!(*desk.says.lock().unwrap(), says[2..]);
     assert_eq!(desk.stopped.load(Relaxed), 1);
     assert_eq!(desk.erased.lock().unwrap().len(), card.choices.len());
     let back = take_back(&desk.mac, &mut held, undo);

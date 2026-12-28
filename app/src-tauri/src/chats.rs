@@ -855,6 +855,12 @@ fn close_unfinished<P: AnswerPanel + ?Sized>(panel: &P, mine: crate::pill::CardA
     });
 }
 
+/// Closes the card on screen when one of its texts `has` what was forgotten (spec 12 R-130), checked
+/// under the lock that closes it. An answer still coming into it stops.
+pub(crate) fn close_saying<P: AnswerPanel + ?Sized>(panel: &P, has: &dyn Fn(&str) -> bool) {
+    panel.close_when(&mut |now| now.card().is_some_and(|card| card.says(has)));
+}
+
 /// Runs `send` only while `mine` holds the slot, under the slot's lock (#707): an answer another
 /// took the slot from sends nothing more. Returns whether it sent.
 fn while_held(
@@ -2314,6 +2320,35 @@ mod tests {
             now.1
                 .clone()
                 .map(|card| (card, crate::pill::CardAt::at(now.0)))
+        }
+    }
+
+    /// Spec 12 AC-97: a card that holds what was forgotten closes, whichever of its texts has it, so its
+    /// Retry sends nothing; another card stays.
+    #[test]
+    fn a_card_with_what_was_forgotten_closes() {
+        use crate::pill::{AnswerState, answer_card, edited_card};
+        let slot = Mutex::new(super::Slot::default());
+        let panel = FakePanel::new(&slot);
+        let has = |text: &str| text.contains("runs the support team");
+        let words = "Ana Ruiz runs the support team";
+        let failed = AnswerState::Failed("No connection".to_owned());
+        let cards = [
+            (answer_card(4, words, failed), false),
+            (
+                answer_card(4, "Who is Ana?", AnswerState::Done(words.to_owned())),
+                false,
+            ),
+            (edited_card(words), false),
+            (
+                answer_card(4, "Who is Ana?", AnswerState::Done("Ana Ruiz".to_owned())),
+                true,
+            ),
+        ];
+        for (card, stays) in cards {
+            panel.now.lock().unwrap().1 = Some(card.clone());
+            super::close_saying(&panel, &has);
+            assert_eq!(panel.shows(), stays.then_some(card));
         }
     }
 

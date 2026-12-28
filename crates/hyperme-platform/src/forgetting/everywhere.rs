@@ -383,13 +383,10 @@ impl Places<'_> {
         if find(plan.clone(), history, self)? != *shown {
             return Err(Stop::Changed);
         }
-        let has = |text: &mut String| {
-            plan.seek.are_in(text) || plan.heard.iter().any(|heard| text.contains(heard))
-        };
         let same = open.history_and_last(|history, last| {
             let same = history.writes().is_ok_and(|now| now == writes);
             if same {
-                last.take_if(has);
+                last.take_if(|text| plan.are_in(text));
             }
             same
         });

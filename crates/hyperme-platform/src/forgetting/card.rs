@@ -27,8 +27,10 @@ pub trait App: crate::questions::App + Open {
     fn deep_projects(&self) -> bool;
     /// The user said yes: an answer that is being written is stopped.
     fn stop_answer(&self) {}
-    /// These are gone: what deleting them in History or in Chat also does. No place is open now.
-    fn erased(&self, _: &[Item]) {}
+    /// These are gone: what deleting them in History or in Chat also does. Nothing on screen or in
+    /// memory may keep or send again a text of which the second says that it has the words. No place
+    /// is open now.
+    fn erased(&self, _: &[Item], _: &dyn Fn(&str) -> bool) {}
 }
 
 /// The card, held until it is closed.
@@ -254,7 +256,7 @@ pub fn yes(app: &impl App, held: &mut Held, number: u32, ticked: &[usize]) -> Re
     };
     held.drop_undos();
     let items: Vec<Item> = gone.iter().map(|found| found.item.clone()).collect();
-    app.erased(&items);
+    app.erased(&items, &|text| shown.plan.are_in(text));
     let emptied = !matches!(&done, Err(Stop::Halfway { emptied: false, .. }));
     let halfway = |why: String, left: &[Found]| End::Halfway {
         why,
