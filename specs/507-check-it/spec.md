@@ -87,7 +87,7 @@ first (section 5).
   (`config::edit`'s rule).
 - **R-10.** **The switch** can be turned on only with a check that counts (R-12) and at least one folder. Until then it is
   disabled and says what is missing: "Check Claude Code first" or "Add a folder first". The rule is in the one command that writes it; the
-  place where the config file is written refuses a change of `[deep_runs]` from every other edit, `settings_set` included (`ConfigFile::rewrite`; the other way in is `rewrite_deep_runs`). The move of an older file at start, which writes by itself, refuses it too. A switch that is already on stays on without a proof, starts nothing (R-15), and off always works, at once. Removing the last folder turns it off.
+  place where the config file is written refuses a change of `[deep_runs]` from every other edit, `settings_set` included (`ConfigFile::rewrite`; the other way in is `rewrite_deep_runs`). The move of an older file at start, which writes by itself, refuses it too. A switch that is already on stays on without a proof, starts nothing (R-15), and off always works. Turning it off, or removing a folder, stops new tasks at once; one already accepted goes on until it ends or the person stops it (#1652). Removing the last folder turns it off.
 - **R-11.** While the switch is on, Settings, Privacy says: "Up to the last three messages of the email thread, your name, your words, and what a deep task reads, go to your Claude Code and through it
   to Anthropic, under your own account. Its web searches, the addresses it opens and what it asks your tool servers can leave this Mac too." The page says today that text goes only to the providers it lists.
 
