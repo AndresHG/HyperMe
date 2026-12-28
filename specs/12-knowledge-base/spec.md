@@ -507,7 +507,7 @@ Each is useful alone and stays off until its version, as [RELEASES.md](../../doc
   learning from his questions in Chat, off until he turns it on ([intake.md](intake.md)).
 - **0.6:** slices 3, 5 and 6: answering from knowledge, learning from mail and meetings, preparing a meeting.
 - **No version yet:** his to-dos as a source ([todos.md](todos.md)) and how he likes things ([ways.md](ways.md)); he sees the design first.
-- **Before slice 1 is called done:** [a to-do or a fact](remember-or-todo.md), proposed.
+- **Before slice 1 is called done:** [a to-do or a fact](remember-or-todo.md), a yes for now (owner, 28 December 2026).
 
 | # | What | Needs |
 | --- | --- | --- |

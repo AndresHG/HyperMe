@@ -70,7 +70,7 @@ Not here: recording and transcribing meetings (0.4), mail and its drafts
 ## Open questions
 
 - **"Hyper, remember …" may be a to-do.** The rule, the card and how it is judged are proposed in
-  [a to-do or a fact](../../specs/12-knowledge-base/remember-or-todo.md); the owner decides, and nothing is built before.
+  [a to-do or a fact](../../specs/12-knowledge-base/remember-or-todo.md): a yes for now (owner, 28 December 2026), looked at again once he has used it.
 - **Learning by itself: from Chat in 0.5, from mail and meetings in 0.6** (owner, 24 December 2026: most of what it knows should come from use, not from "remember"). The
   order of the sources, the mail filter, the new privacy line and what he has to answer are proposed in
   [learning from sources](../research/2026-12-24-learning-from-sources.md). Nothing reads mail in the background before his yes.
