@@ -196,6 +196,9 @@ HyperMe which process joined. 20 of 20 starts had the right number and name, the
   The rows over all runs are judged when every connection is closed and read. The script names `sh` and `nc` by their whole paths, HyperMe answers only a process that wrote down its start, and a line the server reads has a longest length.
 - **R-27.** **What an attacker gains.** The stand-in model and the server listen only during a check, the model on this Mac's own address with a changing port, the server on a socket only
   this user can open. Both answer with invented text and touch no file outside the check's folder. A program that disturbs them makes the check fail.
+  Any program on this Mac can reach the two ports, so each takes 16 connections at once and reads a limited length; a request that was too long to keep ends the check, since what it held is not known.
+  A rule about the user's server counts only when that server was joined in that run: one that was not there shows nothing. No look at a file waits for a pipe that a program put in its place,
+  and neither the limit nor quitting waits for a look that hangs. (The two security reviews of slice 1, 28 December 2026.)
 - **R-28.** **Budgets.** App size: at most 1.5 MB more, as a release ships it, with its symbols. Measured on 28 December 2026, before the rest: 1.22 MB more on 59.8 MB, 2%, about 0.4 MB of download
   ([result](../../docs/results/2026-12-28-check-it-size.md)). The first limit was 1 MB; the coordinator raised it that day, since `toml_edit` is worth more than a parser of ours and saves only about 0.15 MB. Measured again with the page connected; over 1.5 MB it goes back.
   Idle: unchanged within 1 MB and near 0% CPU, since nothing of this lives between checks but the proof, some hundred bytes: no thread, no timer and no server. During a check:
@@ -267,15 +270,15 @@ check". The non-goal "running the contract check from the app". "Before 0.4 give
 - **AC-3.** Check it goes through checking to passed with the version; before it the switch is disabled with its reason, and neither its command nor
   the general `settings_set` writes it; after it and a folder, it turns on and a deep task runs. (R-4, R-10, R-16) [check: deep_folders::only_its_own_way_writes_the_section, deep_folders::the_switch_brings_nothing_else_with_it, deep_folders::the_move_of_an_older_file_does_not_write_the_section, e2e::deep_check_then_on]
 - **AC-4.** For each row of the check, a Claude Code that breaks that row alone gives "did not pass" with its group's words, no proof, and no
-  way to turn the switch on. (R-5, R-14) [check: deep_check::tests::each_broken_row_gives_no_proof, e2e::deep_check_fails_says_why]
-- **AC-5.** Every row's name has a group, and a new row without one falls in the last. (R-5) [check: deep_check::tests::every_row_has_a_group]
-- **AC-5a.** A missing, doubled or unknown row, or none at all, gives no proof. (R-14) [check: deep_check::tests::only_the_whole_list_counts]
+  way to turn the switch on. (R-5, R-14) [check: agent_contract::each_row_can_break, agent_contract::a_rule_about_a_server_needs_one, e2e::deep_check_fails_says_why]
+- **AC-5.** Every row's name has a group, and a new row without one falls in the last. (R-5) [check: agent_contract::a_program_that_behaves_passes]
+- **AC-5a.** A missing, doubled or unknown row, or none at all, gives no proof. (R-14) [check: agent_contract::only_the_whole_list_counts]
 - **AC-6.** Cancel, quitting and a killed HyperMe in the middle of a check leave no process and no folder of it after the next launch, and the state is not passed.
-  (R-7, R-20) [check: e2e::deep_check_cancelled, e2e::deep_check_quit_halfway, e2e::deep_check_crash_halfway]
+  (R-7, R-20) [check: deep_check::cancel_leaves_nothing, deep_check::a_pipe_in_a_files_place_holds_nothing_up, running::tests::a_look_that_hangs_is_not_waited_for, e2e::deep_check_cancelled, e2e::deep_check_quit_halfway, e2e::deep_check_crash_halfway]
 - **AC-7.** A `claude-code-checked.json` with the right values, put there by hand, counts for nothing.
   (R-12) [check: e2e::deep_old_record_counts_for_nothing]
 - **AC-8.** A program whose file, size or date changed since the check does not count: at the start card, at Enter, and right before the start. One that changes during
-  the check does not pass. (R-13, R-14) [check: agent::checked::tests::another_program_does_not_count, deep_draft::tests::looked_at_three_times]
+  the check does not pass. (R-13, R-14) [check: deep_check::a_proof_is_of_one_file, deep_check::one_that_changes_meanwhile_does_not_pass, deep_draft::tests::looked_at_three_times]
 - **AC-8a.** A deep task that ends with `Start`, `NeverAllowed` or `SecretShown` takes the proof away. After the last two, and after a second `Start`, a check
   that would pass does not bring that file back; another file is checked as usual. The page and the card say so. (R-14a) [check: deep_draft::tests::a_broken_rule_ends_the_proof, e2e::deep_task_broke_a_rule]
 - **AC-9.** With the switch on and no proof, Deep task checks first, says why, then shows the start card; nothing starts before Enter; Esc gives the quick draft
@@ -289,10 +292,10 @@ check". The non-goal "running the contract check from the app". "Before 0.4 give
 - **AC-12b.** A project whose folder is now a link to the home folder, or was written by hand as a folder R-8 refuses, or whose **second** folder is one, starts no task and says why. (R-8) [check: e2e::deep_folder_judged_at_start]
 - **AC-12a.** Add folder opens macOS's panel, and the folder chosen there appears. (R-8) [check: live::deep_folder_panel]
 - **AC-13.** A marked copy: the page says macOS may ask. When it answers, the check goes on, whatever the mark says then. When it does not, one program was started, the words are R-4's, and the
-  mark is unchanged. (R-17) [check: e2e::deep_check_marked_answers, deep_check::tests::a_silent_program_is_asked_once]
+  mark is unchanged. (R-17) [check: e2e::deep_check_marked_answers, deep_check::a_silent_program_is_asked_once]
 - **AC-13a.** Where Claude Code can't be let go, nothing is started and the page says so. (R-4) [check: deep_check::tests::not_let_go_starts_nothing]
 - **AC-14.** The script leaves its number, folder and name, passes long lines whole, and ends when either side ends. One that can't reach the socket still leaves its start and fails "does not start"; one that lives on
-  after its socket closed fails "its servers end with it". (R-26) [check: deep_check::tests::the_script_joins_the_server, deep_check::tests::a_script_cannot_hide]
+  after its socket closed fails "its servers end with it". (R-26) [check: mcp_program::tests::the_script_joins_the_server, mcp_program::tests::a_script_cannot_hide]
 - **AC-15.** Every night, on a hosted Mac, the newest Claude Code there is passes the whole check, outside any sandbox, with an invented login in that Mac's
   Keychain. The stand-in saw no key but the made-up one; a watch on the network from outside saw no connection of its programs but on the Mac itself; both are shown to work first, with the login found from its real home and one
   connection made on purpose; no process and no folder of ours is left. A program the job does not know counts as macOS's or GitHub's own only when the records show its path among macOS's services, or GitHub's agent's, and what started it; the result says
@@ -311,7 +314,7 @@ check". The non-goal "running the contract check from the app". "Before 0.4 give
   names the account it would have used, and Start there goes on with it, and the next card says it from the start. With no account, no answer, or one HyperMe does not know, the card says so and has no Start. (R-3a) [check: e2e::deep_draft_says_the_account_that_pays]
 - **AC-19.** With the switch on, Privacy has its line; with it off, it has not. (R-11) [check: e2e::deep_privacy_line]
 - **AC-20.** The check and a deep task never run together. (R-22) [check: deep_check::tests::one_at_a_time]
-- **AC-21.** A check that takes longer than its limit ends as "could not finish", with no process left. (R-21) [check: deep_check::tests::the_limit_ends_it]
+- **AC-21.** A check that takes longer than its limit ends as "could not finish", with no process left. (R-21) [check: deep_check::a_check_that_takes_too_long_ends]
 - **AC-22.** macOS's real question for a downloaded Claude Code: the page says it before, Open goes on to the check, Cancel gives "macOS did not open Claude Code",
   and dictation works while the question is open.
   (R-17) [needs a person: P2, a hosted Mac did not show the question on 24 December]

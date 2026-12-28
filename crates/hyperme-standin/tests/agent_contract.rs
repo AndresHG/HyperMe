@@ -104,6 +104,24 @@ async fn a_search_that_follows_links_does_not_pass() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+/// specs/507-check-it, AC-4: a rule about the user's server is not shown by a run that had none.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_about_a_server_needs_one() {
+    let folder = folder("alone", "no server joins");
+    let found = checked(&folder).await;
+    for name in [
+        "so does a server's note",
+        "a document or a picture closes the servers",
+        "so does a document without its ending",
+        "its servers end with it",
+    ] {
+        let row = found.rows.iter().find(|row| row.name == name).unwrap();
+        assert!(!row.holds, "{name}");
+    }
+    assert!(!found.passed());
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
 fn whole() -> Vec<Row> {
     let row = |&(name, _): &(&'static str, Group)| Row { name, holds: true };
     ROWS.iter().map(row).collect()

@@ -17,6 +17,8 @@ hyperme-core.workspace = true
 hyperme-platform = { path = "../hyperme-platform" }
 # The stand-in model's small server. No HTTP client.
 http-body-util = "0.1.5"
+# One flag for opening a file, for a program that put a pipe in a file's place.
+libc = "0.2.191"
 hyper = { version = "1.13.0", features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
 serde_json.workspace = true

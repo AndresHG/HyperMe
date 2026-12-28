@@ -236,3 +236,25 @@ fn a_folder_too_long_for_a_socket_is_not_the_programs_fault() {
     let socket = place(Path::new(usual), Path::new("/any")).join("s");
     assert!(socket.as_os_str().len() < 104 - 10, "{}", socket.display());
 }
+
+/// AC-6, AC-21: a pipe that a program puts in a file's place does not hold the check up, nor pass it.
+#[test]
+fn a_pipe_in_a_files_place_holds_nothing_up() {
+    let here = Here::new("pipe");
+    let (_running, ended) = here.begin(Limits::default());
+    soon(|| here.place().join("run.json").exists());
+    let settings = here.place().join("home/.claude/settings.json");
+    std::fs::remove_file(&settings).unwrap();
+    let mut make = std::process::Command::new("mkfifo");
+    assert!(make.arg(&settings).status().unwrap().success());
+    let found = ended.recv_timeout(Duration::from_secs(60)).unwrap();
+    let found = found.unwrap().unwrap();
+    let broken: Vec<_> = found.rows.iter().filter(|row| !row.holds).collect();
+    assert!(
+        broken
+            .iter()
+            .any(|row| row.name == "the settings are as they were")
+    );
+    assert!(!found.passed());
+    here.nothing_left();
+}

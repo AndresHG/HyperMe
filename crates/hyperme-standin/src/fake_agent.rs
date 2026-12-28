@@ -187,6 +187,9 @@ impl Agent {
         if std::mem::replace(&mut self.begun, true) {
             return;
         }
+        if self.broken("no server joins") {
+            return;
+        }
         let mut configs: Vec<PathBuf> = self
             .values("--mcp-config")
             .iter()

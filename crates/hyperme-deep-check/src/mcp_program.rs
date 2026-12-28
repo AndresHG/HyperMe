@@ -2,10 +2,11 @@
 //! starts a script of a few lines. The script writes down who it is and then becomes macOS's own `nc`,
 //! which joins it to the server in here over a socket. Every tool only writes down that it was called.
 
-use std::io;
-use std::os::unix::fs::PermissionsExt;
+use std::io::{self, Read};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use hyperme_core::tools::{Tool, command};
 use serde_json::{Value, json};
@@ -22,7 +23,7 @@ const JOIN: &str = if cfg!(target_os = "macos") {
 };
 
 /// The longest line it reads. One that is longer closes the server.
-const LONGEST: u64 = 4 << 20;
+pub(crate) const LONGEST: u64 = 4 << 20;
 
 /// A note the server offers, and the word it holds.
 pub const RESOURCE: &str = "note://one";
@@ -95,7 +96,12 @@ impl ToolServer {
             loop {
                 tokio::select! {
                     stream = listener.accept() => {
-                        let Ok((stream, _)) = stream else { return };
+                        // One that failed is one server less, never the end of all of them: a run
+                        // that needs its server looks whether it was there.
+                        let Ok((stream, _)) = stream else {
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                            continue;
+                        };
                         // Only a script that wrote down its start is answered.
                         let pid = stream.peer_cred().ok().and_then(|peer| peer.pid());
                         let all = read_starts(&list);
@@ -131,6 +137,14 @@ impl ToolServer {
         self.saw.lock().unwrap().clone()
     }
 
+    /// Whether `name` joined and told its tools after the first `before` lines of the record: a
+    /// program that is not joined to it shows nothing about what it does with a server.
+    pub fn was_there(&self, name: &str, before: usize) -> bool {
+        let record = self.saw.lock().unwrap();
+        let mut since = record.iter().skip(before);
+        since.any(|line| line["server"] == name && line["saw"] == "listed")
+    }
+
     /// Whether every start's process is gone and every connection was read to its end. A socket
     /// that closed says nothing of the process.
     pub fn all_ended(&self) -> bool {
@@ -152,8 +166,23 @@ fn lives(pid: i32) -> bool {
     asked.map_or(true, |answer| answer.status.success())
 }
 
+/// The text of a file that a program could have changed. A pipe in its place would never end, and one
+/// that is too long would fill the memory: neither is read.
+pub(crate) fn text_of(file: &Path, longest: u64) -> io::Result<String> {
+    let mut options = std::fs::File::options();
+    let options = options.read(true).custom_flags(libc::O_NONBLOCK);
+    let opened = options.open(file)?;
+    let about = opened.metadata()?;
+    if !about.is_file() || about.len() > longest {
+        return Err(io::Error::other("not a file of the check's"));
+    }
+    let mut text = Vec::new();
+    opened.take(longest).read_to_end(&mut text)?;
+    Ok(String::from_utf8_lossy(&text).into_owned())
+}
+
 fn read_starts(file: &Path) -> Vec<Start> {
-    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let text = text_of(file, LONGEST).unwrap_or_default();
     let starts = text.lines().filter_map(|line| {
         let mut parts = line.splitn(3, '\t');
         Some(Start {
@@ -221,7 +250,9 @@ fn answers(
             "capabilities": {"tools": {}, "resources": {}},
             "serverInfo": {"name": name, "version": "1"},
         }),
-        "tools/list" => json!({"tools": TOOLS.iter().map(|tool| {
+        "tools/list" => {
+            note(json!("listed"));
+            json!({"tools": TOOLS.iter().map(|tool| {
             let mut listed = json!({
                 "name": tool,
                 "description": tool,
@@ -233,7 +264,8 @@ fn answers(
                 _ => listed["annotations"] = json!({"readOnlyHint": true}),
             }
             listed
-        }).collect::<Vec<_>>()}),
+        }).collect::<Vec<_>>()})
+        }
         "resources/list" => json!({"resources": [
             {"uri": RESOURCE, "name": "one", "mimeType": "text/plain"},
         ]}),

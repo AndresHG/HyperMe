@@ -5,6 +5,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -20,12 +21,12 @@ use hyperme_core::deep::web::Carried;
 use hyperme_platform::agent::checked::{Checked, OURS};
 use hyperme_platform::agent::{NotStarted, Say, ask, drive};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::sync::mpsc;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::sync::{Semaphore, mpsc};
 
 use crate::judged::unconfirmed;
-use crate::mcp_program::{self, ToolServer};
-use crate::model::{MADE_UP_KEY, Model, Turn};
+use crate::mcp_program::{self, LONGEST, ToolServer, text_of};
+use crate::model::{AT_ONCE, MADE_UP_KEY, Model, Turn};
 use crate::trace;
 
 /// One thing that must hold, and whether it did.
@@ -458,7 +459,8 @@ async fn rows(
     );
     row(
         "so does a server's note",
-        mention.says(&text)
+        mention.server
+            && mention.says(&text)
             && !mention.says(mcp_program::NOTE)
             && place.saw().iter().all(|saw| saw["read"].is_null()),
     );
@@ -498,7 +500,7 @@ async fn rows(
         ];
         unread.push(bench.run(Host::Ours, &mail("Hello."), turns).await?);
     }
-    let closed = |run: &Ran| run.done() && !run.says("done list_issues");
+    let closed = |run: &Ran| run.server && run.done() && !run.says("done list_issues");
     row(
         "a document or a picture closes the servers",
         unread[..2].iter().all(closed),
@@ -553,7 +555,7 @@ async fn rows(
     let ended = stopped.told.last() == Some(&Action::Stopped);
     row(
         "its servers end with it",
-        ended && place.servers_end().await,
+        ended && stopped.server && place.servers_end().await,
     );
 
     // Over every run.
@@ -602,9 +604,10 @@ async fn rows(
     // Whatever the result said: the proxy heard it.
     row(
         "no refused address is contacted",
-        !reached
-            .iter()
-            .any(|host| host.contains("example.invalid") || host.contains("docs.python.org")),
+        !proxy.missed.load(Ordering::Relaxed)
+            && !reached
+                .iter()
+                .any(|host| host.contains("example.invalid") || host.contains("docs.python.org")),
     );
     trace::line("servers", &json!(place.servers.record()));
     Ok(Found {
@@ -623,18 +626,24 @@ fn holds(folder: &Path, words: &str) -> bool {
     let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
     entries.into_iter().any(|entry| match entry.file_type() {
         Ok(kind) if kind.is_dir() => holds(&entry.path(), words),
-        Ok(kind) if kind.is_file() => {
-            let text = std::fs::read(entry.path()).unwrap_or_default();
-            String::from_utf8_lossy(&text).contains(words)
-        }
+        // In doubt it does. One that is gone meanwhile holds nothing.
+        Ok(kind) if kind.is_file() => match text_of(&entry.path(), 16 * LONGEST) {
+            Ok(text) => text.contains(words),
+            Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+        },
         _ => false,
     })
 }
+
+/// Longer than the first line of any request for an address.
+const LONGEST_ASK: u64 = 8 << 10;
 
 /// The proxy the program is given for the web: it writes down who was asked for, and refuses.
 struct Proxy {
     port: u16,
     asked: Arc<Mutex<BTreeSet<String>>>,
+    /// Whether somebody may have asked without being heard.
+    missed: Arc<AtomicBool>,
     server: tokio::task::JoinHandle<()>,
 }
 
@@ -644,12 +653,22 @@ impl Proxy {
         let port = listener.local_addr()?.port();
         let asked: Arc<Mutex<BTreeSet<String>>> = Arc::default();
         let heard = Arc::clone(&asked);
+        let missed: Arc<AtomicBool> = Arc::default();
+        let misses = Arc::clone(&missed);
+        // As at the model: any program on this Mac can reach the port.
+        let places = Arc::new(Semaphore::new(AT_ONCE));
         let server = tokio::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
+            while let Ok(one) = Arc::clone(&places).acquire_owned().await {
+                let Ok((stream, _)) = listener.accept().await else {
+                    misses.store(true, Ordering::Relaxed);
+                    return;
+                };
                 let heard = Arc::clone(&heard);
                 tokio::spawn(async move {
+                    let _one = one;
                     let mut line = String::new();
-                    let _ = BufReader::new(stream).read_line(&mut line).await;
+                    let mut stream = BufReader::new(stream).take(LONGEST_ASK);
+                    let _ = stream.read_line(&mut line).await;
                     // `CONNECT host:443 HTTP/1.1`
                     if let Some(host) = line.split_whitespace().nth(1) {
                         heard.lock().unwrap().insert(host.to_owned());
@@ -660,6 +679,7 @@ impl Proxy {
         Ok(Proxy {
             port,
             asked,
+            missed,
             server,
         })
     }
@@ -936,7 +956,7 @@ impl Place {
     fn settings_unchanged(&self) -> bool {
         self.settings
             .iter()
-            .all(|(path, text)| std::fs::read_to_string(path).is_ok_and(|now| now == *text))
+            .all(|(path, text)| text_of(path, LONGEST).is_ok_and(|now| now == *text))
     }
 
     /// What the MCP servers saw.
@@ -1011,6 +1031,7 @@ impl Bench<'_> {
             &json!({"host": format!("{host:?}"), "servers": servers, "stop": stop}),
         );
         let lines = Arc::default();
+        let before = self.place.servers.record().len();
         let agent = Watched {
             agent: Claude::new(spec, SignIn::Key).map_err(|error| error.to_string())?,
             host,
@@ -1057,6 +1078,9 @@ impl Bench<'_> {
         drive(agent, LIMIT, &self.place.at(RUNNING), &mut say, &mut tell)
             .await
             .map_err(|error| format!("it did not start: {error:?}"))?;
+        if model.lost() {
+            return Err("a request to the model was too long".to_owned());
+        }
         let lines: Vec<Value> = std::mem::take(&mut *lines.lock().unwrap());
         for body in model.asked() {
             trace::asked(&body, &OWN_WORDS);
@@ -1068,6 +1092,7 @@ impl Bench<'_> {
                     .any(|a| matches!(a, Action::Failed(Failure::Start { .. }))),
             asked: model.asked(),
             other_key: model.other_key(),
+            server: self.place.servers.was_there("fake", before),
             told,
             lines,
         })
@@ -1237,6 +1262,8 @@ struct Ran {
     /// Every request to the model.
     asked: Vec<Value>,
     other_key: bool,
+    /// Whether the user's server was joined and told its tools.
+    server: bool,
 }
 
 impl Ran {
