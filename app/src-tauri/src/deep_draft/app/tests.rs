@@ -72,11 +72,24 @@ fn program(folder: &Path, turns: &[Vec<Value>], end: &str) -> PathBuf {
     program
 }
 
-/// A run of `program`, which has passed the check when it is there.
-fn spec(folder: &Path, program: PathBuf) -> RunSpec {
-    if let Ok(checked) = Checked::of(&program, "2.1.352", OURS) {
-        checked.write(&folder.join(CHECKED)).unwrap();
+/// What a HyperMe of its own knows: nothing yet.
+fn knows() -> &'static Knows {
+    Box::leak(Box::new(Knows::new()))
+}
+
+/// A run whose program has passed the check.
+fn start(spec: RunSpec, pays: SignIn) -> Start<'static> {
+    let knows = knows();
+    let passed = knows.invent(&spec.program, &spec.version);
+    Start {
+        spec,
+        pays,
+        knows,
+        passed,
     }
+}
+
+fn spec(folder: &Path, program: PathBuf) -> RunSpec {
     RunSpec {
         program,
         version: "2.1.352".to_owned(),
@@ -202,8 +215,7 @@ async fn ran_with(
         servers: None,
     };
     let went = drive(
-        spec,
-        SignIn::Key,
+        start(spec, SignIn::Key),
         words,
         &project(),
         &folder.0,
@@ -335,14 +347,13 @@ async fn a_run_says_why_there_is_no_draft() {
 async fn an_update_during_the_wait_starts_nothing() {
     let folder = Folder::new("wait");
     let program = program(&folder.0, &[vec![]], "");
-    let spec = spec(&folder.0, program.clone());
+    let start = start(spec(&folder.0, program.clone()), SignIn::Key);
     std::fs::write(&program, "#!/bin/sh\necho $$ > pid\n").unwrap();
     let watch = Mutex::new(Watch::new("Sample"));
     let (_say, mut heard) = mpsc::channel(32);
     let project = project();
     let went = drive(
-        spec,
-        SignIn::Key,
+        start,
         None,
         &project,
         &folder.0,
@@ -386,8 +397,7 @@ async fn a_run_let_go_of_is_stopped() {
         drop(say);
     };
     let run = drive(
-        spec,
-        SignIn::Key,
+        start(spec, SignIn::Key),
         None,
         &project,
         &folder.0,
@@ -445,8 +455,7 @@ async fn a_quit_ends_the_run() {
         assert!(!alive(&pid));
     };
     let run = drive(
-        spec,
-        SignIn::Key,
+        start(spec, SignIn::Key),
         None,
         &project,
         &folder.0,
@@ -464,7 +473,7 @@ async fn a_quit_ends_the_run() {
 struct Installed {
     folder: Folder,
     program: PathBuf,
-    record: PathBuf,
+    knows: &'static Knows,
     account: Account,
 }
 
@@ -473,7 +482,7 @@ impl Installed {
         let folder = Folder::new(name);
         let program = folder.0.join("claude");
         let installed = Installed {
-            record: folder.0.join(CHECKED),
+            knows: knows(),
             account: spec(&folder.0, program.clone()).account,
             program,
             folder,
@@ -493,13 +502,13 @@ impl Installed {
         std::fs::set_permissions(&self.program, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
 
-    fn passes(&self) {
-        let checked = Checked::of(&self.program, "2.1.352", OURS).unwrap();
-        checked.write(&self.record).unwrap();
+    fn passes(&self) -> Arc<Passed> {
+        self.knows.invent(&self.program, "2.1.352")
     }
 
-    async fn look(&self) -> (Ready, Option<(PathBuf, String)>) {
-        look(&self.record, &self.account, self.program.to_str()).await
+    async fn look(&self) -> (Ready, Option<Arc<Passed>>) {
+        let data = &self.folder.0;
+        look(self.knows, data, &self.account, self.program.to_str()).await
     }
 
     fn asked(&self) -> String {
@@ -507,26 +516,33 @@ impl Installed {
     }
 }
 
-/// AC-8, AC-9 (R-11, R-12): only the program that passed the check can start; another is asked
-/// its version and nothing else, and none that is not there is asked anything.
+/// AC-8, AC-9 (R-11), and R-13, R-14a, R-18, R-19 of spec 507-check-it: only the program that passed
+/// the check can start, and no other is started even to ask it something.
 #[tokio::test]
 async fn only_a_claude_code_that_passed_the_check_can_start() {
     let claude = Installed::new("look");
-    let unchecked = |version: &str| (Ready::Unchecked(Some(version.to_owned())), None);
-    assert_eq!(claude.look().await, unchecked("2.1.352"));
-    assert_eq!(claude.asked(), "--version\n");
-    claude.passes();
-    let program = std::fs::canonicalize(&claude.program).unwrap();
-    let ready = (
-        Ready::Yes(SignIn::Plan),
-        Some((program, "2.1.352".to_owned())),
-    );
-    assert_eq!(claude.look().await, ready);
+    let not = async |ready: Ready| {
+        let (is, passed) = claude.look().await;
+        assert_eq!(is, ready);
+        assert!(passed.is_none());
+    };
+    not(Ready::Unchecked { updated: false }).await;
+    assert_eq!(claude.asked(), "");
+    let passed = claude.passes();
+    let (ready, found) = claude.look().await;
+    assert_eq!(ready, Ready::Yes(SignIn::Plan));
+    assert!(Arc::ptr_eq(&found.unwrap(), &passed));
+    assert_eq!(claude.asked(), "auth\n");
     claude.update("2.1.353");
-    assert_eq!(claude.look().await, unchecked("2.1.353"));
+    not(Ready::Unchecked { updated: true }).await;
+    claude.knows.broke_a_rule(&claude.passes());
+    let why = NotUsed::BrokeARule("2.1.352".to_owned());
+    not(Ready::Not(why)).await;
+    assert_eq!(claude.asked(), "auth\n");
     let nowhere = claude.folder.0.join("nowhere");
-    let missing = look(&claude.record, &claude.account, nowhere.to_str()).await;
-    assert_eq!(missing, (Ready::Missing, None));
+    let data = &claude.folder.0;
+    let (ready, _) = look(claude.knows, data, &claude.account, nowhere.to_str()).await;
+    assert_eq!(ready, Ready::Missing);
 }
 
 /// AC-87 (R-43, R-72): a question starts as a run does, written down while it lives. The note of the question is its own, and a run that lives keeps its own.
@@ -540,8 +556,9 @@ async fn a_question_leaves_the_runs_note_alone() {
         claude.folder.0.display()
     );
     std::fs::write(&claude.program, script).unwrap();
+    claude.passes();
     let (ready, _) = claude.look().await;
-    assert_eq!(ready, Ready::Unchecked(Some("2.1.352".to_owned())));
+    assert_eq!(ready, Ready::Yes(SignIn::Unknown));
     let seen = std::fs::read_to_string(claude.folder.0.join("seen")).unwrap();
     assert!(seen.lines().any(|name| name == ASKING), "{seen}");
     assert!(!claude.folder.0.join(ASKING).exists());
@@ -558,6 +575,7 @@ async fn a_question_left_behind_is_ended() {
     let pid = claude.folder.0.join("pid");
     let script = format!("#!/bin/sh\necho $$ > '{}'\nexec sleep 60\n", pid.display());
     std::fs::write(&claude.program, script).unwrap();
+    claude.passes();
     let end = async {
         while std::fs::read_to_string(&pid).unwrap_or_default().is_empty() {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -571,7 +589,7 @@ async fn a_question_left_behind_is_ended() {
     let ((ready, _), ended) = tokio::join!(claude.look(), end);
     assert!(ended);
     assert!(!alive(&pid));
-    assert_eq!(ready, Ready::Unchecked(None));
+    assert_eq!(ready, Ready::Yes(SignIn::Unknown));
     assert!(started.elapsed() < QUESTION_LIMIT);
 }
 
@@ -581,7 +599,7 @@ fn one_that_is_not_let_go_says_so() {
     let line = "Deep tasks can't start safely on this version of macOS, so nothing was started.";
     let why = NotStarted::NotLetGo(std::io::Error::other("no such call"));
     assert_eq!(not_started(&why).1, line);
-    let view = start_view(&[project()], 0, &Ready::NotLetGo);
+    let view = start_view(&[project()], 0, &Ready::Not(NotUsed::NotLetGo));
     assert!(view.main.is_none());
     assert_eq!(view.lines, [line]);
 }
@@ -604,14 +622,15 @@ async fn a_change_after_the_start_card_starts_nothing() {
             read();
             Ok(())
         };
-        as_checked(&claude.record, &claude.account, given, project, told, read).await
+        let (knows, data) = (claude.knows, &claude.folder.0);
+        as_checked(knows, data, &claude.account, given, project, told, read).await
     };
     let never = || panic!("the mail was read");
     let changed = |went| assert!(matches!(went, Err(Not::Changed(_))), "{went:?}");
     let (found, ()) = start(&project(), &told(SignIn::Plan), &|| {})
         .await
         .unwrap();
-    assert_eq!(found.1, "2.1.352");
+    assert_eq!(found.version(), "2.1.352");
     // Another way to pay, or another project, than the card told.
     changed(start(&project(), &told(SignIn::Key), &never).await);
     let other = DeepProject {
@@ -625,6 +644,65 @@ async fn a_change_after_the_start_card_starts_nothing() {
     changed(start(&project(), &told(SignIn::Plan), &never).await);
 }
 
+/// AC-8a of spec 507-check-it (R-14a): what a real task shows takes the check's word away. A broken
+/// rule refuses the file at once; a wrong start asks for a new check, and refuses it the second time.
+/// Another account, and a run that ends in any other way, take nothing away.
+#[tokio::test]
+async fn a_broken_rule_ends_the_proof() {
+    let folder = Folder::new("rule");
+    let never = json!({"type": "assistant", "message": {"role": "assistant", "content": [
+        {"type": "server_tool_use", "id": "c1", "name": "web_search", "input": {}}]}});
+    let none = json!({"type": "result", "subtype": "error_max_turns", "is_error": true});
+    let knows = knows();
+    // The version that the check heard: another one is a start HyperMe does not know.
+    let run = async |turn: &Value, version: &str, pays: SignIn| {
+        let program = program(&folder.0, &[vec![turn.clone()]], "");
+        let passed = knows.invent(&program, version);
+        let start = Start {
+            spec: spec(&folder.0, program.clone()),
+            pays,
+            knows,
+            passed: Arc::clone(&passed),
+        };
+        let watch = Mutex::new(Watch::new("Sample"));
+        let (_say, mut heard) = mpsc::channel(32);
+        let (project, card) = (project(), unasked(&watch));
+        let went = drive(start, None, &project, &folder.0, card, &mut heard).await;
+        assert!(went.is_err(), "{went:?}");
+        (knows.holds(&passed), knows.refused(&program))
+    };
+    assert_eq!(run(&none, "2.1.352", SignIn::Key).await, (true, None));
+    assert_eq!(run(&none, "2.1.352", SignIn::Plan).await, (true, None));
+    assert_eq!(run(&none, "2.1.353", SignIn::Key).await, (false, None));
+    let broke = NotUsed::BrokeARule("2.1.352".to_owned());
+    let went = run(&never, "2.1.352", SignIn::Key).await;
+    assert_eq!(went, (false, Some(broke)));
+}
+
+/// AC-9, AC-20 of spec 507-check-it (R-18): the card's check waits for the run before, starts nothing
+/// when its card was closed meanwhile, and is not made twice.
+#[tokio::test]
+async fn the_check_before_a_task_waits_and_can_be_stopped() {
+    let claude = Installed::new("first");
+    let (knows, program) = (claude.knows, &claude.program);
+    let place = || deep_check::place(&claude.folder.0);
+    let (say, mut heard) = mpsc::channel(1);
+    let before = knows.alone().await;
+    let stop = async {
+        tokio::task::yield_now().await;
+        drop(say);
+    };
+    let (ended, ()) = tokio::join!(checked(knows, program, place(), &mut heard), stop);
+    assert_eq!(ended, None);
+    drop(before);
+    assert_eq!(claude.asked(), "");
+    let (_say, mut heard) = mpsc::channel(1);
+    claude.passes();
+    let ended = checked(knows, program, place(), &mut heard).await;
+    assert_eq!(ended, Some(Ended::Passed));
+    assert_eq!(claude.asked(), "");
+}
+
 /// AC-18b of spec 507-check-it (R-3a): a Claude Code that would use another account than the card
 /// said is stopped before the mail is given, and which account it is comes back.
 #[tokio::test]
@@ -635,7 +713,15 @@ async fn another_account_gets_nothing_of_the_mail() {
         let watch = Mutex::new(Watch::new("Sample"));
         let (_say, mut heard) = mpsc::channel(32);
         let card = unasked(&watch);
-        let went = drive(spec, told, None, &project(), &folder.0, card, &mut heard).await;
+        let went = drive(
+            start(spec, told),
+            None,
+            &project(),
+            &folder.0,
+            card,
+            &mut heard,
+        )
+        .await;
         assert!(matches!(went, Err(Not::Pays(SignIn::Key))), "{went:?}");
         let said = std::fs::read_to_string(folder.0.join("heard")).unwrap();
         assert_eq!(
@@ -668,7 +754,8 @@ async fn what_a_start_said_is_on_the_next_card() {
             servers: vec![],
         };
         let given = claude.program.to_str();
-        as_told(&claude.record, &claude.account, given, &project(), &told).await
+        let (knows, data) = (claude.knows, &claude.folder.0);
+        as_told(knows, data, &claude.account, given, &project(), &told).await
     };
     assert!(start(Plan).await.is_ok());
     let went = start(Key).await;
@@ -909,8 +996,7 @@ async fn the_servers_file_goes_once_they_started() {
             ..unasked(&watch)
         };
         let went = drive(
-            spec,
-            SignIn::Key,
+            start(spec, SignIn::Key),
             None,
             &project(),
             &folder.0,

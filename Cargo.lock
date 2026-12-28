@@ -1879,6 +1879,7 @@ dependencies = [
  "dispatch2",
  "futures-util",
  "hyperme-core",
+ "hyperme-deep-check",
  "hyperme-devtrace",
  "hyperme-platform",
  "hyperme-providers",

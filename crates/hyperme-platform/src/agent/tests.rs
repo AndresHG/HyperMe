@@ -6,7 +6,6 @@ use hyperme_core::deep::asks::{AskRequest, Asked};
 use hyperme_core::deep::run::{Effect, Guards, Resolve, Step};
 use serde_json::{Value, json};
 
-use super::checked::Checked;
 use super::*;
 
 /// A folder of its own for one test, removed after it.
@@ -810,45 +809,6 @@ fn the_record_is_for_every_file_of_the_runner() {
         }
     }
     assert!(files > 2);
-}
-
-/// AC-9: a program that changed since the check, or a change of HyperMe's own side, is not
-/// checked.
-#[test]
-fn a_record_holds_for_one_program_and_one_policy() {
-    let folder = Folder::new();
-    let record = folder.0.join("checked.json");
-    // Written with one date, so each difference stands alone.
-    let write = |name: &str, text: &str, date: u64| {
-        let path = folder.file(name, text);
-        let file = std::fs::File::options().write(true).open(&path).unwrap();
-        file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(date))
-            .unwrap();
-        path
-    };
-    let first = write("versions/1", "one", 1000);
-    let link = folder.0.join("claude");
-    std::os::unix::fs::symlink(&first, &link).unwrap();
-    let version = |ours| Checked::version_of(&record, &link, ours);
-    assert_eq!(version(7), None, "never checked");
-    let checked = Checked::of(&link, "2.1.352", 7).unwrap();
-    checked.write(&record).unwrap();
-    assert_eq!(version(7).as_deref(), Some("2.1.352"));
-    assert_eq!(version(8), None, "another policy");
-    // An update puts another file behind the link.
-    let second = write("versions/2", "one", 1000);
-    std::fs::remove_file(&link).unwrap();
-    std::os::unix::fs::symlink(&second, &link).unwrap();
-    assert_eq!(version(7), None);
-    std::fs::remove_file(&link).unwrap();
-    std::os::unix::fs::symlink(&first, &link).unwrap();
-    assert_eq!(version(7).as_deref(), Some("2.1.352"));
-    write("versions/1", "two!", 1000);
-    assert_eq!(version(7), None, "another size");
-    write("versions/1", "two", 1001);
-    assert_eq!(version(7), None, "another date");
-    std::fs::write(&record, "{}").unwrap();
-    assert_eq!(version(7), None);
 }
 
 /// AC-50d: links are followed as the disk has them; what cannot be told has no place.

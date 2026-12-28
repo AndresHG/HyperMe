@@ -4,40 +4,36 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use hyperme_core::config::{Config, DeepProject};
+use hyperme_core::config::{Config, DeepProject, deep_folder};
 use hyperme_core::deep::asks::{AskRequest, Asked, Reply};
 use hyperme_core::deep::claude::{self, Claude, SignIn};
 use hyperme_core::deep::policy::RunPolicy;
-use hyperme_core::deep::run::{Account, Action, Failure, RunSpec};
+use hyperme_core::deep::run::{self as deep_run, Account, Action, Failure, RunSpec};
 use hyperme_core::deep::servers::Server;
 use hyperme_core::mail::deep;
 use hyperme_core::mail::draft::{self, ReadForReply, WhileAllowed};
-use hyperme_platform::agent::checked::{Checked, OURS};
+use hyperme_deep_check::contract::Limits;
 use hyperme_platform::agent::{self, NotStarted, Say};
 use tauri::{AppHandle, Manager};
 use tokio::sync::mpsc;
 
 use super::servers::{self, Found, RunFile};
 use super::{
-    ALREADY_RUNNING, NOT_LET_GO, Next, Quick, Ready, SIGN_IN_THERE, Step, Told, Watch,
+    ALREADY_RUNNING, Next, Quick, Ready, SIGN_IN_THERE, Step, Told, Watch, checking_view,
     failure_view, no_reply_view, other_account, start_view, stopped_view,
 };
+use crate::deep_check::{self, Ended, KNOWS, Knows, NOT_LET_GO, NotUsed, Passed};
 use crate::mail_draft::{self, DraftCard, Target, failed_view, label_of};
 use crate::pill::CommandView;
 use crate::runtime;
 use crate::voice_commands::{Said, Step as Command};
 
-/// The record of the contract check (R-12), and the processes that live (R-43), the run's and a
-/// short question's, in HyperMe's data folder.
-const CHECKED: &str = "claude-code-checked.json";
+/// The processes that live (R-43), the run's and a short question's, in HyperMe's data folder.
 const RUNNING: &str = "deep-run.json";
 const ASKING: &str = "deep-question.json";
 
 /// How long Claude Code may take over a short question about itself.
 const QUESTION_LIMIT: Duration = Duration::from_secs(10);
-
-/// Held from before a run starts until its last process is gone (R-6).
-static ONE_RUN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Held while Claude Code is asked a short question: two at once would share one note.
 static ONE_QUESTION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -46,26 +42,34 @@ static ONE_QUESTION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// task uses instead: the next cards say that one from the start. Each start still compares.
 static LEARNED: Mutex<Option<(SignIn, SignIn)>> = Mutex::new(None);
 
-/// At launch: ends the run a crash left behind (R-43). No run starts until that is done.
+/// At launch: ends the run or the check a crash left behind (R-43). None starts until that is done.
 pub fn launch(app: &AppHandle) {
     let data = runtime::data_dir(app);
     servers::clear(&data);
-    if !data.join(RUNNING).exists() && !data.join(ASKING).exists() {
+    if !data.join(RUNNING).exists()
+        && !data.join(ASKING).exists()
+        && !deep_check::place(&data).exists()
+    {
         return;
     }
     tauri::async_runtime::spawn(async move {
-        let _one = (ONE_RUN.lock().await, ONE_QUESTION.lock().await);
-        let ended = tokio::task::spawn_blocking(move || end_left(&data)).await;
+        let _one = (KNOWS.alone().await, ONE_QUESTION.lock().await);
+        let ended = tokio::task::spawn_blocking(move || {
+            deep_check::clear(&data);
+            end_left(&data)
+        })
+        .await;
         if ended.unwrap_or(false) {
             tracing::warn!("deep task: ended a run that was left behind");
         }
     });
 }
 
-/// At the end of HyperMe, which drops nothing: ends the run that lives. Claude Code would go on
-/// without its host. `data` is HyperMe's data folder.
+/// At the end of HyperMe, which drops nothing: ends the run or the check that lives. Claude Code
+/// would go on without its host. `data` is HyperMe's data folder.
 pub fn quit(data: &Path) {
     agent::no_more_starts();
+    KNOWS.end();
     if end_left(data) {
         tracing::info!("deep task: ended with HyperMe");
     }
@@ -82,7 +86,8 @@ fn end_left(data: &Path) -> bool {
     run || question
 }
 
-/// Deep task on a quick Draft's card, or Retry: the start card, once Claude Code was looked at.
+/// Deep task on a quick Draft's card, or Retry: the start card, once Claude Code was looked at, and
+/// checked first when no check of it counts (R-18 of specs/507-check-it).
 /// When the card on the panel was closed meanwhile, or another came, the quick draft comes back
 /// instead. Nothing when drafts were turned off meanwhile, or another Draft's card was closed.
 pub fn pressed(app: &AppHandle, quick: Quick, mut said: Said) {
@@ -93,11 +98,27 @@ pub fn pressed(app: &AppHandle, quick: Quick, mut said: Said) {
         return;
     };
     tauri::async_runtime::spawn(async move {
-        let looked = look_for(&app).await;
+        let mut looked = look_for(&app).await;
+        let mut checked = false;
+        if let Ok((_, ready @ Ready::Unchecked { .. }, _)) = &mut looked
+            && runtime::card_still_shown(&app, seen)
+        {
+            let Some(quick) = runtime::deep_run_ends(&app, id) else {
+                return;
+            };
+            checked = true;
+            match check_first(&app, id, quick, ready).await {
+                None => return,
+                Some(Ended::Not(why)) => *ready = Ready::Not(why),
+                // It says whether it is still the file that passed.
+                Some(Ended::Passed | Ended::Cancelled) => looked = look_for(&app).await,
+            }
+        }
         let Some((quick, said)) = runtime::deep_run_ends(&app, id) else {
             return;
         };
-        if runtime::card_still_shown(&app, seen) {
+        // The check's own card gives its place to this one, as a run's does to its result.
+        if checked || runtime::card_still_shown(&app, seen) {
             let (step, mut view) = start_card(quick, looked, said);
             view.write = std::num::NonZeroU64::new(id);
             runtime::show_command_card(&app, step, view);
@@ -105,6 +126,56 @@ pub fn pressed(app: &AppHandle, quick: Quick, mut said: Said) {
             runtime::quick_draft_back(&app, id, quick.back(said));
         }
     });
+}
+
+/// Checks Claude Code for the look `id`, with a card that says so and why: how it ended, or None when
+/// that card was closed or HyperMe took it away. Whoever did that has `quick`, and the check ends.
+async fn check_first(
+    app: &AppHandle,
+    id: u64,
+    quick: (Quick, Said),
+    ready: &Ready,
+) -> Option<Ended> {
+    let found = projects(app).ok().zip(account(app));
+    let program = found.and_then(|((given, _), account)| find(&account, given.as_deref()));
+    let updated = matches!(ready, Ready::Unchecked { updated: true });
+    let asks = program.as_deref().map(agent::macos_will_ask);
+    let asks = asks.is_some_and(|asks| asks.unwrap_or(false));
+    let (say, mut heard) = mpsc::channel(1);
+    runtime::deep_run_begins(app, id, say, checking_view(updated, asks), quick);
+    // Gone since the look, which is then made again.
+    let Some(program) = program else {
+        return Some(Ended::Cancelled);
+    };
+    let place = deep_check::place(&runtime::data_dir(app));
+    checked(&KNOWS, &program, place, &mut heard).await
+}
+
+/// The check of `program`, after the run or the check before it. None when `heard` closes first.
+async fn checked(
+    knows: &'static Knows,
+    program: &Path,
+    place: PathBuf,
+    heard: &mut mpsc::Receiver<Say>,
+) -> Option<Ended> {
+    let alone = tokio::select! {
+        biased;
+        _ = heard.recv() => return None,
+        alone = knows.alone() => alone,
+    };
+    // The one before it may have been the page's.
+    if knows.passed(program).is_some() {
+        return Some(Ended::Passed);
+    }
+    let mut ended = knows.check(alone, program, place, Limits::default());
+    tokio::select! {
+        biased;
+        _ = heard.recv() => {
+            knows.cancel();
+            None
+        }
+        ended = &mut ended => Some(ended.unwrap_or(Ended::Not(NotUsed::NotFinished))),
+    }
 }
 
 /// Enter on a deep draft's card.
@@ -174,7 +245,10 @@ type Looked = (Vec<DeepProject>, Ready, Vec<Found>);
 async fn look_for(app: &AppHandle) -> Result<Looked, String> {
     let (given, projects) = projects(app)?;
     let ready = match account(app) {
-        Some(account) => look(&checked(app), &account, given.as_deref()).await.0,
+        Some(account) => {
+            let data = runtime::data_dir(app);
+            look(&KNOWS, &data, &account, given.as_deref()).await.0
+        }
         None => Ready::Missing,
     };
     let servers = servers_of(app, &projects, &ready).await;
@@ -263,90 +337,90 @@ fn account(app: &AppHandle) -> Option<Account> {
     })
 }
 
-fn checked(app: &AppHandle) -> PathBuf {
-    runtime::data_dir(app).join(CHECKED)
+/// The user's Claude Code, if there is one. `given`: the config's path.
+fn find(account: &Account, given: Option<&str>) -> Option<PathBuf> {
+    let given = given.map(|path| whole(path, &account.home));
+    agent::find_program("claude", given.as_deref(), &account.home)
 }
 
 /// Claude Code as it is on this Mac now, and what to start when it is the one that passed the
-/// check. It is asked nothing but its version until it is.
+/// check. No other is started, nor asked anything.
 async fn look(
-    record: &Path,
+    knows: &Knows,
+    data: &Path,
     account: &Account,
     given: Option<&str>,
-) -> (Ready, Option<(PathBuf, String)>) {
-    let given = given.map(|path| whole(path, &account.home));
-    let Some(program) = agent::find_program("claude", given.as_deref(), &account.home) else {
+) -> (Ready, Option<Arc<Passed>>) {
+    let _one = ONE_QUESTION.lock().await;
+    let Some(program) = find(account, given) else {
         return (Ready::Missing, None);
     };
-    let _one = ONE_QUESTION.lock().await;
-    let note = record.with_file_name(ASKING);
+    let Some(passed) = knows.passed(&program) else {
+        return (unchecked(knows, &program), None);
+    };
     // An answer of nothing when it says none.
-    let ask = async |args: &[&str]| {
-        let Some(question) = claude::question(&program, account, args) else {
-            return Ok(String::new());
-        };
-        match agent::ask(&question, QUESTION_LIMIT, &note).await {
-            Ok(lines) => Ok(lines.join("\n")),
-            Err(NotStarted::NotLetGo(_)) => {
-                tracing::warn!("deep task: not asked, not let go");
-                Err((Ready::NotLetGo, None))
-            }
-            Err(_) => Ok(String::new()),
-        }
+    let answer = match claude::question(passed.program(), account, claude::SIGN_IN) {
+        Some(question) => agent::ask(&question, QUESTION_LIMIT, &data.join(ASKING)).await,
+        None => Ok(Vec::new()),
     };
-    let Some(version) = Checked::version_of(record, &program, OURS) else {
-        return match ask(&["--version"]).await {
-            Ok(says) => {
-                let version = says.split_whitespace().next().map(deep::shown);
-                (Ready::Unchecked(version), None)
-            }
-            Err(not) => not,
-        };
-    };
-    let sign_in = match ask(claude::SIGN_IN).await {
-        Ok(answer) => claude::sign_in(&answer),
-        Err(not) => return not,
-    };
-    (Ready::Yes(sign_in), Some((program, version)))
+    if let Err(NotStarted::NotLetGo(_)) = answer {
+        tracing::warn!("deep task: not asked, not let go");
+        return (Ready::Not(NotUsed::NotLetGo), None);
+    }
+    let sign_in = claude::sign_in(&answer.unwrap_or_default().join("\n"));
+    (Ready::Yes(sign_in), Some(passed))
+}
+
+/// Why `program`, which no check counts for, is not started now.
+fn unchecked(knows: &Knows, program: &Path) -> Ready {
+    match knows.refused(program) {
+        Some(why) => Ready::Not(why),
+        None if knows.checking() => Ready::Checking,
+        None => Ready::Unchecked {
+            updated: knows.updated(program),
+        },
+    }
 }
 
 /// Looks again at Enter: the program to start, when all is still as the start card told. It may
 /// have been updated since (R-12).
 async fn as_told(
-    record: &Path,
+    knows: &Knows,
+    data: &Path,
     account: &Account,
     given: Option<&str>,
     project: &DeepProject,
     told: &Told,
-) -> Result<(PathBuf, String), Not> {
-    let (ready, program) = look(record, account, given).await;
+) -> Result<Arc<Passed>, Not> {
+    let (ready, passed) = look(knows, data, account, given).await;
     let same = project == told.project() && ready == Ready::Yes(told.asked);
-    program.filter(|_| same).ok_or(Not::Changed(ready))
+    passed.filter(|_| same).ok_or(Not::Changed(ready))
 }
 
 /// What starts is what passed the check.
-fn still(record: &Path, (program, version): &(PathBuf, String)) -> Result<(), Not> {
-    if Checked::version_of(record, program, OURS).as_ref() == Some(version) {
+fn still(knows: &Knows, passed: &Arc<Passed>) -> Result<(), Not> {
+    if knows.holds(passed) {
         Ok(())
     } else {
-        Err(Not::Changed(Ready::Unchecked(None)))
+        Err(Not::Changed(unchecked(knows, passed.program())))
     }
 }
 
 /// The program that passed the check, with what `gather` brings: looked at before it, and once more
 /// after, since the read of the mail may wait.
 async fn as_checked<T>(
-    record: &Path,
+    knows: &Knows,
+    data: &Path,
     account: &Account,
     given: Option<&str>,
     project: &DeepProject,
     told: &Told,
     gather: impl Future<Output = Result<T, Not>>,
-) -> Result<((PathBuf, String), T), Not> {
-    let claude = as_told(record, account, given, project, told).await?;
+) -> Result<(Arc<Passed>, T), Not> {
+    let passed = as_told(knows, data, account, given, project, told).await?;
     let gathered = gather.await?;
-    still(record, &claude)?;
-    Ok((claude, gathered))
+    still(knows, &passed)?;
+    Ok((passed, gathered))
 }
 
 /// Why a run gave no reply.
@@ -399,7 +473,7 @@ async fn run(app: &AppHandle, id: u64, quick: Quick, was: Told, said: Said, agai
         Err(not) => Err(not),
     };
     let went = match went {
-        Ok((spec, servers, connector, read)) => {
+        Ok((spec, passed, servers, connector, read)) => {
             let words = target.chat.as_ref().map(|chat| chat.words.as_str());
             let card = RunCard {
                 watch: &running.watch,
@@ -408,7 +482,13 @@ async fn run(app: &AppHandle, id: u64, quick: Quick, was: Told, said: Said, agai
                 asked: &|| runtime::deep_run_asked(app, id),
                 servers,
             };
-            drive(spec, was.sign_in, words, &project, &data, card, &mut heard)
+            let start = Start {
+                spec,
+                pays: was.sign_in,
+                knows: &KNOWS,
+                passed,
+            };
+            drive(start, words, &project, &data, card, &mut heard)
                 .await
                 .map(|result| (result, connector, read))
         }
@@ -513,16 +593,17 @@ async fn prepare(
     chosen: usize,
     told: &Told,
     allowed: &[Server],
-) -> Result<(RunSpec, Option<RunFile>, String, ReadForReply), Not> {
+) -> Result<(RunSpec, Arc<Passed>, Option<RunFile>, String, ReadForReply), Not> {
     let project = &projects[chosen];
     let before = Not::Before;
     let account = account(app).ok_or_else(|| before("There is no home folder".to_owned()))?;
-    let record = checked(app);
+    let data = runtime::data_dir(app);
     let gather = async {
         let mut folders = Vec::new();
+        // Judged as when it was added, by where it leads now (specs/507-check-it, R-8).
         for folder in &project.folders {
-            let real = std::fs::canonicalize(whole(folder, &account.home));
-            folders.push(real.map_err(|_| before(format!("{folder} is not there")))?);
+            let real = deep_folder(&whole(folder, &account.home), &account.home, &data);
+            folders.push(real.map_err(|why| before(format!("{folder}: {why}")))?);
         }
         // The user's yes was for the servers of that folder.
         let same = told.servers().is_none_or(|found| found.is_of(&folders[0]));
@@ -558,16 +639,16 @@ async fn prepare(
         let connector = place.entry.connector.clone();
         Ok((policy, mcp_config, schema, connector, read, today))
     };
-    let ((program, version), (policy, mut mcp_config, schema, connector, read, today)) =
-        as_checked(&record, &account, given, project, told, gather).await?;
+    let (passed, (policy, mut mcp_config, schema, connector, read, today)) =
+        as_checked(&KNOWS, &data, &account, given, project, told, gather).await?;
     let words = target.chat.as_ref().map(|chat| chat.words.as_str());
     let input = deep::parts(&read, words, today);
-    let servers = RunFile::new(allowed, &runtime::data_dir(app));
+    let servers = RunFile::new(allowed, &data);
     mcp_config.extend(servers.iter().map(|file| file.path.clone()));
     let in_run = servers.as_ref().map(|file| file.in_run.clone());
     let spec = RunSpec {
-        program,
-        version,
+        program: passed.program().to_owned(),
+        version: passed.version().to_owned(),
         mcp_config,
         project: in_run.unwrap_or_default(),
         account,
@@ -579,7 +660,7 @@ async fn prepare(
         input,
         policy,
     };
-    Ok((spec, servers, connector, read))
+    Ok((spec, passed, servers, connector, read))
 }
 
 /// The files that name the user's own servers, with their links resolved. One in a project's folder,
@@ -627,39 +708,64 @@ struct RunCard<'a> {
     servers: Option<RunFile>,
 }
 
-/// The run itself, once the one before is gone. That the mail needs no reply is an answer (R-44),
-/// but not to a user who asked for one in `words` of their own. `pays`: who does, as the card told.
-/// `data` is HyperMe's data folder.
-async fn drive(
+/// What starts, and that its program passed the check.
+struct Start<'a> {
     spec: RunSpec,
+    /// Who pays, as the card told.
     pays: SignIn,
+    knows: &'a Knows,
+    passed: Arc<Passed>,
+}
+
+/// The run itself, once the run or the check before is gone. That the mail needs no reply is an
+/// answer (R-44), but not to a user who asked for one in `words` of their own. `data` is HyperMe's
+/// data folder.
+async fn drive(
+    start: Start<'_>,
     words: Option<&str>,
     project: &DeepProject,
     data: &Path,
     card: RunCard<'_>,
     heard: &mut mpsc::Receiver<Say>,
 ) -> Result<deep::Answer, Not> {
-    let program = (spec.program.clone(), spec.version.clone());
+    let Start {
+        spec,
+        pays,
+        knows,
+        passed,
+    } = start;
+    // Whatever the spec says: only what passed is ever started.
+    let spec = RunSpec {
+        program: passed.program().to_owned(),
+        version: passed.version().to_owned(),
+        ..spec
+    };
     let claude = Claude::new(spec, pays).map_err(|error| Not::Before(error.to_string()))?;
     let other_account = claude.other_account();
     let _one = tokio::select! {
         biased;
         _ = heard.recv() => return Err(Not::Stopped),
-        one = ONE_RUN.lock() => one,
+        one = knows.alone() => one,
     };
-    // The run before may have taken a while to go.
-    still(&data.join(CHECKED), &program)?;
+    // The one before may have taken a while to go.
+    still(knows, &passed)?;
     let file = card.servers.as_ref().map(RunFile::write).transpose();
     let mut file =
         file.map_err(|_| Not::Before("HyperMe could not write down the tool servers".to_owned()))?;
     let limit = Duration::from_secs(u64::from(project.time_limit_min) * 60);
     let mut last = None;
+    let (mut works, mut failed) = (false, None);
     let mut tell = |action: Action| match action {
         Action::Step(step) => {
+            // Said before it has the task: a server that did not start.
+            works |= !matches!(step, deep_run::Step::NotReady(_));
             locked(card.watch).step(&step);
             (card.draw)();
         }
-        Action::Show(ask) => (card.asks)(ask),
+        Action::Show(ask) => {
+            works = true;
+            (card.asks)(ask);
+        }
         Action::Hide => {
             if let Some((ask, reply)) = (card.asked)() {
                 locked(card.watch).asked(&ask, reply.as_ref());
@@ -669,6 +775,7 @@ async fn drive(
         Action::Ready => drop(file.take()),
         Action::Stopped => last = Some(Err(Not::Stopped)),
         Action::Done(result) => {
+            works = true;
             last = Some(
                 deep::answer(&result.0, words.is_none())
                     .ok_or_else(|| Not::View(Box::new(failure_view(Failure::NoResult, project)))),
@@ -676,11 +783,24 @@ async fn drive(
         }
         Action::Failed(failure) => {
             tracing::warn!("deep task: {failure:?}");
+            failed = Some(failure);
             last = Some(Err(Not::View(Box::new(failure_view(failure, project)))));
         }
         Action::Write(_) | Action::Kill | Action::Close => {}
     };
     let started = agent::drive(claude, limit, &data.join(RUNNING), heard, &mut tell).await;
+    // What a real task shows counts more than the check (specs/507-check-it, R-14a).
+    if works {
+        knows.started_well();
+    }
+    match failed {
+        Some(Failure::NeverAllowed | Failure::SecretShown) => knows.broke_a_rule(&passed),
+        // Another account than the card's is no wrong start.
+        Some(Failure::Start { .. }) if other_account.get().is_none() => {
+            knows.started_wrong(&passed);
+        }
+        _ => {}
+    }
     if let Err(NotStarted::Ending) = started {
         return Err(Not::Stopped);
     }

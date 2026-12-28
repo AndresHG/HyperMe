@@ -18,7 +18,7 @@ use hyperme_core::deep::run::{
     Account, Action, AgentAdapter, Command, Effect, Failure, Guards, Part, Resolve, RunSpec, Step,
 };
 use hyperme_core::deep::web::Carried;
-use hyperme_platform::agent::checked::{Checked, OURS};
+use hyperme_platform::agent::checked::Checked;
 use hyperme_platform::agent::{NotStarted, Say, ask, drive};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
@@ -44,7 +44,7 @@ pub struct Proof(Checked);
 impl Proof {
     /// Whether this is still the file that passed: its path with links resolved, size and date.
     pub fn counts_for(&self, program: &Path) -> bool {
-        Checked::of(program, &self.0.version, OURS).is_ok_and(|now| now == self.0)
+        Checked::of(program, &self.0.version).is_ok_and(|now| now == self.0)
     }
 
     /// The file to start: what passed, never a link to it (R-13).
@@ -201,24 +201,11 @@ pub(crate) const RUNNING: &str = "run.json";
 /// Longer than any run of the check needs.
 const LIMIT: Duration = Duration::from_secs(60);
 
-/// Runs the check on `program` in `folder`, an empty folder of its own. `record` is removed first,
-/// and written only when the program passed. Dropping this future ends what it started.
-pub async fn check(
-    program: &Path,
-    folder: &Path,
-    record: Option<&Path>,
-    limits: Limits,
-) -> Result<Found, Unfinished> {
-    if let Some(record) = record {
-        match std::fs::remove_file(record) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                return Err(format!("the old record stays: {error}").into());
-            }
-            _ => {}
-        }
-    }
+/// Runs the check on `program` in `folder`, an empty folder of its own. Dropping this future ends what
+/// it started.
+pub async fn check(program: &Path, folder: &Path, limits: Limits) -> Result<Found, Unfinished> {
     // Before its first start. One that is updated meanwhile has not passed.
-    let mut checked = Checked::of(program, "", OURS)?;
+    let mut checked = Checked::of(program, "")?;
     let place = Place::new(folder)?;
     let proxy = Proxy::start().await?;
     let program = checked.program.clone();
@@ -227,11 +214,8 @@ pub async fn check(
     let mut found = tokio::time::timeout(limits.whole, rows)
         .await
         .map_err(|_| Unfinished::TooLong)??;
-    if unconfirmed(&found.rows).is_empty() && Checked::of(&program, "", OURS)? == checked {
+    if unconfirmed(&found.rows).is_empty() && Checked::of(&program, "")? == checked {
         checked.version.clone_from(&found.version);
-        if let Some(record) = record {
-            checked.write(record)?;
-        }
         found.proof = Some(Proof(checked));
     }
     Ok(found)

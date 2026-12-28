@@ -125,7 +125,7 @@ Homebrew copy changes only when the person updates it. The times here are those 
 
 - **R-18.** *(Option C.)* Deep task on a draft's card, with no proof that counts, shows "Checking Claude Code first" and why:
   "It was updated" when it is another program than the one that passed since HyperMe opened, "HyperMe checks it once each time it opens" otherwise.
-  Esc cancels and the quick draft comes back as it was. When it passes, the usual start card shows, and nothing starts before Enter.
+  Esc cancels and the quick draft comes back as it was, with the line that a stopped deep task leaves on it. When it passes, the usual start card shows, and nothing starts before Enter.
   When it does not, the card gives R-4's words and the draft stays. A check that passed on the page counts here, and the other way round.
   Pressed while the page's check runs, the card says "Claude Code is being checked. Press Deep task again in a moment." One lock covers both; there is never a second check.
 - **R-19.** If Claude Code changes between the start card and Enter, nothing starts, the card says "Claude Code was updated just now",
@@ -223,6 +223,8 @@ has to come after this button anyway, and the file would stay as something that 
 
 **The fingerprint goes too.** It voided a file when HyperMe's own code changed. A proof that ends with the process was made by the code that uses it. So an
 edit to a covered file no longer needs a run by hand to be safe; the run by hand still says whether the real program passes.
+**What that run covers,** since no code lists it any more: in `hyperme-core`, `deep/` (`asks`, `claude`, `mod`, `policy`, `result`, `run`, `servers`, `web`), `outgoing.rs`, `registry.rs` and its presets; in `hyperme-platform`, `agent.rs`,
+`agent/` (`checked`, `group`, `let_go`, `mark`) and `whole_file.rs`; in `hyperme-deep-check`, `contract`, `judged`, `mcp_program` and `model`.
 
 **The choice of where the proof lives** (weight: middle, building):
 
@@ -276,13 +278,13 @@ check". The non-goal "running the contract check from the app". "Before 0.4 give
 - **AC-6.** Cancel, quitting and a killed HyperMe in the middle of a check leave no process and no folder of it after the next launch, and the state is not passed.
   (R-7, R-20) [check: deep_check::cancel_leaves_nothing, deep_check::a_pipe_in_a_files_place_holds_nothing_up, running::tests::a_look_that_hangs_is_not_waited_for, e2e::deep_check_cancelled, e2e::deep_check_quit_halfway, e2e::deep_check_crash_halfway]
 - **AC-7.** A `claude-code-checked.json` with the right values, put there by hand, counts for nothing.
-  (R-12) [check: e2e::deep_old_record_counts_for_nothing]
+  (R-12) [check: release_build::a_deep_task_has_no_way_round_the_check, e2e::deep_old_record_counts_for_nothing]
 - **AC-8.** A program whose file, size or date changed since the check does not count: at the start card, at Enter, and right before the start. One that changes during
-  the check does not pass. (R-13, R-14) [check: deep_check::a_proof_is_of_one_file, deep_check::one_that_changes_meanwhile_does_not_pass, deep_draft::tests::looked_at_three_times]
+  the check does not pass. (R-13, R-14) [check: deep_check::a_proof_is_of_one_file, deep_check::one_that_changes_meanwhile_does_not_pass, app::tests::only_a_claude_code_that_passed_the_check_can_start, app::tests::a_change_after_the_start_card_starts_nothing, app::tests::an_update_during_the_wait_starts_nothing]
 - **AC-8a.** A deep task that ends with `Start`, `NeverAllowed` or `SecretShown` takes the proof away. After the last two, and after a second `Start`, a check
-  that would pass does not bring that file back; another file is checked as usual. The page and the card say so. (R-14a) [check: deep_draft::tests::a_broken_rule_ends_the_proof, e2e::deep_task_broke_a_rule]
+  that would pass does not bring that file back; another file is checked as usual. The page and the card say so. (R-14a) [check: app::tests::a_broken_rule_ends_the_proof, deep_check::tests::a_file_that_broke_a_rule_is_not_checked_again, deep_check::tests::two_wrong_starts_refuse_a_file, e2e::deep_task_broke_a_rule]
 - **AC-9.** With the switch on and no proof, Deep task checks first, says why, then shows the start card; nothing starts before Enter; Esc gives the quick draft
-  back unchanged. (R-15, R-18) [check: e2e::deep_task_checks_first, e2e::deep_task_check_esc]
+  back unchanged. (R-15, R-18) [check: app::tests::the_check_before_a_task_waits_and_can_be_stopped, deep_draft::tests::the_check_before_a_task_says_why, e2e::deep_task_checks_first, e2e::deep_task_check_esc]
 - **AC-9a.** Deep task pressed while the page's check runs starts nothing and says so; pressed again after it passed, the start card shows. (R-18) [check: e2e::deep_task_during_the_check]
 - **AC-10.** Claude Code updated and the new one fails: Deep task says why, the draft stays, and no mail reached it. (R-18) [check: e2e::deep_task_updated_fails]
 - **AC-11.** Claude Code updated between the start card and Enter: no program starts. (R-19) [check: e2e::deep_task_updated_at_enter]

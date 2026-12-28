@@ -164,7 +164,7 @@ fn run(
             // Cancel goes before a result that came in the same moment.
             biased;
             _ = stopped => None,
-            found = check(program, folder.0, None, limits) => Some(found),
+            found = check(program, folder.0, limits) => Some(found),
         }
     })
 }

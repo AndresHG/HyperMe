@@ -18,7 +18,7 @@ async fn a_broken_rule_leaves_what_was_said() {
     std::fs::write(folder.join("fault"), "a result is text").unwrap();
     trace::to(&folder.join("trace.txt")).unwrap();
     let program = folder.join("claude");
-    let found = contract::check(&program, &folder.join("work"), None, Limits::default()).await;
+    let found = contract::check(&program, &folder.join("work"), Limits::default()).await;
     assert!(!found.unwrap().passed());
 
     let text = std::fs::read_to_string(folder.join("trace.txt")).unwrap();
