@@ -843,7 +843,9 @@ branch `idle-bisect/...` before the file is on `master`. A pull request with the
 `idle-check` gets `idle-check.yml`, red on a worse head, and it is run by hand before a release
 (`docs/RELEASING.md`); not on every push, as one comparison takes about 50 minutes of one of the
 five shared Mac runners. It runs on a clean runner where the key listener never starts, so it
-sees timers and work that run without it. An account and saved jobs are seen only by the
+sees timers and work that run without it. With `todos` each build gets a data folder of its own
+(`--stores`), since a build refuses a to-do file a newer one has opened; a round in which a build did
+not hold all its to-dos is not measured (spec 1291, AC-34). An account and saved jobs are seen only by the
 candidate comparison on the owner's Mac (T-9 AC-5). The key listener is seen by neither: the
 test copy there starts none on purpose (since T-1, only with `HYPERME_DEV_KEYS=1`), so today no
 machine measures idle with it running ([#955](https://github.com/AndresHG/hyperme/issues/955))

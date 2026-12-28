@@ -39,8 +39,8 @@ on:
       red_fails: { type: boolean, default: false }
       whole: { type: boolean, default: false }
       home: { type: boolean, default: false }
-      # To-dos with a time put in the store, from tomorrow on. A base from before the point's
-      # schema leaves its to-dos off, so what they cost is all on the point's side.
+      # To-dos with a time, from tomorrow on, in a data folder of each side's own (--stores): a
+      # base from before the point's schema would refuse the point's file and leave its to-dos off.
       todos: { type: string, default: "0" }
 
 permissions:
@@ -133,27 +133,39 @@ jobs:
           swiftc -O tools/scripts/responsible-pid.swift -o "$RUNNER_TEMP/responsible-pid"
           swiftc -O tools/rig/fixture/Gesture.swift -o "$RUNNER_TEMP/gesture"
 
-      # The point makes the store, so it has the point's schema; its next start plans the alerts.
-      - name: To-dos in the store
+      # Each side makes its own store, with its own schema, and starts once more with the to-dos in
+      # it (the point then plans their alerts). Its whole data folder is set aside for the rounds.
+      - name: To-dos in a store of each side
         if: inputs.todos != '0'
         run: |
-          store="$HOME/Library/Application Support/HyperMe Dev/hyperme.sqlite3"
-          visit() { # starts the point's copy, waits, and stops it
-            HYPERME_NO_WALKTHROUGH=1 "$RUNNER_TEMP/apps/point/HyperMe Dev.app/Contents/MacOS/hyperme" > /dev/null 2>&1 &
+          data="$HOME/Library/Application Support/HyperMe Dev"
+          store="$data/hyperme.sqlite3"
+          mkdir -p "$RUNNER_TEMP/stores"
+          visit() { # SIDE: starts its copy, waits, and stops it
+            HYPERME_NO_WALKTHROUGH=1 "$RUNNER_TEMP/apps/$1/HyperMe Dev.app/Contents/MacOS/hyperme" > /dev/null 2>&1 &
             pid=$!
             sleep 40
             kill "$pid"
             wait "$pid" || true
           }
-          visit
-          sqlite3 -cmd ".timeout 5000" "$store" "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < $TODOS)
-            INSERT INTO task (title, due_date, due_time, created_at, arrived_day)
-            SELECT 'To-do ' || i, date('now', 'localtime', '+' || (1 + i % 9) || ' days'), printf('%02d:%02d', 9 + i % 9, i % 60),
-              unixepoch() * 1000, date('now', 'localtime') FROM n;"
-          visit
-          planned=$(sqlite3 "$store" "SELECT count(*) FROM alert WHERE key LIKE 'task:%' AND at > (unixepoch() + 14400) * 1000")
-          echo "To-dos: $TODOS, all from tomorrow on; $planned alerts planned" | tee -a "$GITHUB_STEP_SUMMARY"
-          [ "$planned" -ge "$TODOS" ]
+          fill() { # SIDE FOLDER
+            [ ! -e "$data" ]
+            visit "$1"
+            sqlite3 -cmd ".timeout 5000" "$store" "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < $TODOS)
+              INSERT INTO task (title, due_date, due_time, created_at, arrived_day)
+              SELECT 'To-do ' || i, date('now', 'localtime', '+' || (1 + i % 9) || ' days'), printf('%02d:%02d', 9 + i % 9, i % 60),
+                unixepoch() * 1000, date('now', 'localtime') FROM n;"
+            visit "$1"
+            echo "$1: $(sqlite3 "$store" "SELECT count(*) FROM task WHERE status = 'open'") to-dos, all from tomorrow on, schema $(sqlite3 "$store" 'PRAGMA user_version')" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ "$1" = point ]; then
+              planned=$(sqlite3 "$store" "SELECT count(*) FROM alert WHERE key LIKE 'task:%' AND at > (unixepoch() + 14400) * 1000")
+              echo "point: $planned alerts planned" | tee -a "$GITHUB_STEP_SUMMARY"
+              [ "$planned" -ge "$TODOS" ]
+            fi
+            mv "$data" "$RUNNER_TEMP/stores/$2"
+          }
+          fill base before
+          fill point after
 
       - name: Compare at idle, in turns
         env:
@@ -191,6 +203,7 @@ jobs:
           if [ -n "$extra" ]; then
             export HM_RESPONSIBLE_PID="$RUNNER_TEMP/responsible-pid" HM_GESTURE="$RUNNER_TEMP/gesture"
           fi
+          if [ "$TODOS" != 0 ]; then extra="$extra --stores $RUNNER_TEMP/stores"; fi
           set +e
           # shellcheck disable=SC2086 # one word per option
           sh tools/scripts/idle-compare.sh --runner $extra --seconds "$SECONDS_PER_ROUND" --rounds "$ROUNDS" --settle "$SETTLE" \
