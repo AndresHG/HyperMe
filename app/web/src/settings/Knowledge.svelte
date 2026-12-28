@@ -106,7 +106,7 @@
   const STOPPED = $derived<Record<string, string>>({
     month: `Too little is left of this month’s limit for another read. Learning starts again on 1 ${month(1)}, or with a higher limit.`,
     too_low: 'The limit is less than one read may cost, so Hyper learns nothing. Choose a higher one.',
-    day: 'Today’s reads are used up. Learning goes on tomorrow.',
+    day: 'Today’s reads are used up. Learning starts again tomorrow.',
     refused: `${name} refused the key last time, or its own limit was reached. Hyper tries again after your next question.`,
     no_key: `${name} has no key, so Hyper learns nothing. Add it in Language model.`,
   });

@@ -392,7 +392,7 @@
       <p class="empty">{query.trim() ? 'Nothing Hyper knows has those words.' : 'Nothing yet. Say “Hyper, remember that Alex prefers calls” and it shows here.'}</p>
       {#if !query.trim() && !view.learns}
         <p class="empty off">
-          Hyper can also learn from what you ask in Chat. It is off. <a href="#settings" onclick={(e) => { e.preventDefault(); openSettings('knowledge'); }}>Open Settings</a>
+          Hyper can also learn from what you ask in Chat. It is off. <a class="ui-link" href="#settings" onclick={(e) => { e.preventDefault(); openSettings('knowledge'); }}>Open Settings</a>
         </p>
       {/if}
     {/if}
@@ -492,7 +492,7 @@
   .fact { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
   .meta { color: var(--color-label-secondary); font-size: var(--text-subheadline); line-height: var(--leading-subheadline); }
   .meta b { font-weight: var(--weight-medium); color: var(--color-label); }
-  .meta a, .off a { color: var(--color-accent-text); }
+  .meta a { color: var(--color-accent-text); }
   .off { padding-top: 0; }
   q { color: var(--color-label); quotes: '“' '”'; -webkit-user-select: text; user-select: text; }
   .other { color: var(--color-label); }

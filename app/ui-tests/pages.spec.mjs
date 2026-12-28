@@ -4568,7 +4568,7 @@ test('knowledge-settings-keyboard', async ({ page }) => {
 for (const [why, more, says] of [
   ['month', { chat: 'on', stopped: 'month' }, 'Too little is left of this month’s limit for another read. Learning starts again on 1 December, or with a higher limit.'],
   ['too-low', { chat: 'on', stopped: 'too_low' }, 'The limit is less than one read may cost, so Hyper learns nothing. Choose a higher one.'],
-  ['day', { chat: 'on', stopped: 'day' }, 'Today’s reads are used up. Learning goes on tomorrow.'],
+  ['day', { chat: 'on', stopped: 'day' }, 'Today’s reads are used up. Learning starts again tomorrow.'],
   ['refused', { chat: 'on', stopped: 'refused' }, 'Anthropic refused the key last time, or its own limit was reached.'],
   ['no-key', { chat: 'on', stopped: 'no_key' }, 'Anthropic has no key, so Hyper learns nothing.'],
   ['no-chats', { chat: 'no_chats' }, 'Your chats are not kept, so there is nothing to learn from.'],
