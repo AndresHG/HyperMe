@@ -1,6 +1,5 @@
 //! What History holds of a fact that the user forgets (spec 12, R-19).
 
-use hyperme_core::knowledge::forget::Words;
 use hyperme_core::traits::{DictationId, Error};
 use rusqlite::params;
 

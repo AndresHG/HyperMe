@@ -214,12 +214,13 @@ fn find(plan: Plan, open: &impl Open, places: &Places<'_>) -> Result<(Shown, i64
         whole: sample.whole,
     }));
     stay(&mut stays, "The ground truth folder", left);
-    Ok(Shown {
+    let shown = Shown {
         plan,
         told,
         may_go,
         stays,
-    })
+    };
+    Ok((shown, history.writes))
 }
 
 fn copy(row: &Row, words: Vec<String>, at: &str, item: fn(i64) -> Item) -> Option<Found> {
