@@ -26,6 +26,7 @@
   // A second click must not say yes to a card that nobody has read (R-126).
   let early = $state(false);
   let cancel = $state<HTMLButtonElement>();
+  let sheet = $state<HTMLDivElement>();
   let looks = 0;
 
   $effect(() => {
@@ -53,6 +54,8 @@
       setTimeout(() => (early = false), 1000);
     }
     await tick();
+    // What it says now is at its top, and a yes may have come from far down a long card.
+    if (sheet?.parentElement) sheet.parentElement.scrollTop = 0;
     cancel?.focus();
   }
 
@@ -98,7 +101,7 @@
 {/snippet}
 
 <Sheet open={fact !== null} label="Forget" size="medium" busy={working} onclose={closed}>
-  <div class="forget" id="forget" aria-busy={working || says === null}>
+  <div class="forget" id="forget" bind:this={sheet} aria-busy={working || says === null}>
     {#if says === null}
       <h2>Forget this?</h2>
       <p class="meta" role="status">Looking for its words…</p>

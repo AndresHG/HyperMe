@@ -58,7 +58,7 @@ impl std::fmt::Display for Stop {
             Self::Other(why) => write!(f, "{why}"),
             Self::Halfway { emptied: false, .. } => write!(
                 f,
-                "Not finished: old copies of what was deleted are still in HyperMe's own files for now"
+                "Not finished: old copies of what was deleted are still in HyperMe's own files. Look again to finish"
             ),
             Self::Halfway { .. } => write!(
                 f,
