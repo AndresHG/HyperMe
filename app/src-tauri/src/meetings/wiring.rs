@@ -287,6 +287,14 @@ pub fn quit<R: Runtime>(app: &AppHandle<R>) {
     meetings.write_down();
 }
 
+/// The rig says that the Mac is left (`POST /rig/presence/`): `watch_leaving`'s observers hear only macOS.
+#[cfg(feature = "rig")]
+pub(crate) fn rig_left<R: Runtime>(app: &AppHandle<R>, left: Left) {
+    if let Some(meetings) = app.try_state::<Meetings>() {
+        let _ = meetings.inbox.give(Input::MacLeft { left, at: now() });
+    }
+}
+
 /// Deletes the sound that is due (R-40), on a thread that neither draws nor records. For after the
 /// steps of a meeting, once a day, and when the setting changes; at launch it is the last step.
 pub fn tidy<R: Runtime>(app: &AppHandle<R>) {

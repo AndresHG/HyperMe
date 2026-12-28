@@ -12658,9 +12658,11 @@ killed_inside_the_hold() {
       case "$how" in
         killed) meet_ended kill || why="HyperMe did not start again" ;;
         quit) meet_ended quit || why="HyperMe did not quit and start again" ;;
-        stopped) meet_stop "$id" || why="Stop did not end it: $(rig_get /rig/meeting)" ;;
+        # By what closed it: the hold ends by itself at 30 s, which would pass for either of the two.
+        stopped) meet_stop "$id" && meet_is '.state == "Closed(Stopped)"' || why="Stop did not end it: $(rig_get /rig/meeting)" ;;
         locked)
-          presence locked && until_n 5 meet_closed || why="the lock did not end it: $(rig_get /rig/meeting)"
+          presence locked && until_n 5 meet_closed && meet_is '.state == "Closed(MacLeft(Locked))"' \
+            || why="the lock did not end it: $(rig_get /rig/meeting)"
           presence unlocked
           ;;
       esac

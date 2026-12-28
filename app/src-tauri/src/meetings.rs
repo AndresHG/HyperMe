@@ -1203,6 +1203,8 @@ mod wiring;
 pub use mac::*;
 #[cfg(all(target_os = "macos", test, feature = "rig"))]
 pub(crate) use wiring::open_beside;
+#[cfg(all(target_os = "macos", feature = "rig"))]
+pub(crate) use wiring::rig_left;
 #[cfg(target_os = "macos")]
 pub use wiring::{init, quit, tidy};
 

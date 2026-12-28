@@ -452,10 +452,10 @@ mod tests {
     use hyperme_core::config::Config;
     use hyperme_core::config_file::ConfigFile;
     use hyperme_core::lang::Lang;
-    use hyperme_core::meeting::{Do, Event, Hearing, Kind, Meeting};
+    use hyperme_core::meeting::{Do, Event, Hearing, Kind, Left, Meeting};
     use hyperme_core::meeting_card::TranscribeCard;
     use hyperme_core::meeting_recorder::SignSeen;
-    use hyperme_core::meeting_store::{MeetingId, StartedBy};
+    use hyperme_core::meeting_store::StartedBy;
     use hyperme_platform::meeting_loop::inbox;
     use hyperme_platform::task_store::SqliteTaskStore;
     use tauri::Manager;
@@ -667,9 +667,11 @@ mod tests {
             ask("GET /rig/meeting", "").1["state"] == "Closing"
         });
         assert!(closing, "the hang-up did not reach the recorder");
-        let id = MeetingId(begun["meeting"].as_str().unwrap().to_owned());
-        news.give_and_wait(Input::Stop(id)).unwrap();
+        // The rig's lock ends it, as macOS's own does (AC-6): the app's observers never hear the rig's.
+        crate::meetings::rig_left(app.handle(), Left::Locked);
+        news.give_and_wait(Input::Tick).unwrap();
         let (_, closed) = ask("GET /rig/meeting", "");
+        assert_eq!(closed["state"], "Closed(MacLeft(Locked))", "{closed}");
         assert_eq!(
             (&closed["open"], &closed["meeting"], &closed["expired"]),
             (&json!(false), &Value::Null, &json!(0))
