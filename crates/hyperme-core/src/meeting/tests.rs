@@ -1944,6 +1944,24 @@ fn gone_before_a_blind_click_asks_at_once() {
     assert_eq!(rig.kind(), Some(CardKind::CallEnded));
 }
 
+/// R-14: the app lets go in the very instant of "Keep going". That is known from the click on, not from
+/// before it, so its 2 seconds are waited: a call that comes back in them is the same one, with no card.
+#[test]
+fn gone_in_the_instant_of_a_click_waits_the_two_seconds() {
+    let mut rig = Rig::in_zoom();
+    rig.read(s(600), Cause::Check);
+    rig.keep_going(s(630));
+    rig.app(s(630), ZOOM, false, false);
+    assert_eq!((rig.kind(), rig.held_from), (None, Some(s(630))));
+    rig.app(s(631), ZOOM, true, true);
+    assert_eq!((rig.kind(), rig.held_from), (None, None));
+
+    // The same without the call back: its card comes after the 2 seconds.
+    rig.app(s(700), ZOOM, false, false);
+    rig.at(s(703), Event::Tick);
+    assert_eq!(rig.kind(), Some(CardKind::CallEnded));
+}
+
 /// A reading is dated by when it was made, not by when it comes.
 #[test]
 fn a_reading_that_comes_late() {
