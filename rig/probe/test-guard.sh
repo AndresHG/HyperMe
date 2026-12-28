@@ -74,6 +74,7 @@ for script in "$here"/*.sh "$here"/meet/*.sh; do
   case "${script#"$here"/}:$line" in
     guard.sh: | start-lib.sh: | verdict.sh: | test-guard.sh: | test-verdict.sh:) ;; # these change nothing by themselves
     children-verdict.sh: | marked.sh: | test-children-verdict.sh:) ;; # nor these: functions run-children.sh reads after the guard, and their test
+    claude-code-verdict.sh: | test-claude-code-verdict.sh:) ;; # nor these: the same for run-claude-code.sh
     meet/lib.sh:)
       if grep -q '^rig_hosted_guard .*|| exit 2$' "$script"; then echo "ok meet/lib.sh asks the guard itself"
       else echo "not ok meet/lib.sh does not ask the guard"; failures=$((failures + 1)); fi ;;
