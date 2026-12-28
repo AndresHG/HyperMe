@@ -219,15 +219,36 @@ test('deep-tasks in Settings adds nothing when no folder was picked', async ({ p
   expect(await said(page)).toBe('');
 });
 
-// AC-18: the page in each state, light and dark, as the machine draws it.
+// AC-18: the page in each state, light and dark, as the machine draws it. In Settings itself: the
+// gallery loads Home's styles after Settings', so its title and paragraphs are not the app's.
 test('settings-deep-tasks', async ({ page }) => {
-  const recipes = '&folders=1';
-  for (const [name, query] of [
-    ['not-installed', 'not-installed'], ['not-checked', 'not-checked-marked'], ['checking', 'checking-marked'], ['passed', `passed&on${recipes}`],
-    ['did-not-pass', `did-not-pass${recipes}`], ['broke-a-rule', `broke-a-rule&on${recipes}`], ['not-finished', 'not-finished'],
-    ['macos-kept-it-shut', 'macos-kept-it-shut'], ['refused', 'passed&error=That+is+your+home+folder.+Pick+a+project%27s+folder+inside+it.'],
+  const version = '2.1.355';
+  const folders = [{ name: 'garden-planner', path: '/Users/sam/Projects/garden-planner' }];
+  const passed = { is: 'passed', version, path: '/Users/sam/.local/share/claude/versions/2.1.355' };
+  await openInSettings(page, {}, { refuses: { add: "That is your home folder. Pick a project's folder inside it." } });
+  for (const [name, says, view] of [
+    ['not-installed', 'is not installed', { claude: { is: 'not-installed' } }],
+    ['not-checked', 'Not checked yet', { claude: { is: 'not-checked', may_ask: true } }],
+    ['checking', 'If macOS asks, press Open', { claude: { is: 'checking', may_ask: true } }],
+    ['passed', 'passed the check', { claude: passed, folders, on: true }],
+    ['did-not-pass', 'did not pass', { claude: { is: 'did-not-pass', version, why: ["it can't change files, run commands or send anything"] }, folders }],
+    ['broke-a-rule', 'that it must not', { claude: { is: 'broke-a-rule', version }, folders, on: true }],
+    ['not-finished', 'did not finish', { claude: { is: 'not-finished' } }],
+    ['macos-kept-it-shut', 'macOS did not open', { claude: { is: 'macos-kept-it-shut' } }],
+    ['refused', 'passed the check', { claude: passed }],
   ]) {
-    await open(page, query);
+    await page.evaluate((view) => {
+      Object.assign(window.__deep, { folders: [], on: false, ...view });
+      window.__mockEmit('deep-tasks-changed', null);
+    }, view);
+    await expect(claude(page)).toContainText(says);
+    await expect(page.getByRole('button', { name: /^Remove / })).toHaveCount(view.folders?.length ?? 0);
+    await expect(page.getByRole('switch', { name: 'Deep tasks' })).toBeChecked({ checked: view.on ?? false });
+    if (name === 'refused') {
+      await page.getByRole('button', { name: 'Add folder…' }).click();
+      await expect(page.getByRole('alert')).toHaveText("That is your home folder. Pick a project's folder inside it.");
+      await page.mouse.move(0, 0);
+    }
     await expect(page).toHaveScreenshot(`settings-deep-tasks-${name}.png`);
   }
 });
