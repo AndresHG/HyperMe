@@ -553,6 +553,37 @@ test('settings-privacy-providers', async ({ page }) => {
   await expect(providers).toHaveScreenshot('settings-privacy-providers.png');
 });
 
+// #1043: AssemblyAI is the one speech provider that also gets the dictionary's words. Its
+// row says so, as the main provider or the fallback; the others get the audio alone.
+test('settings-privacy-dictionary-words', async ({ page }) => {
+  await page.addInitScript(() => {
+    const speech = { role: 'speech', name: 'Speechmatics', model: 'melia-1', fallback_for: null, on_this_mac: false };
+    const words = { ...speech, name: 'AssemblyAI', model: 'assemblyai-stt-3-7-realtime', fallback_for: 'Speechmatics' };
+    window.__mockSettingsPatch = { destinations: [speech, words] };
+  });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('privacy'));
+  const providers = page.locator('#privacy [data-words^="providers speech"]');
+  await expect(providers.getByText('Your audio goes to Speechmatics', { exact: true })).toBeVisible();
+  await expect(providers.getByText('Your audio and words from your dictionary go to AssemblyAI', { exact: true })).toBeVisible();
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+  await expect(providers).toHaveScreenshot('settings-privacy-dictionary-words.png');
+});
+
+// #231: the log of commands follows the dictations' switch and days, not the size limit (spec 27, R-28;
+// the store's `cleanup_commands`), and holds the tool's arguments: a ticket's body can carry selected
+// text. With History off, rows kept before go at 30 days. The page says so beside the dictations.
+test('settings-privacy-commands-kept', async ({ page }) => {
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('privacy'));
+  const kept = page.locator('#privacy [data-words^="history dictation audio"]');
+  await expect(kept).toContainText(
+    "Your commands are kept on this Mac too, with what HyperMe understood, such as a ticket's text, for the time set in “Keep for”. If you turn this off, the ones already kept stay for up to 30 days.",
+  );
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+  await expect(kept).toHaveScreenshot('settings-privacy-commands-kept.png');
+});
+
 // #1578: Privacy names the service that writes the notes of a meeting, and says what it gets. With the
 // notes off, as HyperMe comes, it says who gets the text if Make notes is pressed.
 test('settings-privacy-meetings', async ({ page }) => {
