@@ -14,7 +14,7 @@ name: End to end
 # 1496); scripts/rig-e2e-lib.sh says which part ("half") a test is in (tests_of).
 #
 # A workflow of its own: ci.yml has one writer in this version (T-2). Its reports go to the
-# artifacts `rig-reports-e2e-1of4` to `rig-reports-e2e-3of4` in the ledger's format (tests named
+# artifacts `rig-reports-e2e-1of4` to `rig-reports-e2e-4of4` in the ledger's format (tests named
 # `e2e::<test>`), which reads a run with one missing as failed;
 # `scripts/rig-ledger.sh --from-ci` reads ci.yml's runs only, so until ci.yml calls this file
 # (`workflow_call`) the ledger reads it by hand.

@@ -554,26 +554,39 @@ test('settings-privacy-providers', async ({ page }) => {
 });
 
 // #1578: Privacy names the service that writes the notes of a meeting, and says what it gets. With the
-// notes off or made on this Mac, and with no Meetings at all, there is no such line.
+// notes off, as HyperMe comes, it says who gets the text if Make notes is pressed.
 test('settings-privacy-meetings', async ({ page }) => {
   await page.addInitScript(() => {
     const groq = { name: 'Groq', model: 'openai/gpt-oss-20b', fallback_for: null, on_this_mac: false };
     const speech = { ...groq, role: 'speech', name: 'Speechmatics', model: 'melia-1' };
     window.__mockSettingsPatch = { destinations: [speech, { ...groq, role: 'cleanup' }, { ...groq, role: 'commands' }] };
   });
-  await openMeetingSettings(page, { notes_go_to: 'Anthropic' });
+  await openMeetingSettings(page, { notes_go_to: 'Anthropic', who_reads: 'After the call, the full text goes to Anthropic, which writes the notes.' });
   await page.evaluate(() => window.openSettings('privacy'));
   const providers = page.locator('#privacy [data-words^="providers speech"]');
   await expect(providers.locator('.row')).toHaveCount(4);
   const line = page.locator('#privacy-meetings');
   await expect(line).toContainText('Anthropic');
+  await expect(line).toContainText('After the call, the full text goes to Anthropic, which writes the notes.');
   await expect(line).toContainText("If a service writes a meeting's notes, it gets the meeting's text, never its sound.");
   expect(await layoutProblems(page, '.settings')).toEqual([]);
   await expect(providers).toHaveScreenshot('settings-privacy-meetings.png');
 });
 
-test('settings-privacy-no-meeting-service', async ({ page }) => {
-  await openMeetingSettings(page, { cleanup: 'off', by_itself: false, notes_go_to: '' });
+test('settings-privacy-meetings-off', async ({ page }) => {
+  const who_reads = 'No service gets the text unless you press Make notes. Then Groq does.';
+  await openMeetingSettings(page, { cleanup: 'off', by_itself: false, notes_go_to: '', who_reads });
+  await page.evaluate(() => window.openSettings('privacy'));
+  const line = page.locator('#privacy-meetings');
+  await expect(line).toContainText('Meeting notes');
+  await expect(line).toContainText(`${who_reads} If a service writes a meeting's notes, it gets the meeting's text, never its sound.`);
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+  await expect(line).toHaveScreenshot('settings-privacy-meetings-off.png');
+});
+
+// A Mac too old for Meetings sends nothing of one.
+test('settings-privacy-no-meetings', async ({ page }) => {
+  await openMeetingSettings(page, { too_old: true, notes_go_to: '' });
   await page.evaluate(() => window.openSettings('privacy'));
   await expect(page.locator('#privacy')).toContainText('Audio and text go only to the providers listed here');
   await expect(page.locator('#privacy-meetings')).toHaveCount(0);

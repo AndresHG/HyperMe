@@ -71,11 +71,12 @@
         <span class="faint">{what(d)}</span>
       </div>
     {/each}
-    <!-- Named by the rule a new meeting follows (#1578; spec 1293, R-27). -->
-    {#if s.meetings?.notes_go_to}
+    <!-- By the rule a new meeting follows (#1578; spec 1293, R-27). With the notes off, Make notes still
+         sends the text, so the line stays and says to whom. -->
+    {#if s.meetings && !s.meetings.too_old}
       <div class="row" id="privacy-meetings">
-        <div class="what">{s.meetings.notes_go_to}<small>Meeting notes</small></div>
-        <span class="faint">If a service writes a meeting's notes, it gets the meeting's text, never its sound.</span>
+        <div class="what">{s.meetings.notes_go_to || 'Meeting notes'}{#if s.meetings.notes_go_to}<small>Meeting notes</small>{/if}</div>
+        <span class="faint">{s.meetings.who_reads} If a service writes a meeting's notes, it gets the meeting's text, never its sound.</span>
       </div>
     {/if}
     <!-- Only while the switch is on (specs/507-check-it, R-11). -->
