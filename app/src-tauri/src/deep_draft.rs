@@ -268,9 +268,12 @@ pub fn start_view(projects: &[DeepProject], chosen: usize, ready: &Ready) -> Com
             );
         }
         Ready::Yes(SignIn::Plan) => "Counts against your Claude plan".to_owned(),
-        Ready::Yes(SignIn::Key) => format!("Up to ${:.2} on your API key", project.budget_usd),
+        // Claude Code keeps this limit, and can go a little over it.
+        Ready::Yes(SignIn::Key) => {
+            format!("Stops at about ${:.2} on your API key", project.budget_usd)
+        }
         Ready::Yes(SignIn::Unknown) => format!(
-            "Counts against your Claude account, up to ${:.2}",
+            "Counts against your Claude account; stops at about ${:.2}",
             project.budget_usd
         ),
     };

@@ -1287,7 +1287,7 @@ server already runs its command on this Mac, before any tool is called; Claude C
   and AC-17, which let any unknown tool ask, and changes them now that slice 7b is written **[25 Dec]**. It also holds for a mapped preset's tool
   that no list names (default and veto: stricter than before). A name with a write verb is refused whatever it declares (R-16).
 - **R-71. The card of a call.** As R-24, with its line changed to "**notes** says this tool only reads. HyperMe can't check that". It adds where the words
-  go: "This leaves your Mac, to wiki.example" for a server reached by an address that is not on this Mac, "This program may send it on" for any other.
+  go: "This leaves your Mac, to wiki.example" for a server reached by an address that is not on this Mac, "This may leave your Mac. HyperMe can't see where it goes" for any other.
   `A` is not offered when the call holds an email address or phone number of the thread, on any server that is not a mapped preset, since a program can pass them on too. A project's server never counts as a mapped preset, so none of its tools runs unasked and the yes to mail words (O-6) never reaches it.
 
 #### What this cannot do

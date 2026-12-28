@@ -23,7 +23,7 @@ for (const [query, words, button] of [
   ['not-checked-marked&on&folders=1', `${TRIES}macOS may ask if you want to open Claude Code, because it was downloaded. Press Open to go on.`, 'Check it'],
   ['checking', 'Checking Claude Code.', 'Cancel'],
   ['checking-marked', 'Checking Claude Code.If macOS asks, press Open.', 'Cancel'],
-  ['passed', 'Claude Code 2.1.355 passed: it only reads./Users/sam/.local/share/claude/versions/2.1.355', null],
+  ['passed', 'Claude Code 2.1.355 passed the check./Users/sam/.local/share/claude/versions/2.1.355', null],
   [
     'did-not-pass',
     "Claude Code 2.1.355 did not pass, so deep tasks can't use it.HyperMe could not confirm that it can't change files, run commands or send anything.You can try again. If it stays, it needs an update of HyperMe or Claude Code.",
@@ -183,7 +183,7 @@ test('deep-tasks in Settings goes from nothing to on', async ({ page }) => {
   // AC-19, R-11: Privacy has its line while the switch is on.
   await page.evaluate(() => window.openSettings('privacy'));
   await expect(page.locator('#privacy-deep-tasks')).toContainText(
-    'Up to the last three messages of the email thread, your name, your words, and what a deep task reads, go to your Claude Code and through it to Anthropic, under your own account.',
+    'Up to the last three messages of the email thread, your name, your words, and what a deep task reads, go to your Claude Code and through it to Anthropic, under your own account. Its web searches, the addresses it opens and what it asks your tool servers can leave this Mac too.',
   );
   await page.evaluate(() => window.openSettings('deep-tasks'));
   await page.getByRole('switch', { name: 'Deep tasks' }).click();

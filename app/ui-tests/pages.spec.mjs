@@ -9368,7 +9368,7 @@ test('pill-deep-ask', async ({ page }) => {
   const line = (text, marked = [], words = []) => ({ text, marked, words });
   const shaped = 'Asked by the agent; the mail it read may have shaped this';
   const claims = "own says this tool only reads. HyperMe can't check that";
-  const onward = 'This program may send it on';
+  const onward = "This may leave your Mac. HyperMe can't see where it goes";
   const asks = (serial, ask, lines = [shaped]) => draftPanel({
     serial, step: 'notice', title: 'The agent asks · Deep task · Sample', main: null, draft: null, working: 'deep', lines,
     ask: { id: serial * 10, held: false, question: null, call: null, servers: null, ...ask },

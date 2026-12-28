@@ -9837,7 +9837,7 @@ deep_check_passes() {
   local why
   why=$(deep_page)
   if [ -z "$why" ] && ! until_n 10 deep_press "Check it"; then why="no Check it on the page: $(deep_page_text)"; fi
-  if [ -z "$why" ] && ! until_n 60 deep_says "Claude Code 2.1.352 passed: it only reads."; then why="the check did not pass: $(deep_page_text)"; fi
+  if [ -z "$why" ] && ! until_n 60 deep_says "Claude Code 2.1.352 passed the check."; then why="the check did not pass: $(deep_page_text)"; fi
   echo "$why"
 }
 deep_starts() { grep -c . "$(deep_agent)/starts" 2> /dev/null || true; }
@@ -9891,7 +9891,7 @@ deep_check_fails_says_why() {
   if [ -z "$why" ]; then
     rm -f "$(deep_agent)/fault"
     deep_press "Try again" || why="no Try again: $(deep_page_text)"
-    until_n 60 deep_says "passed: it only reads." || why="${why:-the same one, mended, did not pass: $(deep_page_text)}"
+    until_n 60 deep_says "passed the check." || why="${why:-the same one, mended, did not pass: $(deep_page_text)}"
   fi
   deep_page_end
   report deep_check_fails_says_why "$why"
@@ -9921,7 +9921,7 @@ deep_check_then_on() {
   if [ -z "$why" ] && ! deep_switch_is "off disabled"; then why="before the check the switch is $(deep_switch)"; fi
   [ -n "$why" ] || why=$(deep_not_on)
   [ -n "$why" ] || why=$(deep_check_runs 3000)
-  if [ -z "$why" ] && ! until_n 60 deep_says "Claude Code 2.1.352 passed: it only reads."; then why="the check did not pass: $(deep_page_text)"; fi
+  if [ -z "$why" ] && ! until_n 60 deep_says "Claude Code 2.1.352 passed the check."; then why="the check did not pass: $(deep_page_text)"; fi
   if [ -z "$why" ] && { ! deep_says "Add a folder first." || ! deep_switch_is "off disabled"; }; then why="with no folder the switch is $(deep_switch): $(deep_page_text)"; fi
   if [ -z "$why" ]; then
     invoke add deep_tasks_add_folder "$(jq -cn --arg f "$work/deep/project" '{folder: $f}')"
@@ -9992,7 +9992,7 @@ deep_folders() {
 # AC-19: Privacy says what a deep task gives to Claude Code while the switch is on, and has no such line
 # once it is off.
 deep_privacy_shows() { settings_place privacy "!!document.querySelector('#privacy.on')"; }
-deep_privacy_has() { [ "$(js home "return document.querySelector('#privacy-deep-tasks')?.innerText.includes('Up to the last three messages of the email thread, your name, your words, and what a deep task reads, go to your Claude Code and through it to Anthropic, under your own account.') ?? false")" = true ]; }
+deep_privacy_has() { [ "$(js home "return document.querySelector('#privacy-deep-tasks')?.innerText.includes('Up to the last three messages of the email thread, your name, your words, and what a deep task reads, go to your Claude Code and through it to Anthropic, under your own account. Its web searches, the addresses it opens and what it asks your tool servers can leave this Mac too.') ?? false")" = true ]; }
 deep_privacy_has_not() { [ "$(js home "return !!document.querySelector('#privacy.on') && !document.querySelector('#privacy-deep-tasks')")" = true ]; }
 deep_privacy_line() {
   local why=""
@@ -10060,7 +10060,7 @@ deep_task_during_the_check() {
   # The check itself is at its first program still, which waits (version_ms).
   if [ -z "$why" ] && [ "$(deep_starts)" != 0 ]; then why="the press started $(tr '\n' ' ' < "$(deep_agent)/starts")"; fi
   rm -f "$(deep_agent)/starts"
-  if [ -z "$why" ] && ! until_n 60 deep_says "passed: it only reads."; then why="the check did not pass: $(deep_page_text)"; fi
+  if [ -z "$why" ] && ! until_n 60 deep_says "passed the check."; then why="the check did not pass: $(deep_page_text)"; fi
   if [ -z "$why" ] && [ "$(deep_runs)" != "$before" ]; then why="the agent was given the mail"; fi
   rm -f "$(deep_agent)/version_ms"
   deep_clear
@@ -10716,7 +10716,7 @@ deep_ask_unknown_tool_enter_refuses() {
   local why mark words
   mark=$(record_count)
   why=$(deep_asks "$(looks '{"query":"slide sizes"}')")
-  for words in "own says this tool only reads. HyperMe can't check that" "This program may send it on" own look '"query": "slide sizes"'; do
+  for words in "own says this tool only reads. HyperMe can't check that" "This may leave your Mac. HyperMe can't see where it goes" own look '"query": "slide sizes"'; do
     why="${why:-$(ask_up "$words")}"
   done
   shot pill deep-ask-tool

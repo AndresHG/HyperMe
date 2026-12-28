@@ -59,8 +59,11 @@ fn the_start_card_says_what_a_run_is() {
         ..project()
     };
     let view = start_view(&[project], 0, &Ready::Yes(SignIn::Key));
-    assert_eq!(view.lines[1], "Up to $1.00 on your API key");
+    assert_eq!(view.lines[1], "Stops at about $1.00 on your API key");
     assert_eq!(view.lines.len(), 3);
+    let view = start_view(&[self::project()], 0, &Ready::Yes(SignIn::Unknown));
+    let paid = "Counts against your Claude account; stops at about $1.00";
+    assert_eq!(view.lines[1], paid);
 }
 
 /// AC-18b of spec 507-check-it (R-3a): a task that would use another account says which.
