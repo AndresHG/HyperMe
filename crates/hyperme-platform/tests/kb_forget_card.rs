@@ -548,7 +548,7 @@ async fn no_way_back() {
         format!("Ana {FACT}."),
         "Who sells?".into(),
     ];
-    says.clone_into(&mut desk.says.lock().unwrap());
+    *desk.says.lock().unwrap() = says.to_vec();
 
     let card = card::open(&desk, &mut held, &fact).unwrap();
     desk.command.store(true, Relaxed);
