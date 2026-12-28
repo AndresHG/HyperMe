@@ -257,8 +257,21 @@ impl Desk {
     }
 
     /// Every file, by a number made of its bytes. Not SQLite's index of its log (`-shm`), where
-    /// reading leaves a mark and no words are.
+    /// reading leaves a mark and no words are. The log of History is emptied first: its own thread does
+    /// that some time after the start, and it must not fall between two looks.
     fn all(&self) -> std::collections::BTreeMap<String, u64> {
+        let history = self.mac.0.home.0.join("history/history.sqlite3");
+        let db = rusqlite::Connection::open(history).unwrap();
+        let in_use = || {
+            db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap()
+                != 0
+        };
+        while in_use() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         let all = files(&self.mac.0.home.0).into_iter();
         all.filter(|(path, _)| !path.ends_with("-shm"))
             .map(|(path, bytes)| {
