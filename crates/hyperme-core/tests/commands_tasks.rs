@@ -119,6 +119,7 @@ async fn plan_by(
         zone: &Utc,
         rules,
         it,
+        remember: hyperme_core::knowledge::to_do::asks_to_remember(said),
     };
     task_actions::plan(&call, &dates, &open, &heard)
 }
@@ -184,6 +185,7 @@ async fn a_due_time_before_the_day_start_is_on_the_day_before() {
         zone: &Utc,
         rules: &rules,
         it: &[],
+        remember: false,
     };
     let plan = task_actions::plan(&call, &dates, &[], &heard).unwrap();
     let today = rules.day_of(night);
@@ -1836,4 +1838,44 @@ async fn no_time_in_a_reminder_asks_when() {
         reminder(&store, id).await,
         Some(datetime!(2026-11-26 14:30))
     );
+}
+
+/// Spec 12, R-135: "remember" with a day comes back that day, as "remind me" does, wherever the
+/// model put the day; with none it is in Today and does not alert. A deadline stays one.
+#[tokio::test]
+async fn remember_comes_back_as_remind_me_does() {
+    let thursday = datetime!(2026-12-03 09:00);
+    let friday = datetime!(2026-11-27 09:00);
+    for (said, fields, wanted) in [
+        (
+            "recuerda llamar a Ana el jueves",
+            json!({"day": "el jueves", "day_iso": "2026-12-03"}),
+            Some(thursday),
+        ),
+        (
+            "remember to call Ana on Thursday",
+            json!({"remind": "on Thursday", "remind_iso": "2026-12-03"}),
+            Some(thursday),
+        ),
+        (
+            "recuerda que el viernes entregamos el informe",
+            json!({"day": "el viernes", "day_iso": "2026-11-27"}),
+            Some(friday),
+        ),
+        ("recuerda llamar a Ana", json!({}), None),
+        (
+            "recuerda que hay que mandar las actas antes del viernes",
+            json!({"due": "antes del viernes"}),
+            None,
+        ),
+    ] {
+        let mut item = fields;
+        item["title"] = json!("Llamar a Ana");
+        let store = MemoryTaskStore::default();
+        let plan = plan(&store, said, "add_tasks", json!({"tasks": [item]})).await;
+        let plan = plan.unwrap();
+        assert!(plan.questions.is_empty(), "{said}: {:?}", plan.questions);
+        let applied = apply(&store, plan).await;
+        assert_eq!(reminder(&store, applied.ids[0]).await, wanted, "{said}");
+    }
 }

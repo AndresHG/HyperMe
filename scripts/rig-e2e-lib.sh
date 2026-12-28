@@ -93,6 +93,9 @@ tests="$tests the_could_not_start_card_opens_advanced"
 # HYPERME_KNOWLEDGE on, in this order: the first needs the folder not made yet, and the second makes
 # the page the other two write on.
 tests="$tests remember_not_in_their_folder remember_unknown_name remember_a_fact remember_something_private"
+# Spec 12 AC-102 and AC-103, in the same start: "Hyper, remember …" with something to do, and the key
+# that makes one the other.
+tests="$tests remember_something_to_do remember_the_other_way"
 # #1146: a key saved on the Language model page keeps its Works line, in a start of its own
 # (`keysave`, Automatic's config as `auto`'s) whose scored stand-in has no key until the test
 # saves it: no other start's test then sees that key.
@@ -1433,6 +1436,74 @@ remember_something_private() {
   fi
   clear_pill
   report remember_something_private "$why"
+}
+# AC-102, R-132 and R-135: something to do is a to-do that comes back the day said, as "remind me"
+# does, and nothing of it is in the folder.
+remember_something_to_do() {
+  local why="" asked folder="${data_dir:-$work/data}/Knowledge"
+  asked=$(alert_now)
+  remember_said "Hyper, recuerda llamar a Ana el jueves"
+  if ! until_n 15 page_has pill "To-do"; then
+    why="the card read: $(pill_text)"
+  elif ! page_has pill "Llamar a Ana" || ! page_has pill "reminder Thu" || ! page_has pill "Remember it instead"; then
+    why="the card does not show the to-do, its reminder and the other choice: $(pill_text)"
+  else
+    shot pill remember-to-do
+    why=$(remind_verdict "el jueves" "thursday 09:00" "$asked" "$(remind_at "Llamar a Ana")")
+  fi
+  if grep -rqiF "llamar a Ana" "$folder" 2> /dev/null; then why="${why:+$why; }it is in the knowledge folder too"; fi
+  clear_pill
+  report remember_something_to_do "$why"
+}
+# AC-103, R-134 and R-136: what "we" owe is a to-do though the model called it a fact; 1 makes it a
+# fact, once the card knows whose, and 1 again a to-do, each gone from where it was; Undo leaves
+# neither. A fact that cannot be saved leaves the to-do.
+remember_the_other_way() {
+  local why="" title="Mañana entregamos el informe" words="mañana entregamos el informe"
+  local folder="${data_dir:-$work/data}/Knowledge" away="$work/knowledge-away"
+  in_folder() { grep -rqF -- "- $words" "$folder" 2> /dev/null; }
+  not_in_folder() { ! in_folder; }
+  is_to_do() { [ -n "$(task_id "$title")" ]; }
+  is_no_to_do() { [ -z "$(task_id "$title")" ]; }
+  remember_said "Hyper, recuerda que $words"
+  if ! until_n 15 page_has pill "To-do" || ! is_to_do || in_folder; then
+    why="what we owe is not only a to-do; the card read: $(pill_text)"
+  elif ! card_press "Remember it instead" || ! until_n 10 page_has pill "Whose is this?"; then
+    why="the card did not ask whose it is: $(pill_text)"
+  elif ! is_to_do || in_folder; then
+    why="the to-do did not stay while the card asked"
+  elif ! card_press "Keep it on my own page" || ! until_n 10 page_has pill "Remembered"; then
+    why="it was not remembered: $(pill_text)"
+  elif ! in_folder || is_to_do; then
+    why="made a fact, it is not only in the folder"
+  else
+    shot pill remember-other-way
+    if ! card_press "Make it a to-do" || ! until_n 10 page_has pill "To-do"; then
+      why="it was not made a to-do: $(pill_text)"
+    elif ! is_to_do || in_folder; then
+      why="made a to-do, it is not only in the list"
+    elif [ "$(remind_at "$title")" = none ]; then
+      why="made a to-do, it does not come back tomorrow"
+    elif ! card_press "Undo" || ! until_n 10 is_no_to_do || ! not_in_folder; then
+      why="Undo left one of the two: $(pill_text)"
+    fi
+  fi
+  clear_pill
+  if [ -z "$why" ]; then
+    remember_said "Hyper, recuerda que $words"
+    until_n 15 page_has pill "To-do"
+    mv "$folder" "$away"
+    if ! card_press "Remember it instead" || ! until_n 10 page_has pill "Not changed"; then
+      why="with no folder the card read: $(pill_text)"
+    elif ! is_to_do; then
+      why="a fact that could not be saved took the to-do with it"
+    else
+      shot pill remember-not-changed
+    fi
+    if [ -e "$folder" ]; then why="${why:+$why; }the folder was made again"; else mv "$away" "$folder"; fi
+    clear_pill
+  fi
+  report remember_the_other_way "$why"
 }
 
 the_no_key_card_opens_the_key_box() {
@@ -13199,7 +13270,8 @@ start_of() {
     a_limit_without_fallback_says_so) echo limitraw ;;
     a_long_dictation_is_pasted_in_paragraphs) echo paragraphs ;;
     a_saved_key_keeps_its_works_line) echo keysave ;;
-    remember_not_in_their_folder | remember_unknown_name | remember_a_fact | remember_something_private) echo knowledge ;;
+    remember_not_in_their_folder | remember_unknown_name | remember_a_fact | remember_something_private | \
+      remember_something_to_do | remember_the_other_way) echo knowledge ;;
     privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
     a_spoken_command_reaches_only_the_commands_host | the_commands_model_is_set_under_advanced) echo auto ;;
     the_selected_text_goes_only_when_the_words_refer_to_it) echo selected ;;

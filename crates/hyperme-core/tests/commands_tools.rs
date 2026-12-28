@@ -489,6 +489,7 @@ fn a_title_is_kept_in_the_users_words() {
         zone: &Utc,
         rules: &hyperme_core::tasks::DayRules::default(),
         it: &[],
+        remember: false,
     };
     let plan = hyperme_core::commands::task_actions::plan(&valid, &[], &[], &heard).unwrap();
     let hyperme_core::commands::task_actions::Change::Add(tasks) = plan.change else {

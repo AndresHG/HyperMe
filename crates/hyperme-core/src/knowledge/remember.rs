@@ -10,29 +10,23 @@ use super::change::Detail;
 use super::copies::shown;
 use super::fact::{Fact, FactKind, is_date, one_line};
 use super::link::{Linked, Name, is_user};
+use super::to_do::own_words;
 use super::who::words;
 use crate::commands::dates::{FILLER, said_in, weekday};
 use crate::commands::keywords::KeywordRow;
 use crate::commands::tools::{object, text, when};
 
 pub const NAME: &str = "remember";
-pub const DESCRIPTION: &str =
-    "Keep a fact the user asks to remember about a person, a company, a project or themselves.";
+pub const DESCRIPTION: &str = "Keep a fact the user asks to remember about a person, a company, a project or themselves: how somebody is, what was agreed, what somebody else will do, what is past. Not for something to do, nor for what the user or \"we\" have to do, even in only a part of the sentence: that is add_tasks.";
 
-/// The keywords that lead to it. "Remember to call Alex" is a task, so the model picks between the two.
+/// The keywords that lead to it. "Remember to call Alex" is a task: [`super::to_do`] says which of the
+/// two it is, and the model where code cannot.
 /// The app adds the row only while the knowledge base is on: with it off no word reads otherwise.
 pub fn keywords() -> KeywordRow {
-    let words = [
-        "remember",
-        "recuerda",
-        "acuérdate de que",
-        "don't forget that",
-        "no olvides que",
-    ];
     KeywordRow {
         command: NAME.to_owned(),
         description: "remember a fact about a person, a company, a project or the user".to_owned(),
-        words: words.map(str::to_owned).to_vec(),
+        words: super::to_do::openers(),
         tools: vec![NAME.to_owned(), "add_tasks".to_owned()],
         opens: true,
     }
@@ -211,6 +205,43 @@ impl Told {
                 ..Fact::default()
             },
             search: list(answer.search),
+        })
+    }
+
+    /// What the user said, as a fact no model has read (R-136): their own words, told today. Nobody
+    /// judged whether it is sensitive, so it is private (R-26). The names are its words in capitals.
+    pub fn in_own_words(heard: &str, today: &str) -> Option<Self> {
+        let own = only_words(&one_line(own_words(heard)?))?;
+        let capital = |w: &&str| w.starts_with(char::is_uppercase);
+        let mut names: Vec<Name> = Vec::new();
+        let all: Vec<&str> = own
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        for run in all.chunk_by(|a, b| capital(a) && capital(b)) {
+            let said = run.join(" ");
+            let one = words(&said).concat();
+            let day = weekday(&one).is_some() || MONTHS.iter().any(|m| m.contains(&one.as_str()));
+            if capital(&run[0]) && !day && !is_user(&said) && names.len() < MOST {
+                names.push(Name {
+                    whole: Some(said.clone()),
+                    other: Some(String::new()),
+                    said,
+                    address: None,
+                });
+            }
+        }
+        Some(Self {
+            about: None,
+            names,
+            fact: Fact {
+                words: own,
+                dates: Some(today.to_owned()),
+                told: true,
+                private: true,
+                ..Fact::default()
+            },
+            search: Vec::new(),
         })
     }
 

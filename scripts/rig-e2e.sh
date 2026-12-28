@@ -299,6 +299,11 @@ scenario() {
         printf "[[commands]]\nwhen = \"%s\"\ntool = \"remember\"\narguments = '%s'\n" "$fact" \
           "{\"sentence\":\"$fact\",\"about\":{\"said\":\"Alex Example\",\"whole\":\"Alex Example\",\"other\":\"\"},\"kind\":\"$kind\",\"sensitive\":$private}"
       done
+      printf "[[commands]]\nwhen = \"llamar a Ana el jueves\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
+        '{"tasks":[{"title":"llamar a Ana","day":"el jueves"}]}'
+      # The model calls it a fact: that it is a to-do is the app's to say.
+      printf "[[commands]]\nwhen = \"mañana entregamos el informe\"\ntool = \"remember\"\narguments = '%s'\n" \
+        '{"sentence":"entregamos el informe mañana","about":{"said":"nosotros"},"kind":"commitment","sensitive":false,"due":"mañana"}'
     fi
     # Issue 1361: the three done cards.
     printf "[[commands]]\nwhen = \"feed the cat\"\ntool = \"add_tasks\"\narguments = '%s'\n" \

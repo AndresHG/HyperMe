@@ -99,6 +99,10 @@ Not here: the tools a command calls on a connector
   behind `HYPERME_KNOWLEDGE=1` while it is being built. With it off its keywords and its tool are
   not there. What it asks and saves is `hyperme-platform`'s `remembering.rs`; its card is
   `remember_card.rs`, in the same slot as every other command.
+- "Hyper, remember …" may also be something to do (owner, 28 December 2026, a yes for now: "dale de momento si, lo vemos más
+  adelante"). What to do and what the user or "we" owe is a to-do, and a day said brings it back that day; the rest is a fact. The
+  card says which, and its first key makes it the other. The decision is one function, `is_to_do`
+  (`hyperme-core`'s `knowledge/to_do.rs`), with its examples as a table in `tests/kb_to_do.rs`: change those two together.
 - The card of a to-do changed by voice stays 10 s, shown by a thin line that fills along its bottom;
   the pointer on it stops the time (owner, 24 December 2026,
   [#1361](https://github.com/AndresHG/hyperme/issues/1361)). One clock, `watch_done_card`, asks

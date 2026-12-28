@@ -146,6 +146,31 @@ impl Folder<'_> {
         })
     }
 
+    /// Whom a fact in the user's own words is about: the one known name in them, or the one name.
+    /// With none or two the card asks (R-136).
+    pub fn named(&self, told: &Told, heard: &str) -> Result<Name, Choices> {
+        let mut known: Vec<(&Name, String)> = Vec::new();
+        for name in &told.names {
+            if let Means::Page(page) = plain(&name.find(heard, self.known))
+                && !known.iter().any(|(_, other)| *other == page)
+            {
+                known.push((name, page));
+            }
+        }
+        match (known.as_slice(), told.names.as_slice()) {
+            ([(name, _)], _) => Ok((*name).clone()),
+            ([], [name]) => Ok(name.clone()),
+            _ => Err(Choices {
+                pages: known
+                    .into_iter()
+                    .map(|(_, page)| page)
+                    .take(OFFERED)
+                    .collect(),
+                ..Choices::default()
+            }),
+        }
+    }
+
     /// The change that saves a told fact, with its links and its lines on other pages. `id` is the
     /// fact's.
     pub fn save(

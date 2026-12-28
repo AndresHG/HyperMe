@@ -1,0 +1,196 @@
+//! "Hyper, remember …": a to-do or a fact (specs/12-knowledge-base/remember-or-todo.md, R-132 to
+//! R-137). The whole rule is [`is_to_do`], and its examples are one table in
+//! `tests/kb_to_do.rs`. The owner said yes to it for now, 28 December 2026, and will look at it
+//! again once he has used it: another rule is a change there and in that table.
+
+use serde_json::{Map, Value, json};
+use time::{Date, PrimitiveDateTime, Time};
+
+use super::link::is_user;
+use super::remember::{NAME, Told};
+use crate::commands::dates::{Reading, resolve_as};
+use crate::commands::day::folded_words as words;
+
+/// What a sentence for HyperMe to remember starts with, and whether it is Spanish.
+const OPENERS: [(&str, bool); 6] = [
+    ("remember", false),
+    ("don't forget", false),
+    ("recuerda", true),
+    ("acuérdate", true),
+    ("no olvides", true),
+    ("no te olvides", true),
+];
+
+/// The most words of a day said before what to do: "recuerda el viernes por la mañana llamar a Ana".
+const DAY: usize = 6;
+
+/// Said after a verb and written with it: "comprarle", "decírselo".
+const WITH_VERB: [&str; 11] = [
+    "me", "te", "se", "nos", "os", "lo", "la", "los", "las", "le", "les",
+];
+
+pub(super) fn openers() -> Vec<String> {
+    OPENERS.map(|(words, _)| words.to_owned()).to_vec()
+}
+
+/// Whether `said`, a command with the name stripped, is surely a to-do. Something to do is one by
+/// its form alone, before any model is asked: `told` is `None` then, and `false` leaves it to the
+/// model. `told` is a model's reading of it as a fact: what the user or "we" owe is a to-do too, and
+/// so is what they have on a day from `today` on. All the rest is a fact.
+pub fn is_to_do(said: &str, today: Date, told: Option<&Told>) -> bool {
+    let Some((rest, spanish)) = after_opener(said) else {
+        return false;
+    };
+    if says_what_to_do(rest, spanish, today) {
+        return true;
+    }
+    told.is_some_and(|told| {
+        let user = told.about.as_ref().map(|name| is_user(&name.said));
+        // A month alone ("2026-12") is ahead while it lasts.
+        let ahead = told.fact.due.as_ref().map(|due| {
+            let today = today.to_string();
+            due.as_str() >= today.get(..due.len()).unwrap_or(&today)
+        });
+        // "Hay que mandar las actas": owed, and nobody is named.
+        (told.fact.is_owed() && user != Some(false) && ahead != Some(false))
+            || (user == Some(true) && ahead == Some(true))
+    })
+}
+
+/// "to send the invoice", "llamar a Ana", "mañana reservar la sala".
+fn says_what_to_do(rest: &str, spanish: bool, today: Date) -> bool {
+    let now = PrimitiveDateTime::new(today, Time::MIDNIGHT);
+    let all: Vec<&str> = rest
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|w| !w.is_empty())
+        .collect();
+    (0..all.len().min(DAY + 1)).any(|n| {
+        let day = all[..n].join(" ");
+        if n > 0 && resolve_as(&day, now, Reading::Reminder).is_none() {
+            return false;
+        }
+        match (spanish, &all[n..]) {
+            // "Acuérdate de llamar".
+            (true, ["de", verb, ..] | [verb, ..]) => is_infinitive(verb),
+            (false, [to, _, ..]) => to.eq_ignore_ascii_case("to"),
+            _ => false,
+        }
+    })
+}
+
+/// By its ending. A name is no verb ("Omar"), nor is "ayer".
+fn is_infinitive(word: &str) -> bool {
+    if word.starts_with(char::is_uppercase) {
+        return false;
+    }
+    let ends = |w: &str| ["ar", "er", "ir"].iter().any(|end| w.ends_with(end));
+    let folded = words(word).concat();
+    let mut verb = folded.as_str();
+    for _ in 0..3 {
+        if ends(verb) {
+            return folded != "ayer";
+        }
+        let shorter = WITH_VERB.iter().find_map(|w| verb.strip_suffix(w));
+        let Some(shorter) = shorter.filter(|w| w.len() > 1) else {
+            return false;
+        };
+        verb = shorter;
+    }
+    false
+}
+
+/// Whether `said` asks HyperMe to remember something. "Remind me" and "recuérdame" do not (R-137).
+pub fn asks_to_remember(said: &str) -> bool {
+    after_opener(said).is_some()
+}
+
+/// The user's own words for it: what comes after "remember that".
+pub fn own_words(said: &str) -> Option<&str> {
+    let (rest, spanish) = after_opener(said)?;
+    let de = strip(rest, "de").filter(|_| spanish).unwrap_or(rest);
+    let that = strip(de, if spanish { "que" } else { "that" });
+    let own = that
+        .unwrap_or(de)
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+    (!own.is_empty()).then_some(own)
+}
+
+/// What stands after the words `said` starts with, and whether they are Spanish.
+fn after_opener(said: &str) -> Option<(&str, bool)> {
+    OPENERS
+        .iter()
+        .find_map(|(opener, spanish)| Some((strip(said, opener)?, *spanish)))
+}
+
+/// `text` without `start`, whole words, whatever their case, accents and punctuation.
+fn strip<'a>(text: &'a str, start: &str) -> Option<&'a str> {
+    let mut rest = text;
+    for wanted in words(start) {
+        let from = rest.find(char::is_alphanumeric)?;
+        let word = &rest[from..];
+        let end = word
+            .find(|c: char| !c.is_alphanumeric())
+            .unwrap_or(word.len());
+        if words(&word[..end]) != [wanted] {
+            return None;
+        }
+        rest = &word[end..];
+    }
+    // "That's Ana's" does not start with "that".
+    if rest.starts_with(['\'', '’']) {
+        return None;
+    }
+    Some(rest.trim_start_matches(|c: char| !c.is_alphanumeric() && !matches!(c, '"' | '“' | '«')))
+}
+
+/// The arguments of `add_tasks` for a sentence that `tool` answered with `arguments`, when they are
+/// not the ones it has: a fact that is a to-do (R-134), and one to-do with all the words for a
+/// sentence that holds more than what to do.
+pub fn instead(said: &str, today: Date, tool: &str, arguments: &Value) -> Option<Value> {
+    if tool == NAME {
+        let now = PrimitiveDateTime::new(today, Time::MIDNIGHT);
+        let told = Told::read(arguments, said, now)?;
+        return is_to_do(said, today, Some(&told)).then(|| one_to_do(said, arguments))?;
+    }
+    if tool != "add_tasks" || is_to_do(said, today, None) {
+        return None;
+    }
+    many_words(said)?;
+    one_to_do(said, arguments)
+}
+
+/// [`own_words`], unless they only point at the selected text ("remember this"): then only the model
+/// has the words.
+fn many_words(said: &str) -> Option<&str> {
+    own_words(said).filter(|own| own.split_whitespace().nth(1).is_some())
+}
+
+/// One to-do with all the user's words and the times in `arguments`, those of either tool.
+pub fn one_to_do(said: &str, arguments: &Value) -> Option<Value> {
+    let first = &arguments["tasks"][0]["title"];
+    let title = many_words(said)
+        .or(arguments["sentence"].as_str())
+        .or(first.as_str())?;
+    let mut task = Map::from_iter([("title".to_owned(), json!(title))]);
+    let mut put = |key: &str, value: &Value| {
+        if value.is_string() && !task.contains_key(key) {
+            task.insert(key.to_owned(), value.clone());
+        }
+    };
+    for item in arguments["tasks"].as_array().into_iter().flatten() {
+        for key in ["day", "due", "remind"] {
+            if item[key].is_string() {
+                put(key, &item[key]);
+                put(&format!("{key}_iso"), &item[format!("{key}_iso")]);
+            }
+        }
+    }
+    put("day", &arguments["due"]);
+    // A month alone is no day.
+    let iso = &arguments["due_iso"];
+    if iso.as_str().is_some_and(|day| day.len() == 10) {
+        put("day_iso", iso);
+    }
+    Some(json!({"tasks": [task]}))
+}

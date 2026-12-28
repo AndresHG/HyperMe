@@ -4757,6 +4757,31 @@ test('pill-time-line', async ({ page }) => {
   await expect(line).toHaveCount(0);
 });
 
+// Spec 12, AC-103 (R-136): what "remember" saved says which it is, a to-do or a fact, and 1 makes it
+// the other; what a fact may replace comes after, and Undo is there in both.
+test('pill-remember-cards', async ({ page }) => {
+  // pill.rs `Card::size`: the padding, the title, the lines, the choices and the keys.
+  const card = async (serial, title, lines, options) => {
+    await open(page, 'pill.html', { width: 360, height: 40 + 24 + 20 * lines.length + 32 * options.length + 42 });
+    await page.evaluate((c) => window.__mockEmit('card', c), { kind: 'command', serial, step: 'done', title, lines, options, main: 'Undo', second: null, attention: null, similar: [], note: null });
+    await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+    await expect(page.locator('#card h1')).toHaveText(title);
+    await expect(page.locator('#card .keys button', { hasText: 'Undo' })).toHaveText('Undo\u2318Z');
+    expect(await layoutProblems(page)).toEqual([]);
+  };
+  const picked = () => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_pick').map((c) => c.args));
+
+  await card(3, 'To-do', ['El viernes entregamos el informe \u00b7 reminder Fri 1 Jan, 9:00'], ['Remember it instead']);
+  await expect(page).toHaveScreenshot('pill-remember-to-do.png');
+  await page.locator('#card button', { hasText: 'Remember it instead' }).click();
+  expect(await picked()).toEqual([{ serial: 3, n: 1 }]);
+
+  await card(4, 'Remembered', ['prefers a call', 'On: Alex Example'], ['Make it a to-do', 'Replaces: likes email']);
+  await expect(page).toHaveScreenshot('pill-remember-fact.png');
+  await page.locator('#card button', { hasText: 'Make it a to-do' }).click();
+  expect(await picked()).toEqual([{ serial: 4, n: 1 }]);
+});
+
 // #539 AC-1, AC-3, AC-6 (spec 27, R-15 and R-23 as amended 5 December 2026): a command's done
 // card shows Undo as a plain button (no highlighted one), still ⌘Z; the "didn't understand" card
 // for named words the model read as dictation shows the words, Try again (↵, the main button) and

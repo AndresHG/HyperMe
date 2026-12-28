@@ -13,8 +13,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use hyperme_core::commands::task_actions::Undo;
 use hyperme_core::commands::tools::ToolRegistry;
 use hyperme_core::config::Config;
-use hyperme_core::knowledge::remember::{Told, keywords};
+use hyperme_core::knowledge::remember::{NAME, Told, keywords};
 use hyperme_core::knowledge::telling::To;
+use hyperme_core::knowledge::to_do;
 use hyperme_platform::knowledge_store::KnowledgeStore;
 use hyperme_platform::remembering::{self, Answer, Asked, Moment, Pick, Shown, Why};
 use tauri::{AppHandle, Manager};
@@ -51,16 +52,61 @@ pub enum Step {
     Tell(Box<Told>),
     /// A best guess or a retry, waiting for ↵.
     Check(Box<Told>),
-    /// Whose it is, or what a new page is: 1, 2, 3 …
-    Ask { told: Box<Told>, asked: Asked },
+    /// Whose it is, or what a new page is: 1, 2, 3 … With `first`, the to-do it was saved as, which
+    /// stays until this is saved.
+    Ask {
+        told: Box<Told>,
+        asked: Asked,
+        first: Option<First>,
+    },
     /// Saved: ⌘Z takes it back for 5 seconds, and a number ends the fact it replaces.
     Saved { shown: Shown, confirmed: bool },
+}
+
+/// What a card saved, while its other key makes it the other (R-136).
+#[derive(Clone)]
+pub struct First {
+    pub undo: Undo,
+    pub confirmed: bool,
+}
+
+impl First {
+    fn end(&self) -> End {
+        if self.confirmed {
+            End::Confirmed
+        } else {
+            End::Done
+        }
+    }
 }
 
 impl Step {
     /// Nothing is saved yet, so the words may still be pasted.
     pub fn asks(&self) -> bool {
-        matches!(self, Step::Check(_) | Step::Ask { .. })
+        matches!(self, Step::Check(_) | Step::Ask { first: None, .. })
+    }
+
+    /// Something is saved, and letting go of the card leaves it so.
+    pub fn is_done(&self) -> bool {
+        matches!(self, Step::Saved { .. } | Step::Ask { first: Some(_), .. })
+    }
+}
+
+/// Whether "remember" was said with the knowledge base on: a to-do of it comes back that day as
+/// "remind me" does (R-135), and its card offers the other (R-136).
+pub fn is_remember(said: &str) -> bool {
+    on() && to_do::asks_to_remember(said)
+}
+
+const AS_FACT: &str = "Remember it instead";
+const AS_TO_DO: &str = "Make it a to-do";
+
+/// The card of a to-do that "remember" made.
+pub fn to_do_card(card: CommandView) -> CommandView {
+    CommandView {
+        title: "To-do".to_owned(),
+        options: vec![AS_FACT.to_owned()],
+        ..card
     }
 }
 
@@ -69,15 +115,21 @@ type Next = (voice_commands::Step, CommandView);
 /// How the command ends when its card is let go of, with what Undo on the Commands page needs.
 pub fn end_when_let_go(step: &Step) -> (End, Option<Undo>) {
     match step {
-        Step::Saved { shown, confirmed } => (
-            if *confirmed {
-                End::Confirmed
-            } else {
-                End::Done
-            },
-            Some(Undo::Remembered(shown.changes.clone())),
-        ),
+        Step::Saved { shown, confirmed } => {
+            let first = first_of(shown, *confirmed);
+            (first.end(), Some(first.undo))
+        }
+        Step::Ask {
+            first: Some(first), ..
+        } => (first.end(), Some(first.undo.clone())),
         _ => (End::Dropped, None),
+    }
+}
+
+fn first_of(shown: &Shown, confirmed: bool) -> First {
+    First {
+        undo: Undo::Remembered(shown.changes.clone()),
+        confirmed,
     }
 }
 
@@ -116,15 +168,15 @@ pub fn check(told: Box<Told>, said: Said) -> Next {
     (voice_commands::Step::Remember { step, said }, view)
 }
 
-fn ask(told: Box<Told>, asked: Asked, said: Said) -> Next {
+fn ask(told: Box<Told>, asked: Asked, said: Said, first: Option<First>) -> Next {
     let view = CommandView {
         step: CommandStep::Choose,
         options: asked.labels(),
         main: None,
-        second: paste(&said),
+        second: paste(&said).filter(|_| first.is_none()),
         ..voice_commands::done_card(&asked.title, vec![told.fact.words.clone()])
     };
-    let step = Step::Ask { told, asked };
+    let step = Step::Ask { told, asked, first };
     (voice_commands::Step::Remember { step, said }, view)
 }
 
@@ -137,7 +189,10 @@ fn saved(shown: Shown, mut said: Said, confirmed: bool) -> Next {
         said.steps.push(step);
     }
     let view = CommandView {
-        options: shown.options(),
+        // The other one is always 1, and what it may replace follows.
+        options: std::iter::once(AS_TO_DO.to_owned())
+            .chain(shown.options())
+            .collect(),
         ..voice_commands::done_card("Remembered", lines)
     };
     let step = Step::Saved { shown, confirmed };
@@ -196,26 +251,30 @@ pub async fn main(app: &AppHandle, step: Step, said: Said) -> Option<Next> {
 pub async fn pick(app: &AppHandle, step: Step, said: Said, n: u8) -> Option<Next> {
     let n = usize::from(n).checked_sub(1);
     match step {
-        Step::Ask { told, asked } => {
+        Step::Ask { told, asked, first } => {
             let picked = n.and_then(|n| asked.options.get(n));
             let picked = picked.map(|(_, pick)| pick.clone());
             match picked {
-                None => Some(ask(told, asked, said)),
+                None => Some(ask(told, asked, said, first)),
                 Some(Pick::New(name)) => {
                     let what = {
                         let told = told.clone();
                         on_folder(app, move |_, now| Ok(Asked::what_is(&name, &told, now))).await
                     };
                     Some(match what {
-                        Ok(asked) => ask(told, asked, said),
-                        Err(why) => not_saved(app, &said, &why),
+                        Ok(asked) => ask(told, asked, said, first),
+                        Err(why) => not_saved_as_fact(app, &said, first, &why),
                     })
                 }
-                Some(Pick::Page(to)) => Some(save(app, told, to, said).await),
+                Some(Pick::Page(to)) => Some(save(app, told, to, said, first).await),
             }
         }
         Step::Saved { shown, confirmed } => {
-            let Some(old) = n.filter(|n| *n < shown.may_replace.len()) else {
+            if n == Some(0) {
+                return Some(make_to_do(app, shown, said, confirmed).await);
+            }
+            let old = n.and_then(|n| n.checked_sub(1));
+            let Some(old) = old.filter(|n| *n < shown.may_replace.len()) else {
                 return Some(saved(shown, said, confirmed));
             };
             let new = {
@@ -252,21 +311,91 @@ async fn tell(app: &AppHandle, told: Box<Told>, said: Said, confirmed: bool) -> 
     };
     match answer {
         Ok(Answer::Saved(shown)) => saved(shown, said, confirmed),
-        Ok(Answer::Ask(asked)) => ask(told, asked, said),
+        Ok(Answer::Ask(asked)) => ask(told, asked, said, None),
         Err(why) => not_saved(app, &said, &why),
     }
 }
 
-async fn save(app: &AppHandle, told: Box<Told>, to: To, said: Said) -> Next {
+async fn save(app: &AppHandle, told: Box<Told>, to: To, said: Said, first: Option<First>) -> Next {
     let heard = said.text.clone();
     let shown = on_folder(app, move |store, now| {
         remembering::save(store, &told, &heard, &to, now)
     })
     .await;
-    match shown {
-        Ok(shown) => saved(shown, said, true),
-        Err(why) => not_saved(app, &said, &why),
+    match (shown, first) {
+        (Ok(shown), None) => saved(shown, said, true),
+        (Ok(shown), Some(first)) => now_a_fact(app, shown, said, first).await,
+        (Err(why), first) => not_saved_as_fact(app, &said, first, &why),
     }
+}
+
+/// The fact is not saved: the to-do it was stays, if it was one.
+fn not_saved_as_fact(app: &AppHandle, said: &Said, first: Option<First>, why: &str) -> Next {
+    match first {
+        Some(first) => stays(app, said, first, why),
+        None => not_saved(app, said, why),
+    }
+}
+
+/// The key that makes one the other did not: the first stays, and the Commands page can still undo
+/// it.
+fn stays(app: &impl Ends, said: &Said, first: First, why: &str) -> Next {
+    app.finish(said);
+    app.end(first.end(), said, Some(first.undo));
+    voice_commands::notice_for(None, "Not changed", why)
+}
+
+/// Takes the first back now that the other is saved. When it cannot, the other goes, so that one of
+/// the two is left and never both.
+async fn swap(
+    first: impl Future<Output = Result<(), String>>,
+    other: impl Future<Output = Result<(), String>>,
+) -> Result<(), String> {
+    let Err(why) = first.await else {
+        return Ok(());
+    };
+    match other.await {
+        Ok(()) => Err(why),
+        Err(both) => Err(format!("{why}\nIt is saved as both: {both}")),
+    }
+}
+
+/// "Remember it instead" on a to-do's card: the user's own words, with no model (R-136).
+pub async fn make_fact(app: &AppHandle, said: Said, first: First) -> Next {
+    let heard = said.text.clone();
+    let answer = on_folder(app, move |store, now| {
+        let told = Told::in_own_words(&heard, now.today)
+            .ok_or_else(|| Why::Other("Nothing to remember in it".to_owned()))?;
+        remembering::tell_own_words(store, told, &heard, now)
+    })
+    .await;
+    match answer {
+        Ok((_, Answer::Saved(shown))) => now_a_fact(app, shown, said, first).await,
+        Ok((told, Answer::Ask(asked))) => ask(Box::new(told), asked, said, Some(first)),
+        Err(why) => stays(app, &said, first, &why),
+    }
+}
+
+async fn now_a_fact(app: &AppHandle, shown: Shown, said: Said, first: First) -> Next {
+    let to_do = voice_commands::take_back(app, first.undo.clone());
+    if let Err(why) = swap(to_do, undo(app, shown.changes.clone())).await {
+        return stays(app, &said, first, &why);
+    }
+    saved(shown, said.now_by(NAME), first.confirmed)
+}
+
+/// "Make it a to-do" on a fact's card: the user's own words and the day they said (R-136).
+async fn make_to_do(app: &AppHandle, shown: Shown, said: Said, confirmed: bool) -> Next {
+    let first = first_of(&shown, confirmed);
+    let made = match voice_commands::add_own_words(app, &said).await {
+        Ok(made) => made,
+        Err(why) => return stays(app, &said, first, &why),
+    };
+    let to_do = voice_commands::take_back(app, made.undo.clone());
+    if let Err(why) = swap(undo(app, shown.changes), to_do).await {
+        return stays(app, &said, first, &why);
+    }
+    made.card(said.now_by("add_tasks"), confirmed)
 }
 
 /// Takes a told fact back, from its card or from the Commands page (R-14): one and the same undo.
@@ -344,18 +473,24 @@ mod tests {
         }
     }
 
-    /// AC-12 and R-13: the saved card has the words, the page, Undo on ⌘Z, and one key for the fact
-    /// it replaces; what is let go of keeps its undo for the Commands page.
+    /// AC-12, AC-103, R-13 and R-136: the saved card has the words, the page, Undo on ⌘Z, 1 to make
+    /// it a to-do and one more key for the fact it replaces; what is let go of keeps its undo for the
+    /// Commands page.
     #[test]
     fn a_saved_fact_has_undo_and_what_it_replaces() {
         let (step, view) = saved(shown(), said(), false);
         assert_eq!(view.lines, ["prefers a call", "On: Alex Example"]);
-        assert_eq!(view.options, ["Replaces: likes email"]);
+        assert_eq!(view.options, ["Make it a to-do", "Replaces: likes email"]);
         assert_eq!(view.main.as_deref(), Some("Undo"));
         let card = Card::Command(view);
         assert_eq!(
             card.keys(0),
-            [CardKey::CmdZ, CardKey::Digit(1), CardKey::Escape]
+            [
+                CardKey::CmdZ,
+                CardKey::Digit(1),
+                CardKey::Digit(2),
+                CardKey::Escape
+            ]
         );
         assert_eq!(card.answer(CardKey::Digit(1), 0), Some(CardAnswer::Pick(1)));
         let voice_commands::Step::Remember { step, .. } = step else {
@@ -363,6 +498,66 @@ mod tests {
         };
         let undo = Some(Undo::Remembered(vec!["c1".to_owned()]));
         assert_eq!(end_when_let_go(&step), (End::Done, undo));
+    }
+
+    /// R-136: a to-do that "remember" made says so and offers the other on 1; while the card asks
+    /// whose the fact is, the to-do is still there, so letting go keeps it, with its undo.
+    #[test]
+    fn a_to_do_offers_the_other_and_stays_until_it_is_saved() {
+        let view = to_do_card(voice_commands::done_card(
+            "Added",
+            vec!["Call Ana".to_owned()],
+        ));
+        assert_eq!(view.title, "To-do");
+        assert_eq!(view.options, ["Remember it instead"]);
+        let card = Card::Command(view);
+        assert_eq!(card.answer(CardKey::Digit(1), 0), Some(CardAnswer::Pick(1)));
+        assert_eq!(card.keys(0)[0], CardKey::CmdZ);
+
+        let undo = Undo::Remembered(vec!["the to-do".to_owned()]);
+        for first in [None, Some(undo)] {
+            let told = Told::in_own_words("remember to call Ana", "2026-12-24").unwrap();
+            let asked = Asked {
+                title: "Whose is this?".to_owned(),
+                options: vec![],
+            };
+            let was = first.clone().map(|undo| First {
+                undo,
+                confirmed: false,
+            });
+            let (step, view) = ask(Box::new(told), asked, said(), was);
+            assert_eq!(view.second.is_some(), first.is_none(), "Paste as text");
+            assert_eq!(voice_commands::discards_words(&step), first.is_some());
+            let voice_commands::Step::Remember { step, .. } = step else {
+                panic!();
+            };
+            assert_eq!(step.asks(), first.is_none());
+            let end = if first.is_some() {
+                End::Done
+            } else {
+                End::Dropped
+            };
+            assert_eq!(end_when_let_go(&step), (end, first));
+        }
+    }
+
+    /// AC-103: one of the two is left and never both; when the first cannot go, it is the first.
+    #[test]
+    fn one_of_the_two_is_left() {
+        let run = |first: Result<(), &str>, other: Result<(), &str>| {
+            let went = std::cell::Cell::new(false);
+            let first = std::future::ready(first.map_err(str::to_owned));
+            let other = async {
+                went.set(true);
+                other.map_err(str::to_owned)
+            };
+            let done = tauri::async_runtime::block_on(swap(first, other));
+            (done, went.get())
+        };
+        assert_eq!(run(Ok(()), Ok(())), (Ok(()), false));
+        assert_eq!(run(Err("edited"), Ok(())), (Err("edited".into()), true));
+        let both = "edited\nIt is saved as both: gone";
+        assert_eq!(run(Err("edited"), Err("gone")), (Err(both.into()), true));
     }
 
     /// AC-12: with the model unsure nothing is saved before ↵, and let go of, it ends dropped.

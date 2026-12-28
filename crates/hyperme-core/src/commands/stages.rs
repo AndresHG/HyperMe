@@ -30,7 +30,7 @@ use time::{Date, PrimitiveDateTime};
 use super::dates::{CheckedDate, Said, check_dates};
 use super::keywords::{Confidence, KeywordTable, Stage1};
 use super::tools::{Refusal, Tool, ToolCall, ToolRegistry, ValidCall, validate_call};
-use crate::knowledge::remember;
+use crate::knowledge::{remember, to_do};
 use crate::tasks::DayRules;
 use crate::traits::Error;
 
@@ -447,7 +447,13 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
         thread: Option<&str>,
     ) -> Understood<'a> {
         let span = tracing::Span::current();
-        let tools: Vec<&Tool> = tools.iter().filter_map(|n| self.registry.get(n)).collect();
+        // Spec 12, R-132: something to do cannot become a fact.
+        let to_do = to_do::is_to_do(command, context.today(), None);
+        let tools: Vec<&Tool> = tools
+            .iter()
+            .filter(|name| !(to_do && *name == remember::NAME))
+            .filter_map(|n| self.registry.get(n))
+            .collect();
         let offered: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
         let mut system = fields_prompt(context, thread);
         // Spec 12: only with the tool that needs them. While the knowledge base is off it is never
@@ -495,12 +501,15 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
         record(attempts);
         match checked {
             Ok(call) if call.tool.name == "just_dictation" => Understood::Paste,
-            Ok(call) => Understood::Call {
-                dates: check_dates(&call.arguments, command, context.now, &context.rules),
-                call,
-                sure,
-                read_by,
-            },
+            Ok(call) => {
+                let call = self.remembered(call, command, context);
+                Understood::Call {
+                    dates: check_dates(&call.arguments, command, context.now, &context.rules),
+                    call,
+                    sure,
+                    read_by,
+                }
+            }
             Err(refusal) => Understood::Refused(refusal),
         }
     }
@@ -519,6 +528,19 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
                 tool,
                 arguments: serde_json::json!({}),
             })
+    }
+
+    /// The call a sentence to remember comes to, where it is not the model's to say (spec 12, R-134).
+    /// With the knowledge base off, or adding a task off, every call stays as it is.
+    fn remembered(&self, call: ValidCall<'a>, command: &str, context: &Context) -> ValidCall<'a> {
+        let on = self.registry.get(remember::NAME).is_some();
+        let add = self.registry.get("add_tasks").filter(|_| on);
+        let instead = add.and_then(|tool| {
+            let (name, said) = (&call.tool.name, &call.arguments);
+            let arguments = to_do::instead(command, context.today(), name, said)?;
+            Some(ValidCall { tool, arguments })
+        });
+        instead.unwrap_or(call)
     }
 
     fn check(&self, offered: &[&str], answer: ModelAnswer) -> Result<ValidCall<'a>, Refusal> {

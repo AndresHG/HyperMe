@@ -1158,7 +1158,7 @@ fn why(error: &Error) -> String {
             "The service takes no more requests for now. Try again later."
         }
         ErrorKind::TooLong => "The text is more than the service takes in one request.",
-        ErrorKind::Device | ErrorKind::Other => "It did not work. Try again.",
+        ErrorKind::Device | ErrorKind::CutOff | ErrorKind::Other => "It did not work. Try again.",
     }
     .to_owned()
 }

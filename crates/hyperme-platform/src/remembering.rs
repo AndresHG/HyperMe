@@ -285,6 +285,28 @@ pub fn tell<D: Disk>(
     }
 }
 
+/// Saves what the user said in their own words, with no model (R-136), or says what to ask. The fact
+/// goes back with it, for the answer.
+pub fn tell_own_words<D: Disk>(
+    store: &mut KnowledgeStore<D>,
+    mut told: Told,
+    heard: &str,
+    now: Moment<'_>,
+) -> Result<(Told, Answer), Why> {
+    let asked = with(store, |folder| match folder.named(&told, heard) {
+        Ok(name) => {
+            told.about = Some(name);
+            None
+        }
+        Err(choices) => Some(Asked::whose(choices, folder)),
+    })?;
+    let answer = match asked {
+        Some(asked) if !asked.options.is_empty() => Answer::Ask(asked),
+        _ => tell(store, &told, heard, now)?,
+    };
+    Ok((told, answer))
+}
+
 /// Saves the fact where the user chose.
 pub fn save<D: Disk>(
     store: &mut KnowledgeStore<D>,

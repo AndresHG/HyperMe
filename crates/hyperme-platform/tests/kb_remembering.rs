@@ -7,7 +7,7 @@ use hyperme_core::knowledge::remember::Told;
 use hyperme_platform::knowledge_store::{KnowledgeStore, StoreError};
 use hyperme_platform::learned;
 use hyperme_platform::remembering::{Answer, Asked, Moment, PRIVATE, Pick, Shown, Why};
-use hyperme_platform::remembering::{open, replace, save, tell, undo};
+use hyperme_platform::remembering::{open, replace, save, tell, tell_own_words, undo};
 use serde_json::{Value, json};
 use time::macros::datetime;
 
@@ -425,4 +425,70 @@ fn a_folder_that_is_gone_is_not_made_again() {
     let gone = open(&home.root, &mac, at("2026-12-24T10:00:01.2Z")).unwrap_err();
     assert_eq!(gone, Why::Other(StoreError::NoFolder.to_string()));
     assert!(!home.root.exists());
+}
+
+/// R-136, R-25, R-26: a to-do made a fact is the user's own words, with no model. It goes to the page
+/// of the one known name in them, private; with none or two known names, or one nobody knows, the
+/// card asks and nothing is saved.
+#[test]
+fn own_words_go_to_the_page_they_name() {
+    let mut home = Home::new("remembering-own-words");
+    for (n, (heard, kept, title, options)) in [
+        (
+            "remember to call Alex on Friday",
+            "to call Alex on Friday",
+            "",
+            vec![],
+        ),
+        (
+            "remember to buy bread",
+            "",
+            "Whose is this?",
+            vec!["Keep it on my own page"],
+        ),
+        (
+            "remember that Alex pays for Apollo",
+            "",
+            "Whose is this?",
+            vec![
+                "Alex Example · person",
+                "Apollo · project",
+                "Keep it on my own page",
+            ],
+        ),
+        (
+            "remember to call Kim",
+            "",
+            "Who or what is “Kim”?",
+            vec!["New page: Kim", "Keep it on my own page"],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let before = home.all();
+        let time = format!("2026-12-24T11:00:0{n}.1Z");
+        let told = Told::in_own_words(heard, TODAY).unwrap();
+        let (_, answer) = tell_own_words(&mut home.store, told, heard, at(&time)).unwrap();
+        if kept.is_empty() {
+            let asked = asked(answer);
+            assert_eq!(
+                (asked.title.as_str(), asked.labels()),
+                (title, options.iter().map(|o| o.to_string()).collect()),
+                "{heard}"
+            );
+            assert_eq!(home.all(), before, "{heard}");
+        } else {
+            let shown = saved(answer);
+            assert_eq!(shown.page.0, "Alex Example");
+            assert!(shown.private);
+            assert!(home.read(ALEX).contains(kept), "{}", home.read(ALEX));
+            let line = home.read(ALEX);
+            assert!(
+                line.lines()
+                    .any(|l| l.contains("Friday") && l.contains("#private")),
+                "{line}"
+            );
+        }
+    }
 }
