@@ -215,3 +215,24 @@ fn nothing_stays_between_checks() {
     assert!(std::os::unix::net::UnixStream::connect(&socket).is_err());
     here.nothing_left();
 }
+
+/// R-20: a temporary folder too long for the server's socket is HyperMe's trouble, not Claude Code's: the
+/// check says that it could not run, and starts no program. The usual one on a Mac leaves room.
+#[test]
+fn a_folder_too_long_for_a_socket_is_not_the_programs_fault() {
+    let text = "#!/bin/sh\necho x >> \"$(dirname \"$0\")/starts\"\n";
+    let here = Here::script("path", text);
+    let deep = here.folder.join("a".repeat(100));
+    std::fs::create_dir(&deep).unwrap();
+    let at = place(&deep, &here.folder);
+    let (send, ended) = channel();
+    let done = move |found| send.send(found).unwrap();
+    let _running = Running::begin(here.program(), at.clone(), Limits::default(), done).unwrap();
+    let found = ended.recv().unwrap().unwrap();
+    assert!(matches!(found, Err(Unfinished::Other(_))), "{found:?}");
+    assert!(!here.folder.join("starts").exists() && !at.exists());
+
+    let usual = "/private/var/folders/ab/0123456789abcdefghijklmnopqrst/T";
+    let socket = place(Path::new(usual), Path::new("/any")).join("s");
+    assert!(socket.as_os_str().len() < 104 - 10, "{}", socket.display());
+}
