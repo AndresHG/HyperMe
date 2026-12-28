@@ -20,6 +20,7 @@ pub mod hotkey;
 pub mod intake_store;
 #[cfg(target_os = "macos")]
 pub mod keychain;
+pub mod knowledge_page;
 pub mod knowledge_store;
 pub mod learned;
 pub mod learning;

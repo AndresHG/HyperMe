@@ -75,8 +75,10 @@ pub enum Outcome {
     Off,
     /// The user is busy, or there is no connection.
     Busy,
-    /// The month's money or the day's reads are used up.
-    Limit,
+    /// The month's money is used up.
+    Month,
+    /// The day's reads are.
+    Day,
     Nothing(No),
     /// The provider refused the key, or its limit is reached: nothing was read or paid.
     Refused(ErrorKind),
@@ -245,7 +247,8 @@ impl<M: LanguageModel + Sync, P: Place> Learning<'_, M, P> {
             return Ok(Err(Outcome::Nothing(No::NothingNew)));
         }
         let waiting = waiting(store)?;
-        let struck = folder.struck()?;
+        let mut struck = folder.struck()?;
+        struck.extend(store.discarded()?);
         let now = Folder::read(folder)?;
         let ask = match now.with(&struck, &waiting, |base| ask(source, &read, base, ROOM)) {
             Ok(ask) => ask,
@@ -276,8 +279,11 @@ impl<M: LanguageModel + Sync, P: Place> Learning<'_, M, P> {
         let bytes: usize = sent.iter().map(|text| text.len()).sum();
         let most = self.price.of(bytes as u64, ANSWER.into());
         let (spent, reads) = store.spent(at)?;
-        if spent.saturating_add(most) > self.limits.month || reads >= self.limits.reads_a_day {
-            return Ok(Err(Outcome::Limit));
+        if spent.saturating_add(most) > self.limits.month {
+            return Ok(Err(Outcome::Month));
+        }
+        if reads >= self.limits.reads_a_day {
+            return Ok(Err(Outcome::Day));
         }
         Ok(Ok(Ready {
             ask,
@@ -336,7 +342,8 @@ fn keep<D: Disk>(
     };
     // Or as it was before, when it cannot be read any more.
     let waiting = waiting(store)?;
-    let struck = folder.struck().unwrap_or(ready.struck);
+    let mut struck = folder.struck().unwrap_or(ready.struck);
+    struck.extend(store.discarded()?);
     let now = Folder::read(folder).unwrap_or(ready.folder);
     let checked = answer.and_then(|answer| {
         now.with(&struck, &waiting, |base| {

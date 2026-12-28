@@ -16,7 +16,7 @@ use time::format_description::well_known::Rfc3339;
 use time::{PrimitiveDateTime, UtcDateTime};
 use tokio::sync::Notify;
 
-use crate::history::{SqliteHistory, Thread, TurnState};
+use crate::history::{SqliteHistory, Thread, ThreadId, TurnState};
 use crate::learning::{Allows, Home, Learning, Limits, Outcome, Place, Price};
 
 /// How long a chat is quiet before it is read, and how long until what could not be read is tried again.
@@ -44,6 +44,8 @@ pub trait App: Zone + Sync {
     /// The user dictates, a command runs, or the power is low.
     fn busy(&self) -> bool;
     fn now(&self) -> UtcDateTime;
+    /// How the last read ended, for the settings to say why it stopped (R-117).
+    fn ended(&self, _: Outcome) {}
     /// Shorter in a test of the running app only.
     fn quiet(&self) -> Duration {
         QUIET
@@ -84,7 +86,7 @@ fn next(outcome: Outcome, quiet: Duration) -> Next {
         // Off, or the question deleted meanwhile: the chat may have others.
         Outcome::Failed | Outcome::Off => Next::Later,
         Outcome::Busy => Next::Stop(Some(quiet)),
-        Outcome::Limit | Outcome::Refused(_) => Next::Stop(None),
+        Outcome::Month | Outcome::Day | Outcome::Refused(_) => Next::Stop(None),
         Outcome::Nothing(_) | Outcome::CutOff | Outcome::GaveUp | Outcome::Read { .. } => {
             Next::Done
         }
@@ -139,6 +141,7 @@ pub async fn look(app: &impl App) -> Result<Option<Duration>, String> {
             let outcome = learning.read(&source, &asked, &rfc3339(app)).await;
             let outcome = outcome.map_err(|error| error.to_string())?;
             tracing::debug!("a chat was looked at: {outcome:?}");
+            app.ended(outcome);
             match next(outcome, app.quiet()) {
                 Next::Now => {}
                 Next::Later => {
@@ -179,12 +182,7 @@ pub fn drop_gone(app: &impl App) -> Result<(), String> {
     };
     home.turn(|store, _| {
         // Asked in the turn, so that a chat begun meanwhile is not taken for one that is gone.
-        let kept = app.history(|history| {
-            let threads = history.threads(None, usize::MAX)?;
-            let kept = threads.iter().filter(|thread| may_read(history, thread));
-            Ok(kept.map(source_id).collect::<HashSet<_>>())
-        });
-        match kept {
+        match chats(app) {
             Ok(kept) => store.drop_gone(SourceKind::Question, |id| kept.contains(id)),
             Err(error) => {
                 tracing::warn!("the chats could not be read: {error}");
@@ -193,6 +191,20 @@ pub fn drop_gone(app: &impl App) -> Result<(), String> {
         }
     })
     .map_err(|error| error.to_string())
+}
+
+/// The chats that are there and kept, as sources.
+pub(crate) fn chats(app: &impl App) -> Result<HashSet<String>, String> {
+    app.history(|history| {
+        let threads = history.threads(None, usize::MAX)?;
+        let kept = threads.iter().filter(|thread| may_read(history, thread));
+        Ok(kept.map(source_id).collect())
+    })
+}
+
+/// The number of a source's chat.
+pub(crate) fn chat_of(source: &str) -> Option<ThreadId> {
+    source.split('-').next()?.parse().ok()
 }
 
 /// What the user allows of their questions. Each fact is shown first, whatever else is set (R-89).
@@ -208,8 +220,7 @@ impl<A: App> Allows for Asked<'_, A> {
     }
 
     fn still_has(&self, _: SourceKind, id: &str, pieces: &[&str]) -> bool {
-        let thread = id.split('-').next().and_then(|n| n.parse().ok());
-        let now = thread.and_then(|thread| source(self.app, thread).ok().flatten());
+        let now = chat_of(id).and_then(|thread| source(self.app, thread).ok().flatten());
         now.is_some_and(|now| {
             now.id == id
                 && pieces
@@ -292,6 +303,6 @@ fn millis(at: UtcDateTime) -> i64 {
     i64::try_from(at.unix_timestamp_nanos() / 1_000_000).unwrap_or(i64::MAX)
 }
 
-fn rfc3339(app: &impl App) -> String {
+pub(crate) fn rfc3339(app: &impl App) -> String {
     app.now().format(&Rfc3339).unwrap_or_default()
 }

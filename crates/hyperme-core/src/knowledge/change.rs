@@ -33,6 +33,9 @@ pub struct Change {
     /// undo and is not among them came with the merge or since.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub had: Option<Vec<String>>,
+    /// Two facts that do not agree and that the user keeps, by id: nobody asks about them again (R-108).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub both: Option<[String; 2]>,
     /// What the user forgot, by ids and marks: such a change has no edits and no undo (R-18).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forgot: Option<Forgot>,

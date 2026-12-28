@@ -315,7 +315,7 @@ async fn when_it_reads() {
 
     home.limits.month = most - 1;
     let read = home.learning(&model).read(&mail(&["m1"]), &user, AT).await;
-    assert_eq!(read.unwrap(), Outcome::Limit);
+    assert_eq!(read.unwrap(), Outcome::Month);
     assert_eq!(model.asked.load(Ordering::Relaxed), 0);
     assert_eq!(home.store.spent(AT).unwrap(), (0, 0));
 
@@ -329,7 +329,7 @@ async fn when_it_reads() {
     for (n, (at, reads)) in days.into_iter().enumerate() {
         let id = format!("m{n}");
         let read = home.learning(&model).read(&mail(&[&id]), &user, at).await;
-        assert_eq!(read.unwrap() != Outcome::Limit, reads, "{at}");
+        assert_eq!(read.unwrap() != Outcome::Day, reads, "{at}");
     }
     assert_eq!(home.store.spent(AT).unwrap().0, 6000);
     for (at, reads) in [
@@ -337,7 +337,7 @@ async fn when_it_reads() {
         ("2026-04-01T10:00:00Z", true),
     ] {
         let read = home.learning(&model).read(&mail(&["m9"]), &user, at).await;
-        assert_eq!(read.unwrap() != Outcome::Limit, reads, "{at}");
+        assert_eq!(read.unwrap() != Outcome::Month, reads, "{at}");
     }
 }
 

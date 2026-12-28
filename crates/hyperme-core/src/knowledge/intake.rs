@@ -16,7 +16,7 @@ use time::PrimitiveDateTime;
 
 use super::change::{Change, Detail, From, SourceKind, Struck};
 use super::copies::{Names, key, spread};
-use super::fact::{Page, put};
+use super::fact::{Fact, Page, fingerprint, put};
 use super::link::{Fits, Means, Mentions, Name, is_user, plain};
 use super::page::Kind;
 use super::private::is_sensitive;
@@ -448,6 +448,24 @@ pub enum Dropped {
     Known,
 }
 
+/// What a fact comes to once its page is known (R-119).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Settled {
+    Good,
+    /// It is on that page already.
+    Known,
+    /// The user called these words wrong there.
+    Wrong,
+    /// A project owes nothing: it still has no page.
+    OwesNothing,
+}
+
+/// Whom words are about when nobody has a page for it: the mark of its name, never the name.
+fn whom(home: Option<&String>, about: Option<&Name>) -> Option<String> {
+    let name = || about.map(|name| format!("name {}", fingerprint(&name.said)));
+    home.cloned().or_else(name)
+}
+
 /// The answer is not the form that was asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Failed;
@@ -537,8 +555,8 @@ fn one(ask: &Ask, fact: &Value, base: &Base<'_>, show_first: bool) -> Result<Che
     }
 
     let mark = told.fact.fingerprint();
-    let struck = home.as_ref().map(|page| Struck {
-        page: page.clone(),
+    let struck = whom(home.as_ref(), told.about.as_ref()).map(|page| Struck {
+        page,
         words: mark.clone(),
     });
     if struck.is_some_and(|struck| base.struck.contains(&struck)) {
@@ -653,16 +671,89 @@ impl Checked {
         self.told.fact.fingerprint() == other.told.fact.fingerprint() && whom(self) == whom(other)
     }
 
-    /// The user said yes to a new page for this name, or that it is this one: whether the fact
-    /// waited for that (R-66).
-    pub fn is_whom(&mut self, name: &str, page: &str) -> bool {
+    /// Whether it waits for a page of this name (R-66).
+    pub fn waits_for(&self, name: &str) -> bool {
         let is = |why: &Why| matches!(why, Why::New(new) if key(new) == key(name));
-        let waited = self.waits.iter().any(is);
-        if waited {
-            self.waits.retain(|why| !is(why));
-            self.home = Some(page.to_owned());
+        self.waits.iter().any(is)
+    }
+
+    /// The user said whose it is, and only that question is answered. What could not be asked without
+    /// a page is asked now, and [`Why::Private`] stays (R-119). `other` when the page is not whom it
+    /// was about: the name goes in front.
+    pub fn is_of(&mut self, page: &str, other: bool, base: &Base<'_>) -> Settled {
+        let Some(known) = base.known.iter().find(|k| k.id == page) else {
+            return Settled::OwesNothing;
+        };
+        if !self.told.fact.may_be_of(known.kind) {
+            self.waits.retain(|why| !matches!(why, Why::New(_)));
+            if !self.waits.contains(&Why::Whom) {
+                self.waits.insert(0, Why::Whom);
+            }
+            return Settled::OwesNothing;
         }
-        waited
+        self.waits
+            .retain(|why| !matches!(why, Why::New(_) | Why::Whom));
+        self.home = Some(page.to_owned());
+        if other {
+            self.told = self.told.clone().on_another_page();
+            (self.ends, self.against) = (None, None);
+        }
+        // Only the user asks questions; of the other sources it is not known who said it.
+        if known.kind == Kind::Me
+            && self.from.kind != SourceKind::Question
+            && !self.waits.contains(&Why::OfYou)
+        {
+            self.waits.push(Why::OfYou);
+        }
+        if self.is_there(base) {
+            return Settled::Known;
+        }
+        let struck = Struck {
+            page: page.to_owned(),
+            words: self.told.fact.fingerprint(),
+        };
+        if base.struck.contains(&struck) {
+            return Settled::Wrong;
+        }
+        Settled::Good
+    }
+
+    /// Whether its page says it already.
+    pub fn is_there(&self, base: &Base<'_>) -> bool {
+        let page = self.home.as_deref().and_then(|home| base.page(home));
+        let mark = self.told.fact.fingerprint();
+        page.is_some_and(|page| page.current().iter().any(|f| f.fingerprint() == mark))
+    }
+
+    /// The current facts that it ends and that it does not agree with, as its page is now. One the
+    /// user has made their own since is not ended by it.
+    pub fn others(&self, base: &Base<'_>) -> (Option<Fact>, Option<Fact>) {
+        let page = self.home.as_deref().and_then(|home| base.page(home));
+        let current = page.map(|page| page.current()).unwrap_or_default();
+        let find = |id: &Option<String>| {
+            let id = id.as_ref()?;
+            current.iter().find(|f| f.id == *id).cloned()
+        };
+        match find(&self.ends) {
+            Some(old) if old.told => (None, Some(old)),
+            ended => (ended, find(&self.against)),
+        }
+    }
+
+    /// All that its source bore out of its names, to look them up again.
+    pub fn heard(&self) -> String {
+        let names = self.told.about.iter().chain(&self.told.names);
+        let names: Vec<_> = names.filter_map(|name| name.whole.as_deref()).collect();
+        names.join("\n")
+    }
+
+    /// Its words and whom they are about, as a mark: what the user discarded is not asked again
+    /// (L-4). `None` when no name was given.
+    pub fn mark(&self) -> Option<Struck> {
+        Some(Struck {
+            page: whom(self.home.as_ref(), self.told.about.as_ref())?,
+            words: self.told.fact.fingerprint(),
+        })
     }
 
     /// "Accept all" of a source: what waited only to be shown can be saved.

@@ -419,6 +419,24 @@ impl<D: Disk> KnowledgeStore<D> {
         Ok(struck)
     }
 
+    /// The pairs that do not agree and that the user keeps, each in the order of their ids (R-108).
+    pub fn both(&self) -> Result<HashSet<[String; 2]>, StoreError> {
+        let mut all = Vec::new();
+        self.each_change(|change| {
+            if change.undoes.is_some() || change.both.is_some() {
+                all.push((change.id, change.undoes, change.both));
+            }
+        })?;
+        let (mut both, mut undone) = (HashSet::new(), HashSet::new());
+        for (id, undoes, pair) in all.into_iter().rev() {
+            if !undone.contains(&id) {
+                undone.extend(undoes);
+                both.extend(pair);
+            }
+        }
+        Ok(both)
+    }
+
     /// Every change in the log, oldest first, one line in memory at a time.
     pub(crate) fn each_change(&self, mut each: impl FnMut(Change)) -> Result<(), StoreError> {
         let Some(path) = self.own_file(LOG)? else {
@@ -497,7 +515,7 @@ impl<D: Disk> KnowledgeStore<D> {
         id: &str,
         at: &str,
     ) -> Result<Option<Done>, StoreError> {
-        let (mut part, mut ended) = (None, Vec::new());
+        let (mut part, mut ended, mut later) = (None, Vec::new(), Vec::new());
         self.each_change(|one| {
             // The user's key on "Replaces: …" is a change of its own, after the fact came in.
             let ends = |d: &Detail| d.fact == fact && d.said.is_empty() && d.against.is_some();
@@ -505,11 +523,14 @@ impl<D: Disk> KnowledgeStore<D> {
                 part = fact::only(&one, fact);
             } else if one.details.iter().any(ends) {
                 ended.extend(one.edits);
+            } else if part.is_some() {
+                later.extend(one.edits.into_iter().filter(|e| e.edit.fact == fact));
             }
         })?;
         let Some(mut part) = part else {
             return Ok(None);
         };
+        fact::follow(&mut part, fact, &later);
         part.edits.extend(ended);
         let back = Change {
             // The rest of that change stands.

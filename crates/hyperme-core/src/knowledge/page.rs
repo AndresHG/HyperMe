@@ -460,6 +460,16 @@ pub fn apply(text: &str, edit: &LineEdit) -> Result<Applied, BrokenHeader> {
     Ok(Applied::Changed(new))
 }
 
+/// Whether two pages say the same, but for empty lines and the headings HyperMe makes: a fact taken
+/// off a new page leaves its heading there.
+pub fn same_but_headings(one: &str, other: &str) -> bool {
+    let says = |text: &'_ str| -> Vec<String> {
+        let lines = text.lines().filter(|l| !bare(l).is_empty() && !is_part(l));
+        lines.map(|l| bare(l).to_owned()).collect()
+    };
+    says(one) == says(other)
+}
+
 /// The line ending the page uses.
 pub(super) fn ending(text: &str) -> &'static str {
     let first = text.split_inclusive('\n').next();

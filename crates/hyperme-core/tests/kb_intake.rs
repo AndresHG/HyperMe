@@ -8,8 +8,8 @@ use hyperme_core::knowledge::change::{SourceKind, Struck};
 use hyperme_core::knowledge::copies::Names;
 use hyperme_core::knowledge::fact::{Fact, Page, fingerprint};
 use hyperme_core::knowledge::intake::{
-    ABOUT_TOOL, Ask, Base, Checked, Dropped, No, Piece, ROOM, Source, TOOL, Why, ask, check, plan,
-    schema,
+    ABOUT_TOOL, Ask, Base, Checked, Dropped, No, Piece, ROOM, Settled, Source, TOOL, Why, ask,
+    check, plan, schema,
 };
 use hyperme_core::knowledge::who::Known;
 use hyperme_core::people::Mailbox;
@@ -346,7 +346,8 @@ fn show_me_first() {
     );
 }
 
-/// AC-41, R-66: one yes frees what waited only for that.
+/// AC-41, R-66, R-119: a new page for a name answers that question alone, on every fact that waited
+/// for it.
 #[test]
 fn one_yes() {
     let world = world();
@@ -356,11 +357,22 @@ fn one_yes() {
     let answer = json!({"facts": [lee("pays it", false), lee("pays late", false), lee("is x", true), fact(json!({}))]});
     let (mut good, _) = check(&world.ask(&signs()), &answer, &world.base(), true).unwrap();
     good.iter_mut().for_each(Checked::was_shown);
-    let freed: Vec<_> = good
-        .iter_mut()
-        .map(|c| c.is_whom("lee wong", "lee"))
-        .collect();
-    assert_eq!(freed, [true, true, true, false]);
+    let waited: Vec<_> = good.iter().map(|c| c.waits_for("lee wong")).collect();
+    assert_eq!(waited, [true, true, true, false]);
+    let text = "---\nid: lee\ntype: person\n---\n# Lee Wong\n";
+    let path = "people/Lee Wong.md";
+    let mut with_lee = self::world();
+    with_lee.known.extend(Known::of(path, Some(text)));
+    let page = Page {
+        id: "lee",
+        path,
+        text,
+    };
+    with_lee.pages.push(page);
+    for fact in &mut good[..3] {
+        assert_eq!(fact.is_of("lee", false, &with_lee.base()), Settled::Good);
+        assert!(!fact.waits_for("Lee Wong"));
+    }
     let waits: Vec<_> = good.iter().map(|c| c.waits.as_slice()).collect();
     assert_eq!(waits, [&[][..], &[], &[Why::Private], &[]]);
     assert_eq!(good[0].home.as_deref(), Some("lee"));
