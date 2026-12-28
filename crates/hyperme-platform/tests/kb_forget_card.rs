@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
-use hyperme_core::config::FromQuestions;
+use hyperme_core::config::{FromQuestions, Retention};
 use hyperme_core::samples::{SampleFacts, Samples};
 use hyperme_core::schedule::Zone;
 use hyperme_core::tasks::{NewTask, Source, TaskStore};
@@ -24,6 +24,7 @@ use hyperme_platform::learning::Home;
 use hyperme_platform::questions::{self, look};
 use hyperme_platform::sample_store::SampleStore;
 use hyperme_platform::task_store::SqliteTaskStore;
+use hyperme_platform::trace_store::{TraceSettings, TraceStore};
 use kb_home::{files, no_byte_of};
 use kb_mac::{Mac, mac};
 use serde_json::{Value, json};
@@ -55,6 +56,7 @@ struct Desk {
     /// How often the other places were opened, and what was said to be gone.
     opened: AtomicU32,
     took: Mutex<Vec<Duration>>,
+    samples_took: Mutex<Vec<Duration>>,
     erased: Mutex<Vec<Item>>,
     stopped: AtomicU32,
 }
@@ -95,18 +97,21 @@ impl Open for Desk {
         self.opened.fetch_add(1, Relaxed);
         // Whoever is at the folder comes first (R-131).
         assert!(self.mac.0.turn.try_lock().is_err());
-        Ok(work(&mut Places {
-            samples: &mut self.samples.lock().unwrap(),
+        assert!(self.mac.0.history.try_lock().is_ok());
+        let mut samples = self.samples.lock().unwrap();
+        let start = Instant::now();
+        let done = work(&mut Places {
+            samples: &mut samples,
             tasks: &self.tasks,
-        }))
+        });
+        self.samples_took.lock().unwrap().push(start.elapsed());
+        Ok(done)
     }
 
     fn history_and_last<T>(
         &self,
         work: impl FnOnce(&mut SqliteHistory, &mut Option<String>) -> T,
     ) -> Result<T, String> {
-        // The samples come before it (R-131).
-        assert!(self.samples.try_lock().is_err());
         if self.spoken_in.fetch_sub(1, Relaxed) == 1 {
             let says = self.speaks.lock().unwrap().clone();
             self.dictated(&says, 0);
@@ -156,6 +161,7 @@ fn desk() -> Desk {
         spoken_early: AtomicBool::new(false),
         opened: AtomicU32::new(0),
         took: Mutex::default(),
+        samples_took: Mutex::default(),
         erased: Mutex::default(),
         stopped: AtomicU32::new(0),
         mac,
@@ -591,6 +597,20 @@ async fn a_dictation_in_the_middle() {
     let end = card::yes(&desk, &mut held, card.number, &all).unwrap();
     assert!(desk.spoken_early.load(Relaxed));
     assert!(end == End::Forgotten, "{end:?}");
+    // Two looks and two times at the other places, after the card's.
+    assert_eq!(desk.opened.load(Relaxed), 3);
+}
+
+/// AC-97 (R-130): an answer that is being written is stopped, whatever was ticked.
+#[tokio::test]
+async fn an_answer_in_any_chat_stops() {
+    let desk = desk();
+    let mut held = Held::default();
+    let (fact, _) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+    let card = card::open(&desk, &mut held, &fact).unwrap();
+    assert_eq!(desk.stopped.load(Relaxed), 0);
+    card::yes(&desk, &mut held, card.number, &[]).unwrap();
+    assert_eq!(desk.stopped.load(Relaxed), 1);
 }
 
 /// AC-98 (R-127): a box left empty, and one of three that cannot be deleted.
@@ -662,8 +682,8 @@ async fn history_is_free() {
     const RUNS: usize = 20;
     let desk = desk();
     let mut held = Held::default();
-    // A heavy user's: 10,000 dictations, 2,000 commands, 1,000 questions and 300 samples, all from
-    // before learning was on.
+    // A heavy user's: 10,000 dictations, 2,000 commands, 1,000 questions, 300 samples and the traces,
+    // 50,000 spans, all from before learning was on.
     let line = "some words of the day ".repeat(20);
     let history = desk.mac.0.home.0.join("history/history.sqlite3");
     let sql = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
@@ -675,7 +695,21 @@ async fn history_is_free() {
         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
         INSERT INTO chat_turns (thread_id, asked_ms, question, answer, state)
         SELECT 900000 + i, ?2 + i, i || ' ' || ?1, ?1 || ?1 || ?1 || ?1, 'answered' FROM n;";
+    let settings = TraceSettings {
+        keep: true,
+        history: true,
+        retention: Retention::Unlimited,
+    };
+    drop(TraceStore::open(&history, settings).unwrap());
     let db = rusqlite::Connection::open(&history).unwrap();
+    db.execute_batch(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000)
+         INSERT INTO trace (id, kind, started_ms, duration_us, outcome) SELECT i, 'dictation', i, 1, 'ok' FROM n;
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10)
+         INSERT INTO span (trace_id, idx, name, start_us, duration_us, fields, events)
+         SELECT id, i, 'cleanup', 1, 1, '{\"model\":\"invented\",\"ms\":120}', '[]' FROM trace, n;",
+    )
+    .unwrap();
     for one in sql
         .split_inclusive(';')
         .filter(|one| !one.trim().is_empty())
@@ -717,6 +751,12 @@ async fn history_is_free() {
         .query_row("SELECT count(*) FROM dictations", [], |row| row.get(0))
         .unwrap();
     println!("{there} dictations in History");
+    let spans: i64 = db
+        .query_row("SELECT count(*) FROM span", [], |row| row.get(0))
+        .unwrap();
+    println!("{spans} spans");
+    let samples = std::mem::take(&mut *desk.samples_took.lock().unwrap());
+    println!("the samples: at most {:?}", samples.iter().max());
     for (what, mut took) in [("card", looks), ("yes", yeses)] {
         assert_eq!(took.len(), RUNS);
         took.sort_unstable();

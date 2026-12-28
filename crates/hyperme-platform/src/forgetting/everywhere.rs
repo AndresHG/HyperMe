@@ -98,22 +98,23 @@ pub fn look<D: Disk>(
     now: Moment<'_>,
 ) -> Result<Shown, Stop> {
     let plan = super::look(store, waits, fact, now)?;
-    let found = open.places(|places| find(plan, open, places));
-    let (shown, _) = found.map_err(|why| Stop::Other(Why::Other(why)))??;
-    Ok(shown)
+    let has = in_history(&plan, open)?;
+    let found = open.places(|places| find(plan, has, places));
+    found.map_err(|why| Stop::Other(Why::Other(why)))?
 }
 
 /// What History has of a plan's words.
 #[derive(Default)]
 struct Has {
-    /// The commands that told the fact.
-    told: Vec<Row>,
+    /// The commands that told the fact, each with its dictation.
+    told: Vec<(Row, Option<Row>)>,
     rows: Vec<Row>,
     /// What [`SqliteHistory::writes`] said before the first of them was read.
     writes: i64,
 }
 
-/// Looks History through a few rows at a time, and for the words with it closed.
+/// Looks History through a few rows at a time, and for the words with it closed. It takes long, so no
+/// other place is open meanwhile.
 fn in_history(plan: &Plan, open: &impl Open) -> Result<Has, Stop> {
     let mut has = Has::default();
     let tables = of_history(open, |history| {
@@ -121,13 +122,13 @@ fn in_history(plan: &Plan, open: &impl Open) -> Result<Has, Stop> {
         history.tables()
     })?;
     for table in tables {
-        let mut from = 0;
+        let mut from = None;
         loop {
-            let some = of_history(open, |history| history.some_rows(&table, from))?;
+            let (some, next) = of_history(open, |history| history.some_rows(&table, from))?;
             if some.is_empty() {
                 break;
             }
-            from += some.len();
+            from = next;
             for row in some {
                 // Known by what was heard, since its Undo is cleared each midnight, and also when that
                 // is too short to be looked for.
@@ -135,7 +136,14 @@ fn in_history(plan: &Plan, open: &impl Open) -> Result<Has, Stop> {
                     row.table == "command_log" && row.text("tool") == Some(remember::NAME)
                 });
                 if said.is_some_and(|said| plan.heard.iter().any(|heard| same(heard, said))) {
-                    has.told.push(row.clone());
+                    // The id of a deleted dictation may be another one's now, which began after this
+                    // ended.
+                    let spoken = row.number("history_id").zip(row.number("started_ms"));
+                    let spoken = spoken.map(|(id, ended)| {
+                        of_history(open, |history| history.dictation_before(id, ended))
+                    });
+                    let spoken = spoken.transpose()?.and_then(|rows| rows.into_iter().next());
+                    has.told.push((row.clone(), spoken));
                 }
                 if !row.lines(&plan.seek).is_empty() {
                     has.rows.push(row);
@@ -155,22 +163,18 @@ fn of_history<T>(
     read.map_err(|_| Stop::Unread("your history"))
 }
 
-/// The same in the other places, for a `plan` just made, and what [`Has::writes`] was.
-fn find(plan: Plan, open: &impl Open, places: &Places<'_>) -> Result<(Shown, i64), Stop> {
+/// The same in the other places, for a `plan` just made and what History has of it.
+fn find(plan: Plan, history: Has, places: &Places<'_>) -> Result<Shown, Stop> {
     let unread = Stop::Unread;
     let (mut told, mut may_go, mut stays) = (Vec::new(), Vec::<Found>::new(), Vec::new());
 
-    let history = in_history(&plan, open)?;
-    for row in history.told {
+    for (row, spoken) in history.told {
         let said = row.text("said").unwrap_or_default();
-        // The id of a deleted dictation may be another one's now, which began after this ended.
-        if let Some((id, ended)) = row.number("history_id").zip(row.number("started_ms")) {
-            for spoken in of_history(open, |history| history.dictation_before(id, ended))? {
-                let text = spoken.text("text").or(spoken.text("transcript"));
-                let words = text.map(str::to_owned).into_iter().collect();
-                let spoken = copy(&spoken, words, "started_ms", Item::Dictation);
-                may_go.extend(spoken.filter(|new| !may_go.contains(new)));
-            }
+        if let Some(spoken) = spoken {
+            let text = spoken.text("text").or(spoken.text("transcript"));
+            let words = text.map(str::to_owned).into_iter().collect();
+            let spoken = copy(&spoken, words, "started_ms", Item::Dictation);
+            may_go.extend(spoken.filter(|new| !may_go.contains(new)));
         }
         told.extend(copy(
             &row,
@@ -214,13 +218,12 @@ fn find(plan: Plan, open: &impl Open, places: &Places<'_>) -> Result<(Shown, i64
         whole: sample.whole,
     }));
     stay(&mut stays, "The ground truth folder", left);
-    let shown = Shown {
+    Ok(Shown {
         plan,
         told,
         may_go,
         stays,
-    };
-    Ok((shown, history.writes))
+    })
 }
 
 fn copy(row: &Row, words: Vec<String>, at: &str, item: fn(i64) -> Item) -> Option<Found> {
@@ -281,8 +284,18 @@ pub fn forget<D: Disk>(
         .chain(&shown.told)
         .collect();
     as_shown(store, waits, &shown.plan, now)?;
-    let went = open.places(|places| places.forget(open, shown, &all));
-    went.map_err(|why| Stop::Other(Why::Other(why)))??;
+    let mut went = false;
+    for _ in 0..LOOKS {
+        let has = in_history(&shown.plan, open)?;
+        let done = open.places(|places| places.forget(open, has, shown, &all));
+        went = done.map_err(|why| Stop::Other(Why::Other(why)))??;
+        if went {
+            break;
+        }
+    }
+    if !went {
+        return Err(Stop::Changed);
+    }
     erase(store, waits, &shown.plan, now).map_err(|stop| match stop {
         // The fact is still there, and these are not.
         Stop::Other(_) => Stop::Halfway {
@@ -294,33 +307,32 @@ pub fn forget<D: Disk>(
 }
 
 impl Places<'_> {
-    /// Erases `all`, one by one, if each place is still as it was shown.
-    fn forget(&mut self, open: &impl Open, shown: &Shown, all: &[&Found]) -> Result<(), Stop> {
+    /// Erases `all`, one by one, if each place is still as it was shown. `false`, and nothing went:
+    /// History was written to since it was looked through, and that may have the words.
+    fn forget(
+        &mut self,
+        open: &impl Open,
+        history: Has,
+        shown: &Shown,
+        all: &[&Found],
+    ) -> Result<bool, Stop> {
         let plan = &shown.plan;
+        let writes = history.writes;
+        if find(plan.clone(), history, self)? != *shown {
+            return Err(Stop::Changed);
+        }
         let has = |text: &mut String| {
             plan.seek.are_in(text) || plan.heard.iter().any(|heard| text.contains(heard))
         };
-        let mut as_shown = false;
-        for _ in 0..LOOKS {
-            let (now, writes) = find(plan.clone(), open, self)?;
-            if now != *shown {
-                return Err(Stop::Changed);
+        let same = open.history_and_last(|history, last| {
+            let same = history.writes().is_ok_and(|now| now == writes);
+            if same {
+                last.take_if(has);
             }
-            // What came while it was looked through may have the words.
-            let same = open.history_and_last(|history, last| {
-                let same = history.writes().is_ok_and(|now| now == writes);
-                if same {
-                    last.take_if(has);
-                }
-                same
-            });
-            as_shown = same.map_err(|why| Stop::Other(Why::Other(why)))?;
-            if as_shown {
-                break;
-            }
-        }
-        if !as_shown {
-            return Err(Stop::Changed);
+            same
+        });
+        if !same.map_err(|why| Stop::Other(Why::Other(why)))? {
+            return Ok(false);
         }
         for (n, found) in all.iter().enumerate() {
             if !self.erase(open, found) {
@@ -331,7 +343,7 @@ impl Places<'_> {
                 });
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Others may write to History and to the to-dos meanwhile, so what is theirs is compared again.

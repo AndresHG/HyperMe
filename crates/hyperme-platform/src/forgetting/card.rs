@@ -25,7 +25,7 @@ pub trait App: crate::questions::App + Open {
     fn in_the_way(&self) -> Option<&'static str>;
     /// The settings have a project for deep tasks, with their switch on or off (R-124).
     fn deep_projects(&self) -> bool;
-    /// A question is about to go: an answer that is being written is stopped.
+    /// The user said yes: an answer that is being written is stopped.
     fn stop_answer(&self) {}
     /// These are gone: what deleting them in History or in Chat also does. No place is open now.
     fn erased(&self, _: &[Item]) {}
@@ -220,9 +220,8 @@ pub fn yes(app: &impl App, held: &mut Held, number: u32, ticked: &[usize]) -> Re
         return Err(No::because("This card is not open any more"));
     };
     let items: Vec<Item> = chosen.iter().map(|found| found.item.clone()).collect();
-    if items.iter().any(|item| matches!(item, Item::Question(_))) {
-        app.stop_answer();
-    }
+    // Of any chat: it may be about to say the words.
+    app.stop_answer();
     let fact = &shown.plan.forgot.fact;
     let now = Now::of(app);
     let done = turn(app, |store, folder| {

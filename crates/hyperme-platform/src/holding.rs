@@ -86,6 +86,29 @@ pub(crate) fn rows(db: &Connection, words: &Words) -> Result<Vec<Row>> {
     Ok(all)
 }
 
+/// Some rows of `table`, those after `from`, and what is `from` for the next ones. None at its end.
+pub(crate) fn some(
+    db: &Connection,
+    table: &str,
+    from: Option<i64>,
+) -> Result<(Vec<Row>, Option<i64>)> {
+    const SOME: i64 = 100;
+    let numbered = format!("SELECT rowid AS n FROM \"{table}\"");
+    if db.prepare(&numbered).is_err() {
+        // `WITHOUT ROWID`: the day's totals, which are few.
+        let from = from.unwrap_or(0);
+        let rows = read(db, table, "LIMIT ?1 OFFSET ?2", (SOME, from), |_| true)?;
+        let next = from + rows.len() as i64;
+        return Ok((rows, Some(next)));
+    }
+    // By number, so that those before are not read again, nor one missed when they are deleted.
+    let after = "WHERE rowid > ?1 ORDER BY rowid LIMIT ?2";
+    let from = (from.unwrap_or(i64::MIN), SOME);
+    let rows = read(db, table, after, from, |_| true)?;
+    let last = format!("SELECT max(n) FROM ({numbered} {after})");
+    Ok((rows, db.query_row(&last, from, |row| row.get(0))?))
+}
+
 /// The rows of `table` that `keep` says. `filter` is what follows the table's name in the query.
 pub(crate) fn read(
     db: &Connection,
@@ -108,4 +131,44 @@ pub(crate) fn read(
         }
     }
     Ok(all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Spec 12 AC-99: a few at a time gives every row of any kind of table, also of one that loses some
+    /// meanwhile.
+    #[test]
+    fn some_and_some_are_all() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE numbered (id INTEGER PRIMARY KEY, words TEXT);
+             CREATE TABLE plain (words TEXT);
+             CREATE TABLE named (words TEXT PRIMARY KEY) WITHOUT ROWID;",
+        )
+        .unwrap();
+        for table in ["numbered", "plain", "named"] {
+            for n in 0..250 {
+                let insert = format!("INSERT INTO {table} (words) VALUES (?1)");
+                db.execute(&insert, [format!("words {n:0>3}")]).unwrap();
+            }
+            let (mut from, mut all) = (None, Vec::new());
+            loop {
+                let (rows, next) = some(&db, table, from).unwrap();
+                if rows.is_empty() {
+                    break;
+                }
+                assert!(rows.len() <= 100);
+                all.extend(rows.iter().map(|row| row.text("words").unwrap().to_owned()));
+                if from.is_none() && table != "named" {
+                    let first = format!("DELETE FROM {table} WHERE words < 'words 050'");
+                    db.execute(&first, []).unwrap();
+                }
+                from = next;
+            }
+            let every: Vec<_> = (0..250).map(|n| format!("words {n:0>3}")).collect();
+            assert_eq!(all, every, "{table}");
+        }
+    }
 }
