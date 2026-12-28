@@ -25,6 +25,8 @@ rig_hosted_guard scripts/rig-app-start.sh
 # The checks shared with the release rehearsal (alive, quit, helpers-gone, reports-work, no-crash).
 # shellcheck source=rig/probe/start-lib.sh
 . "$root/rig/probe/start-lib.sh"
+# shellcheck source=scripts/rig-capture.sh
+. "$root/scripts/rig-capture.sh"
 
 app=${1:?the app bundle}
 ev=${2:?the evidence folder}
@@ -51,29 +53,13 @@ windows() { swift "$root/scripts/rig-windows.swift" list; }
 pass() { printf 'pass\t%s\t%s\n' "$1" "$2" >> "$results"; echo "PASS $1: $2"; }
 fail() { printf 'fail\t%s\t%s\n' "$1" "$2" >> "$results"; echo "FAIL $1: $2" >&2; }
 
-tcpdump_pid=""
-capture_job=""
 app_pid=""
-# Stops the capture and waits at most 10 s for it to end.
-stop_capture() {
-  [ -n "$tcpdump_pid" ] || return 0
-  sudo kill -INT "$tcpdump_pid" 2>/dev/null || true
-  for _ in $(seq 1 20); do
-    kill -0 "$capture_job" 2>/dev/null || break
-    sleep 0.5
-  done
-  if kill -0 "$capture_job" 2>/dev/null; then
-    sudo kill -KILL "$tcpdump_pid" 2>/dev/null || true
-    echo "tcpdump did not stop on SIGINT; killed" >&2
-  fi
-  tcpdump_pid=""
-}
 # The verdict, whatever stopped the script: each check of CHECKS passed exactly once
 # (rig/probe/verdict.sh, tested by rig/probe/test-verdict.sh). RIG_APP_START_TAP, when set, is
 # where the verdict's report for the test rig's ledger goes (issue 764).
 finish() {
   status=$?
-  stop_capture
+  rig_capture_stop
   if [ -n "$app_pid" ] && kill -0 "$app_pid" 2>/dev/null; then
     kill -KILL "$app_pid" 2>/dev/null || true
   fi
@@ -102,16 +88,7 @@ start_crash_control || exit 1
 windows > "$ev/windows-before.tsv"
 
 # AC-5: every packet on every interface, with the process that sent or received it.
-# The capture's text is the job user's file; only tcpdump needs root. tcpdump writes its own pid
-# first: sudo does not pass on a signal sent from the script's own process group, so it is
-# stopped by that pid, never through sudo's.
-# shellcheck disable=SC2024,SC2016
-sudo sh -c 'echo $$ > "$1"; exec tcpdump -i pktap,all -k -n -l -U' capture "$ev/tcpdump.pid" \
-  > "$ev/packets.txt" 2> "$ev/tcpdump.err" &
-capture_job=$!
-sleep 3
-tcpdump_pid=$(cat "$ev/tcpdump.pid" 2>/dev/null || true)
-if [ -z "$tcpdump_pid" ] || ! kill -0 "$capture_job" 2>/dev/null; then
+if ! rig_capture_start "$ev" all; then
   echo "tcpdump did not start" >&2
   cat "$ev/tcpdump.err" >&2
   exit 1
@@ -237,9 +214,12 @@ cat "$ev/library-hyperme.txt"
 # AC-5: stop the capture, prove it saw traffic, then count the app's packets.
 curl -s -o /dev/null --max-time 10 https://github.com || true
 sleep 2
-stop_capture
+rig_capture_stop
 echo "tcpdump: $(tail -3 "$ev/tcpdump.err" | tr '\n' ' ')"
-if grep -q 'proc curl:' "$ev/packets.txt"; then
+lost=$(rig_capture_lost "$ev")
+if [ -n "$lost" ]; then
+  fail capture-works "$lost"
+elif grep -q 'proc curl:' "$ev/packets.txt"; then
   pass capture-works "the capture saw this script's own request, by process ($(grep -c . "$ev/packets.txt") packets in all)"
 else
   fail capture-works "the capture did not see this script's own request: it cannot vouch for the app's"
