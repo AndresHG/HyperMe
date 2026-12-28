@@ -91,6 +91,11 @@ All notable changes to HyperMe are recorded here. The format follows
   words stay: a to-do you finish or drop keeps its words in the file; a word HyperMe learned by itself
   and you removed, or a suggestion you dismissed, stays in the list of words not to learn again; and in
   rare cases a copy stays until its space is used again (#1429, #1438, #1442).
+- What you delete from History now leaves all of HyperMe's files, usually about a second later; until
+  now its words could still be read in a file beside History's own. This covers a dictation, a command
+  or a chat you delete, what goes by age, by size or because you turned History off, and Reset stats.
+  What you deleted before goes too, shortly after the first start. While that file is in use HyperMe
+  tries again, and in rare cases a copy stays until its space is used again (#1438).
 - With a proxy set in the environment (`HTTP_PROXY`), text for a model or a connector on this Mac went
   to the proxy first. It now goes straight to the server on this Mac; signing in to such a connector
   still uses the proxy (#1407, #1452).
