@@ -457,21 +457,22 @@ fn off_with_the_folder_stuck() {
     }
 }
 
-/// AC-81 (R-116): the same when the last look had already seen the switch on, and is slow to read the
-/// folder: it asks again after that.
+/// AC-81 (R-116): the same when the last look had already seen the switch on. It asks four times:
+/// after the first it reads the folder, and after the last it counts what the request may cost.
 #[tokio::test]
 async fn off_while_the_folder_is_read() {
-    let mac = mac();
-    mac.asks(LEADS);
-    *mac.0.connecting.lock().unwrap() = Some(Box::new(|mac: &Mac| {
-        let first_of_the_last_look = mac.0.ons.load(Ordering::Relaxed) + 1;
-        mac.0
-            .off_from
-            .store(first_of_the_last_look, Ordering::Relaxed);
-    }));
-    look(&mac).await.unwrap();
-    assert!(mac.asked().is_empty());
-    assert_eq!(mac.spent(), (0, 0));
+    for seen_on in 1..=4 {
+        let mac = mac();
+        mac.asks(LEADS);
+        *mac.0.connecting.lock().unwrap() = Some(Box::new(move |mac: &Mac| {
+            let last_on = mac.0.ons.load(Ordering::Relaxed) + seen_on;
+            mac.0.off_from.store(last_on, Ordering::Relaxed);
+        }));
+        look(&mac).await.unwrap();
+        assert!(mac.asked().is_empty(), "{seen_on}");
+        // Stopped at the last moment it counts among the day's reads, and costs nothing.
+        assert_eq!(mac.spent(), (0, u32::from(seen_on == 4)), "{seen_on}");
+    }
 }
 
 /// AC-55 (R-69): answers that arrive while one is read do not start another read of the same.

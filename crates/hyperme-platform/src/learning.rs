@@ -200,6 +200,11 @@ impl<M: LanguageModel + Sync, P: Place> Learning<'_, M, P> {
             Ok(ready) => ready,
             Err(outcome) => return Ok(outcome),
         };
+        // Once more, since counting it may have been slow: nothing is sent after the user's no.
+        if allowed(allows, &ready.ask).is_none() {
+            self.place.turn(|store, _| store.settle(call, 0, 0))?;
+            return Ok(Outcome::Off);
+        }
         let answer = answer(
             self.model,
             self.reasoning.clone(),
