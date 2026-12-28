@@ -248,15 +248,22 @@ fn no_rig_in_a_release() {
 #[test]
 fn no_trace_of_a_check_in_a_release() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let out = std::process::Command::new(env!("CARGO"))
-        .current_dir(&root)
-        .args(["tree", "--locked", "--target", "all", "-p", "hyperme-app"])
-        .args(["-e", "normal,features", "--features", "custom-protocol"])
-        .args(["-i", "hyperme-deep-check", "--prefix", "none"])
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    let tree = String::from_utf8(out.stdout).unwrap();
+    let tree = |of: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO"))
+            .current_dir(&root)
+            .args(["tree", "--locked", "--target", "all"])
+            .args(["-e", "normal,features", "-i", "hyperme-deep-check"])
+            .args(["--prefix", "none"])
+            .args(of)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    // Where the trace is on, such a listing says so.
+    let traced = tree(&["-p", "hyperme-standin", "--features", "contract"]);
+    assert!(traced.contains(r#"feature "trace""#), "{traced}");
+    let tree = tree(&["-p", "hyperme-app", "--features", "custom-protocol"]);
     // It must show the check and what brings it, so an empty listing cannot pass.
     assert!(tree.contains("hyperme-deep-check v") && tree.contains("hyperme-app v"));
     assert!(!tree.contains(r#"feature "trace""#), "{tree}");
@@ -374,6 +381,13 @@ fn a_deep_task_has_no_way_round_the_check() {
             assert_eq!(lines[at - 1].trim(), "#[cfg(test)]", "{line}");
         }
     }
+
+    // The switch and the folders are written in one place, and on only after a check (R-10).
+    assert_eq!(with("rewrite_deep_runs("), ["deep_page.rs"]);
+    let page = read("app/src-tauri/src/deep_page.rs");
+    assert_eq!(page.matches("set_deep_runs(").count(), 1);
+    let first = page.find("knows.passed(program)).is_none()").unwrap();
+    assert!(first < page.find("set_deep_runs(").unwrap());
 
     let run = read("app/src-tauri/src/deep_draft/app.rs");
     assert_eq!(run.matches("agent::drive(").count(), 1);

@@ -1,27 +1,7 @@
 // What Settings, Deep tasks says in each state (specs/507-check-it, R-4, R-10). Only what the app
 // tells is shown; nothing here decides whether Claude Code may be used.
 
-/** What HyperMe knows about the person's Claude Code. */
-export type Checked =
-  | { is: 'not-installed' }
-  /** `may_ask`: the file has macOS's download mark, so macOS may ask before it opens (R-17). */
-  | { is: 'not-checked'; may_ask: boolean }
-  | { is: 'checking'; may_ask: boolean }
-  | { is: 'passed'; version: string; path: string }
-  /** `why`: the words of R-5, one for each group with a row that does not hold. */
-  | { is: 'did-not-pass'; version: string; why: string[] }
-  | { is: 'broke-a-rule'; version: string }
-  | { is: 'started-wrong'; version: string }
-  | { is: 'not-finished' }
-  | { is: 'macos-kept-it-shut' }
-  | { is: 'cannot-start-safely' };
-
-export interface DeepTasks {
-  claude: Checked;
-  folders: { name: string; path: string }[];
-  most_folders: number;
-  on: boolean;
-}
+import type { DeepTasks } from '../../lib/ipc';
 
 export type Tone = '' | 'ok' | 'bad' | 'warn';
 

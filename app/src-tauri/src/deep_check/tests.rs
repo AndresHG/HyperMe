@@ -67,6 +67,45 @@ fn rows(broken: &[&str]) -> Found {
     }
 }
 
+/// R-4, R-7: how the last check ended is said of that file only, until the next check of it; a refusal
+/// by a real task comes before it.
+#[test]
+fn the_page_says_how_the_last_check_ended() {
+    let here = Here::new("state", "");
+    let (knows, program) = (here.knows, here.program());
+    let tried = || Checked::of(&program, "").ok().map(|file| (file, None));
+    assert!(matches!(knows.state(&program), State::NotChecked));
+    knows.known().tried = tried();
+    here.found(Ok(rows(&["nothing is sent or changed"])));
+    assert!(matches!(
+        knows.state(&program),
+        State::Not(NotUsed::DidNotPass { .. })
+    ));
+    here.update("exit 1");
+    assert!(matches!(knows.state(&program), State::NotChecked));
+
+    knows.known().tried = tried();
+    here.found(Err(Unfinished::TooLong));
+    let ended = knows.state(&program);
+    assert!(matches!(ended, State::Not(NotUsed::NotFinished)));
+    // Cancelled is "not checked".
+    knows.known().tried = tried();
+    assert_eq!(knows.over(&program, None), Ended::Cancelled);
+    assert!(matches!(knows.state(&program), State::NotChecked));
+
+    let passed = knows.invent(&program, "2.1.355");
+    assert!(matches!(knows.state(&program), State::Passed(_)));
+    let told = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = Arc::clone(&told);
+    knows.on_change(move || {
+        count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    });
+    knows.broke_a_rule(&passed);
+    let refused = knows.state(&program);
+    assert!(matches!(refused, State::Not(NotUsed::BrokeARule(_))));
+    assert_eq!(told.load(std::sync::atomic::Ordering::Relaxed), 1);
+}
+
 /// AC-13a: where Claude Code can't be let go nothing counts, and the words are R-4's.
 #[test]
 fn not_let_go_starts_nothing() {
