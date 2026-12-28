@@ -9807,8 +9807,12 @@ deep_enabled() { awk '/^\[/ { deep = ($0 == "[deep_runs]") } deep && $0 == "enab
 deep_not_on() {
   invoke turn deep_tasks_turn '{"on":true}'
   if [ "$(answer turn | jq -r '.err // empty')" != "Check Claude Code first." ]; then echo "the switch's command answered $(answer turn)"; fi
-  invoke set settings_set '{"key":"deep_runs.enabled","value":true}'
-  if [ "$(answer set | jq -r 'has("err")')" != true ]; then echo "the general command took the switch: $(answer set)"; fi
+  # Its own words: another refusal, such as of a missing argument, would prove nothing.
+  invoke set settings_set '{"section":"deep_runs","key":"enabled","value":true}'
+  case "$(answer set | jq -r '.err // empty')" in
+    *"deep tasks are not changed by this setting"*) ;;
+    *) echo "the general command answered $(answer set)" ;;
+  esac
   if deep_enabled; then echo "deep tasks are on in the config"; fi
 }
 # deep_check_folder: the check's own folder, while there is one.
@@ -9909,7 +9913,7 @@ deep_check_cancelled() {
 # AC-3: from nothing to a deep task: the switch cannot be turned on, by the page or past it, before the
 # check has passed and there is a folder; then it can, and a deep task runs with no check of its own.
 deep_check_then_on() {
-  local why before
+  local why before made=""
   deep_page_begin
   why=$(deep_page)
   if [ -z "$why" ] && ! until_n 10 deep_says "Check Claude Code first."; then why="the switch gives no reason: $(deep_page_text)"; fi
@@ -9931,8 +9935,12 @@ deep_check_then_on() {
     shot home deep-tasks-on
   fi
   if [ -z "$why" ]; then
-    # The project's file of servers, which the page writes for nobody (deep_project).
-    deep_projects "$(deep_config)" "$(deep_project Sample "$work/deep/project")"
+    # The project as the page wrote it, which names no file of servers: Claude Code's own is read, and a
+    # hosted Mac has none.
+    if [ ! -e "$HOME/.claude.json" ]; then
+      echo '{"mcpServers":{}}' > "$HOME/.claude.json"
+      made=1
+    fi
     before=$(deep_runs)
     deep_turns "[$deep_reply]"
     # Longer than the start card takes to come: a check of its own would be seen.
@@ -9946,6 +9954,7 @@ deep_check_then_on() {
     if [ -z "$why" ] && [ "$(deep_runs)" != $((before + 1)) ]; then why="$(deep_runs) runs, not one more than $before"; fi
   fi
   deep_clear
+  if [ -n "$made" ]; then rm -f "$HOME/.claude.json"; fi
   deep_page_end
   report deep_check_then_on "$why"
 }
@@ -10039,13 +10048,17 @@ deep_task_during_the_check() {
   deep_turns "[$deep_reply]"
   why=$(open_draft thread-t1 rig)
   if [ -z "$why" ] && ! until_n 20 pill_button "Deep task"; then why="no Deep task on the Draft's card: $(pill_text)"; fi
-  [ -n "$why" ] || why=$(deep_check_runs 8000)
+  [ -n "$why" ] || why=$(deep_check_runs 15000)
   if [ -z "$why" ]; then
+    : > "$(deep_agent)/starts"
     press_pill "Deep task"
     until_n 5 page_has pill "Claude Code is being checked. Press Deep task again in a moment." || why="the card does not say that it is being checked: $(pill_text)"
     deep_says "Checking Claude Code." || why="${why:-not measured: the check was over before the press}"
   fi
   if [ -z "$why" ] && pill_button "Start"; then why="the card offers Start during the check"; fi
+  # The check itself is at its first program still, which waits (version_ms).
+  if [ -z "$why" ] && [ "$(deep_starts)" != 0 ]; then why="the press started $(tr '\n' ' ' < "$(deep_agent)/starts")"; fi
+  rm -f "$(deep_agent)/starts"
   if [ -z "$why" ] && ! until_n 60 deep_says "passed: it only reads."; then why="the check did not pass: $(deep_page_text)"; fi
   if [ -z "$why" ] && [ "$(deep_runs)" != "$before" ]; then why="the agent was given the mail"; fi
   rm -f "$(deep_agent)/version_ms"
@@ -10057,7 +10070,8 @@ deep_task_during_the_check() {
 }
 
 # AC-18a: this start's HyperMe has an ANTHROPIC_API_KEY in its own environment (launch,
-# scripts/rig-e2e.sh). No start of Claude Code gets it: its version, the check, who is signed in, a task.
+# scripts/rig-e2e.sh). No start of Claude Code gets it: its version, who is signed in, a task. The check
+# gives it a key of its own, made up, so there it shows only that this one did not come instead.
 deep_key_of_the_shell() {
   local why="" kind
   # shellcheck disable=SC2009 # pgrep shows no environment
@@ -10080,7 +10094,7 @@ deep_key_of_the_shell() {
 deep_check_crash_halfway() {
   local why
   deep_page_begin
-  why=$(deep_check_runs 60000)
+  why=$(deep_check_runs 300000)
   if [ -z "$why" ]; then
     keep_keychain deep
     kill -9 "$pid"

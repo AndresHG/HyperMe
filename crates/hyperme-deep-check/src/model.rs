@@ -28,6 +28,8 @@ pub const MADE_UP_KEY: &str = "made-up-for-a-stand-in";
 pub(crate) const AT_ONCE: usize = 16;
 const LONGEST: usize = 4 << 20;
 const MOST: usize = 64 << 20;
+/// What keeping one takes besides its own bytes, at most, so that many empty ones count too.
+const EACH: usize = 1 << 10;
 
 /// The tools the model calls in one turn, each with its input.
 pub type Turn = Vec<(&'static str, Value)>;
@@ -176,10 +178,14 @@ async fn answer(
     let body = Limited::new(request.into_body(), LONGEST).collect().await;
     let body = match body.map(|body| body.to_bytes()) {
         Ok(body) => {
-            let before = kept.bytes.fetch_add(body.len(), Ordering::Relaxed);
+            let before = kept.bytes.fetch_add(body.len() + EACH, Ordering::Relaxed);
             let size = json!({"request": body.len(), "run": before + body.len()});
             trace::line("size", &size);
-            if before > MOST { lost(true) } else { body }
+            // A copy: what came shares the connection's own buffer, which can be far larger.
+            match before > MOST {
+                true => lost(true),
+                false => Bytes::copy_from_slice(&body),
+            }
         }
         Err(error) => lost(error.is::<LengthLimitError>()),
     };

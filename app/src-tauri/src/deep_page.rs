@@ -134,7 +134,9 @@ fn added(file: &ConfigFile, folder: &Path, home: &Path, data: &Path) -> Result<(
         .map_err(|e| refused.unwrap_or_else(|| e.to_string()))
 }
 
-/// At launch: an open page hears of each change of what is known.
+/// At launch: an open page hears of each change of what is known. The check's own thread says it, also
+/// while quitting waits for that thread, so it must never wait for the main one. `emit_to` does not,
+/// unless Tauri's `tracing` feature is on.
 pub fn follow(app: &AppHandle) {
     let app = app.clone();
     KNOWS.on_change(move || {

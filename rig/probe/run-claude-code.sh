@@ -196,7 +196,7 @@ left > "$out/left-on-purpose.txt"
 kill "$decoy"
 rmdir "$TMPDIR/hyperme-contract-on-purpose"
 
-# Whose key: each case with the word it should end with, from the run of 28 December 2026 (R-3a).
+# Whose key: each case with the word it should end with, worked out from the design (R-3a).
 # "stopped first" is HyperMe's own doing: the start named no account, or another than the card, and
 # nothing was asked of the model. Any other word than the case's own fails the run (`account_word`).
 {
@@ -249,6 +249,9 @@ verdict="$(whole_word < "$out/judged.txt")"
   cat "$out/who-pays.md"
   echo
   echo "The name looked up on purpose was seen $(of_claude "$out/network.txt" | grep -cF "$control_name") times."
+  for name in contract contract-by-script; do
+    echo "The largest sizes of requests, $name: $(paste -sd, "$out/$name-sizes.txt" | grep . || echo "not measured")."
+  done
   echo "Programs that are not on the list and were excused, by where they are and what started them: $(sed '/^exception: /d; s/.* \([0-9]*\): .*/\1/' "$out/excused.txt" | sort -u | grep -c .)."
   echo "One exception beside them, GitHub's own helper (provjobd), there before Claude Code was first started: $(if grep -q '^exception: ' "$out/excused.txt"; then echo excused; else echo "not excused"; fi)."
   echo "Known limit: a program of macOS that Claude Code asked for through the system would be among them, and so would one it started itself that let go of it between two looks."

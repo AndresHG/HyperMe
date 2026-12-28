@@ -218,3 +218,16 @@ test('settings-deep-tasks', async ({ page }) => {
     await expect(page).toHaveScreenshot(`settings-deep-tasks-${name}.png`);
   }
 });
+
+// Design gate, 28 December 2026: in the smallest window the end of a page of Settings, here the switch,
+// and the end of its list of pages were under the window's edge, where nothing scrolls to them.
+test('deep-tasks in Settings shows its end in the smallest window', async ({ page }) => {
+  await openInSettings(page, { claude: { is: 'passed', version: '2.1.355', path: '/Users/sam/claude' }, folders: [{ name: 'recipes', path: '/Users/sam/recipes' }] });
+  await page.setViewportSize({ width: 720, height: 480 });
+  const edge = await page.locator('.settings').evaluate((sheet) => sheet.getBoundingClientRect().bottom);
+  for (const [scrolls, last] of [['.settings main', '#deep-tasks .row:last-of-type'], ['.settings nav', '.settings nav a:last-of-type']]) {
+    await page.locator(scrolls).evaluate((part) => (part.scrollTop = part.scrollHeight));
+    const box = await page.locator(last).last().boundingBox();
+    expect(box.y + box.height, last).toBeLessThanOrEqual(edge);
+  }
+});
