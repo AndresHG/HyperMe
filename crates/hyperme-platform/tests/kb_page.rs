@@ -19,10 +19,11 @@ use hyperme_platform::knowledge_page::{
     Asks, Did, Do, Held, Learned, Page, Say, Seen, Stopped, Waiting, What, act, answer, both,
     count, is_right, keep_all, open, search, stopped, take_back,
 };
+use hyperme_platform::knowledge_store::KnowledgeStore;
 use hyperme_platform::learned::State;
 use hyperme_platform::learning::Outcome;
 use hyperme_platform::questions::look;
-use kb_home::{files, no_byte_of};
+use kb_home::{Stops, files, no_byte_of};
 use kb_mac::{LEADS, MINUTE, Mac, mac};
 use serde_json::{Value, json};
 
@@ -476,6 +477,18 @@ async fn a_wrong_click() {
         assert!(on_screen(&mac) == before);
     }
 
+    // Undo of the name, after the row that then asked about private got its yes: the fact stays, once.
+    let private = json!({"sensitive": true});
+    learn(&mac, vec![fact(Some("Alex"), "is on sick leave", &private)]).await;
+    let named = say(&mac, &mut held, "is on sick leave", &to("alex1"));
+    assert_eq!(named.what, What::AsksMore);
+    let kept = say(&mac, &mut held, "is on sick leave", &Say::Keep);
+    assert_eq!(kept.what, What::Done);
+    mac.later(MINUTE);
+    let undone = take_back(&mac, &mut held, named.undo.unwrap()).unwrap();
+    assert_eq!(undone.what, What::Changed);
+    assert!(is_learned(&mac, "is on sick leave") && !waits(&mac, "is on sick leave"));
+
     // A second press of Undo, and one after something was forgotten, do nothing.
     let did = say(&mac, &mut held, "signs the paper", &Say::Discard);
     let undo = did.undo.unwrap();
@@ -544,7 +557,7 @@ async fn kept_and_not_yet_there() {
         }
     }
 
-    // The page itself could not be written, and the folder's log has it already: a no comes too late.
+    // The page itself could not be written: the row waits again, and takes a no.
     let mac = mac();
     learn(&mac, vec![plain("Ana Ruiz", "leads the pilot")]).await;
     let people = path(&mac, "people");
@@ -555,6 +568,28 @@ async fn kept_and_not_yet_there() {
     let no = answer(&mac, &mut held, &shown, &Say::Discard);
     mode(&people, 0o755);
     assert_eq!(kept.unwrap().what, What::NotYet);
+    assert_eq!(no.unwrap().what, What::Done);
+    assert!(!is_learned(&mac, "leads the pilot"));
+    assert_eq!(count(&mac).unwrap(), 0);
+
+    // Stopped with the change in the folder's log, which cannot be written now: a no comes too late.
+    let mac = mac();
+    learn(&mac, vec![plain("Ana Ruiz", "leads the pilot")]).await;
+    let shown = row(&mac, "leads the pilot").seen;
+    let mut store = mac.0.home.store();
+    let mut fact = store.waiting().unwrap();
+    fact[0].1.accept("ana", false);
+    store.accept(&fact, "yes").unwrap();
+    let stops = Stops {
+        left: 1,
+        after: false,
+    };
+    let mut folder = KnowledgeStore::with_disk(path(&mac, ""), "this-mac", stops);
+    store.finish(&mut folder, NOW).unwrap_err();
+    let log = path(&mac, ".hyperme/log.jsonl");
+    mode(&log, 0o444);
+    let no = answer(&mac, &mut Held::default(), &shown, &Say::Discard);
+    mode(&log, 0o644);
     assert!(no.is_err());
     assert!(is_learned(&mac, "leads the pilot"));
     assert_eq!(count(&mac).unwrap(), 0);
@@ -983,6 +1018,20 @@ fn the_switch() {
     assert_eq!(is(&dropped).1, None);
     assert_eq!(drop_old_yes(&on).unwrap(), None);
     assert_eq!(drop_old_yes(&ready).unwrap(), None);
+    // It does not come on again with what brings back the missing part either.
+    for (from, to, give) in [
+        ("month_usd = 5", "", SetLearning::Month(Some(5.0))),
+        (
+            "keep_chats = true",
+            "keep_chats = false",
+            SetLearning::KeepChats(true),
+        ),
+        ("claude-sonnet-5-5", "claude-unheard-of", same),
+    ] {
+        assert!(on.contains(from), "{from}");
+        let back = set(&on.replace(from, to), give);
+        assert_eq!(is(&back), (FromChat::Off, None), "{give:?}");
+    }
 }
 
 /// AC-82 (R-117): each reason, and until when it is one.
@@ -1071,6 +1120,12 @@ async fn no_words_in_the_log() {
     said += &format!("{learned:?} {:?}", learned.row);
     said += &format!("{:?}", act(&mac, &mut held, &seen(&learned), &Do::Wrong));
     said += &format!("{:?}", open(&mac).unwrap());
+    let left = Did {
+        what: What::Done,
+        undo: None,
+        left: vec!["people/Kim Sample.md".into()],
+    };
+    said += &format!("{left:?}");
     let log = log.lock().unwrap().clone();
     // It was listening.
     assert!(log.contains("looked at"), "{log}");
