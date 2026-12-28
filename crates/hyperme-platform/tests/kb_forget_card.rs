@@ -626,10 +626,16 @@ async fn a_log_that_is_in_use() {
     let card = card::open(&desk, &mut held, &fact).unwrap();
     let all: Vec<_> = (0..card.choices.len()).collect();
     let end = card::yes(&desk, &mut held, card.number, &all).unwrap();
-    let End::Halfway { gone, learned, .. } = end else {
+    let End::Halfway {
+        why, gone, learned, ..
+    } = end
+    else {
         panic!("{end:?}");
     };
-    assert_eq!((gone.len(), learned), (all.len(), Some(true)));
+    assert!(why.contains("old copies"), "{why}");
+    // They are not gone for good yet.
+    assert_eq!((gone.len(), learned), (0, Some(true)));
+    assert_eq!(desk.erased.lock().unwrap().len(), all.len());
 
     reader.execute_batch("COMMIT").unwrap();
     let card = card::open(&desk, &mut held, &fact).unwrap();
@@ -680,6 +686,8 @@ async fn says_what_is_left() {
         panic!("a sound could not be deleted");
     };
     assert_eq!(whats(&gone), ["1 chat"]);
+    let question = desk.mac.0.home.0.join("history/history.sqlite3-wal");
+    assert_eq!(std::fs::metadata(question).unwrap().len(), 0);
     assert_eq!(whats(&left), ["1 dictation with its sound", "1 to-do"]);
     assert_eq!(learned, Some(true));
     assert_eq!(desk.erased.lock().unwrap().len(), 1);

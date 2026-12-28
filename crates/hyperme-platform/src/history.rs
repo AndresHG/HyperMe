@@ -33,6 +33,8 @@ use hyperme_core::config::{self, Retention};
 use hyperme_core::traits::{DictationId, EditRecord, Error, ErrorKind, History};
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::deleted_words::EmptiesLog;
+
 const SAMPLE_RATE: u32 = 24_000;
 const HEADER_BYTES: u64 = 44;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -184,6 +186,8 @@ pub struct SqliteHistory {
     /// in memory only until midnight or until the app quits (spec 27 AC-13, review of PR 358):
     /// command id → (record, Undo offered until, Unix ms).
     held_undo: HashMap<i64, (String, i64)>,
+    /// Without it, if its thread did not start, the next start empties the log.
+    log: Option<EmptiesLog>,
 }
 
 impl fmt::Debug for SqliteHistory {
@@ -279,7 +283,8 @@ impl SqliteHistory {
             .map_err(|e| error(format!("opening the index: {e}")))?;
         // A deleted or cleared row is overwritten, not left in free pages: words removed by
         // retention, Clear history or an expired undo record do not linger in the file (review
-        // of PR 358). The cost is a page write per deleted page; the audio is in files.
+        // of PR 358). The cost is a page write per deleted page; the audio is in files. The traces
+        // give the file a write-ahead log, which has them until it is emptied (`words_went`).
         db.pragma_update(None, "secure_delete", "ON")
             .map_err(|e| error(format!("opening the index: {e}")))?;
         db.execute_batch(
@@ -315,7 +320,12 @@ impl SqliteHistory {
             zone: Box::new(usage::Utc),
             keep_usage: true,
             held_undo: HashMap::new(),
+            log: EmptiesLog::of(dir.join("history.sqlite3"))
+                .inspect_err(|e| tracing::warn!("deleted words may stay in the log: {e}"))
+                .ok(),
         };
+        // What an earlier run left there.
+        store.words_went();
         store.recover()?;
         if !store.settings.enabled {
             // No Undo outlives a quit (#1486), so a cancelled dictation left by one goes now.
@@ -337,6 +347,20 @@ impl SqliteHistory {
 
     fn sql<T>(result: rusqlite::Result<T>) -> Result<T, Error> {
         result.map_err(|e| error(format!("index: {e}")))
+    }
+
+    /// Runs a statement that takes words away, and then has them leave the write-ahead log too.
+    fn take_away(&self, sql: &str, params: impl rusqlite::Params) -> Result<(), Error> {
+        if Self::sql(self.db.execute(sql, params))? > 0 {
+            self.words_went();
+        }
+        Ok(())
+    }
+
+    fn words_went(&self) {
+        if let Some(log) = &self.log {
+            log.soon();
+        }
     }
 
     /// A dictation still `recording` from an earlier run was cut off by a crash or a quit: its
@@ -391,11 +415,7 @@ impl SqliteHistory {
     fn delete(&mut self, id: DictationId) -> Result<(), Error> {
         self.writers.remove(&id);
         self.remove_audio_file(self.audio_path(id))?;
-        Self::sql(
-            self.db
-                .execute("DELETE FROM dictations WHERE id = ?1", params![id]),
-        )?;
-        Ok(())
+        self.take_away("DELETE FROM dictations WHERE id = ?1", params![id])
     }
 
     fn ids(&self, sql: &str, value: i64) -> Result<Vec<DictationId>, Error> {

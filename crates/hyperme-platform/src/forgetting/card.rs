@@ -255,9 +255,11 @@ pub fn yes(app: &impl App, held: &mut Held, number: u32, ticked: &[usize]) -> Re
     held.drop_undos();
     let items: Vec<Item> = gone.iter().map(|found| found.item.clone()).collect();
     app.erased(&items);
+    let emptied = !matches!(&done, Err(Stop::Halfway { emptied: false, .. }));
     let halfway = |why: String, left: &[Found]| End::Halfway {
         why,
-        gone: gone.iter().map(part).collect(),
+        // "Gone for good" is only for what no file has any more.
+        gone: gone.iter().filter(|_| emptied).map(part).collect(),
         left: left.iter().map(part).collect(),
         learned,
     };

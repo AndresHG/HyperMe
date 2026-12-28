@@ -21,6 +21,8 @@ pub enum Stop {
     Halfway {
         gone: Vec<Found>,
         left: Vec<Found>,
+        /// Nothing of `gone` is left in HyperMe's files.
+        emptied: bool,
     },
     /// The log has the yes, and HyperMe goes on when the knowledge is opened. All the rest is gone.
     Later,
@@ -54,6 +56,10 @@ impl std::fmt::Display for Stop {
             }
             Self::Unread(place) => write!(f, "Not forgotten: {place} cannot be read"),
             Self::Other(why) => write!(f, "{why}"),
+            Self::Halfway { emptied: false, .. } => write!(
+                f,
+                "Not finished: old copies of what was deleted are still in HyperMe's own files for now"
+            ),
             Self::Halfway { .. } => write!(
                 f,
                 "Not finished: something could not be deleted, so the fact is still there"

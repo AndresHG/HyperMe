@@ -6,7 +6,6 @@ use hyperme_core::traits::{DictationId, Error};
 use rusqlite::{OptionalExtension, params};
 
 use super::{SqliteHistory, fold};
-use crate::deleted_words;
 use crate::holding::{self, Row};
 
 impl SqliteHistory {
@@ -22,16 +21,6 @@ impl SqliteHistory {
 
     pub(crate) fn file(&self) -> PathBuf {
         self.dir.join("history.sqlite3")
-    }
-
-    /// Takes what was deleted out of the write-ahead log, which the file has since the traces are in it.
-    /// `false`: someone else is reading.
-    pub(crate) fn empty_log(&self) -> Result<bool, Error> {
-        // Only here, since it is slow and a dictation is written on this connection.
-        Self::sql(self.db.pragma_update(None, "checkpoint_fullfsync", "ON"))?;
-        let empty = deleted_words::empty_log(&self.db);
-        Self::sql(self.db.pragma_update(None, "checkpoint_fullfsync", "OFF"))?;
-        Self::sql(empty)
     }
 
     pub(crate) fn tables(&self) -> Result<Vec<String>, Error> {
@@ -78,11 +67,10 @@ impl SqliteHistory {
         let Some(label) = Self::sql(label.optional())? else {
             return Ok(());
         };
-        Self::sql(self.db.execute(
+        self.take_away(
             "UPDATE command_log SET said = NULL, field = NULL, fields = NULL, steps = NULL,
                  link = NULL, undo = NULL, undo_started_ms = NULL, search = ?2 WHERE id = ?1",
             params![id, fold(&format!(" {label} "))],
-        ))?;
-        Ok(())
+        )
     }
 }

@@ -291,6 +291,7 @@ impl SqliteHistory {
             return Err(error(format!("index: {e}")));
         }
         if let Some(dictation) = from {
+            self.words_went();
             self.writers.remove(&dictation);
             // A dictation with no audio left a header-only file, if any.
             if moved.is_none() {
@@ -531,15 +532,11 @@ impl SqliteHistory {
         for turn in turns {
             self.remove_audio_file(self.turn_audio_path(turn))?;
         }
-        Self::sql(self.db.execute(
+        self.take_away(
             "DELETE FROM chat_turns WHERE thread_id = ?1",
             params![thread],
-        ))?;
-        Self::sql(
-            self.db
-                .execute("DELETE FROM chat_threads WHERE id = ?1", params![thread]),
         )?;
-        Ok(())
+        self.take_away("DELETE FROM chat_threads WHERE id = ?1", params![thread])
     }
 
     /// Takes one turn back with its audio, for Regenerate (R-12); a thread left with no turn
@@ -547,10 +544,7 @@ impl SqliteHistory {
     pub fn delete_turn(&mut self, turn: TurnId) -> Result<(), Error> {
         let thread = self.ids("SELECT thread_id FROM chat_turns WHERE id = ?1", turn)?;
         self.remove_audio_file(self.turn_audio_path(turn))?;
-        Self::sql(
-            self.db
-                .execute("DELETE FROM chat_turns WHERE id = ?1", params![turn]),
-        )?;
+        self.take_away("DELETE FROM chat_turns WHERE id = ?1", params![turn])?;
         for thread in thread {
             let left = self.ids("SELECT id FROM chat_turns WHERE thread_id = ?1", thread)?;
             if left.is_empty() {

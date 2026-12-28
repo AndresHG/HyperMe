@@ -10,7 +10,7 @@ use hyperme_core::traits::Error;
 use serde_json::Value;
 
 use super::{Plan, Stay, Stop, as_shown, erase, stay};
-use crate::deleted_words::copy_log;
+use crate::deleted_words::empty_log_of;
 use crate::history::{SqliteHistory, sound_ms};
 use crate::holding::Row;
 use crate::intake_store::IntakeStore;
@@ -321,7 +321,17 @@ pub fn forget<D: Disk>(
     for _ in 0..LOOKS {
         let has = in_history(&shown.plan, open)?;
         let done = open.places(|places| places.forget(open, has, shown, &all));
-        went = done.map_err(|why| Stop::Other(Why::Other(why)))??;
+        went = match done.map_err(|why| Stop::Other(Why::Other(why)))? {
+            Err(Stop::Halfway { gone, left, .. }) => {
+                let emptied = gone.is_empty() || empty_logs(open);
+                return Err(Stop::Halfway {
+                    gone,
+                    left,
+                    emptied,
+                });
+            }
+            done => done?,
+        };
         if went {
             break;
         }
@@ -330,16 +340,17 @@ pub fn forget<D: Disk>(
         return Err(Stop::Changed);
     }
     // The fact is still there, and these are not.
-    let halfway = || Stop::Halfway {
+    let halfway = |emptied| Stop::Halfway {
         gone: all.iter().map(|&found| found.clone()).collect(),
         left: Vec::new(),
+        emptied,
     };
     // Before the fact goes, so that the user can ask for it again.
     if !empty_logs(open) {
-        return Err(halfway());
+        return Err(halfway(false));
     }
     erase(store, waits, &shown.plan, now).map_err(|stop| match stop {
-        Stop::Other(_) => halfway(),
+        Stop::Other(_) => halfway(true),
         stop => stop,
     })
 }
@@ -352,12 +363,8 @@ fn empty_logs(open: &impl Open) -> bool {
             std::thread::sleep(Duration::from_millis(50));
         }
         let file = open.history_and_last(|history, _| history.file());
-        if let Ok(Err(error)) = file.map(|file| copy_log(&file)) {
-            tracing::warn!("the log of History was not copied: {error}");
-        }
-        let history = open.history_and_last(|history, _| history.empty_log());
-        let tasks = open.places(|places| places.tasks.empty_log());
-        matches!((history, tasks), (Ok(Ok(true)), Ok(Ok(true))))
+        file.is_ok_and(|file| matches!(empty_log_of(&file), Ok(true)))
+            && matches!(open.places(|places| places.tasks.empty_log()), Ok(Ok(true)))
     })
 }
 
@@ -395,6 +402,7 @@ impl Places<'_> {
                 return Err(Stop::Halfway {
                     gone: these(&all[..n]),
                     left: these(&all[n..]),
+                    emptied: false,
                 });
             }
         }
