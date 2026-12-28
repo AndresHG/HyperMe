@@ -559,7 +559,7 @@ closes, twice; a setting changed in the page reaches the scenario's `config.toml
 typed after the name reaches Chat without it, read in the store and on the page; a scripted
 dictation reaches History; Restart in Settings quits the test copy.
 
-**Its three parts** ([#1496](https://github.com/AndresHG/HyperMe/issues/1496), 25 December 2026; the
+**Its four parts** ([#1496](https://github.com/AndresHG/HyperMe/issues/1496), 25 December 2026; the
 third on 27 December 2026): the job took up to 34 of its 45 minutes, so it became two jobs, and with 0.4's
 alerts (24 minutes by themselves) three, each on a Mac of its own, that build the same and run one part of
 the tests each (the script calls a part a half); a red or lost part does not stop the others. The unit is a
@@ -584,16 +584,17 @@ alerts, 24 minutes) and `websheet`, whose Google account gives the end check a r
 three rows together (run 52053218171, 27 December 2026) the parts took 30, 41 and 30 minutes; `countdown` and
 `stall`, 4 minutes, then moved from part 2 to part 1, which leaves about 28 minutes of tests in each and 5 to 7
 to set up. Measured on the row with the live text (run 52177144222), the tests took 26, 28 and 25 minutes.
-The checks of Claude Code (spec 507-check-it) add seven tests to `deep`, in part 1, so `dayturn`, 3 minutes,
-moved to part 3; the time they add is not measured yet. The next group of long tests needs a fourth part.
+The checks of Claude Code (spec 507-check-it) add about 19 tests to `deep`, so `deep` is a fourth
+part: about 20, 28 and 25 minutes of tests in the first three by that run, and 6 in the fourth before
+those tests, whose time is not measured yet.
 
 What read the whole run is read in each part: its Google record, its Keychain count, its packets and
 the tools the app started. The first part's check is `the_first_half_saw_nothing_forbidden`, the
-third's `the_alerts_part_saw_nothing_forbidden`, the second's are the older `the_google_stand_in_saw_nothing_forbidden` and `the_apps_tools_are_the_systems`.
-A lost part is re-run alone by `rerun-cancelled.yml`. The reports are `rig-reports-e2e-1of3` to
-`rig-reports-e2e-3of3`: download each into a folder of its own under `<reports>` (as `gh run download`
+third's `the_alerts_part_saw_nothing_forbidden`, the fourth's `the_deep_part_saw_nothing_forbidden`, the second's are the older `the_google_stand_in_saw_nothing_forbidden` and `the_apps_tools_are_the_systems`.
+A lost part is re-run alone by `rerun-cancelled.yml`. The reports are `rig-reports-e2e-1of4` to
+`rig-reports-e2e-4of4`: download each into a folder of its own under `<reports>` (as `gh run download`
 does) for `rig-ledger.sh --reports <reports>`. Each report says its part in its second line
-(`# part 1 of 3`), so whatever the folders are called, every end-to-end test fails when one part is
+(`# part 1 of 4`), so whatever the folders are called, every end-to-end test fails when one part is
 missing, or when a report and its folder name different parts.
 
 Of the 11 December hands-on steps:
@@ -1114,7 +1115,7 @@ is `idle-compare.yml`, which writes invented keys on a GitHub-hosted runner.
   is red in R-3 until it does. The
   budget nightly moves to a runner (#936) and is read by no gate until then. Its tests and the
   morning report's run on `gates.yml`, not `ci.yml`, whose one writer in this version is T-2.
-- `rig-build.yml`'s and `e2e.yml`'s reports (`rig-reports-rig-build`, `rig-reports-e2e-1of3` to `-3of3`) are not read by `rig-ledger.sh --from-ci`,
+- `rig-build.yml`'s and `e2e.yml`'s reports (`rig-reports-rig-build`, `rig-reports-e2e-1of4` to `-4of4`) are not read by `rig-ledger.sh --from-ci`,
   which reads `ci.yml`'s runs only: T-2 is asked to call the files from `ci.yml`
   (`workflow_call`, then its own `pull_request` trigger goes), as `app-start.yml` is called.
 - Look is not under the CI gate ([#940](https://github.com/AndresHG/hyperme/issues/940)): the gate is a job of `ci.yml` and cannot wait on

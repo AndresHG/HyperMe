@@ -50,7 +50,7 @@ listed=$(in_half 2)
 step_list='# nothing awaits'
 step() {
   d="$work/$1"
-  mkdir -p "$d/scripts" "$d/rig" "$d/target/rig-reports/e2e-${half}of3" "$d/tmp"
+  mkdir -p "$d/scripts" "$d/rig" "$d/target/rig-reports/e2e-${half}of4" "$d/tmp"
   if [ "$step_list" = real ]; then
     cp "$root/rig/awaiting-checks.txt" "$d/rig/awaiting-checks.txt"
   else
@@ -64,7 +64,7 @@ step() {
   else
     cp "$root/scripts/rig-e2e-lib.sh" "$d/scripts/rig-e2e-lib.sh"
   fi
-  (cd "$d" && HALF=$half REPORTS="e2e-${half}of3" RUNNER_TEMP="$d/tmp" GITHUB_STEP_SUMMARY="$d/summary" bash -eo pipefail "$work/step.sh" > "$d/out" 2>&1) \
+  (cd "$d" && HALF=$half REPORTS="e2e-${half}of4" RUNNER_TEMP="$d/tmp" GITHUB_STEP_SUMMARY="$d/summary" bash -eo pipefail "$work/step.sh" > "$d/out" 2>&1) \
     && echo 0 || echo $?
 }
 # every <word> [<after>]: every listed test ok once, but each of $awaiting as `<word> <test>`, then
@@ -83,7 +83,7 @@ else
   not_ok "AC-2 every listed test ok once is green: $(cat "$work/all/out")"
 fi
 
-if [ "$(cat "$work/all/half")" = 2 ] && [ -s "$work/all/target/rig-reports/e2e-2of3/e2e.tap" ]; then
+if [ "$(cat "$work/all/half")" = 2 ] && [ -s "$work/all/target/rig-reports/e2e-2of4/e2e.tap" ]; then
   ok "1496 AC-3 the step asks the script for its half and keeps that half's report"
 else
   not_ok "1496 AC-3 the step asks the script for its half and keeps that half's report"
@@ -108,9 +108,9 @@ is "1496 AC-3 a red or lost half leaves the other running" '.strategy["fail-fast
 {
   is "1496 AC-3 each half has a name of its own" '.name | contains("${{ matrix.half }}")'
   is "1496 AC-3 the step's half and folder are the job's" \
-    '.env == {"HALF": "${{ matrix.half }}", "REPORTS": "e2e-${{ matrix.half }}of3"}'
+    '.env == {"HALF": "${{ matrix.half }}", "REPORTS": "e2e-${{ matrix.half }}of4"}'
   is "1496 AC-3 each half's artifacts have names of their own" \
-    '[.steps[] | select(.uses // "" | startswith("actions/upload-artifact")) | .with.name] == ["e2e-evidence-${{ matrix.half }}of3", "rig-reports-e2e-${{ matrix.half }}of3"]'
+    '[.steps[] | select(.uses // "" | startswith("actions/upload-artifact")) | .with.name] == ["e2e-evidence-${{ matrix.half }}of4", "rig-reports-e2e-${{ matrix.half }}of4"]'
   is "1496 AC-2 HyperMe opens itself again in the first half only" \
     '[.steps[] | select(.run // "" | contains("update-test.sh reopen")) | .if] | length == 1 and (.[0] | contains("&& matrix.half == 1"))'
 }

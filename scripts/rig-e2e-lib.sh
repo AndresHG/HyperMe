@@ -318,9 +318,10 @@ tests="$tests the_apps_tools_are_the_systems the_reopen_script_opens_a_bundle"
 # #1318 AC-1 to AC-3: what those tools are for: a link, a folder and a saved report arrive.
 tests="$tests a_link_opens_in_the_browser show_in_finder_opens_the_folder"
 tests="$tests a_saved_report_is_where_the_panel_says"
-# Issue 1496: the same end check for the run's first and third parts (tests_of), which end on
+# Issue 1496: the same end check for the run's first, third and fourth parts (tests_of), which end on
 # other Macs than the second; in a whole run they come here and read the whole run.
 tests="$tests the_first_half_saw_nothing_forbidden the_alerts_part_saw_nothing_forbidden"
+tests="$tests the_deep_part_saw_nothing_forbidden"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
 every_test=$tests
 # #1318 AC-4 and AC-5: a test copy never opens itself again (#750), so these run on the installed
@@ -12653,27 +12654,30 @@ start_of() {
     the_apps_tools_are_the_systems | the_reopen_script_opens_a_bundle) echo "" ;;
     a_link_opens_in_the_browser | show_in_finder_opens_the_folder) echo "" ;;
     a_saved_report_is_where_the_panel_says | the_first_half_saw_nothing_forbidden) echo "" ;;
-    the_alerts_part_saw_nothing_forbidden) echo "" ;;
+    the_alerts_part_saw_nothing_forbidden | the_deep_part_saw_nothing_forbidden) echo "" ;;
     the_google_stand_in_saw_nothing_forbidden | restart_quits_a_test_copy) echo "" ;;
     *) echo main ;;
   esac
 }
 
-# Issue 1496: e2e.yml runs the tests in three parts, called halves since there were two, each on a
+# Issue 1496: e2e.yml runs the tests in four parts, called halves since there were two, each on a
 # Mac of its own. A start is never cut: this is the one place that says which half it is in, balanced
 # by the minutes measured (docs/themes/platform-build-tests.md). A test added to one of these starts needs nothing here; a
 # new start needs its line, and scripts/test-rig-e2e.sh is red without it.
-halves="1 2 3"
+halves="1 2 3 4"
 half_of_start() {
   case "$1" in
     main | slow | two | name | languages | assemblyai | grant | lang | limit | limitraw) echo 1 ;;
-    paragraphs | auto | nokey | keysave | panel) echo 1 ;;
-    giveway | deep | countdown | stall) echo 1 ;;
+    paragraphs | auto | nokey | keysave | panel | dayturn) echo 1 ;;
+    giveway | countdown | stall) echo 1 ;;
+    # deepred is the last start, and the run's own end tests go with it.
     rebuild | selected | deepred) echo 2 ;;
     tabturn | panel-twelve | panel-http | empty | historyoff | dictations | chat) echo 2 ;;
     idle | size | update | meetings | pause | calendar | hidden) echo 2 ;;
     # The alerts take 24 minutes. They have no Google account, and the end check needs a record of one.
-    cards | websheet | dayturn) echo 3 ;;
+    cards | websheet) echo 3 ;;
+    # Deep tasks, whose tests of the check of Claude Code (spec 507-check-it) take their time.
+    deep) echo 4 ;;
     *) return 1 ;;
   esac
 }
@@ -12681,7 +12685,7 @@ half_of_start() {
 # the run when the other half is not there. A whole run has no such line.
 part_line() { echo "# part $1 of $(echo "$halves" | wc -w | tr -d ' ')"; }
 # tests_of <half>: that half's tests, in the order of $tests. A test with no start of its own goes
-# with the start before it, which it runs in; the end checks of 1 and 3 come last in them. Fails,
+# with the start before it, which it runs in; the end checks of 1, 3 and 4 come last in them. Fails,
 # saying why, on a half that does not exist and on a start that is in none.
 tests_of() {
   local t start half="" own=""
@@ -12690,6 +12694,7 @@ tests_of() {
     case "$t" in
       the_first_half_saw_nothing_forbidden) if [ "$1" = 1 ]; then own="$own $t"; fi; continue ;;
       the_alerts_part_saw_nothing_forbidden) if [ "$1" = 3 ]; then own="$own $t"; fi; continue ;;
+      the_deep_part_saw_nothing_forbidden) if [ "$1" = 4 ]; then own="$own $t"; fi; continue ;;
     esac
     start=$(start_of "$t")
     if [ -n "$start" ] && ! half=$(half_of_start "$start"); then
@@ -12778,11 +12783,12 @@ nothing_forbidden() {
   fi
 }
 the_google_stand_in_saw_nothing_forbidden() { nothing_forbidden the_google_stand_in_saw_nothing_forbidden; }
-# Issue 1496, AC-2: the same for the starts of the first and the third part, which the second's Mac
+# Issue 1496, AC-2: the same for the starts of the other parts, which the second's Mac
 # never ran, and no tool of the app's but the system's in them (#1301): the_apps_tools_are_the_systems,
 # a test of the second, reads only that part's.
 the_first_half_saw_nothing_forbidden() { part_saw_nothing_forbidden the_first_half_saw_nothing_forbidden; }
 the_alerts_part_saw_nothing_forbidden() { part_saw_nothing_forbidden the_alerts_part_saw_nothing_forbidden; }
+the_deep_part_saw_nothing_forbidden() { part_saw_nothing_forbidden the_deep_part_saw_nothing_forbidden; }
 part_saw_nothing_forbidden() {
   local t=$1
   if [ -s "$work/other-tools.txt" ]; then

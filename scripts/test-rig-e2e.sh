@@ -1674,7 +1674,7 @@ else
   fail "rig/awaiting-checks.txt reads, and its e2e names are listed tests ($(tr '\n' ' ' < "$scratch/names.out"))"
 fi
 
-# Issue 1496: the run in three parts, one hosted Mac each. halves_of <list> <case body>: that list's
+# Issue 1496: the run in four parts, one hosted Mac each. halves_of <list> <case body>: that list's
 # parts with those cases in front of the starts' own table, or `refused`.
 halves_of() {
   (
@@ -1687,7 +1687,7 @@ halves_of() {
 }
 listed=$(setup list > /dev/null && echo "$tests")
 both=$(halves_of "" "")
-if [ "$(echo "$both" | grep -c .)" = 3 ] \
+if [ "$(echo "$both" | grep -c .)" = 4 ] \
   && [ "$(echo "$both" | tr ' ' '\n' | sort)" = "$(echo "$listed" | tr ' ' '\n' | sort -u)" ]; then
   pass "1496 AC-1: every listed test is in exactly one half"
 else
@@ -1698,21 +1698,21 @@ if [ "$(halves_of "a_new_test home_opens_once" 'a_new_test) echo brand-new ;;' |
 else
   fail "1496 AC-1: a new start that is in no half is red"
 fi
-if (setup halves > /dev/null; tests_of 4 || tests_of "") > /dev/null 2>&1; then
+if (setup halves > /dev/null; tests_of 5 || tests_of "") > /dev/null 2>&1; then
   fail "1496 AC-1: a half that does not exist lists no test"
 else
   pass "1496 AC-1: a half that does not exist lists no test"
 fi
 # A test with no start of its own runs in the start before it, so it goes where that start goes.
-got=$(halves_of "home_opens_once first_loose the_first_dictation_pastes_while_the_app_is_busy second_loose panel_holds_cards third_loose" 'first_loose | second_loose | third_loose) echo "" ;;' | command paste -sd '|' -)
-if [ "$got" = "home_opens_once first_loose|the_first_dictation_pastes_while_the_app_is_busy second_loose|panel_holds_cards third_loose" ]; then
+got=$(halves_of "home_opens_once first_loose the_first_dictation_pastes_while_the_app_is_busy second_loose panel_holds_cards third_loose deep_draft_off_shows_nothing fourth_loose" 'first_loose | second_loose | third_loose | fourth_loose) echo "" ;;' | command paste -sd '|' -)
+if [ "$got" = "home_opens_once first_loose|the_first_dictation_pastes_while_the_app_is_busy second_loose|panel_holds_cards third_loose|deep_draft_off_shows_nothing fourth_loose" ]; then
   pass "1496 AC-2: a test with no start of its own stays with the start before it"
 else
   fail "1496 AC-2: a test with no start of its own stays with the start before it (got: $got)"
 fi
 # The line scripts/rig-e2e.sh writes in a half's report, which the ledger reads (rig-ledger.sh).
 # shellcheck disable=SC2016 # the line of the script, as it is written there
-if [ "$(setup part > /dev/null; part_line 1)" = "# part 1 of 3" ] \
+if [ "$(setup part > /dev/null; part_line 1)" = "# part 1 of 4" ] \
   && grep -qxF 'if [ $# -eq 3 ]; then part_line "$3" >> "$tap"; fi' "$root/scripts/rig-e2e.sh"; then
   pass "1496 AC-3: a half's report says which part of the run it is"
 else
@@ -1720,9 +1720,9 @@ else
 fi
 # What the end of a whole run checks of every start, each half checks of its own.
 ends=$(echo "$both" | grep -oE '[a-z_]*saw_nothing_forbidden' | command paste -sd ' ' -)
-if [ "$ends" = "the_first_half_saw_nothing_forbidden the_google_stand_in_saw_nothing_forbidden the_alerts_part_saw_nothing_forbidden" ] \
+if [ "$ends" = "the_first_half_saw_nothing_forbidden the_google_stand_in_saw_nothing_forbidden the_alerts_part_saw_nothing_forbidden the_deep_part_saw_nothing_forbidden" ] \
   && [[ $(echo "$both" | head -1) == *" the_first_half_saw_nothing_forbidden" ]] \
-  && [[ $(echo "$both" | tail -1) == *" the_alerts_part_saw_nothing_forbidden" ]]; then
+  && [[ $(echo "$both" | tail -1) == *" the_deep_part_saw_nothing_forbidden" ]]; then
   pass "1496 AC-2: each half ends with its own check of the record, the Keychain and the packets"
 else
   fail "1496 AC-2: each half ends with its own check of the record, the Keychain and the packets (got: $ends)"
