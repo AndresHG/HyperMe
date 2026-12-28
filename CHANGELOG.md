@@ -6,6 +6,11 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - not yet released
+
+HyperMe can turn a call into text and notes, with your yes, and the sound never leaves your Mac. It
+also reminds you by voice, and can hand a reply's draft to your own Claude Code.
+
 ### Added
 
 - Esc after you release the key can be undone: for 3 seconds the pill says "Cancelled · Undo", and a
