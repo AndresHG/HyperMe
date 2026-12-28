@@ -1,6 +1,6 @@
 # Learning how he likes things done, and his tone
 
-**Draft, 28 December 2026. Design only: nothing here is built or decided.** Asked for by the owner through the coordinator. Part of [the spec](spec.md).
+**For the future (owner, 28 December 2026: "deja eso para el futuro").** It has no version, and no more design work or questions until he asks for it. A draft: nothing here is built or decided. Part of [the spec](spec.md).
 
 **In one line:** first give him one text, "how I write mail", that every draft follows; then suggest lines for it from what he corrects, each with his yes; and leave rules in the knowledge folder for later.
 

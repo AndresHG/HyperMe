@@ -506,7 +506,8 @@ Each is useful alone and stays off until its version, as [RELEASES.md](../../doc
   every page it concerns), the Knowledge page with Undo, Wrong and Forget ([learned.md](learned.md), [forget.md](forget.md)), and
   learning from his questions in Chat, off until he turns it on ([intake.md](intake.md)).
 - **0.6:** slices 3, 5 and 6: answering from knowledge, learning from mail and meetings, preparing a meeting.
-- **No version yet:** his to-dos as a source ([todos.md](todos.md)) and how he likes things ([ways.md](ways.md)); he sees the design first.
+- **No version yet:** his to-dos as a source ([todos.md](todos.md)), a design on paper; he sees it first.
+- **For the future (owner, 28 December 2026):** how he likes things and his tone ([ways.md](ways.md)).
 - **Before slice 1 is called done:** [a to-do or a fact](remember-or-todo.md), a yes for now (owner, 28 December 2026).
 
 | # | What | Needs |
