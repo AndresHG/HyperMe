@@ -2013,6 +2013,7 @@ allow_as() ( # <user> <model> <databases> [VAR=value…]
   [ $# -eq 0 ] || export "$@"
   : > "$scratch/sudo-asked"
   # shellcheck disable=SC2123 # on purpose
+  # shellcheck disable=SC2030,SC2031 # each test sets its own, in a shell of its own
   PATH=/nonexistent
   id() { echo "$user"; }
   sysctl() { echo "$model"; }
@@ -2100,6 +2101,7 @@ expect 0 "#1630: no window list gives no number" warnings_are '' ''
 # shellcheck disable=SC2329 # called by live_launch
 opened_with() (
   work="$scratch" port=4444 binary=/x/target/debug/hyperme live_app="$scratch/made-up/HyperMe Rig.app"
+  # shellcheck disable=SC2030,SC2031 # each test sets its own, in a shell of its own
   export GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=macos26
   live_gone() { return 0; }
   start_find_pid() { [ "$1" = "$live_app/Contents/MacOS/hyperme" ] && echo 77; }
@@ -2123,6 +2125,7 @@ expect 0 "#1630: no second start while the first has not ended" not_opened
 # shellcheck disable=SC2329 # called by live_launch
 says_why() ( # <status of open> <the pid found> <the words>
   tick=0 work="$scratch" port=1 binary=/x/hyperme live_app="$scratch/made-up/HyperMe Rig.app" status=$1 found=$2
+  # shellcheck disable=SC2030,SC2031 # each test sets its own, in a shell of its own
   export GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=macos26
   live_why="of an earlier start"
   live_gone() { return 0; }
@@ -2771,6 +2774,7 @@ expect 0 "#1191: a calendar recording not kept is not measured" cal_missing
 # run as run 2f runs it, with the system's awk (/usr/bin/awk, the runner's) and sqlite3.
 seeded() { # <sql query>: its answer on a store seeded by history_seed_sql
   rm -f seed.sqlite3
+  # shellcheck disable=SC2030,SC2031 # each test sets its own, in a shell of its own
   (PATH="/usr/bin:$PATH" history_seed_sql 1766400000000) | sqlite3 seed.sqlite3 > /dev/null 2>&1
   sqlite3 seed.sqlite3 "$1" 2> /dev/null
 }
@@ -3296,6 +3300,7 @@ mkdir -p "$scratch/fpbin"
 # shellcheck disable=SC2016 # a script, written as is
 printf '#!/bin/sh\ncase "$*" in *"-f bytes"*) echo "x [1]: 64-bit    Footprint: 2048000 B (16384 bytes per page)" ;; *) echo "x [1]: 64-bit    Footprint: 2 MB (16384 bytes per page)" ;; esac\n' > "$scratch/fpbin/footprint"
 chmod +x "$scratch/fpbin/footprint"
+# shellcheck disable=SC2030,SC2031 # each test sets its own, in a shell of its own
 asks_bytes() { [ "$(PATH="$scratch/fpbin:$PATH" hm_footprint_exact_kib 1)" = 2000 ]; }
 expect 0 "AC-8b-1: the soak's reading asks footprint for bytes" asks_bytes
 expect 0 "AC-8b-1: a footprint in MB still reads" exact_is "hyperme [1]: 64-bit    Footprint: 24 MB (16384 bytes per page)" 24576
