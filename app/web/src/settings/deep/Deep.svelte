@@ -3,7 +3,7 @@
   // and what shows is read again after it. A check begins and ends with an event, so nothing polls.
   import { onMount } from 'svelte';
   import { sheet } from '../../home/settings.svelte';
-  import { commands, on as listen } from '../../lib/ipc';
+  import { commands, on as hear } from '../../lib/ipc';
   import { useSettings } from '../state.svelte';
   import DeepTasks from './DeepTasks.svelte';
 
@@ -19,7 +19,7 @@
   });
 
   onMount(() => {
-    const stop = listen('deep-tasks-changed', () => {
+    const stop = hear('deep-tasks-changed', () => {
       busy = '';
       s.refreshDeep();
     });
