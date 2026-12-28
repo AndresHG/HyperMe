@@ -92,26 +92,32 @@ pub struct Said {
 /// the log. While there is any, its words may still reach the log, so Forget waits (spec 12,
 /// `forget.md`, R-130).
 #[derive(Debug)]
-pub struct Alive(());
+pub struct Alive(&'static AtomicUsize);
 
 static ALIVE: AtomicUsize = AtomicUsize::new(0);
 
+impl Alive {
+    fn one_of(count: &'static AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(count)
+    }
+}
+
 impl Default for Alive {
     fn default() -> Self {
-        ALIVE.fetch_add(1, Ordering::SeqCst);
-        Self(())
+        Self::one_of(&ALIVE)
     }
 }
 
 impl Clone for Alive {
     fn clone(&self) -> Self {
-        Self::default()
+        Self::one_of(self.0)
     }
 }
 
 impl Drop for Alive {
     fn drop(&mut self) {
-        ALIVE.fetch_sub(1, Ordering::SeqCst);
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -3437,6 +3443,30 @@ pub(crate) mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].outcome, O::Dropped);
         assert_eq!(*app.finished.lock().unwrap(), 0, "History keeps the words");
+    }
+
+    /// Spec 12 R-130: the words of a command count while they are held, a copy's too, so Forget waits
+    /// until the one that is written to the log is let go of. A count of its own: other tests have
+    /// commands at the same time.
+    #[test]
+    fn words_count_while_they_are_held() {
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let held = || COUNT.load(Ordering::SeqCst);
+        let on_the_card = Said {
+            alive: Alive::one_of(&COUNT),
+            ..said(None)
+        };
+        let to_the_log = on_the_card.alive.clone();
+        assert_eq!(held(), 2);
+        let next = Said {
+            tool: String::new(),
+            ..on_the_card
+        };
+        assert_eq!(held(), 2);
+        drop(next);
+        assert_eq!(held(), 1);
+        drop(to_the_log);
+        assert_eq!(held(), 0);
     }
 
     pub(crate) fn said(dictation: Option<i64>) -> Said {

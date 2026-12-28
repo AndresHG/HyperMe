@@ -2013,7 +2013,7 @@ forget_everywhere() {
   remember_said "Hyper, remember that Alex Example $FORGET_FACT"
   if ! until_n 15 known_has "$page" "- $FORGET_FACT" || ! until_n 5 page_has pill "Remembered"; then
     why="it was not remembered: $(pill_text)"
-  elif [ -z "$(forget_kept)" ]; then
+  elif [ ! -d "$work/knowledge/logs" ] || [ -z "$(forget_kept)" ]; then
     why="its word is in no file before Forget, so the files are not where this test looks"
   fi
   clear_pill

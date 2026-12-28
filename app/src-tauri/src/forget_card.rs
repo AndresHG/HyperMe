@@ -133,8 +133,11 @@ impl Open for Here {
 
 impl App for Here {
     fn in_the_way(&self) -> Option<&'static str> {
-        if runtime::command_on_screen(&self.0) || crate::voice_commands::any_alive() {
+        if runtime::command_on_screen(&self.0) {
             return Some("Close the card of your last command first");
+        }
+        if crate::voice_commands::any_alive() {
+            return Some("Finish or drop your open draft or deep task first");
         }
         runtime::dictation_busy(&self.0).then_some("Wait until your dictation ends")
     }
