@@ -9,7 +9,8 @@
     type ClickDid, type FactAct, type FactSide, type FactSource, type KnowledgeView, type LearnedFact, type RowAnswer, type WaitingFact,
   } from '../lib/ipc';
   import { Button, Sheet } from '../lib/ui';
-  import { dayLabel, groupByDay, timeFormat } from '../lib/format';
+  import { dayLabel, dayOf, groupByDay, timeFormat } from '../lib/format';
+  import ForgetSheet from './ForgetSheet.svelte';
   import Icon from './Icon.svelte';
 
   /** `changed`: something was kept or taken back, so Home's count is read again. */
@@ -52,6 +53,8 @@
   let notes = $state<Record<string, Note>>({});
   let openId = $state<string | null>(null);
   // The row, or the name in the open fact, whose page is being looked for; and the words for it.
+  // The fact whose card of Forget is open.
+  let forgetting = $state<string | null>(null);
   let picking = $state<string | null>(null);
   let pick = $state('');
   let loads = 0;
@@ -190,11 +193,6 @@
     pick = '';
   }
 
-  /** "today", "yesterday" or "18 December", of a day such as 2026-12-18. */
-  function dayOf(day: string): string {
-    const label = dayLabel(new Date(`${day}T12:00:00`).getTime());
-    return label === 'Today' || label === 'Yesterday' ? label.toLowerCase() : label.replace(/^\S+,? /, '');
-  }
   const from = (source: FactSource) => (source.kind === 'meeting' && source.title ? source.title : (SOURCES[source.kind] ?? source.title));
 
   /** Who said one of two that do not agree, and when. */
@@ -270,6 +268,14 @@
     {/if}
     {#each view.missing as name (name)}
       <p class="lead line">The page of {name} is not in the folder; its facts are not used</p>
+    {/each}
+
+    {#each view.not_gone as one (`${one.fact} ${one.page}`)}
+      <p class="closed line" role="alert">
+        <span>Not all was forgotten: {one.page ? `the page of ${one.page}` : 'HyperMe’s own log'} still has it</span>
+        {#if one.again}<Button size="small" onclick={() => (forgetting = one.fact)}>Look again</Button>
+        {:else if one.page}<Button size="small" onclick={() => commands.knowledgeReveal().catch((e) => (error = String(e)))}>Show in Finder</Button>{/if}
+      </p>
     {/each}
 
     {#if items.length || kept}
@@ -441,10 +447,23 @@
           <span class="meta">{`Crosses it out. These words are not learned again about ${fact.page}.${fact.replaced ? ` “${fact.replaced}” does not come back; Undo does that.` : ''}`}</span>
         </div>
       {/if}
-      <div class="foot"><Button onclick={() => (openId = null)}>Done</Button></div>
+      <div class="foot">
+        <span class="forget"><Button disabled={busy} onclick={() => (forgetting = fact.seen.fact)}>Forget…</Button></span>
+        <Button onclick={() => (openId = null)}>Done</Button>
+      </div>
     </div>
   {/if}
 </Sheet>
+
+<ForgetSheet
+  bind:fact={forgetting}
+  onforgotten={() => {
+    // Nothing brings it back: no click made before can be taken back any more (R-130).
+    notes = {};
+    load();
+    changed();
+  }}
+/>
 
 <style>
   header { align-items: flex-start; }
@@ -482,5 +501,7 @@
   .name.to { justify-content: flex-start; }
   .name.to :global(button) { color: var(--color-accent-text); }
   .acts { display: grid; grid-template-columns: 96px 1fr; gap: var(--space-2) var(--space-3); align-items: center; }
+  .forget { margin-right: auto; }
+  .forget > :global(.button:not(:disabled)) { color: var(--color-red-text); }
   .foot { display: flex; justify-content: flex-end; margin-top: var(--space-4); }
 </style>

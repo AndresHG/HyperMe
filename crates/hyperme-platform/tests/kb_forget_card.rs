@@ -1,0 +1,552 @@
+//! The card of Forget (spec 12, `forget.md`, section 7, AC-91 to AC-99): what it says before the yes, and
+//! what is true after it. On a real history, folder, samples and to-dos. All invented.
+
+mod kb_home;
+mod kb_mac;
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::time::{Duration, Instant};
+
+use hyperme_core::config::FromQuestions;
+use hyperme_core::samples::{SampleFacts, Samples};
+use hyperme_core::schedule::Zone;
+use hyperme_core::tasks::{NewTask, Source, TaskStore};
+use hyperme_core::traits::{Error, History};
+use hyperme_platform::forgetting::card::{self, Card, End, Part};
+use hyperme_platform::forgetting::everywhere::{Item, Open, Places};
+use hyperme_platform::history::{CommandOutcome, NewCommand, SqliteHistory};
+use hyperme_platform::knowledge_page::{Held, Say, What, answer, open, take_back};
+use hyperme_platform::learning::Home;
+use hyperme_platform::questions::{self, look};
+use hyperme_platform::sample_store::SampleStore;
+use hyperme_platform::task_store::SqliteTaskStore;
+use kb_home::{files, no_byte_of};
+use kb_mac::{Mac, mac};
+use serde_json::{Value, json};
+use time::macros::date;
+use time::{UtcDateTime, UtcOffset};
+
+const ANA: &str = "people/Ana Ruiz.md";
+const ACME: &str = "organisations/Acme.md";
+const FACT: &str = "runs the support team";
+const ASKED: &str = "Now that Ana Ruiz has moved to support, who sells?";
+const QUOTE: &str = "Ana Ruiz has moved to support";
+
+/// The Mac and all that the app adds for Forget.
+struct Desk {
+    mac: Mac,
+    samples: Mutex<SampleStore>,
+    tasks: SqliteTaskStore,
+    last: Mutex<Option<String>>,
+    /// A command's card is on screen.
+    command: AtomicBool,
+    deep: AtomicBool,
+    /// How often the other places were opened, and what was said to be gone.
+    opened: AtomicU32,
+    took: Mutex<Vec<Duration>>,
+    erased: Mutex<Vec<Item>>,
+    stopped: AtomicU32,
+}
+
+impl Zone for Desk {
+    fn offset_at(&self, at: UtcDateTime) -> UtcOffset {
+        self.mac.offset_at(at)
+    }
+}
+
+impl questions::App for Desk {
+    type Model = Mac;
+    fn on(&self) -> Option<FromQuestions> {
+        self.mac.on()
+    }
+    fn model(&self, on: &FromQuestions) -> Option<Mac> {
+        self.mac.model(on)
+    }
+    fn home(&self) -> Option<Home<'_>> {
+        self.mac.home()
+    }
+    fn history<T>(
+        &self,
+        read: impl FnOnce(&SqliteHistory) -> Result<T, Error>,
+    ) -> Result<T, String> {
+        self.mac.history(read)
+    }
+    fn busy(&self) -> bool {
+        self.mac.busy()
+    }
+    fn now(&self) -> UtcDateTime {
+        self.mac.now()
+    }
+}
+
+impl Open for Desk {
+    fn places<T>(&self, work: impl FnOnce(&mut Places<'_>) -> T) -> Result<T, String> {
+        self.opened.fetch_add(1, Relaxed);
+        // Whoever is at the folder comes first (R-131).
+        assert!(self.mac.0.turn.try_lock().is_err());
+        let mut samples = self.samples.lock().unwrap();
+        let mut history = self.mac.0.history.lock().unwrap();
+        let start = Instant::now();
+        let done = work(&mut Places {
+            samples: &mut samples,
+            history: &mut history,
+            tasks: &self.tasks,
+            last: &mut self.last.lock().unwrap(),
+        });
+        self.took.lock().unwrap().push(start.elapsed());
+        Ok(done)
+    }
+}
+
+impl card::App for Desk {
+    fn command_open(&self) -> bool {
+        self.command.load(Relaxed)
+    }
+    fn deep_projects(&self) -> bool {
+        self.deep.load(Relaxed)
+    }
+    fn stop_answer(&self) {
+        self.stopped.fetch_add(1, Relaxed);
+    }
+    fn erased(&self, all: &[Item]) {
+        // It takes History's lock itself, so none is held.
+        assert!(self.mac.0.history.try_lock().is_ok());
+        self.erased.lock().unwrap().extend_from_slice(all);
+    }
+}
+
+fn desk() -> Desk {
+    let mac = mac();
+    let root = &mac.0.home.0;
+    Desk {
+        samples: Mutex::new(SampleStore::open(&root.join("samples")).unwrap()),
+        tasks: SqliteTaskStore::open(&root.join("hyperme.sqlite3")).unwrap(),
+        last: Mutex::default(),
+        command: AtomicBool::new(false),
+        deep: AtomicBool::new(false),
+        opened: AtomicU32::new(0),
+        took: Mutex::default(),
+        erased: Mutex::default(),
+        stopped: AtomicU32::new(0),
+        mac,
+    }
+}
+
+impl Desk {
+    /// The longest that nobody could dictate, since it was asked last.
+    fn longest(&self) -> Option<Duration> {
+        std::mem::take(&mut *self.took.lock().unwrap())
+            .into_iter()
+            .max()
+    }
+
+    fn path(&self, page: &str) -> PathBuf {
+        self.mac.0.home.0.join("kb").join(page)
+    }
+
+    fn add(&self, page: &str, text: &str) {
+        let was = std::fs::read_to_string(self.path(page)).unwrap();
+        std::fs::write(self.path(page), was + text).unwrap();
+    }
+
+    /// The user asks, the model writes these down, and the user keeps the first. Its id, and the
+    /// question's.
+    async fn learns(&self, held: &mut Held, facts: Vec<Value>) -> (String, i64) {
+        *self.mac.0.says.lock().unwrap() = facts;
+        let (_, question) = self.mac.asks(ASKED);
+        look(&self.mac).await.unwrap();
+        let page = open(&self.mac).unwrap();
+        let row = page.waiting.iter().find(|row| row.seen.words == FACT);
+        let did = answer(&self.mac, held, &row.unwrap().seen, &Say::Keep).unwrap();
+        assert_eq!(did.what, What::Done);
+        let learned = open(&self.mac).unwrap().learned;
+        let row = learned.into_iter().find(|one| one.row.words == FACT);
+        (row.unwrap().row.fact, question)
+    }
+
+    fn dictated(&self, text: &str, seconds: usize) -> i64 {
+        let mut history = self.mac.0.history.lock().unwrap();
+        let id = history.begin(Some("Notes")).unwrap();
+        history.append(id, &vec![7; 24_000 * seconds]).unwrap();
+        history.done(id, text, text, Some("en")).unwrap();
+        id
+    }
+
+    fn command(&self, said: &str, field: &str) -> i64 {
+        let command = NewCommand {
+            history_id: None,
+            said: Some(said.to_owned()),
+            tool: "add_tasks".to_owned(),
+            label: "Label".to_owned(),
+            field: Some(field.to_owned()),
+            fields: None,
+            steps: None,
+            class: "local".to_owned(),
+            outcome: CommandOutcome::Done,
+            link: None,
+            undo: None,
+            trace_key: None,
+            retry_of: None,
+            account: None,
+        };
+        self.mac.chats(|h| h.log_command(command))
+    }
+
+    async fn todo(&self, title: &str) -> i64 {
+        let task = NewTask {
+            title: title.to_owned(),
+            notes: None,
+            day: None,
+            due: None,
+            source: Source::HyperMe,
+            blocked_by: Vec::new(),
+            created_at: kb_mac::START,
+            arrived_day: date!(2026 - 03 - 03),
+            check_date: false,
+        };
+        self.tasks.add(task).await.unwrap()
+    }
+
+    fn all(&self) -> std::collections::BTreeMap<String, Vec<u8>> {
+        files(&self.mac.0.home.0)
+    }
+}
+
+fn runs_support(more: Value) -> Value {
+    let mut fact = json!({
+        "sentence": FACT, "names": [], "sensitive": false, "piece": 1, "quote": QUOTE,
+        "about": {"said": "Ana Ruiz", "whole": "Ana Ruiz", "other": ""},
+    });
+    let Value::Object(more) = more else { panic!() };
+    fact.as_object_mut().unwrap().extend(more);
+    fact
+}
+
+fn whats(parts: &[Part]) -> Vec<&str> {
+    parts.iter().map(|part| &*part.what).collect()
+}
+
+#[track_caller]
+fn part<'a>(parts: &'a [Part], what: &str) -> &'a Part {
+    let part = parts.iter().find(|part| part.what == what);
+    part.unwrap_or_else(|| panic!("no {what} in {:?}", whats(parts)))
+}
+
+fn choices(card: &Card) -> Vec<&str> {
+    let all = card.choices.iter();
+    all.map(|choice| &*choice.part.what).collect()
+}
+
+#[track_caller]
+fn number_of(card: &Card, what: &str) -> usize {
+    let mut all = card.choices.iter();
+    all.position(|choice| choice.part.what == what).unwrap()
+}
+
+fn mode(path: &std::path::Path, mode: u32) {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// AC-91 (R-123): something in every place, each with its words, its day, its sound and all that a tick
+/// deletes. Making the card changes nothing, and it is made with the other places open once.
+#[tokio::test]
+async fn names_every_place() {
+    let desk = desk();
+    let sells = "- runs sales #role (2026-01-05) ^role000001\n";
+    desk.add(ANA, sells);
+    let mut held = Held::default();
+    let more = json!({"kind": "role", "replaces": "role000001"});
+    let (fact, _) = desk.learns(&mut held, vec![runs_support(more)]).await;
+    let long = format!("{} Ana {FACT} {}", "one two ".repeat(60), "six ".repeat(60));
+    let note = desk.dictated(&long, 120);
+    let facts = SampleFacts {
+        history_id: note,
+        dictated_ms: kb_mac::START,
+        ..SampleFacts::default()
+    };
+    let sound = std::fs::read(desk.mac.0.home.0.join(format!("history/audio/{note}.wav")));
+    let gold = format!("Ana {FACT}");
+    let mut samples = desk.samples.lock().unwrap();
+    samples.save(&facts, &sound.unwrap(), &gold).unwrap();
+    drop(samples);
+    desk.command("add that", &format!("Tell Lee that Ana {FACT}"));
+    desk.todo(&format!("Tell Lee that Ana {FACT}")).await;
+    desk.add(
+        ACME,
+        "\n## Notes\n\nAna runs the support team, see the plan\n",
+    );
+    std::fs::write(desk.path("shopping.txt"), "oat milk").unwrap();
+    std::fs::write(desk.path("people/photo.png"), "oat milk").unwrap();
+
+    let before = desk.all();
+    desk.opened.store(0, Relaxed);
+    let card = card::open(&desk, &mut held, &fact).unwrap();
+    assert_eq!(desk.opened.load(Relaxed), 1);
+    assert_eq!(desk.all(), before);
+    assert_eq!(
+        (&*card.words, &*card.page, card.again),
+        (FACT, "Ana Ruiz", false)
+    );
+    assert_eq!(whats(&card.goes), ["On the page of Ana Ruiz"]);
+    assert_eq!(card.goes[0].words, [FACT]);
+    let mut all = choices(&card);
+    all.sort_unstable();
+    assert_eq!(
+        all,
+        [
+            "The whole dictation, 2 min, with its sound",
+            "The whole question and its answer",
+            "The whole sample of ground truth, 2 min, with its sound",
+            "To-do",
+            "What you said to a command, and what it did",
+        ]
+    );
+    for choice in &card.choices {
+        assert_eq!(choice.part.day.as_deref(), Some("2026-03-03"));
+        assert!(!choice.part.words.is_empty());
+    }
+    let dictation = &card.choices[number_of(&card, "The whole dictation, 2 min, with its sound")];
+    let extract = &dictation.part.words[0];
+    assert!(extract.starts_with("… ") && extract.ends_with(" …") && extract.contains(FACT));
+    assert!(extract.len() < 160, "{extract}");
+    assert_eq!(dictation.all.as_deref(), Some(&*long));
+    assert_eq!(card.choices[number_of(&card, "To-do")].all, None);
+
+    let own = part(&card.stays, "On the page of Acme");
+    assert_eq!(own.words, ["Ana runs the support team, see the plan"]);
+    let replaced = part(&card.stays, "What it replaced, in History");
+    assert_eq!(replaced.words, ["runs sales"]);
+    let others = part(&card.stays, "Files HyperMe did not look in");
+    assert_eq!(others.words, ["people/photo.png", "shopping.txt"]);
+    // Its chat is one of the choices, so it is not said to stay.
+    assert!(!whats(&card.stays).contains(&"The chat it came from"));
+}
+
+/// AC-92 (R-124).
+#[tokio::test]
+async fn claude_code_threads() {
+    let desk = desk();
+    let mut held = Held::default();
+    let (fact, _) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+    let card = card::open(&desk, &mut held, &fact).unwrap();
+    assert_eq!(card.out_of_reach.len(), 1);
+    assert!(card.out_of_reach[0].ends_with("may have left in Claude Code."));
+    desk.deep.store(true, Relaxed);
+    let card = card::open(&desk, &mut held, &fact).unwrap();
+    assert!(card.out_of_reach[0].ends_with("old copies of a sync service."));
+    assert!(card.out_of_reach[1].starts_with("Threads of your deep tasks that Claude Code kept."));
+}
+
+/// AC-93 (R-126).
+#[tokio::test]
+async fn only_what_was_shown() {
+    let desk = desk();
+    let mut held = Held::default();
+    let (fact, _) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+    let first = card::open(&desk, &mut held, &fact).unwrap();
+    desk.dictated(&format!("so Ana {FACT}"), 1);
+    let before = desk.all();
+    let End::Again(second) = card::yes(&desk, &mut held, first.number, &[0]).unwrap() else {
+        panic!("it was not as shown");
+    };
+    assert!(second.again && second.number != first.number);
+    assert_eq!(second.choices.len(), first.choices.len() + 1);
+    // The number of the card before, and one that was never offered.
+    card::yes(&desk, &mut held, first.number, &[]).unwrap_err();
+    card::yes(&desk, &mut held, second.number, &[9]).unwrap_err();
+    let third = card::open(&desk, &mut held, &fact).unwrap();
+    card::close(&mut held);
+    card::yes(&desk, &mut held, third.number, &[]).unwrap_err();
+    let fourth = card::open(&desk, &mut held, &fact).unwrap();
+    held.clear();
+    card::yes(&desk, &mut held, fourth.number, &[]).unwrap_err();
+    assert_eq!(desk.all(), before);
+    assert!(desk.erased.lock().unwrap().is_empty());
+}
+
+/// AC-95 (R-127, R-128): a page that cannot be written, and then the line taken away by hand.
+#[tokio::test]
+async fn what_a_stop_left() {
+    for by_hand in [false, true] {
+        let desk = desk();
+        let mut held = Held::default();
+        let (fact, question) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+        desk.mac.chats(|h| h.delete_turn(question));
+        let card = card::open(&desk, &mut held, &fact).unwrap();
+        assert!(card.choices.is_empty());
+        mode(&desk.path("people"), 0o500);
+        let end = card::yes(&desk, &mut held, card.number, &[]).unwrap();
+        let still = open(&desk.mac).unwrap().not_gone;
+        mode(&desk.path("people"), 0o700);
+        let End::NotAll { pages, again, .. } = end else {
+            panic!("the page could not be written");
+        };
+        assert_eq!(whats(&pages), ["The page of Ana Ruiz"]);
+        assert_eq!((&*pages[0].words, again), (&[FACT.to_owned()][..], true));
+        assert_eq!(still.len(), 1);
+        assert_eq!(
+            (still[0].page.as_deref(), still[0].again),
+            (Some("Ana Ruiz"), true)
+        );
+
+        if by_hand {
+            let text = std::fs::read_to_string(desk.path(ANA)).unwrap();
+            let left = text.lines().filter(|line| !line.contains(FACT));
+            let left: String = left.map(|line| format!("{line}\n")).collect();
+            std::fs::write(desk.path(ANA), left).unwrap();
+        } else {
+            let card = card::open(&desk, &mut held, &fact).unwrap();
+            let end = card::yes(&desk, &mut held, card.number, &[]).unwrap();
+            assert!(end == End::Forgotten, "{end:?}");
+        }
+        assert!(open(&desk.mac).unwrap().not_gone.is_empty());
+        no_byte_of(&desk.mac.0.home, FACT);
+        no_byte_of(&desk.mac.0.home, QUOTE);
+    }
+}
+
+/// AC-95: a page that cannot be read may have it, so the log is not cut and the user is told.
+#[tokio::test]
+async fn a_page_that_cannot_be_read_later() {
+    let desk = desk();
+    let mut held = Held::default();
+    let (fact, _) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+    let card = card::open(&desk, &mut held, &fact).unwrap();
+    mode(&desk.path("people"), 0o500);
+    card::yes(&desk, &mut held, card.number, &[]).unwrap();
+    mode(&desk.path("people"), 0o700);
+    mode(&desk.path(ANA), 0o000);
+    let still = open(&desk.mac).unwrap().not_gone;
+    mode(&desk.path(ANA), 0o600);
+    assert_eq!(still.len(), 1);
+    assert_eq!(still[0].page.as_deref(), Some("Ana Ruiz"));
+}
+
+/// AC-97 (R-130): nothing the page or the app holds in memory brings it back.
+#[tokio::test]
+async fn no_way_back() {
+    let desk = desk();
+    let mut held = Held::default();
+    let facts = vec![runs_support(json!({}))];
+    let (fact, _) = desk.learns(&mut held, facts.clone()).await;
+    // The same again, waiting, and discarded.
+    desk.mac.0.home.store();
+    let other = json!({"sentence": "works from Leeds", "quote": QUOTE});
+    *desk.mac.0.says.lock().unwrap() = vec![runs_support(other)];
+    desk.mac.asks(ASKED);
+    look(&desk.mac).await.unwrap();
+    let page = open(&desk.mac).unwrap();
+    let undo = answer(&desk.mac, &mut held, &page.waiting[0].seen, &Say::Discard);
+    let undo = undo.unwrap().undo.unwrap();
+    let spoken = format!("Hyper, remember that Ana {FACT}");
+    *desk.last.lock().unwrap() = Some(spoken.clone());
+
+    let card = card::open(&desk, &mut held, &fact).unwrap();
+    desk.command.store(true, Relaxed);
+    let before = desk.all();
+    let no = card::yes(&desk, &mut held, card.number, &[]).unwrap_err();
+    assert_eq!(no.why, "Close the card of your last command first");
+    assert_eq!(desk.all(), before);
+    assert_eq!(desk.last.lock().unwrap().as_deref(), Some(&*spoken));
+
+    // The same card, once the other one is closed.
+    desk.command.store(false, Relaxed);
+    let all: Vec<_> = (0..card.choices.len()).collect();
+    let end = card::yes(&desk, &mut held, card.number, &all).unwrap();
+    assert!(end == End::Forgotten, "{end:?}");
+    assert_eq!(*desk.last.lock().unwrap(), None);
+    assert_eq!(desk.stopped.load(Relaxed), 1);
+    assert_eq!(desk.erased.lock().unwrap().len(), card.choices.len());
+    let back = take_back(&desk.mac, &mut held, undo);
+    assert!(back.is_err() || back.unwrap().what != What::Done);
+    no_byte_of(&desk.mac.0.home, FACT);
+    no_byte_of(&desk.mac.0.home, QUOTE);
+    assert!(open(&desk.mac).unwrap().waiting.is_empty());
+}
+
+/// AC-98 (R-127): a box left empty, and one of three that cannot be deleted.
+#[tokio::test]
+async fn says_what_is_left() {
+    let desk = desk();
+    let mut held = Held::default();
+    let (fact, _) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+    let note = desk.dictated(&format!("so Ana {FACT}"), 1);
+    desk.todo(&format!("Tell Lee that Ana {FACT}")).await;
+    let card = card::open(&desk, &mut held, &fact).unwrap();
+    let chat = number_of(&card, "The whole question and its answer");
+    let dictation = number_of(&card, "The whole dictation, 1 s, with its sound");
+    let todo = number_of(&card, "To-do");
+    assert!(chat < dictation && dictation < todo);
+
+    let audio = desk.mac.0.home.0.join("history/audio");
+    mode(&audio, 0o500);
+    let end = card::yes(&desk, &mut held, card.number, &[chat, dictation, todo]);
+    mode(&audio, 0o700);
+    let End::Halfway {
+        gone,
+        left,
+        learned,
+        ..
+    } = end.unwrap()
+    else {
+        panic!("a sound could not be deleted");
+    };
+    assert_eq!(whats(&gone), ["1 chat"]);
+    assert_eq!(whats(&left), ["1 dictation with its sound", "1 to-do"]);
+    assert_eq!(learned, Some(true));
+    assert_eq!(desk.erased.lock().unwrap().len(), 1);
+
+    let card = card::open(&desk, &mut held, &fact).unwrap();
+    let todo = number_of(&card, "To-do");
+    let end = card::yes(&desk, &mut held, card.number, &[todo, todo]).unwrap();
+    let End::Still { parts, short } = end else {
+        panic!("{end:?}");
+    };
+    assert_eq!(whats(&parts), ["1 dictation with its sound"]);
+    assert_eq!(
+        (parts[0].day.as_deref(), short),
+        (Some("2026-03-03"), false)
+    );
+    assert!(desk.mac.chats(|h| h.item(note)).is_some());
+}
+
+/// R-129: a page in the way is named, and there is no card.
+#[tokio::test]
+async fn a_page_in_the_way() {
+    let desk = desk();
+    let mut held = Held::default();
+    let (fact, _) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+    mode(&desk.path(ACME), 0o000);
+    let no = card::open(&desk, &mut held, &fact).unwrap_err();
+    mode(&desk.path(ACME), 0o600);
+    assert_eq!(no.why, "Not forgotten: Acme cannot be read");
+    assert!(no.by_hand);
+    let no = card::open(&desk, &mut held, "nobody0000").unwrap_err();
+    assert!(!no.by_hand);
+}
+
+/// AC-99 (R-131), measured: how long the other places are open, and so nobody can dictate, with 2,000
+/// pages and a full History. By hand: it says its times and holds none.
+#[tokio::test]
+#[ignore = "a measurement"]
+async fn history_is_free() {
+    let desk = desk();
+    let mut held = Held::default();
+    let (fact, _) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+    for n in 0..2000 {
+        let page = format!(
+            "---\nid: p{n}\ntype: person\n---\n# Person {n}\n\n## Now\n\n- likes tea (2026-01-01) ^tea{n:0>7}\n"
+        );
+        std::fs::write(desk.path(&format!("people/Person {n}.md")), page).unwrap();
+    }
+    for n in 0..5000 {
+        desk.dictated(&format!("{n} {}", "some words of the day ".repeat(20)), 0);
+    }
+    let card = card::open(&desk, &mut held, &fact).unwrap();
+    println!("open for the card: {:?}", desk.longest());
+    card::yes(&desk, &mut held, card.number, &[]).unwrap();
+    println!("open for the yes: {:?}", desk.longest());
+}

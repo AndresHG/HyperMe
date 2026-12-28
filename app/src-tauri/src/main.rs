@@ -39,6 +39,8 @@ mod geometry;
 mod home;
 // The one way the app listens to keys pressed in other apps (T-1 AC-3).
 #[cfg(target_os = "macos")]
+mod forget_card;
+#[cfg(target_os = "macos")]
 mod global_keys;
 mod icon;
 #[cfg(target_os = "macos")]

@@ -171,6 +171,12 @@ export const commands = {
 	knowledgeLeft: (options?: InvokeOptions) => __TAURI_INVOKE<null>("knowledge_left", undefined, options),
 	/**  Show in Finder. It makes no folder (R-113). */
 	knowledgeReveal: (options?: InvokeOptions) => __TAURI_INVOKE<null>("knowledge_reveal", undefined, options),
+	/**  Everything that forgetting this fact would erase, and what it would not. Erases nothing. */
+	knowledgeForgetCard: (fact: string, options?: InvokeOptions) => __TAURI_INVOKE<ForgetSays>("knowledge_forget_card", { fact }, options),
+	/**  The user's yes to the card with this number, with the choices they ticked. */
+	knowledgeForget: (number: number, ticked: number[], options?: InvokeOptions) => __TAURI_INVOKE<ForgetSays>("knowledge_forget", { number, ticked }, options),
+	/**  The card was closed: its words are not held any more. */
+	knowledgeForgetClose: (options?: InvokeOptions) => __TAURI_INVOKE<null>("knowledge_forget_close", undefined, options),
 	/**
 	 *  Every number on the Insights page (R-15). `page` 0 is the grid's last 26 weeks, 1 the 26
 	 *  before, and so on. Every boundary is a local date in the Mac's zone, read here.
@@ -2649,6 +2655,7 @@ export type KnowledgeView_Deserialize = {
 	pages: KnownPage[],
 	unread: number,
 	missing: string[],
+	not_gone: NotForgotten[],
 };
 
 export type KnowledgeView_Serialize = {
@@ -2661,6 +2668,7 @@ export type KnowledgeView_Serialize = {
 	pages: KnownPage[],
 	unread: number,
 	missing: string[],
+	not_gone: NotForgotten[],
 };
 
 export type KnownPage = {
@@ -4003,3 +4011,9 @@ function makeEvent<TListen, TEmit = TListen>(name: string, serialize?: (payload:
 
     return Object.assign(fn, base);
 }
+
+export type ForgetPart = { what: string, day: string | null, words: string[] };
+export type ForgetChoice = { part: ForgetPart, place: string | null, all: string | null };
+export type ForgetCard = { number: number, again: boolean, words: string, page: string, goes: ForgetPart[], choices: ForgetChoice[], stays: ForgetPart[], notes: string[], out_of_reach: string[] };
+export type ForgetSays = { says: "card", card: ForgetCard } | { says: "no", why: string, by_hand: boolean } | { says: "forgotten" } | { says: "still", parts: ForgetPart[], short: boolean } | { says: "not_all", pages: ForgetPart[], again: boolean, still: ForgetPart[] } | { says: "halfway", why: string, gone: ForgetPart[], left: ForgetPart[], learned: boolean | null };
+export type NotForgotten = { fact: string, page: string | null, again: boolean };

@@ -183,6 +183,8 @@ scenario() {
     said="the light in the kitchen is warm"
     text="The light in the kitchen is warm."
   fi
+  # Spec 12 AC-96: the dictation of forget_everywhere.
+  if [ "$1" = knowledge ]; then said="and alex example $FORGET_FACT on sundays"; fi
   if [ "$1" = dictations ]; then
     said="meet me at the harbour at six"
     delay=3000
@@ -246,6 +248,9 @@ scenario() {
       printf '[[cleanup.replies]]\nsaid_has = "quarterly"\ntext = "%s"\n' "$DICTATION_LONG"
       printf '[[cleanup.replies]]\nsaid_has = "lighthouse"\ntext = "%s"\n' "$DICTATION_SHORT"
     fi
+    if [ "$1" = knowledge ]; then
+      printf '[[cleanup.replies]]\nsaid_has = "on sundays"\ntext = "And Alex Example %s on Sundays."\n' "$FORGET_FACT"
+    fi
     if [ "$1" = chat ] || [ "$1" = idle ]; then
       printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\n' "$BOX_SAID" "$BOX_WORDS"
       printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\npiece_ms = %s\n' "$CHAT_STREAM_Q" "$CHAT_STREAM_A" "$CHAT_PIECE_MS"
@@ -278,7 +283,7 @@ scenario() {
       '{"tasks":[{"title":"llamar al banco"}]}'
     # Spec 12 (`knowledge`): what the model calls for each sentence of its tests.
     if [ "$1" = knowledge ]; then
-      for fact in "likes tea" "prefers a call" "is on sick leave"; do
+      for fact in "likes tea" "prefers a call" "is on sick leave" "$FORGET_FACT"; do
         case "$fact" in *sick*) private=true kind=status ;; *) private=false kind=preference ;; esac
         printf "[[commands]]\nwhen = \"%s\"\ntool = \"remember\"\narguments = '%s'\n" "$fact" \
           "{\"sentence\":\"$fact\",\"about\":{\"said\":\"Alex Example\",\"whole\":\"Alex Example\",\"other\":\"\"},\"kind\":\"$kind\",\"sensitive\":$private}"

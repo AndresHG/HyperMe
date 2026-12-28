@@ -2,7 +2,9 @@
 //! that. This is the knowledge's own part: its folder, its log and what waits. The other places are in
 //! [`everywhere`], which is what the app is to call.
 
+pub mod card;
 pub mod everywhere;
+mod stopped;
 
 use std::collections::HashSet;
 
@@ -16,6 +18,8 @@ use hyperme_core::knowledge::page::{self, Section};
 use crate::intake_store::{IntakeError, IntakeStore};
 use crate::knowledge_store::{Disk, KnowledgeStore, StoreError};
 use crate::remembering::{Moment, Why, file};
+pub use stopped::Stop;
+use stopped::Way;
 
 /// What Forget erases and what it leaves, as the user is shown it before the yes.
 #[derive(Clone, PartialEq, Eq)]
@@ -133,7 +137,7 @@ pub fn look<D: Disk>(
     waits: &mut IntakeStore,
     fact: &str,
     now: Moment<'_>,
-) -> Result<Plan, Why> {
+) -> Result<Plan, Stop> {
     waits.finish(store, now.at)?;
     let mut changes = Vec::new();
     store.each_change(|change| changes.push(change))?;
@@ -145,17 +149,17 @@ pub fn look<D: Disk>(
     let (mut pages, mut home, mut also_on, mut lines) = (Vec::new(), None, Vec::new(), Vec::new());
     for path in store.pages()? {
         let name = file(&path);
-        let stop = |why: &str| Why::Other(format!("Not forgotten: {name} {why}"));
-        let text = store.read(&path).map_err(|_| stop("cannot be read"))?;
+        let stop = |way| Stop::Page(path.clone(), way);
+        let text = store.read(&path).map_err(|_| stop(Way::Unread))?;
         // Its text can be searched all the same, but no line is taken from it.
         let header = page::header(&text);
         if header.is_err() && page::names_fact(&text, fact) {
-            return Err(stop("has it, and cannot be written: its header is broken"));
+            return Err(stop(Way::Header));
         }
         let id = header.map_or_else(|_| String::new(), |header| header.id);
         for (_, placed) in page::known(&text).into_iter().filter(|(id, _)| id == fact) {
             if page::has_notes(&text, &placed) {
-                return Err(stop("has notes of yours under it"));
+                return Err(stop(Way::Notes));
             }
             forgot.lines.push(Mark::of(&id, &placed));
             let read = Fact::read(&placed.line);
@@ -171,14 +175,12 @@ pub fn look<D: Disk>(
             lines.extend(read);
         }
         if page::names_fact(&forgot.without(&text), fact) {
-            return Err(stop("has it where HyperMe does not read facts"));
+            return Err(stop(Way::Hidden));
         }
         pages.push((id, name, text));
     }
     let Some((home, page, Some(current))) = home else {
-        return Err(Why::Other(
-            "This is not there any more as it was shown".to_owned(),
-        ));
+        return Err(Stop::Gone);
     };
 
     let mut known = Known::read(&changes, |id| id == fact);
@@ -333,25 +335,25 @@ pub fn forget<D: Disk>(
     waits: &mut IntakeStore,
     plan: &Plan,
     now: Moment<'_>,
-) -> Result<Vec<String>, Why> {
-    ready(store)?;
-    if look(store, waits, &plan.forgot.fact, now)? != *plan {
-        return Err(changed());
-    }
+) -> Result<Vec<String>, Stop> {
+    as_shown(store, waits, plan, now)?;
     erase(store, waits, plan, now)
 }
 
-fn ready<D: Disk>(store: &KnowledgeStore<D>) -> Result<(), Why> {
-    if store.writable()? {
-        Ok(())
-    } else {
-        Err(StoreError::ReadOnly.into())
+/// Whether it can be done now, and all is as `plan` has it.
+fn as_shown<D: Disk>(
+    store: &mut KnowledgeStore<D>,
+    waits: &mut IntakeStore,
+    plan: &Plan,
+    now: Moment<'_>,
+) -> Result<(), Stop> {
+    if !store.writable()? {
+        return Err(StoreError::ReadOnly.into());
     }
-}
-
-fn changed() -> Why {
-    let why = "Something changed since this was shown, so nothing was forgotten";
-    Why::Other(why.to_owned())
+    if look(store, waits, &plan.forgot.fact, now)? != *plan {
+        return Err(Stop::Changed);
+    }
+    Ok(())
 }
 
 /// Erases what `plan` has, which was compared just before.
@@ -360,7 +362,7 @@ fn erase<D: Disk>(
     waits: &mut IntakeStore,
     plan: &Plan,
     now: Moment<'_>,
-) -> Result<Vec<String>, Why> {
+) -> Result<Vec<String>, Stop> {
     // First: the fact itself is still there, so after a stop here the same card can be made again.
     waits.forget(&plan.refused, &plan.cut)?;
     let change = Change {
@@ -372,10 +374,7 @@ fn erase<D: Disk>(
     };
     match store.forget(&change, &plan.forgot) {
         Ok(done) => Ok(done.left.iter().map(|path| file(path)).collect()),
-        Err(StoreError::Unfinished(_)) => {
-            let later = "Not finished: HyperMe goes on the next time it opens your knowledge";
-            Err(Why::Other(later.to_owned()))
-        }
+        Err(StoreError::Unfinished(_)) => Err(Stop::Later),
         Err(other) => Err(other.into()),
     }
 }
@@ -405,7 +404,7 @@ fn one_line(words: &str) -> String {
     shown(words).trim_matches('~').to_owned()
 }
 
-fn broken(_: serde_json::Error) -> Why {
+fn broken(_: serde_json::Error) -> Stop {
     StoreError::BrokenLog.into()
 }
 

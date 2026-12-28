@@ -8,10 +8,10 @@ use std::path::Path;
 use hyperme_core::knowledge::change::Struck;
 use hyperme_core::knowledge::fact::{Page, fingerprint, undo};
 use hyperme_core::knowledge::merge::merge;
-use hyperme_platform::forgetting::{Plan, forget, look};
+use hyperme_platform::forgetting::{Plan, Stop, forget, look};
 use hyperme_platform::knowledge_store::{Disk, KnowledgeStore, OnDisk};
 use hyperme_platform::learned;
-use hyperme_platform::remembering::{Moment, Why};
+use hyperme_platform::remembering::Moment;
 use kb_home::{AT, Home, MIXED, Stops, TEXT, files, home, no_byte_of};
 
 const ANA: &str = "people/Ana Ruiz.md";
@@ -43,7 +43,7 @@ fn plan(home: &Home, fact: &str) -> Plan {
     look(&mut home.folder(), &mut home.store(), fact, at(NOW)).unwrap()
 }
 
-fn forgets(home: &Home, plan: &Plan) -> Result<Vec<String>, Why> {
+fn forgets(home: &Home, plan: &Plan) -> Result<Vec<String>, Stop> {
     forget(&mut home.folder(), &mut home.store(), plan, at(NOW))
 }
 

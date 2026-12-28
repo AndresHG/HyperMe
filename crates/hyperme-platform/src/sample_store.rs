@@ -55,6 +55,10 @@ pub(crate) struct Held {
     pub name: String,
     pub dictated_ms: Option<i64>,
     pub lines: Vec<String>,
+    /// What the user corrected it to.
+    pub text: String,
+    /// The bytes of its sound, when it is there.
+    pub sound: Option<u64>,
     /// All its texts, to tell whether it is still as it was.
     pub whole: String,
 }
@@ -176,6 +180,9 @@ impl SampleStore {
                 .get(FACTS)
                 .and_then(|facts| facts.get("dictated_ms")?.as_i64());
             let has_text = sample.contains_key(GOLD);
+            let text = sample.get(GOLD).and_then(Value::as_str);
+            let text = text.unwrap_or_default().to_owned();
+            let sound = std::fs::metadata(self.dir.join(format!("{name}.wav")));
             let sample = Value::Object(sample);
             let mut lines = holding::once(words.lines_of(&sample));
             if lines.is_empty() && !has_text {
@@ -186,6 +193,8 @@ impl SampleStore {
                     name,
                     dictated_ms,
                     lines,
+                    text,
+                    sound: sound.ok().map(|file| file.len()),
                     whole: sample.to_string(),
                 });
             }

@@ -18,6 +18,7 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use hyperme_core::commands::event::CREATE_EVENT;
@@ -215,6 +216,14 @@ pub(crate) fn log_row(
     }
 }
 
+/// How many commands have ended and are not in the log yet.
+static ROWS: AtomicUsize = AtomicUsize::new(0);
+
+/// A command that ended is being written to the log, with its words.
+pub fn writes_a_row() -> bool {
+    ROWS.load(Ordering::SeqCst) > 0
+}
+
 /// The one point where a command ends, whatever ended it (#231, #284): one call writes its
 /// command log row and adds it to the usage totals (`SqliteHistory::log_command`), on a
 /// blocking thread, never on the engine's task. With history off the store keeps only the
@@ -222,6 +231,7 @@ pub(crate) fn log_row(
 pub fn ended(app: &AppHandle, end: End, said: &Said, undo: Option<Undo>) {
     let row = log_row(end, said, undo);
     let app = app.clone();
+    ROWS.fetch_add(1, Ordering::SeqCst);
     tauri::async_runtime::spawn_blocking(move || {
         // Only the write holds the history lock: no trace cleanup (nothing is deleted), as the
         // usage totals do (PR 343), so the next key-down waits at most for this one insert.
@@ -230,6 +240,7 @@ pub fn ended(app: &AppHandle, end: End, said: &Said, undo: Option<Undo>) {
             // The message only: it never holds the words.
             Err(why) => tracing::warn!("command log: {why}"),
         }
+        ROWS.fetch_sub(1, Ordering::SeqCst);
     });
 }
 

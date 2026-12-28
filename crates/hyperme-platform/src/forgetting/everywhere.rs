@@ -5,8 +5,8 @@
 use hyperme_core::knowledge::forget::same;
 use hyperme_core::knowledge::remember;
 
-use super::{Plan, Stay, erase, ready, stay};
-use crate::history::SqliteHistory;
+use super::{Plan, Stay, Stop, as_shown, erase, stay};
+use crate::history::{SqliteHistory, sound_ms};
 use crate::holding::Row;
 use crate::intake_store::IntakeStore;
 use crate::knowledge_store::{Disk, KnowledgeStore};
@@ -20,6 +20,15 @@ pub struct Places<'a> {
     pub history: &'a mut SqliteHistory,
     pub samples: &'a mut SampleStore,
     pub tasks: &'a SqliteTaskStore,
+    /// The last dictation, as the app has it in memory to paste it again.
+    pub last: &'a mut Option<String>,
+}
+
+/// The way to them. Nobody dictates while they are open, so they are open for as little as can be, and
+/// after whoever is at the folder: the samples first, then History, then the to-dos (R-131).
+pub trait Open {
+    /// An error says why they cannot be opened.
+    fn places<T>(&self, work: impl FnOnce(&mut Places<'_>) -> T) -> Result<T, String>;
 }
 
 /// One thing in one of them.
@@ -44,6 +53,10 @@ pub struct Found {
     pub at_ms: Option<i64>,
     /// Its lines that hold the words.
     pub words: Vec<String>,
+    /// All the user would read of it.
+    pub all: String,
+    /// How long its sound is, in ms, when it has one.
+    pub sound: Option<u64>,
     /// All it holds: with anything else in it, it is not what was shown.
     whole: String,
 }
@@ -73,12 +86,18 @@ pub struct Shown {
 pub fn look<D: Disk>(
     store: &mut KnowledgeStore<D>,
     waits: &mut IntakeStore,
-    places: &Places<'_>,
+    open: &impl Open,
     fact: &str,
     now: Moment<'_>,
-) -> Result<Shown, Why> {
+) -> Result<Shown, Stop> {
     let plan = super::look(store, waits, fact, now)?;
-    let unread = |place: &str| Why::Other(format!("Not forgotten: {place} cannot be read"));
+    let found = open.places(|places| find(plan, places));
+    found.map_err(|why| Stop::Other(Why::Other(why)))?
+}
+
+/// The same in the other places, for a `plan` just made.
+fn find(plan: Plan, places: &Places<'_>) -> Result<Shown, Stop> {
+    let unread = Stop::Unread;
     let (mut told, mut may_go, mut stays) = (Vec::new(), Vec::<Found>::new(), Vec::new());
 
     // Known by what was heard, since its Undo is cleared each midnight, and also when that is too
@@ -138,6 +157,8 @@ pub fn look<D: Disk>(
         item: Item::Sample(sample.name),
         at_ms: sample.dictated_ms,
         words: sample.lines,
+        all: sample.text,
+        sound: sample.sound.map(sound_ms),
         whole: sample.whole,
     }));
     stay(&mut stays, "The ground truth folder", left);
@@ -150,10 +171,26 @@ pub fn look<D: Disk>(
 }
 
 fn copy(row: &Row, words: Vec<String>, at: &str, item: fn(i64) -> Item) -> Option<Found> {
+    let read: &[&str] = match row.table.as_str() {
+        "command_log" => &["said", "field"],
+        "dictations" => &["text", "transcript"],
+        "chat_turns" => &["question", "answer"],
+        _ => &["title", "notes"],
+    };
+    let mut all: Vec<_> = read.iter().filter_map(|name| row.text(name)).collect();
+    if row.table == "dictations" {
+        // What was heard is much the same as what was typed.
+        all.truncate(1);
+    }
+    let sound = row
+        .number("audio_bytes")
+        .and_then(|n| u64::try_from(n).ok());
     Some(Found {
         item: item(row.number("id")?),
         at_ms: row.number(at),
         words,
+        all: all.join("\n\n"),
+        sound: sound.filter(|bytes| *bytes > 0).map(sound_ms),
         whole: row.whole(),
     })
 }
@@ -170,50 +207,67 @@ fn place(table: &str) -> &'static str {
 }
 
 /// The user's yes, with what they chose of [`Shown::may_go`]. Erases that and what always goes, if
-/// all is still as it was shown; otherwise nothing. Gives what [`super::forget`] gives. After an
-/// error the fact is still there, or the log finishes it, as with that one.
+/// all is still as it was shown; otherwise nothing. Gives what [`super::forget`] gives.
 pub fn forget<D: Disk>(
     store: &mut KnowledgeStore<D>,
     waits: &mut IntakeStore,
-    places: &mut Places<'_>,
+    open: &impl Open,
     shown: &Shown,
     chosen: &[Item],
     now: Moment<'_>,
-) -> Result<Vec<String>, Why> {
-    ready(store)?;
+) -> Result<Vec<String>, Stop> {
     let offered = |item: &Item| shown.may_go.iter().find(|found| found.item == *item);
     let chosen: Option<Vec<_>> = chosen.iter().map(offered).collect();
-    let same = look(store, waits, places, &shown.plan.forgot.fact, now)? == *shown;
-    let Some(chosen) = chosen.filter(|_| same) else {
-        return Err(super::changed());
-    };
-    for found in chosen.into_iter().chain(&shown.told) {
-        places.erase(found)?;
-    }
-    erase(store, waits, &shown.plan, now)
+    let all: Vec<_> = chosen
+        .ok_or(Stop::Changed)?
+        .into_iter()
+        .chain(&shown.told)
+        .collect();
+    as_shown(store, waits, &shown.plan, now)?;
+    let went = open.places(|places| places.forget(shown, &all));
+    went.map_err(|why| Stop::Other(Why::Other(why)))??;
+    erase(store, waits, &shown.plan, now).map_err(|stop| match stop {
+        // The fact is still there, and these are not.
+        Stop::Other(_) => Stop::Halfway {
+            gone: all.into_iter().cloned().collect(),
+            left: Vec::new(),
+        },
+        stop => stop,
+    })
 }
 
 impl Places<'_> {
-    fn erase(&mut self, found: &Found) -> Result<(), Why> {
-        let done = match &found.item {
+    /// Erases `all`, one by one, if each place is still as it was shown.
+    fn forget(&mut self, shown: &Shown, all: &[&Found]) -> Result<(), Stop> {
+        if find(shown.plan.clone(), self)? != *shown {
+            return Err(Stop::Changed);
+        }
+        let plan = &shown.plan;
+        let has = |text: &mut String| {
+            plan.seek.are_in(text) || plan.heard.iter().any(|heard| text.contains(heard))
+        };
+        self.last.take_if(has);
+        for (n, found) in all.iter().enumerate() {
+            if !self.erase(found) {
+                let these = |some: &[&Found]| some.iter().map(|&found| found.clone()).collect();
+                return Err(Stop::Halfway {
+                    gone: these(&all[..n]),
+                    left: these(&all[n..]),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn erase(&mut self, found: &Found) -> bool {
+        match &found.item {
             Item::Command(id) => self.history.forget_command(*id).is_ok(),
             Item::Dictation(id) => self.history.delete_item(*id).is_ok(),
             Item::Question(id) => self.history.delete_turn(*id).is_ok(),
             Item::Sample(name) => self.samples.delete_named(name).is_ok(),
             // Another thread may write to the to-dos at any time, so this one is compared again.
-            Item::Todo(id) => match self.tasks.remove_as(*id, &found.whole) {
-                Ok(false) => {
-                    let why = "Not finished: a to-do changed meanwhile, so the fact is still there";
-                    return Err(Why::Other(why.to_owned()));
-                }
-                done => done.is_ok(),
-            },
-        };
-        if done {
-            return Ok(());
+            Item::Todo(id) => self.tasks.remove_as(*id, &found.whole).unwrap_or(false),
         }
-        let why = "Not finished: something could not be deleted, so the fact is still there";
-        Err(Why::Other(why.to_owned()))
     }
 }
 

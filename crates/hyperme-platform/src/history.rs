@@ -236,6 +236,11 @@ fn system_now_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
+/// How long a sound file of this many bytes is.
+pub(crate) fn sound_ms(bytes: u64) -> u64 {
+    bytes.saturating_sub(HEADER_BYTES) * 1000 / (u64::from(SAMPLE_RATE) * 2)
+}
+
 /// A WAV header for `data_bytes` of 24 kHz mono PCM16.
 pub(crate) fn wav_header(data_bytes: u32) -> [u8; HEADER_BYTES as usize] {
     let mut h = [0u8; HEADER_BYTES as usize];

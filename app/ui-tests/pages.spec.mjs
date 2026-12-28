@@ -4330,7 +4330,7 @@ const mockKnowledge = (page, more = {}) => page.addInitScript((more) => {
   const waits = (fact, words, said, asks, extra = {}) => ({ page: null, said, source: chat(27), asks, private: false, of_you: false, ...extra, seen: seen(fact, words, extra.page ? 'p1' : null, extra.seen) });
   const learned = (fact, words, page, when, extra = {}) => ({ seen: seen(fact, words, 'p1'), at_ms: when, page, state: 'current', private: false, stays_out: false, said: words.toLowerCase(), source: chat(27), chat: null, names: [], replaced: null, ...extra });
   const state = {
-    closed: null, more: false, unread: 0, missing: [],
+    closed: null, more: false, unread: 0, missing: [], not_gone: [],
     pages: [{ id: 'alex1', name: 'Alex Example' }, { id: 'alex2', name: 'Alex Sample' }, { id: 'acme', name: 'Acme' }],
     waiting: [
       waits('w1', 'Kim Sample signs the offer', 'is it Kim Sample who signs the offer on Friday', { what: 'who_is', name: 'Kim Sample', kinds: ['person', 'company', 'project'] }),
@@ -4405,6 +4405,15 @@ const mockKnowledge = (page, more = {}) => page.addInitScript((more) => {
     },
     knowledge_left: null,
     knowledge_reveal: null,
+    knowledge_forget_card: () => structuredClone(window.__forget.card),
+    // What the next yes says, or, with `wait`, once the test lets it.
+    knowledge_forget: async () => {
+      if (window.__forget.wait) await new Promise((go) => (window.__forget.go = go));
+      const says = window.__forget.says;
+      if (says.says === 'forgotten' || says.says === 'still') state.learned = state.learned.filter((f) => f.seen.fact !== 'l2');
+      return structuredClone(says);
+    },
+    knowledge_forget_close: null,
   };
 }, more);
 const asked = (page, cmd) => page.evaluate((cmd) => window.__mockInvokes.filter((c) => c.cmd === cmd).map((c) => c.args), cmd);
@@ -4644,7 +4653,7 @@ test('knowledge-says-in-a-search', async ({ page }) => {
   const says = (what) => page.evaluate((what) => (window.__knowledgeSays = what), what);
 
   // Crossed out far down, then a search made and cleared: its Undo is still there.
-  await button(page, 'Show more').click();
+  await page.getByRole('button', { name: 'Show more' }).click();
   await learned('old55').click();
   await page.locator('#knowledge-fact').getByRole('button', { name: 'Wrong' }).click();
   await expect(learned('old55')).toContainText('Crossed out');
@@ -4654,7 +4663,7 @@ test('knowledge-says-in-a-search', async ({ page }) => {
   await search.fill('');
   await expect(learned('l2')).toBeVisible();
   await expect(top).toHaveCount(0);
-  await button(page, 'Show more').click();
+  await page.getByRole('button', { name: 'Show more' }).click();
   await expect(learned('old55').getByRole('status').getByRole('button', { name: 'Undo' })).toBeVisible();
 
   // Kept, not on its page yet: when it gets there its Undo stays, and one that fails says so.
@@ -4693,6 +4702,130 @@ test('knowledge-says-in-a-search', async ({ page }) => {
   await expect(waits('w3')).toContainText('You called this wrong before, so it was not kept');
   await learned('l4').getByRole('button', { name: 'Undo' }).click();
   await expect(top).toHaveText('Taken back. It may still stand on: Acme');
+});
+
+// Spec 12, `forget.md`, section 7: AC-91, AC-93, AC-94 and AC-98 on the page.
+const forgetCard = (number, more = {}) => {
+  const part = (what, day = null, ...words) => ({ what, day, words });
+  return {
+    says: 'card',
+    card: {
+      number, again: false, words: 'The launch moves to 20 January', page: 'Website redesign',
+      goes: [part('On the page of Website redesign', null, 'The launch moves to 20 January'), part('How you told it', '2026-11-27', 'remember that the launch moves to 20 January')],
+      choices: [
+        { part: part('The whole question and its answer', '2026-11-18', '… the launch of the redesign moves to 20 January, so when do we …'), place: 'Chat', all: 'the launch of the redesign moves to 20 January, so when do we invite people?\n\nTwo weeks before.' },
+        { part: part('The whole dictation, 5 min, with its sound', '2026-11-26', 'The launch moves to 20 January.'), place: null, all: 'Good morning.\nThe launch moves to 20 January.\nThe rest is as planned.' },
+        { part: part('To-do', '2026-11-27', 'Tell Sam that the launch moves to 20 January'), place: null, all: null },
+      ],
+      stays: [part('What it replaced, in History', null, 'The launch is on 12 January')],
+      notes: ['Not looked for: the same thing said in other words.', 'Meetings are not looked in.'],
+      out_of_reach: ['What was already sent, mails you wrote, backups.', 'Threads of your deep tasks that Claude Code kept.'],
+      ...more,
+    },
+  };
+};
+test('knowledge-forget', async ({ page }) => {
+  await mockKnowledge(page);
+  await page.addInitScript((card) => (window.__forget = { card, says: { says: 'forgotten' } }), forgetCard(3));
+  await open(page, 'home.html#knowledge');
+  const row = page.locator('.press[data-key="l2"]');
+  const sheet = page.locator('#forget');
+  const press = (name) => sheet.getByRole('button', { name, exact: true });
+  const set = (what) => page.evaluate((what) => Object.assign(window.__forget, what), what);
+  const yeses = async () => (await asked(page, 'knowledge_forget')).map(({ number, ticked }) => [number, ticked]);
+  await row.click();
+  await page.locator('#knowledge-fact').getByRole('button', { name: 'Forget…' }).click();
+
+  // AC-91: all of it is named, nothing is ticked, and Cancel has the keyboard.
+  await expect(sheet).toContainText('The whole question and its answer · Chat, 18 November');
+  await expect(sheet).toContainText('The whole dictation, 5 min, with its sound · yesterday');
+  await expect(sheet).toContainText('Threads of your deep tasks that Claude Code kept.');
+  await expect(sheet.getByRole('checkbox', { checked: true })).toHaveCount(0);
+  await expect(press('Choose all')).toHaveCount(0);
+  await expect(press('Cancel')).toBeFocused();
+  await expect(page).toHaveScreenshot('home-forget.png');
+  expect(await layoutProblems(page, '.sheet:has(#forget)')).toEqual([]);
+  await sheet.getByRole('button', { name: 'Show all: The whole question and its answer' }).click();
+  await expect(sheet).toContainText('Two weeks before.');
+
+  // AC-94: Return does not say yes, Esc cancels and leaves the opened fact.
+  await press('Forget').focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(page.locator('#knowledge-fact')).toBeVisible();
+  expect(await yeses()).toEqual([]);
+  expect(await asked(page, 'knowledge_forget_close')).toHaveLength(1);
+
+  // AC-93: something changed. The new card has no tick, and a second click does nothing to it.
+  await page.locator('#knowledge-fact').getByRole('button', { name: 'Forget…' }).click();
+  await set({ says: forgetCard(4, { again: true }) });
+  await sheet.getByRole('checkbox').first().check();
+  await press('Forget').dblclick();
+  await expect(sheet.getByRole('alert')).toHaveText('Something changed. Look again');
+  await expect(sheet.getByRole('checkbox', { checked: true })).toHaveCount(0);
+  await expect(press('Forget')).toBeDisabled();
+  expect(await yeses()).toEqual([[3, [0]]]);
+  await expect(press('Forget')).toBeEnabled();
+
+  // AC-94: while it works, neither Esc nor a click outside closes it.
+  await set({ wait: true, says: { says: 'still', parts: [{ what: '1 to-do', day: '2026-11-27', words: [] }], short: false } });
+  await sheet.getByRole('checkbox').nth(0).check();
+  await sheet.getByRole('checkbox').nth(1).check();
+  await press('Forget').click();
+  await expect(sheet).toHaveAttribute('aria-busy', 'true');
+  await page.keyboard.press('Escape');
+  await page.mouse.click(5, 300);
+  await expect(press('Cancel')).toBeDisabled();
+  await page.evaluate(() => window.__forget.go());
+
+  // AC-98: one was left, so it does not say "Forgotten" alone.
+  await expect(sheet.getByRole('status')).toHaveText('Forgotten from your knowledge');
+  await expect(sheet.getByRole('listitem')).toHaveText(['1 to-do, today']);
+  expect((await yeses())[1]).toEqual([4, [0, 1]]);
+  await expect(page).toHaveScreenshot('home-forget-still.png');
+  await press('Done').click();
+  await expect(sheet).toHaveCount(0);
+  await expect(page.locator('#knowledge-fact')).toHaveCount(0);
+  await expect(row).toHaveCount(0);
+});
+
+// R-127, R-128, R-129: each other end, and the page's own line while a page still has the fact.
+test('knowledge-forget-not-all', async ({ page }) => {
+  await mockKnowledge(page, { not_gone: [{ fact: 'l2', page: 'Acme', again: true }, { fact: 'gone', page: 'Beta Studio', again: false }] });
+  await page.addInitScript((card) => (window.__forget = { card }), forgetCard(1, { choices: Array(4).fill(forgetCard(1).card.choices[2]) }));
+  await open(page, 'home.html#knowledge', { width: 720, height: 480 });
+  const lines = page.locator('#page-knowledge > [role="alert"]');
+  await expect(lines).toHaveText([/Not all was forgotten: the page of Acme still has it\s*Look again/, /Not all was forgotten: the page of Beta Studio still has it\s*Show in Finder/]);
+  await expect(page).toHaveScreenshot('home-forget-line.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  const sheet = page.locator('#forget');
+  const press = (name) => sheet.getByRole('button', { name, exact: true });
+  const ends = async (says) => {
+    await page.evaluate((says) => (window.__forget.says = says), says);
+    await press('Forget').click();
+  };
+  await lines.first().getByRole('button', { name: 'Look again' }).click();
+  await press('Choose all').click();
+  await expect(sheet.getByRole('checkbox', { checked: true })).toHaveCount(4);
+  // However long the card is, its buttons are in sight.
+  await expect(press('Forget')).toBeInViewport();
+  await expect(page).toHaveScreenshot('home-forget-small.png');
+  await ends({ says: 'not_all', pages: [{ what: 'The page of Acme', day: null, words: ['The launch moves to 20 January'] }], again: true, still: [] });
+  await expect(sheet.getByRole('alert')).toHaveText('Not all was forgotten');
+  await expect(sheet).toContainText('The page of Acme');
+  await expect(sheet).not.toContainText('Forgotten');
+  await press('Look again').click();
+  await ends({ says: 'halfway', why: 'The dictation could not be deleted', gone: [{ what: '1 chat', day: '2026-11-18', words: [] }], left: [{ what: '1 dictation with its sound', day: null, words: [] }, { what: '1 to-do', day: null, words: [] }], learned: true });
+  await expect(sheet).toContainText('The dictation could not be deleted');
+  await expect(sheet.getByRole('listitem')).toHaveText(['1 chat, 18 November', '1 dictation with its sound', '1 to-do']);
+  await expect(sheet).toContainText('The fact is still in your knowledge.');
+  await expect(page).toHaveScreenshot('home-forget-halfway.png');
+  await press('Look again').click();
+  await ends({ says: 'no', why: 'The page of Acme cannot be read', by_hand: true });
+  await expect(sheet.getByRole('alert')).toHaveText('The page of Acme cannot be read');
+  await press('Show in Finder').click();
+  expect(await asked(page, 'knowledge_reveal')).toHaveLength(1);
 });
 
 // The smallest Home, with long words; and an error is said in the open fact, not behind it.

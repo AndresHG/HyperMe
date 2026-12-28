@@ -3,17 +3,20 @@
 
 mod kb_home;
 
+use std::cell::RefCell;
+
 use hyperme_core::config::Retention;
 use hyperme_core::knowledge::remember::Told;
 use hyperme_core::samples::{SampleFacts, Samples};
 use hyperme_core::tasks::{NewTask, Source, TaskStore, TaskUpdate};
 use hyperme_core::traits::History;
-use hyperme_platform::forgetting::everywhere::{Found, Item, Places, Shown, forget, look};
+use hyperme_platform::forgetting::Stop;
+use hyperme_platform::forgetting::everywhere::{Found, Item, Open, Places, Shown, forget, look};
 use hyperme_platform::history::{
     ChatSettings, CommandOutcome, HistorySettings, MailRef, NewCommand, SqliteHistory,
 };
 use hyperme_platform::knowledge_store::KnowledgeStore;
-use hyperme_platform::remembering::{Answer, Moment, Why, tell, undo};
+use hyperme_platform::remembering::{Answer, Moment, tell, undo};
 use hyperme_platform::sample_store::SampleStore;
 use hyperme_platform::task_store::SqliteTaskStore;
 use kb_home::{AT, Home, MIXED, TEXT, files, home, no_byte_of};
@@ -39,8 +42,19 @@ struct All {
     history: SqliteHistory,
     samples: SampleStore,
     tasks: SqliteTaskStore,
+    /// The last dictation, in the app's memory.
+    last: Option<String>,
     /// What the last fact changed, for its Undo.
     changes: Vec<String>,
+}
+
+/// All the places, open to one at a time.
+struct Desk<'a>(RefCell<Places<'a>>);
+
+impl Open for Desk<'_> {
+    fn places<T>(&self, work: impl FnOnce(&mut Places<'_>) -> T) -> Result<T, String> {
+        Ok(work(&mut self.0.borrow_mut()))
+    }
 }
 
 impl All {
@@ -64,6 +78,7 @@ impl All {
             history,
             samples,
             tasks,
+            last: None,
             changes: Vec::new(),
         }
     }
@@ -156,23 +171,25 @@ impl All {
     }
 
     fn look(&mut self, fact: &str) -> Shown {
-        let places = Places {
+        let desk = Desk(RefCell::new(Places {
             history: &mut self.history,
             samples: &mut self.samples,
             tasks: &self.tasks,
-        };
+            last: &mut self.last,
+        }));
         let (folder, waits) = (&mut self.home.folder(), &mut self.home.store());
-        look(folder, waits, &places, fact, at(NOW)).unwrap()
+        look(folder, waits, &desk, fact, at(NOW)).unwrap()
     }
 
-    fn forget(&mut self, shown: &Shown, chosen: &[Item]) -> Result<Vec<String>, Why> {
-        let mut places = Places {
+    fn forget(&mut self, shown: &Shown, chosen: &[Item]) -> Result<Vec<String>, Stop> {
+        let desk = Desk(RefCell::new(Places {
             history: &mut self.history,
             samples: &mut self.samples,
             tasks: &self.tasks,
-        };
+            last: &mut self.last,
+        }));
         let (folder, waits) = (&mut self.home.folder(), &mut self.home.store());
-        forget(folder, waits, &mut places, shown, chosen, at(NOW))
+        forget(folder, waits, &desk, shown, chosen, at(NOW))
     }
 
     fn command_row(&self, id: i64) -> hyperme_platform::history::CommandRow {
@@ -418,14 +435,15 @@ async fn a_folder_of_another_mac() {
     let (fact, spoken, command) = all.remembers(HEARD, FACT);
     let shown = all.look(&fact);
     let mut folder = KnowledgeStore::new(all.home.0.join("kb"), "other-mac");
-    let mut places = Places {
+    let desk = Desk(RefCell::new(Places {
         history: &mut all.history,
         samples: &mut all.samples,
         tasks: &all.tasks,
-    };
+        last: &mut all.last,
+    }));
     let chosen = [Item::Dictation(spoken)];
     let waits = &mut all.home.store();
-    forget(&mut folder, waits, &mut places, &shown, &chosen, at(NOW)).unwrap_err();
+    forget(&mut folder, waits, &desk, &shown, &chosen, at(NOW)).unwrap_err();
     assert!(all.home.page(PAGE).contains(FACT));
     assert_eq!(all.command_row(command).said.as_deref(), Some(HEARD));
     assert!(all.history.item(spoken).unwrap().is_some());
@@ -560,7 +578,7 @@ async fn a_folder_that_cannot_be_read() {
     let done = all.forget(&shown, &items(&shown));
     mode(0o700);
     let why = "Not forgotten: the ground truth folder cannot be read";
-    assert_eq!(done, Err(Why::Other(why.to_owned())));
+    assert_eq!(done.unwrap_err().to_string(), why);
     assert!(all.home.page(PAGE).contains(FACT));
     assert_eq!(all.command_row(command).said.as_deref(), Some(HEARD));
 }

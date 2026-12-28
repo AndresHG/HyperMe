@@ -96,6 +96,8 @@ tests="$tests remember_not_in_their_folder remember_unknown_name remember_a_fact
 tests="$tests learning_is_off learn_from_a_question"
 # Spec 12 AC-83: the Knowledge page, on the fact that the test before it left waiting.
 tests="$tests knowledge_page"
+# Spec 12 AC-96 and AC-97: Forget, on a fact of its own that was told, asked about and dictated.
+tests="$tests forget_everywhere"
 # #1146: a key saved on the Language model page keeps its Works line, in a start of its own
 # (`keysave`, Automatic's config as `auto`'s) whose scored stand-in has no key until the test
 # saves it: no other start's test then sees that key.
@@ -1851,6 +1853,8 @@ a_setting_reaches_the_config() {
 LEARN_QUIET_S=10
 LEARN_OFF="runs the night shift"
 LEARN_FACT="leads the design team"
+FORGET_WORD="cello"
+FORGET_FACT="plays the $FORGET_WORD"
 # learn_sent: every request that asks a model for facts, one JSON string a line; fails when the rig
 # gave no answer.
 learn_sent() { rig_get /rig/said | jq -ec '[.[][][] | select(contains("save_facts"))] | (length, .[])' 2> /dev/null; }
@@ -1982,6 +1986,69 @@ knowledge_page() {
   gone_home
   report knowledge_page "$why"
 }
+
+# forget_kept: the files of the app that have the word no other test says, by their names.
+forget_kept() { grep -rlaiF "$FORGET_WORD" "${data_dir:-$work/data}" "$work/knowledge/logs" 2> /dev/null; }
+forget_dictated() { [ "$(sql "SELECT count(*) FROM dictations WHERE state = 'done' AND instr(text, '$FORGET_WORD') > 0")" -ge 1 ] 2> /dev/null; }
+# forget_press <button> [all]: presses it in Forget's sheet, with every box ticked first.
+forget_press() {
+  [ "$(js home "const s = document.querySelector('#forget');
+    if ('${2:-}') s?.querySelectorAll('input[type=checkbox]').forEach(b => b.checked || b.click());
+    const b = s && [...s.querySelectorAll('button')].find(b => b.innerText.trim() === '$1' && !b.disabled);
+    if (b) b.click(); return !!b")" = true ]
+}
+# forget_open: opens the fact on the Knowledge page, and Forget's card from it.
+forget_open() {
+  js home "location.hash = '#knowledge'; return true" > /dev/null
+  until_n 15 page_has home "$FORGET_WORD" || return 1
+  js home "[...document.querySelectorAll('.press[data-key]')].find(r => r.innerText.includes('$FORGET_WORD'))?.click(); return true" > /dev/null
+  until_n 5 page_has home "If it is not right" || return 1
+  js home "[...document.querySelectorAll('#knowledge-fact button')].find(b => b.innerText.trim() === 'Forget…')?.click(); return true" > /dev/null
+  until_n 10 page_has home "This cannot be undone"
+}
+# AC-96 and AC-97: with the card of "remember" on screen Forget is refused and the fact stays; then,
+# with all ticked, no file of the app has its word.
+forget_everywhere() {
+  local why="" page="people/Alex Example.md" left
+  remember_said "Hyper, remember that Alex Example $FORGET_FACT"
+  if ! until_n 15 known_has "$page" "- $FORGET_FACT" || ! until_n 5 page_has pill "Remembered"; then
+    why="it was not remembered: $(pill_text)"
+  elif ! open_home home || ! forget_open; then
+    why="no card of Forget: $(js home 'return document.body.innerText.slice(0, 300)')"
+  elif ! page_has pill "Remembered"; then
+    why="the card of remember went before Forget was pressed"
+  elif ! forget_press Forget || ! until_n 10 page_has home "Close the card of your last command first"; then
+    why="Forget was not refused with the card of remember on screen: $(js home 'return document.querySelector("#forget")?.innerText')"
+  elif ! known_has "$page" "$FORGET_FACT"; then
+    why="a Forget that was refused took it off its page"
+  fi
+  if home_is_open; then gone_home; fi
+  clear_pill
+  if [ -z "$why" ]; then
+    if ! learn_question "$FORGET_FACT"; then
+      why="the question had no answer in Chat: $(pill_text)"
+    elif ! key_pressed || ! until_n 60 forget_dictated; then
+      why="no dictation with it in History"
+    elif ! open_home home || ! forget_open; then
+      why="no second card of Forget: $(js home 'return document.body.innerText.slice(0, 300)')"
+    else
+      shot home forget-card
+      if ! page_has home "The whole question and its answer" || ! page_has home "The whole dictation"; then
+        why="the card does not name the chat and the dictation: $(js home 'return document.querySelector("#forget").innerText')"
+      elif ! forget_press Forget all || ! until_n 20 forget_said; then
+        why="it did not say Forgotten: $(js home 'return document.querySelector("#forget")?.innerText')"
+      else
+        shot home forget-done
+        left=$(forget_kept)
+        if [ -n "$left" ]; then why="its word is still in: $(echo "$left" | tr '\n' ' ')"; fi
+      fi
+    fi
+    if home_is_open; then gone_home; fi
+  fi
+  clear_pill
+  report forget_everywhere "$why"
+}
+forget_said() { [ "$(js home 'return document.querySelector("#forget h2")?.innerText')" = '"Forgotten"' ]; }
 
 # M-9 of docs/results/0-3-1-hands-on-steps.md, typed in the quick sheet's box: a question after
 # the name is asked in Chat without the name, in the store and on the page; the answer is the
@@ -10594,7 +10661,7 @@ start_of() {
     a_long_dictation_is_pasted_in_paragraphs) echo paragraphs ;;
     a_saved_key_keeps_its_works_line) echo keysave ;;
     remember_not_in_their_folder | remember_unknown_name | remember_a_fact | remember_something_private) echo knowledge ;;
-    learning_is_off | learn_from_a_question | knowledge_page) echo knowledge ;;
+    learning_is_off | learn_from_a_question | knowledge_page | forget_everywhere) echo knowledge ;;
     privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
     a_spoken_command_reaches_only_the_commands_host | the_commands_model_is_set_under_advanced) echo auto ;;
     the_selected_text_goes_only_when_the_words_refer_to_it) echo selected ;;

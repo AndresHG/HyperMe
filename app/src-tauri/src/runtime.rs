@@ -6048,6 +6048,21 @@ pub fn history_enabled(app: &AppHandle) -> bool {
     lock(app).history_enabled
 }
 
+/// Runs `work` on the history store and on the last dictation as it is kept to paste it again, for
+/// Forget (spec 12, `forget.md`, R-130).
+pub fn with_history_and_last<T>(
+    app: &AppHandle,
+    work: impl FnOnce(&mut SqliteHistory, &mut Option<String>) -> T,
+) -> Result<T, String> {
+    let history = lock(app).history.clone();
+    let mut inner = history.lock().unwrap_or_else(PoisonError::into_inner);
+    let HistoryInner { store, last_text } = &mut *inner;
+    let store = store
+        .as_mut()
+        .ok_or_else(|| "History is not available yet".to_owned())?;
+    Ok(work(store, last_text))
+}
+
 /// Runs `change` on the history store, for Home's actions.
 pub fn with_history_mut<T>(
     app: &AppHandle,

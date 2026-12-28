@@ -141,6 +141,17 @@ pub struct KnowledgeView {
     pages: Vec<KnownPage>,
     unread: usize,
     missing: Vec<String>,
+    not_gone: Vec<NotForgotten>,
+}
+
+/// A forgotten fact that can still be read somewhere.
+#[derive(Serialize, specta::Type)]
+pub struct NotForgotten {
+    fact: String,
+    /// The name of the page. `None` when only HyperMe's own log has it.
+    page: Option<String>,
+    /// It can be forgotten again.
+    again: bool,
 }
 
 /// The answer to a row that waits.
@@ -359,7 +370,7 @@ fn did(did: Did) -> ClickDid {
 }
 
 /// Off the app's own threads: it reads files, and waits for whatever else is at the folder.
-async fn away<T: Send + 'static>(
+pub(crate) async fn away<T: Send + 'static>(
     app: AppHandle,
     work: impl FnOnce(&Here, &mut Held) -> Result<T, page::Why> + Send + 'static,
 ) -> Result<T, String> {
@@ -407,6 +418,15 @@ pub async fn knowledge_view(
         pages: pages.map(|page| known((page.name, page.id))).collect(),
         unread: all.unread,
         missing: all.missing,
+        not_gone: all
+            .not_gone
+            .into_iter()
+            .map(|one| NotForgotten {
+                fact: one.fact,
+                page: one.page,
+                again: one.again,
+            })
+            .collect(),
     })
 }
 

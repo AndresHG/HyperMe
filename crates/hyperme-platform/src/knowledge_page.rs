@@ -46,6 +46,18 @@ pub struct Page {
     pub unread: usize,
     /// Pages that are not in the folder, by name.
     pub missing: Vec<String>,
+    /// What was forgotten and can still be read somewhere (R-128).
+    pub not_gone: Vec<Still>,
+}
+
+/// A forgotten fact that is still on a page.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Still {
+    pub fact: String,
+    /// The name of the page. `None` when only HyperMe's own log has it.
+    pub page: Option<String>,
+    /// It is in Learned, so it can be forgotten again. Otherwise the line goes only by hand.
+    pub again: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -192,6 +204,8 @@ pub enum What {
 pub struct Held {
     last: u32,
     all: HashMap<u32, Back>,
+    /// The card of Forget, while it is open.
+    pub(crate) card: Option<crate::forgetting::card::OnScreen>,
 }
 
 enum Back {
@@ -218,7 +232,7 @@ macro_rules! no_words {
     )*};
 }
 no_words!(
-    Page, Named, Seen, Waiting, Asks, Learned, Side, Say, Do, Held
+    Page, Still, Named, Seen, Waiting, Asks, Learned, Side, Say, Do, Held
 );
 
 /// The pages have people's names: only how many (R-79).
@@ -244,25 +258,36 @@ impl Did {
 
 impl Held {
     fn add(&mut self, back: Back) -> u32 {
-        self.last += 1;
-        self.all.insert(self.last, back);
-        self.last
+        let number = self.number();
+        self.all.insert(number, back);
+        number
     }
 
-    /// The page was left, or something was forgotten.
+    /// The page was left.
     pub fn clear(&mut self) {
         self.all.clear();
+        self.card = None;
+    }
+
+    /// Something was forgotten: nothing may bring it back (R-130).
+    pub(crate) fn drop_undos(&mut self) {
+        self.all.clear();
+    }
+
+    pub(crate) fn number(&mut self) -> u32 {
+        self.last += 1;
+        self.last
     }
 }
 
 /// The moment and the user's day.
-struct Now {
+pub(crate) struct Now {
     at: String,
     today: String,
 }
 
 impl Now {
-    fn of(app: &impl App) -> Self {
+    pub(crate) fn of(app: &impl App) -> Self {
         let now = app.now();
         let day = OffsetDateTime::from(now).to_offset(app.offset_at(now));
         Self {
@@ -271,7 +296,7 @@ impl Now {
         }
     }
 
-    fn moment(&self) -> Moment<'_> {
+    pub(crate) fn moment(&self) -> Moment<'_> {
         Moment {
             at: &self.at,
             today: &self.today,
@@ -280,7 +305,7 @@ impl Now {
 }
 
 /// One turn at the folder. `None` when it was never made.
-fn turn<T>(
+pub(crate) fn turn<T>(
     app: &impl App,
     work: impl FnOnce(&mut IntakeStore, &mut KnowledgeStore) -> Result<T, Why>,
 ) -> Result<Option<T>, Why> {
@@ -291,7 +316,7 @@ fn turn<T>(
         .map(Some)
 }
 
-fn not_there() -> Why {
+pub(crate) fn not_there() -> Why {
     Why::Other("The knowledge folder is not there".to_owned())
 }
 
@@ -331,8 +356,10 @@ pub fn open(app: &impl App) -> Result<Page, Why> {
 fn read<D: Disk>(
     app: &impl App,
     store: &IntakeStore,
-    folder: &KnowledgeStore<D>,
+    folder: &mut KnowledgeStore<D>,
 ) -> Result<Page, Why> {
+    let not_gone = folder.not_gone()?;
+    let folder = &*folder;
     let now = Folder::read(folder)?;
     let mut waiting = store.waiting()?;
     // Stable: the oldest first among those that matter as much.
@@ -342,6 +369,12 @@ fn read<D: Disk>(
     let rows = learned::list(folder)?;
     let settled = folder.both()?;
     let missing = missing(folder, &now)?;
+    let not_gone = not_gone.into_iter().map(|one| Still {
+        again: rows.iter().any(|row| row.fact == one.fact),
+        fact: one.fact,
+        page: one.path.map(|path| file(&path)),
+    });
+    let not_gone = not_gone.collect();
     // Without History no fact has a link to its chat, and all the rest is as it is.
     let chats = chats(app).unwrap_or_default();
     Ok(now.with(&HashSet::new(), &[], |base| {
@@ -370,6 +403,7 @@ fn read<D: Disk>(
             pages,
             unread,
             missing,
+            not_gone,
         }
     }))
 }
