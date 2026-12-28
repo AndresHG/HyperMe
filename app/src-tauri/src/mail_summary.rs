@@ -169,6 +169,12 @@ pub fn forget(alive: impl Fn(i64) -> bool) {
     memory.approved.retain(|thread, _| alive(*thread));
 }
 
+/// The last draft of a thread goes when it `has` what was forgotten (spec 12 R-130), or the next
+/// follow-up would send it to the model again.
+pub fn forget_drafts(has: &dyn Fn(&str) -> bool) {
+    memory().drafts.retain(|_, (_, draft)| !has(&draft.text));
+}
+
 // --- Cards -----------------------------------------------------------------------------------
 
 /// The choice card when several threads fit (R-21, spec 27 R-24): each by sender and subject,
@@ -960,6 +966,17 @@ mod tests {
             account: "google:work".to_owned(),
             thread: "t-7".to_owned(),
         }
+    }
+
+    /// Spec 12 AC-97: a follow-up in a mail chat sends no draft that holds what was forgotten, whatever
+    /// was ticked; the draft of another chat stays.
+    #[test]
+    fn a_draft_with_what_was_forgotten_goes() {
+        shown(9_101, &alex(), "Hi Alex, Ana runs the support team.");
+        shown(9_102, &sam(), "Hi Sam, Friday works.");
+        forget_drafts(&|text| text.contains("runs the support team"));
+        assert!(last_draft(9_101, &alex()).is_none());
+        assert!(last_draft(9_102, &sam()).is_some());
     }
 
     /// AC-15 (R-24, R-20b): the last draft shown is kept in memory per thread; a save stays

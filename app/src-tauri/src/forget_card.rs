@@ -160,6 +160,7 @@ impl App for Here {
         // First, so that no Retry is left to press.
         runtime::close_cards_saying(app, has);
         crate::quick_panel::mac::forget(app, has);
+        crate::mail_summary::forget_drafts(has);
         // The traces of what is gone go with it.
         if let Err(why) = runtime::with_history_mut(app, |_| Ok(())) {
             tracing::warn!("the traces of what was forgotten: {why}");
