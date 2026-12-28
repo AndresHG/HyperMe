@@ -2264,20 +2264,45 @@ invented_sound_only() {
 }
 expect 0 "#1630: the sound that goes out is of the meeting with tones, for three days" invented_sound_only
 # A stand-in's voice is a program's sound: its opposite takes it out of the Mac's, and the microphone keeps it.
-# shellcheck disable=SC2016 # the script's own line
-voice_mirrored() { grep -A6 '^live_speak()' "$here/scripts/rig-live-meetings.sh" | grep -q -- '--device "BlackHole 16ch" --channel 3 ${live_mirror:+--mirror "$live_mirror"}' && grep -qx 'live_mirror="BlackHole 2ch"' "$here/scripts/rig-live-meetings.sh"; }
-expect 0 "#1630: the voice is sent with its opposite" voice_mirrored
-# With no sound from the two devices together, the other five checks are still worth their Mac.
-listened() { # <times that it hears both sides, from the end: 0 never, 1 the second time only, 2 the first>
-  local n=0 live_mirror=x live_dir="$scratch/listened"
+# best_of <what the program that listens hears at each try: the microphone's dB, the Mac's>
+best_of() {
+  local tries=0 live_mirror=x live_dir="$scratch/best" all=("$@") status
+  rm -rf "$scratch/best"
   mkdir -p "$live_dir"
-  eval "live_listen() { n=\$((n + 1)); [ $1 = 2 ] || { [ $1 = 1 ] && [ -z \"\$live_mirror\" ]; }; }"
-  live_listen_twice > /dev/null; echo "$? $n '$live_mirror'"
+  echo "ready ${asks-none}" > "$live_dir/looks.txt"
+  live_listen() {
+    local i me system
+    read -r me system <<< "${all[$tries]}"
+    tries=$((tries + 1))
+    for i in 1 2 3 4 5 6; do
+      echo "{\"ev\":\"tones\",\"side\":\"mic\",\"db\":{\"440\":-160,\"880\":$me}}"
+      echo "{\"ev\":\"tones\",\"side\":\"system\",\"db\":{\"440\":-14,\"880\":$([ "$i" = 1 ] && echo -30 || echo "$system")}}"
+    done > "$live_dir/ear.jsonl"
+    live_heard "$live_dir/ear.jsonl" > /dev/null
+  }
+  live_listen_best > "$live_dir/said"
+  status=$?
+  echo "$status $tries '$live_mirror' $(grep -c 'THE VOICE IS IN' "$live_dir/said")"
 }
-listened_is() { [ "$(listened "$1")" = "$2" ]; }
-expect 0 "#1630: heard at once, the voice keeps its opposite" listened_is 2 "0 1 'x'"
-expect 0 "#1630: heard only without it, the run goes on without it" listened_is 1 "0 2 ''"
-expect 0 "#1630: never heard, there is no run" listened_is 0 "1 2 ''"
+best_is() { local want=$1 got; shift; got=$(best_of "$@"); [ "$got" = "$want" ] || { echo "$got"; return 1; }; }
+expect 0 "#1630: an opposite that takes the voice out is kept" best_is "0 1 '--mirror-by 0.125' 0" "-38 -90"
+expect 0 "#1630: one that leaves it louder is not" best_is "0 2 '--mirror-by 0.125 --loose' 0" "-38 -21" "-38 -60"
+expect 0 "#1630: the last level is tried too, also after one that the microphone does not hear" best_is "0 3 '--mirror-by 1' 0" "-160 -160" "-38 -40" "-38 -51"
+expect 0 "#1630: with none of them the voice stays, and that is said" best_is "0 4 '' 1" "-38 -21" "-38 -49" "-38 -30" "-38 -38"
+expect 0 "#1630: a voice never heard is no run" best_is "1 4 '' 0" "-160 -160" "-160 -160" "-160 -160" "-160 -160"
+asked_once() { local asks="macOS asks for a permission: 1 questions, 0 warnings"; best_is "1 1 '--mirror-by 0.125' 0" "-160 -160" "-38 -90"; }
+expect 0 "#1630: with a question of macOS on the screen nothing is started again" asked_once
+speaks_with() { # <live_mirror>: how the voice is played
+  local live_mirror=$1 live_voice="" live_dir="$scratch/speaks"
+  mkdir -p "$live_dir"
+  printf '#!/bin/bash\nprintf "%%s|" "$@"\n' > "$live_dir/meet" && chmod +x "$live_dir/meet"
+  : > "$live_dir/voice.jsonl"
+  live_speak 880; wait "$live_voice"
+  cat "$live_dir/voice.jsonl"
+}
+speaks_is() { [ "$(speaks_with "$1")" = "call|--tone|880|--device|BlackHole 16ch|--channel|3|$2--secs|2400|" ]; }
+expect 0 "#1630: the voice with its opposite" speaks_is "--mirror-by 0.125 --loose" "--mirror|BlackHole 2ch|--mirror-by|0.125|--loose|"
+expect 0 "#1630: the voice alone" speaks_is "" ""
 beside_no_microphone() { local said; said=$(live_dir="$scratch/beside-ear" pid=77 work=/w GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=macos26; open() { echo "$*"; }; live_beside 45); [[ "$said" == *"/w/bundle/HyperMe Rig Ear.app --args record --secs 45 --tap --skip 77 "* && "$said" != *--mic* ]]; }
 expect 0 "#1630: beside HyperMe it opens no microphone and leaves HyperMe's sounds out" beside_no_microphone
 # The two tools: a stream by another program, one that began before the stretch, and a tone in a file.

@@ -7,12 +7,14 @@
 //   meet default in|out NAME           makes the device whose name starts with NAME the default
 //   meet witness --secs N              which programs use the microphone or play sound: every notice
 //                                      macOS sends, and beside it a reading every 100 ms
-//   meet call --secs N [--mic] [--tone HZ] [--device NAME [--channel N [--mirror NAME]]] [--mute-at S --mute-for S]
+//   meet call --secs N [--mic] [--tone HZ] [--device NAME [--channel N [--mirror NAME [--mirror-by X] [--loose]]]] [--mute-at S --mute-for S]
 //                                      a stand-in for a call app: opens the microphone, plays a tone,
 //                                      on that one channel of the device (from 1), or on all. With
 //                                      --mirror also its opposite, on the last channel of that device:
 //                                      a tap of the Mac's sound mixes the two and hears nothing, while
-//                                      whoever opens the first device as a microphone hears the tone
+//                                      whoever opens the first device as a microphone hears the tone.
+//                                      --mirror-by: how loud the opposite is beside the tone (1);
+//                                      --loose: the two devices' clocks are not brought together
 //   meet record --secs N [--mic] [--mic-at S] [--tap] [--out DIR] [--skip PID] [--listen HZ,HZ]
 //                                      a stand-in for HyperMe: each side to its own WAV, with levels
 //   meet hear LOCALE FILE... [--alone] reads files with Apple's speech detector and recognizer
@@ -92,7 +94,7 @@ func device(named name: String) -> AudioObjectID? {
     ids(system, kAudioHardwarePropertyDevices).first { text($0, kAudioObjectPropertyName).hasPrefix(name) }
 }
 /// Two devices as one that only this program sees: the channels of the first, then those of the second.
-func together(_ first: AudioObjectID, _ second: AudioObjectID) -> AudioObjectID {
+func together(_ first: AudioObjectID, _ second: AudioObjectID, loose: Bool) -> AudioObjectID {
     let uids = [first, second].map { text($0, kAudioDevicePropertyDeviceUID) }
     var both = AudioObjectID(0)
     let s = AudioHardwareCreateAggregateDevice([
@@ -102,7 +104,7 @@ func together(_ first: AudioObjectID, _ second: AudioObjectID) -> AudioObjectID 
         kAudioAggregateDeviceIsPrivateKey: true,
         kAudioAggregateDeviceIsStackedKey: false,
         kAudioAggregateDeviceSubDeviceListKey: uids.enumerated().map {
-            [kAudioSubDeviceUIDKey: $1, kAudioSubDeviceDriftCompensationKey: $0 > 0] as [String: Any]
+            [kAudioSubDeviceUIDKey: $1, kAudioSubDeviceDriftCompensationKey: $0 > 0 && !loose] as [String: Any]
         },
     ] as CFDictionary, &both)
     if s != noErr { fail("two devices as one", s) }
@@ -346,6 +348,7 @@ case "witness":
 case "call":
     let mic = flag("--mic"), hz = value("--tone").flatMap(Double.init), dev = value("--device")
     let channel = value("--channel").flatMap(Int.init), mirror = value("--mirror")
+    let by = Float(value("--mirror-by") ?? "1")!, loose = flag("--loose")
     let muteAt = Double(value("--mute-at") ?? "0")!, muteFor = Double(value("--mute-for") ?? "0")!
     var input: AVAudioEngine?
     if mic { input = try startMic(nil).0 }
@@ -354,7 +357,7 @@ case "call":
         var target = dev.flatMap(device(named:))
         if let mirror, channel != nil, let one = target {
             guard let other = device(named: mirror) else { emit("error", ["at": "no device to mirror on"]); exit(3) }
-            target = together(one, other)
+            target = together(one, other, loose: loose)
             // A device just made is not ready at once.
             try await Task.sleep(for: .milliseconds(500))
         }
@@ -380,13 +383,13 @@ case "call":
                 let x = Float(sin(phase) * 0.2); phase += 2 * .pi * hz / 48000
                 for (c, b) in buffers.enumerated() {
                     let opposite = mirror != nil && c == buffers.count - 1
-                    b.mData!.assumingMemoryBound(to: Float.self)[i] = channel == nil || c == channel! - 1 ? x : opposite ? -x : 0
+                    b.mData!.assumingMemoryBound(to: Float.self)[i] = channel == nil || c == channel! - 1 ? x : opposite ? -x * by : 0
                 }
             }
             return noErr
         }
         player.attach(tone); player.connect(tone, to: channel == nil ? player.mainMixerNode : player.outputNode, format: f)
-        try player.start(); emit("tone_started", ["hz": hz])
+        try player.start(); emit("tone_started", ["hz": hz, "channels": f.channelCount])
         // Choosing a device can stop the engine a moment later.
         try await Task.sleep(for: .seconds(1))
         if !player.isRunning { try player.start(); emit("tone_started_again") }

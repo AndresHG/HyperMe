@@ -252,15 +252,17 @@ live_call_on() {
   live_call=$!
 }
 live_call_off() { [ -n "$live_call" ] && kill "$live_call" 2> /dev/null && wait "$live_call" 2> /dev/null; live_call=""; }
-live_mirror="BlackHole 2ch"
+live_mirror=""
 # live_speak <hz>: that tone into the microphone, until the next. A person's voice is played by no program, and
 # this one is: the tap of every other program heard it on one channel too (run 52295344166). So its opposite
-# goes to the other device, where nobody has a microphone open: in the tap's mix the two are silence.
+# goes to the other device, where nobody has a microphone open: in the tap's mix the two are silence, at the
+# level that live_listen_best finds.
 live_speak() {
   [ -n "$live_voice" ] && kill "$live_voice" 2> /dev/null && wait "$live_voice" 2> /dev/null
   live_voice=""
   [ -n "${1:-}" ] || return 0
-  "$live_dir/meet" call --tone "$1" --device "BlackHole 16ch" --channel 3 ${live_mirror:+--mirror "$live_mirror"} --secs 2400 >> "$live_dir/voice.jsonl" 2>&1 &
+  # shellcheck disable=SC2086 # the level and the clocks are words of their own
+  "$live_dir/meet" call --tone "$1" --device "BlackHole 16ch" --channel 3 ${live_mirror:+--mirror "BlackHole 2ch" $live_mirror} --secs 2400 >> "$live_dir/voice.jsonl" 2>&1 &
   live_voice=$!
 }
 # live_mute <file>: whether the Mac's sound is muted, five times a second for 6 s.
