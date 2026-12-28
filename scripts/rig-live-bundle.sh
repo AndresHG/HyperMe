@@ -209,26 +209,31 @@ live_prepare() {
   for id in "$LIVE_BUNDLE_ID" "$LIVE_EAR_ID"; do live_allowed "$id" "/$tcc" "$HOME/$tcc" || return 1; done
   live_listen_best
 }
-# live_quiet <log of `meet record`>: whether the user's tone is not in the Mac's sound, at -50 dB as tones.py has
-# it, in any second but the first, of 4 at least.
+# live_quiet <log of `meet record`>: whether the user's tone is not in the Mac's sound in any second but the
+# first, of 4 at least. -56 dB: below the -50 of tones.py, since the voice starts again for the meeting.
 live_quiet() {
-  jq -se --arg hz "$LIVE_ME" '[.[] | select(.ev == "tones" and .side == "system") | .db[$hz]][1:] | length >= 4 and all(.[]; . != null and . <= -50)' "$1" > /dev/null 2>&1
+  jq -se --arg hz "$LIVE_ME" '[.[] | select(.ev == "tones" and .side == "system") | .db[$hz]][1:] | length >= 4 and all(.[]; . != null and . <= -56)' "$1" > /dev/null 2>&1
 }
 # live_listen_best: how the voice's opposite is played, by what the program that listens hears, before HyperMe
 # starts. A tap takes the mean of a device's channels (run 52295344166: one of 16 at -38 dB, both of 2 at
 # -14), so 2/16 as loud should be right; 1 if macOS takes the two devices as one. With none of them the
 # voice stays in the Mac's sound: the check of each side's own file is red then, and the others are measured.
 live_listen_best() {
-  local try n=0
+  local try heard n=0
   for try in "--mirror-by 0.125" "--mirror-by 0.125 --loose" "--mirror-by 1" ""; do
     n=$((n + 1))
     # shellcheck disable=SC2034 # live_speak reads it
     live_mirror=$try
-    if live_listen; then
+    heard=yes
+    live_listen || heard=no
+    if grep -qv ' none$' "$live_dir/looks.txt"; then
+      echo "nothing is started again: $(grep -v ' none$' "$live_dir/looks.txt" | tail -1)"
+      return 1
+    fi
+    if [ "$heard" = yes ]; then
       if live_quiet "$live_dir/ear.jsonl"; then echo "the voice is only in the microphone, with '$try'"; return 0; fi
       if [ -z "$try" ]; then echo "THE VOICE IS IN THE MAC'S SOUND TOO: nothing took it out"; return 0; fi
-    elif [ -z "$try" ] || grep -qv ' none$' "$live_dir/looks.txt"; then
-      # Not heard at all; or macOS asks something, and then nothing is started again.
+    elif [ -z "$try" ]; then
       return 1
     fi
     mv "$live_dir/ear.jsonl" "$live_dir/ear-$n.jsonl" 2> /dev/null

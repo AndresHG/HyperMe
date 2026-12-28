@@ -2287,11 +2287,14 @@ best_of() {
 best_is() { local want=$1 got; shift; got=$(best_of "$@"); [ "$got" = "$want" ] || { echo "$got"; return 1; }; }
 expect 0 "#1630: an opposite that takes the voice out is kept" best_is "0 1 '--mirror-by 0.125' 0" "-38 -90"
 expect 0 "#1630: one that leaves it louder is not" best_is "0 2 '--mirror-by 0.125 --loose' 0" "-38 -21" "-38 -60"
-expect 0 "#1630: the last level is tried too, also after one that the microphone does not hear" best_is "0 3 '--mirror-by 1' 0" "-160 -160" "-38 -40" "-38 -51"
+expect 0 "#1630: the last level is tried too, also after one that the microphone does not hear" best_is "0 3 '--mirror-by 1' 0" "-160 -160" "-38 -51" "-38 -57"
 expect 0 "#1630: with none of them the voice stays, and that is said" best_is "0 4 '' 1" "-38 -21" "-38 -49" "-38 -30" "-38 -38"
 expect 0 "#1630: a voice never heard is no run" best_is "1 4 '' 0" "-160 -160" "-160 -160" "-160 -160" "-160 -160"
 asked_once() { local asks="macOS asks for a permission: 1 questions, 0 warnings"; best_is "1 1 '--mirror-by 0.125' 0" "-160 -160" "-38 -90"; }
 expect 0 "#1630: with a question of macOS on the screen nothing is started again" asked_once
+asked_and_heard() { local asks="macOS asks for a permission: 1 questions, 0 warnings"; best_is "1 1 '--mirror-by 0.125' 0" "-38 $1" "-38 -90"; }
+expect 0 "#1630: nor when both sides were heard" asked_and_heard -21
+expect 0 "#1630: nor is a run begun with it, however good the sound" asked_and_heard -90
 speaks_with() { # <live_mirror>: how the voice is played
   local live_mirror=$1 live_voice="" live_dir="$scratch/speaks"
   mkdir -p "$live_dir"
