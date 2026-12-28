@@ -30,7 +30,7 @@ on:
         description: Seconds between a copy's start and its count, on both sides (120 with meetings, whose look for a call tries again for about a minute on a Mac that cannot list what makes sound)
         default: "30"
       todos:
-        description: To-dos with a time in the store of both sides, none due during the rounds (spec 1291, AC-34)
+        description: To-dos with a time in a store of each side's own, none due during the rounds (spec 1291, AC-34)
         default: "0"
 
 permissions:

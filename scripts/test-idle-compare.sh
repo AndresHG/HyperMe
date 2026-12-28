@@ -1,7 +1,7 @@
 #!/bin/sh
 # `pass` and `fail` only print and count, and `pass` cannot fail, so `test && pass || fail` is an
-# if-then-else here.
-# shellcheck disable=SC2015
+# if-then-else here. Commands in single quotes are run later, by the shell a test starts (store_case).
+# shellcheck disable=SC2015,SC2016
 # T-9 AC-3: scripts/idle-compare.sh, given stand-in bundles of each kind and stand-in samples,
 # refuses what it must refuse, and is red only when the after build is worse beyond the measured
 # spread. Starts no app: the samples come from HM_IDLE_SAMPLER. Runs on Linux and macOS.
@@ -484,6 +484,68 @@ unset NO_FOOTPRINT
 kill "$FAKE_HELPER" 2>/dev/null || true
 wait "$FAKE_HELPER" 2>/dev/null || true
 unset FAKE_HELPER
+
+# Spec 1291, AC-34 (--stores): a round counts only when its build held every to-do.
+mkdir -p "$work/stores"
+samples held "$same" "$same"
+extra held "$(w3 "store held 200")" "$(w3 "store held 200")"
+[ "$(run held --stores "$work/stores" "$dev_a" "$dev_b")" = 0 ] && grep -q "own data folder, 200 open to-dos held in every round" "$work/out" &&
+  pass "AC-34: both builds held their to-dos in every round" || fail "AC-34: held: $(cat "$work/out")"
+extra held "store held 200|store off|store held 200" "$(w3 "store held 200")"
+[ "$(run held --stores "$work/stores" "$dev_a" "$dev_b")" = 2 ] && ! grep -q "verdict:" "$work/out" &&
+  grep -q "NOT MEASURED: round 2 of before: its to-dos: off" "$work/out" &&
+  pass "AC-34: a before round with its to-dos off is not measured" || fail "AC-34: off: $(cat "$work/out")"
+extra held "$(w3 "store held 200")" "store held 200|store held 200|"
+[ "$(run held --stores "$work/stores" "$dev_a" "$dev_b")" = 2 ] && grep -q "round 3 of after: its to-dos: no reading" "$work/out" &&
+  pass "AC-34: a round with no reading of its to-dos is not measured" || fail "AC-34: no reading: $(cat "$work/out")"
+set +e
+env -u HM_IDLE_SAMPLER HOME="$work/nohome" sh "$compare" --stores "$work/stores" --settle 1 --seconds 1 --rounds 1 "$dev_a" "$dev_b" >"$work/out" 2>&1
+code=$?
+set -e
+[ "$code" = 2 ] && grep -q "REFUSED: --stores" "$work/out" && [ ! -e "$work/nohome" ] &&
+  pass "AC-34: --stores is refused off a hosted Mac runner" || fail "AC-34: --stores was accepted here: $(cat "$work/out")"
+
+# The script's own functions on real to-do files, with a stand-in lsof and a home of the test's.
+sed -n '/^data="/,/^  else echo "store held/p' "$compare" > "$work/store_lib.sh"
+echo '}' >> "$work/store_lib.sh"
+grep -q '^put_store()' "$work/store_lib.sh" && grep -q '^store_line()' "$work/store_lib.sh" ||
+  fail "AC-34: the store functions were not found in $compare"
+mkdir -p "$work/lsofbin"
+cat > "$work/lsofbin/lsof" <<'SH'
+#!/bin/sh
+case " $* " in *" -p 4242 "*) printf 'p4242\nn%s\n' "${OPEN_FILE:-/dev/null}" ;; esac
+SH
+chmod +x "$work/lsofbin/lsof"
+todo_file() { # FOLDER COUNT SCHEMA
+  mkdir -p "$1"
+  sqlite3 "$1/hyperme.sqlite3" "CREATE TABLE task (id INTEGER PRIMARY KEY, status TEXT DEFAULT 'open');
+    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < $2) INSERT INTO task (id) SELECT i FROM n;
+    PRAGMA user_version = $3;"
+}
+todo_file "$work/stores/before" 5 15
+todo_file "$work/stores/after" 5 21
+mkdir -p "$work/home/Library/Application Support/HyperMe Dev" "$work/home/Library/Logs/HyperMe Dev"
+live="$work/home/Library/Application Support/HyperMe Dev"
+echo "daily tasks are off: from an earlier round" > "$work/home/Library/Logs/HyperMe Dev/warnings.log"
+touch "$live/left-by-the-other-side"
+store_case() { # SIDE COMMAND: SIDE's store put in place, COMMAND run, then store_line of pid 4242
+  env HOME="$work/home" PATH="$work/lsofbin:$PATH" OPEN_FILE="$live/${FILE_OPEN:-hyperme.sqlite3}" stores="$work/stores" live="$live" \
+    sh -euc '. "$1"; put_store "$2"; n=$(warning_lines); eval "$3"; store_line "$2" 4242 "$n"' sh "$work/store_lib.sh" "$1" "$2"
+}
+store_is() { # WANT GOT WHAT
+  [ "$1" = "$2" ] && pass "AC-34: $3" || fail "AC-34: $3: '$2'"
+}
+store_is "store held 5" "$(store_case before :)" "the before build's own file, open, is held (an older warning is not this round's)"
+[ ! -e "$live/left-by-the-other-side" ] && pass "AC-34: nothing of the other side's folder is left" || fail "AC-34: the folder was not replaced"
+store_is "store held 5" "$(store_case after :)" "the after build's own file is held"
+store_is "store changed (to-dos and schema: 5 15, now 5 21)" \
+  "$(store_case before 'sqlite3 "$live/hyperme.sqlite3" "PRAGMA user_version = 21"')" "a file another build upgraded does not count"
+store_is "store changed (to-dos and schema: 5 15, now 4 15)" \
+  "$(store_case before 'sqlite3 "$live/hyperme.sqlite3" "DELETE FROM task WHERE id = 1"')" "a to-do missing does not count"
+store_is "store off" "$(store_case before 'echo "WARN daily tasks are off: tasks" >> "$HOME/Library/Logs/HyperMe Dev/warnings.log"')" \
+  "a build that logged its tasks off does not count"
+store_is "store not-open" "$(FILE_OPEN=history.sqlite3 store_case before :)" "a build without the file open does not count"
+store_is "store unreadable" "$(store_case before 'rm "$live/hyperme.sqlite3"')" "a file that is gone does not count"
 
 # The rounds alternate, so a drift of the machine falls on both sides.
 run flat "$dev_a" "$dev_b" >/dev/null

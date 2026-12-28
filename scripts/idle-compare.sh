@@ -3,7 +3,8 @@
 # measured in turns, and a verdict.
 #
 #   scripts/idle-compare.sh [--seconds N] [--rounds R] [--settle S] [--stacks DIR] [--out FILE]
-#                           [--record COMMIT] [--runner] [--whole] [--home] BEFORE.app AFTER.app
+#                           [--record COMMIT] [--runner] [--whole] [--home] [--stores DIR]
+#                           BEFORE.app AFTER.app
 #
 # Before the rounds each bundle is started once and stopped, and one full round of the before
 # build is run, both unmeasured: the first start of a fresh build and the first round of a
@@ -60,6 +61,14 @@
 # window and clicks, so it runs only on a GitHub-hosted macOS runner. HM_GESTURE names a compiled
 # gesture helper (else `swift rig/fixture/Gesture.swift`), HM_RESPONSIBLE_PID a compiled
 # scripts/responsible-pid.swift.
+#
+# --stores DIR (spec 1291, AC-34) gives each build a data folder of its own, DIR/before and
+# DIR/after, each made by that build and holding the same count of open to-dos: a build refuses a
+# to-do file that a newer one has opened, so with one shared folder only the newer holds them. A
+# fresh copy of its folder is put in place before every start. A round counts only if at its end the
+# app had the file open, with every to-do in it and its schema unchanged, and had not logged that
+# daily tasks are off; else it is not measured (exit 2). It replaces the test copy's data folder,
+# so it runs only on a GitHub-hosted macOS runner.
 set -eu
 # An installed HyperMe this script reaches by any path refuses to start (#820); a test copy starts.
 export HYPERME_REQUIRE_TEST_COPY=1
@@ -78,6 +87,7 @@ record=""
 runner=0
 whole=0
 home=0
+stores=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --seconds) seconds="$2"; shift 2 ;;
@@ -89,6 +99,7 @@ while [ $# -gt 0 ]; do
     --runner) runner=1; shift ;;
     --whole) whole=1; shift ;;
     --home) home=1; shift ;;
+    --stores) stores="$2"; shift 2 ;;
     -*) echo "unknown option: $1" >&2; exit 2 ;;
     *) break ;;
   esac
@@ -120,6 +131,9 @@ fi
 # With stand-in rounds (HM_IDLE_SAMPLER, the script's test) nothing is started and nothing clicked.
 if [ "$home" = 1 ] && [ -z "${HM_IDLE_SAMPLER:-}" ]; then
   rig_hosted_check "$(id -un)" || refuse "--home opens Home and clicks it: it runs only on a GitHub-hosted macOS runner"
+fi
+if [ -n "$stores" ] && [ -z "${HM_IDLE_SAMPLER:-}" ]; then
+  rig_hosted_check "$(id -un)" || refuse "--stores replaces the test copy's data folder: it runs only on a GitHub-hosted macOS runner"
 fi
 
 plist_value() { # FILE KEY: the string after KEY in a plist written by bundle-macos.sh
@@ -193,11 +207,47 @@ whole_reading() {
   echo "whole $total$parts"
 }
 
+# The test copy's data folder and log, and what its to-do file holds: "OPEN_TODOS SCHEMA".
+data="$HOME/Library/Application Support/HyperMe Dev"
+warnings="$HOME/Library/Logs/HyperMe Dev/warnings.log"
+store_reading() { # FOLDER
+  [ -f "$1/hyperme.sqlite3" ] || return 1
+  sqlite3 -cmd ".timeout 5000" -separator ' ' "$1/hyperme.sqlite3" \
+    "SELECT (SELECT count(*) FROM task WHERE status = 'open'), user_version FROM pragma_user_version;" 2>/dev/null
+}
+
+# A fresh copy of SIDE's folder as the test copy's data folder.
+put_store() { rm -rf "$data" && cp -R "$stores/$1" "$data"; }
+
+warning_lines() { if [ -f "$warnings" ]; then wc -l < "$warnings" | tr -d ' '; else echo 0; fi; }
+
+# After SIDE's round, its copy still running as PID: "store held N", or why it does not count.
+# LINES is the log's length before the start. A refused file is closed again, so lsof tells.
+store_line() { # SIDE PID LINES
+  want=$(store_reading "$stores/$1") || want=""
+  now=$(store_reading "$data") || now=""
+  if [ -z "$want" ] || [ -z "$now" ]; then echo "store unreadable"
+  elif [ "$now" != "$want" ]; then echo "store changed (to-dos and schema: $want, now $now)"
+  elif ! lsof -a -p "$2" -Fn 2>/dev/null | grep -q '/hyperme\.sqlite3$'; then echo "store not-open"
+  elif [ -f "$warnings" ] && tail -n "+$(($3 + 1))" "$warnings" | grep -q 'daily tasks are off'; then echo "store off"
+  else echo "store held ${want%% *}"; fi
+}
+
+if [ -n "$stores" ] && [ -z "${HM_IDLE_SAMPLER:-}" ]; then
+  b=$(store_reading "$stores/before") || refuse "--stores: no to-do file to read in $stores/before"
+  a=$(store_reading "$stores/after") || refuse "--stores: no to-do file to read in $stores/after"
+  [ "${b%% *}" = "${a%% *}" ] && [ "${b%% *}" -ge 1 ] ||
+    refuse "--stores: before holds ${b%% *} open to-dos and after ${a%% *}, not the same count of at least 1"
+fi
+
 # One round of BUNDLE: prints "cpu_seconds footprint_start_kib footprint_end_kib wakeups", then,
-# with --home, the line of home_once and, with --whole, the line of whole_reading.
+# with --home, the line of home_once, with --whole, the line of whole_reading and, with --stores,
+# the line of store_line.
 # HM_IDLE_SAMPLER replaces it in scripts/test-idle-compare.sh with stand-in samples.
 real_round() {
   exe="$1/Contents/MacOS/hyperme"
+  if [ -n "$stores" ]; then put_store "$2" || { echo "no data folder"; return 0; }; fi
+  logged=$(warning_lines)
   if [ "$home" = 1 ]; then
     HYPERME_OPEN_HOME=home HYPERME_NO_WALKTHROUGH=1 "$exe" >/dev/null 2>&1 &
   else
@@ -214,6 +264,8 @@ real_round() {
   c1=$(hm_cpu_seconds "$pid"); f1=$(hm_footprint_kib "$pid"); w1=$(hm_idle_wakeups "$pid")
   whole_line=""
   [ "$whole" = 0 ] || whole_line=$(whole_reading "$pid")
+  held_line=""
+  [ -z "$stores" ] || held_line=$(store_line "$2" "$pid" "$logged")
   if [ -n "$stacks" ]; then
     sample "$pid" 10 -file "$stacks/$2-$3.txt" >/dev/null 2>&1 || true
   fi
@@ -226,6 +278,7 @@ real_round() {
     awk '{ printf "%.2f %d %d %d\n", $2 - $1, $3, $4, $6 - $5 }'
   [ -z "$home_line" ] || echo "$home_line"
   [ -z "$whole_line" ] || echo "$whole_line"
+  [ -z "$held_line" ] || echo "$held_line"
 }
 
 # Stops the process this script started, by its pid, and waits until it is gone.
@@ -249,7 +302,9 @@ results=$(mktemp)
 wholes=$(mktemp)
 trap 'rm -f "$results" "$wholes"' EXIT
 if [ -z "${HM_IDLE_SAMPLER:-}" ]; then
-  for b in "$before" "$after"; do
+  for side in before after; do
+    if [ "$side" = before ]; then b="$before"; else b="$after"; fi
+    if [ -n "$stores" ]; then put_store "$side"; fi
     echo "Warm-up start of $b, not measured…" >&2
     exe="$b/Contents/MacOS/hyperme"
     HYPERME_NO_WALKTHROUGH=1 "$exe" >/dev/null 2>&1 &
@@ -280,6 +335,13 @@ while [ $i -le "$rounds" ]; do
       case "$wl" in
         [0-9]*) echo "$side $i $wl" >> "$wholes" ;;
         *) echo "NOT MEASURED: round $i of $side: the whole app was not read (${wl:-no reading})" >&2; exit 2 ;;
+      esac
+    fi
+    if [ -n "$stores" ]; then
+      held=$(echo "$out_lines" | sed -n 's/^store //p')
+      case "$held" in
+        "held "[1-9]*) todos="${held#held }" ;;
+        *) echo "NOT MEASURED: round $i of $side: its to-dos: ${held:-no reading} (--stores)" >&2; exit 2 ;;
       esac
     fi
     if ! echo "$line" | awk 'NF == 4 { for (i = 1; i <= 4; i++) if ($i !~ /^-?[0-9.]+$/) exit 1; exit 0 } { exit 1 }'; then
@@ -355,6 +417,7 @@ fi
 state="main process only"
 [ "$whole" = 0 ] || state="verdict on the main process; the whole app read at each round's end"
 [ "$home" = 0 ] || state="$state; Home opened at the start and closed before the settle"
+[ -z "$stores" ] || state="$state; each build on its own data folder, $todos open to-dos held in every round"
 
 full="# Idle comparison (T-9), $(date +%Y-%m-%d)
 
