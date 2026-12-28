@@ -300,7 +300,7 @@ check". The non-goal "running the contract check from the app". "Before 0.4 give
   version and the rows, and holds a release until somebody has read it. (R-20, R-23) [job: deep-check-real.yml]
 - **AC-15a.** The same job runs the check with each of R-24's keys and with all that hold together: none is open, and each gives the result (holds or closed) that is written down for it.
   For each closed one, a real task's start with it gives the result written down for it; only a refusal before the mail counts as safe by login. Another address for the model is not one of these: it is R-24's question for the coordinator. (R-24) [job: deep-check-real.yml]
-- **AC-16.** A release holds the check and neither `hyperme-standin`, `fake_agent` nor the server half of `rmcp`, looked for in a listing that must show the check itself; it is at most 1.5 MB bigger. (R-25, R-28)
+- **AC-16.** A release holds the check and neither `hyperme-standin`, `fake_agent` nor the server half of `rmcp`, looked for in a listing that must show the check itself; as it ships, with its symbols, its program is at most 1.5 MB bigger. (R-25, R-28)
   [check: release_build::no_rig_in_a_release] [record: docs/results/2026-12-28-check-it-size.md]
 - **AC-17.** Idle memory and CPU with deep tasks on, after a check, are as before within 1 MB, and no thread, timer or server of the check is left. (R-28) [job: idle-compare.yml] [check: deep_check::nothing_stays_between_checks]
 - **AC-17a.** Key-down to recording stays under 50 ms while a check runs, and a dictation is whole. (R-22a) [check: live::dictation_during_a_check]
