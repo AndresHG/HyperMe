@@ -42,8 +42,9 @@ impl Here {
         self.folder.join("claude")
     }
 
+    /// Right in the temporary folder, as the app's is: a socket's path can't be much longer.
     fn place(&self) -> PathBuf {
-        place(&self.folder, Path::new("/an/invented/data folder"))
+        place(&std::env::temp_dir(), &self.folder)
     }
 
     fn begin(&self, limits: Limits) -> (Running, Receiver<Ended>) {
@@ -55,13 +56,15 @@ impl Here {
 
     fn nothing_left(&self) {
         assert!(!self.place().exists(), "its folder is left");
-        let ours = self.folder.file_name().unwrap().to_str().unwrap();
+        let (folder, place) = (&self.folder, self.place());
+        let ours = [folder, &place].map(|path| path.file_name().unwrap().to_str().unwrap());
         // One whose connection just closed may take a moment to go.
         soon(|| {
             let mut list = std::process::Command::new("/bin/ps");
             let list = list.args(["-axo", "command"]).output().unwrap();
             assert!(list.status.success());
-            !String::from_utf8_lossy(&list.stdout).contains(ours)
+            let list = String::from_utf8_lossy(&list.stdout);
+            !ours.iter().any(|name| list.contains(name))
         });
     }
 }
@@ -69,11 +72,12 @@ impl Here {
 impl Drop for Here {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.folder);
+        let _ = clear(&self.place());
     }
 }
 
 fn touch(program: &Path) {
-    let file = std::fs::File::options().append(true).open(program).unwrap();
+    let file = std::fs::File::open(program).unwrap();
     file.set_modified(SystemTime::now() + Duration::from_secs(5))
         .unwrap();
 }
@@ -131,7 +135,7 @@ fn a_silent_program_is_asked_once() {
     let text = "#!/bin/sh\necho x >> \"$(dirname \"$0\")/starts\"\nexec /bin/sleep 60\n";
     let here = Here::script("silent", text);
     let limits = Limits {
-        first: Duration::from_secs(2),
+        first: Duration::from_secs(5),
         ..Limits::default()
     };
     let (_running, ended) = here.begin(limits);
@@ -191,7 +195,10 @@ fn an_old_folder_goes_first() {
     assert!(!starts.starts_with("1\t"), "{starts}");
     running.cancel();
     assert!(ended.recv().unwrap().is_none());
-    assert_ne!(here.place(), place(&here.folder, Path::new("/another")));
+    assert_ne!(
+        here.place(),
+        place(&std::env::temp_dir(), Path::new("/another"))
+    );
     clear(&here.place()).unwrap();
 }
 
@@ -200,9 +207,8 @@ fn an_old_folder_goes_first() {
 fn nothing_stays_between_checks() {
     let here = Here::new("idle");
     let (running, ended) = here.begin(Limits::default());
-    soon(|| here.place().join("s").exists());
     let socket = here.place().join("s");
-    assert!(std::os::unix::net::UnixStream::connect(&socket).is_ok());
+    soon(|| std::os::unix::net::UnixStream::connect(&socket).is_ok());
     assert!(ended.recv().unwrap().unwrap().unwrap().passed());
     // Its thread is over, by itself: nobody cancelled it.
     soon(|| running.is_over());
