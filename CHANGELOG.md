@@ -33,9 +33,9 @@ All notable changes to HyperMe are recorded here. The format follows
   Claude Code on an invented project, to see that it only reads; HyperMe itself answers it, on your
   Mac, in place of the real model. HyperMe checks again by itself at the first deep task after Claude
   Code was updated or HyperMe was opened. In a deep task HyperMe allows Claude Code to read the folder
-  you choose on its card and the web, and refuses files named like secrets, changes to files, commands
-  and anything that sends. The draft is saved only when you press Enter. The tool servers you added to
-  Claude Code for all projects start with it, and HyperMe can't see what those really do; the folder's
+  you choose on its card and the web, and refuses files named like secrets, changes to files, commands,
+  and tools whose name says that they send or change something. The draft is saved only when you press
+  Enter. The tool servers you added to Claude Code for all projects start with it, and HyperMe can't see what those really do; the folder's
   own start only after your yes, asked again if they change. A tool HyperMe doesn't know runs only if
   it says it only reads and you allow it. Up to the last three messages of the thread, your name, your
   words and what it reads go to Anthropic; web searches, the addresses it opens and what it asks a tool
