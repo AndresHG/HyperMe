@@ -120,7 +120,7 @@ Settings) and does not rewrite it.
 - **R-4.** ⌘↵ **Deep task** on the Draft card, and its button there **[22 Dec: the approved text also
   offered a button beside Draft on a mail item; the trial takes the first only, so the owner has seen the
   quick draft when he judges R-40, and nothing changes in the native quick panel]**, shows the **start card**: "Deep task · runs in your Claude Code · Sample · counts against your
-  Claude plan · up to 10 min, or 20 if it asks you something · keeps a thread you can open" ("up to $1.00" on an API key, as `claude auth
+  Claude plan · up to 10 min, or 20 if it asks you something · keeps a thread you can open" ("stops at about $1.00" on an API key, as `claude auth
   status --json` reports the sign-in kind). Enter starts the run; Esc starts nothing.
 - **R-4a [22 Dec].** With one project, the start card names it. With several (at most 4 in the trial),
   it lists them with the first of the config chosen, and 1 to 4 choose another; Enter runs the one shown
