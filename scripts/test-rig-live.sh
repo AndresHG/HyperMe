@@ -1327,18 +1327,73 @@ expect 0 "#1493: the click outside is made in a field that holds a letter" lette
 # 52231362934): each start of run 2l puts it away right after the wait, before any click or key.
 starts_with_no_card() { # <rig-live.sh>
   [ "$(sed -n '/^if .*start_app meeting-card /,/^report_check recording_sign/p' "$1" \
-    | awk 'waited && $0 == "  no_start_card" { n++ } { waited = ($1 == "sleep" && $2 == "\"$SETTLED_S\"") } END { print n + 0 }')" = 2 ] \
-    && sed -n '/^no_start_card() {$/,/^}$/p' "$1" | grep -qx '  clear_pill'
+    | awk 'waited && $0 == "  no_start_card 2l" { n++ } { waited = ($1 == "sleep" && $2 == "\"$SETTLED_S\"") } END { print n + 0 }')" = 2 ] \
+    && sed -n '/^no_start_card() { # <run>$/,/^}$/p' "$1" | grep -qx '  clear_pill'
 }
 expect 0 "1293 AC-4: run 2l puts the morning card away before its first gesture" starts_with_no_card "$root/scripts/rig-live.sh"
 for n in 1 2; do
-  awk -v n="$n" '$0 == "  no_start_card" && ++seen == n { next } { print }' "$root/scripts/rig-live.sh" > "$scratch/card-up.sh"
+  awk -v n="$n" '$0 == "  no_start_card 2l" && ++seen == n { next } { print }' "$root/scripts/rig-live.sh" > "$scratch/card-up.sh"
   expect 1 "1293 AC-4: a start of run 2l that leaves the card up is caught ($n)" starts_with_no_card "$scratch/card-up.sh"
-  awk -v n="$n" '$0 == "  no_start_card" && ++seen == n { print "  front" } { print }' "$root/scripts/rig-live.sh" > "$scratch/card-late.sh"
+  awk -v n="$n" '$0 == "  no_start_card 2l" && ++seen == n { print "  front" } { print }' "$root/scripts/rig-live.sh" > "$scratch/card-late.sh"
   expect 1 "1293 AC-4: a click before the card is put away is caught ($n)" starts_with_no_card "$scratch/card-late.sh"
 done
-sed '/^no_start_card() {$/,/^}$/s/^  clear_pill$/  :/' "$root/scripts/rig-live.sh" > "$scratch/card-kept.sh"
+sed '/^no_start_card() { # <run>$/,/^}$/s/^  clear_pill$/  :/' "$root/scripts/rig-live.sh" > "$scratch/card-kept.sh"
 expect 1 "1293 AC-4: a card that is not put away is caught" starts_with_no_card "$scratch/card-kept.sh"
+# Run 52349448283: the script's own pill_point took the place of the library's, so no click of the black
+# pill had a point. What rig-live.sh sources and itself share one set of names.
+# shellcheck disable=SC2329 # called through expect
+names_once() { # <rig-live.sh>
+  local f twice
+  twice=$(for f in "$1" "$root"/scripts/{rig-e2e-lib,rig-live-lib,sample-lib,rig-live-meetings,rig-live-bundle}.sh; do
+    grep -oE '^[a-z_0-9]+\(\)' "$f" | sort -u
+  done | sort | uniq -d)
+  [ -z "$twice" ] || { echo "defined in two files: $twice"; return 1; }
+}
+expect 0 "1364: no function of the live run has the name of another file's" names_once "$root/scripts/rig-live.sh"
+sed 's/^page_point() {$/pill_point() {/' "$root/scripts/rig-live.sh" > "$scratch/twice.sh"
+expect 1 "1364: a second pill_point is caught" names_once "$scratch/twice.sh"
+# The same run: the morning card was up at the countdown, whose pill is then 96 pt wide.
+countdown_with_no_card() { # <rig-live.sh>
+  sed -n '/^if start_app countdown /,/^  ends=/p' "$1" \
+    | awk '$0 == "  no_start_card 2d" { n += waited } { waited = ($1 == "sleep" && $2 == "\"$SETTLED_S\"") } END { exit n != 1 }'
+}
+expect 0 "1364 AC-4: the morning card is put away before the countdown" countdown_with_no_card "$root/scripts/rig-live.sh"
+sed '/^  no_start_card 2d$/d' "$root/scripts/rig-live.sh" > "$scratch/card-up.sh"
+expect 1 "1364 AC-4: a countdown that leaves the card up is caught" countdown_with_no_card "$scratch/card-up.sh"
+# The same run: the open sign was "closed" by a click from the list read before it opened.
+sign_closed_afresh() { # <rig-live.sh>
+  sed -n '/^  sign_seen() {$/,/^  }$/p' "$1" > "$scratch/seen.sh"
+  # shellcheck disable=SC2016 # the script's own words
+  grep -qF 'if meet_sign_up && read -r _ x y w h <<< "$(meet_sign_row)"; then "$gesture" click' "$scratch/seen.sh" \
+    && grep -qF 'until_n 5 meet_sign_closed || missed_click' "$scratch/seen.sh"
+}
+expect 0 "1293 AC-5: the sign is closed where it is now, and seen closed" sign_closed_afresh "$root/scripts/rig-live.sh"
+sed 's/if meet_sign_up && read -r _ x/if read -r _ x/' "$root/scripts/rig-live.sh" > "$scratch/old-list.sh"
+expect 1 "1293 AC-5: a click from an old list is caught" sign_closed_afresh "$scratch/old-list.sh"
+sign_is_closed() { # <what the reader says>
+  (
+    work="$scratch/closed"
+    mkdir -p "$work/panel"
+    said=$1
+    meet_sign_up() { :; }
+    meet_sign_read() { echo "$said" > "$work/panel/sign.jsonl"; }
+    meet_sign_closed
+  )
+}
+expect 0 "1293 AC-5: a sign without a named button is closed" sign_is_closed '{"role":"AXButton","title":"","label":"Recording. 0:05"}'
+expect 1 "1293 AC-5: one with Stop is open" sign_is_closed '{"role":"AXButton","title":""} {"role":"AXButton","title":"Stop"}'
+expect 1 "1293 AC-5: one that says nothing is not closed" sign_is_closed ''
+# The same run: a hosted Mac starts with Reduce motion on, so AC-5's full motion has to be asked for, and
+# what was there comes back, for the retry too.
+motion_put_back() { # <rig-live.sh>
+  # shellcheck disable=SC2016 # the script's own words
+  [ "$(grep -xE 'motion_was=.*rw motion.*|ask_motion (full|reduced)|if \[ -n "\$motion_was" \]; then ask_motion "\$motion_was"; fi|if HYPERME_NO_WALKTHROUGH=1 start_app black-pill.*' "$1" \
+    | sed -E 's/^motion_was=.*/was/; s/^if \[.*/back/; s/^if HYPERME.*/start/; s/^ask_motion //' | tr '\n' ' ')" = "was full start reduced start back " ] \
+    && sed -n '/^stop_all() {$/,/^}$/p' "$1" | grep -qx '  \[ -n "$motion_was" \] && ask_motion "$motion_was"'
+}
+expect 0 "1364 AC-5: full motion is asked for, and what was there comes back" motion_put_back "$root/scripts/rig-live.sh"
+sed '/^ask_motion full$/d' "$root/scripts/rig-live.sh" > "$scratch/motion.sh"
+expect 1 "1364 AC-5: a run that takes full motion for granted is caught" motion_put_back "$scratch/motion.sh"
 expect 0 "#1221: a settled app is one up for 20 s" grep -qx 'SETTLED_S=20' "$root/scripts/rig-live.sh"
 # <reads> is what the button reads, one a time, the last one for good; `-` cannot be read.
 click_ended() { # <reads> <want word> <want status> <want in the reason>
@@ -1549,7 +1604,7 @@ waits_before() { # <rig-live.sh> <from: a line's words> <the first click's words
     END { if (!waited) exit 1 }' "$1"
 }
 # shellcheck disable=SC2016 # written as is
-for run in '2c|start_app run2c-auto|    front' '2b|start_app dock|dock_open=$(came_back dock)' '2e|start_app ask-box|click_hyper "run 2e"' '2h|start_app panel6-sized|    front' '2h (idle)|start_app panel6-idle|    front' '2f|start_app flick|"$gesture" title "$pid"'; do
+for run in '2c|start_app run2c-auto|    front' '2b|start_app dock|dock_open=$(home_came_back dock)' '2e|start_app ask-box|click_hyper "run 2e"' '2h|start_app panel6-sized|    front' '2h (idle)|start_app panel6-idle|    front' '2f|start_app flick|"$gesture" title "$pid"'; do
   IFS='|' read -r name from click <<< "$run"
   expect 0 "#1221: run $name clicks only on a settled app" waits_before "$root/scripts/rig-live.sh" "$from" "$click"
   grep -vF 'sleep "$SETTLED_S"' "$root/scripts/rig-live.sh" > "$scratch/no-wait.sh"
@@ -3127,6 +3182,12 @@ expect 0 "1364: the middle" at_is middle "512 617"
 hyper_x=484 pill_list one.tsv 442 140
 expect 1 "1364: a ✓ inside the cell is no point" pill_point "$bp/one.tsv" 77 finish
 
+rows_are() { [ "$(rows_beside_pill "$bp/$1" 77)" = "$2" ]; }
+pill_list one.tsv 452 120
+expect 0 "1364 AC-2: the pill's rows in Hyper's window" rows_are one.tsv "96 32 64"
+pill_list none.tsv - 0
+expect 1 "1364 AC-2: no pill has no rows" rows_beside_pill "$bp/none.tsv" 77
+
 good_held() {
   pill_list before.tsv - 0
   pill_list held.tsv 452 120
@@ -3687,7 +3748,7 @@ expect 1 "#1244: no window list, no pid or no front app is not settled" home_set
 home_waited() {
   awk '/^  if dock_why=\$\(open_correction\); then$/ { opened = NR }
     /^    until_n 10 home_up / && opened { waited = NR }
-    /^    dock_open=\$\(came_back dock\)$/ { found = waited && waited > opened }
+    /^    dock_open=\$\(home_came_back dock\)$/ { found = waited && waited > opened }
     END { exit !found }' "$here/scripts/rig-live.sh"
 }
 expect 0 "#1244: rig-live.sh waits for Home after opening the correction and before the first Dock click" home_waited

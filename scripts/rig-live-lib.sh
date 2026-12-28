@@ -2332,6 +2332,14 @@ dictation_window() {
 }
 # frame_of <windows> <pid> <name>: that window's "x y w h" on screen; fails without it.
 frame_of() { awk -F'\t' -v pid="$2" -v name="$3" '$2 == pid && $5 == 1 && $10 == name { print $6, $7, $8, $9; found = 1; exit } END { exit !found }' "$1" 2> /dev/null; }
+# rows_beside_pill <windows> <pid>: Hyper's height, and the pill's top and bottom in it, in points.
+rows_beside_pill() {
+  local y h hyper
+  hyper=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $4 > 0 && $8 == $9 { print $7, $9; exit }' "$1" 2> /dev/null)
+  read -r _ y _ h <<< "$(frame_of "$1" "$2" "Dictation pill")"
+  [ -n "$hyper" ] && [ -n "${h:-}" ] && [ "$y" -ge "${hyper% *}" ] || return 1
+  echo "${hyper#* } $((y - ${hyper% *})) $((y - ${hyper% *} + h))"
+}
 # pill_point <windows> <pid> cancel|finish|middle|outer: the point to click, "x y". ✕ and ✓ are 20 pt
 # across, 8 pt from the ends of the 140 pt pill; their points, and `outer` of the held one, are in
 # the part of the pill that lies outside Hyper's cell. Fails when the pill has no such point.
@@ -2349,9 +2357,9 @@ pill_point() {
   awk -v at="$((x + from))" -v hyper="${hyper%% *}" 'BEGIN { d = at - hyper; exit !(d < -48 || d > 48) }' || return 1
   echo "$((x + from)) $((y + h / 2))"
 }
-# pill_over <windows> <pid> <width>: the one pill, that wide and 32 pt high, in front of Hyper and
+# pill_across <windows> <pid> <width>: the one pill, that wide and 32 pt high, in front of Hyper and
 # across his middle. Says each fault.
-pill_over() {
+pill_across() {
   local x y w h hyper n
   n=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $10 == "Dictation pill"' "$1" 2> /dev/null | grep -c .)
   if [ "$n" != 1 ]; then echo "$(basename "$1"): $n dictation pills on screen, not one"; return 1; fi
@@ -2407,7 +2415,7 @@ black_pill_verdict() {
 # Hyper's own window: he is not drawn under the pill, and is again after it.
 pill_held_verdict() {
   local pid=$1 d=$2 bad=0 x y w h hyper n
-  if pill_over "$d/held.tsv" "$pid" 120; then
+  if pill_across "$d/held.tsv" "$pid" 120; then
     read -r x y w h <<< "$(frame_of "$d/held.tsv" "$pid" "Dictation pill")"
     hyper=$(bubble_centre "$d/held.tsv" "$pid")
     if ! near "$((x + 60))" "${hyper%% *}"; then echo "the pill is at $x $y, not centred on Hyper at $hyper"; bad=1; fi
@@ -2431,8 +2439,8 @@ pill_held_verdict() {
 pill_buttons_verdict() {
   local pid=$1 d=$2 bad=0 step want n
   for step in finish cancel; do
-    pill_over "$d/$step/free.tsv" "$pid" 140 || bad=1
-    pill_over "$d/$step/middle.tsv" "$pid" 140 || { echo "$step: a click between the buttons did something"; bad=1; }
+    pill_across "$d/$step/free.tsv" "$pid" 140 || bad=1
+    pill_across "$d/$step/middle.tsv" "$pid" 140 || { echo "$step: a click between the buttons did something"; bad=1; }
     if [ -n "$(frame_of "$d/$step/middle.tsv" "$pid" "Quick panel")" ]; then echo "$step: a click between the buttons opened the panel"; bad=1; fi
     if [ "$(cat "$d/$step/clicked" 2> /dev/null)" != yes ]; then echo "$step: its button was not clicked: no point of it outside Hyper's cell"; bad=1; continue; fi
     no_pill "$d/$step/after.tsv" "$pid" || bad=1
@@ -2487,13 +2495,13 @@ pill_second_click_verdict() {
 pill_beside_panel_verdict() {
   local pid=$1 d=$2 text=$3 bad=0 pill panel step
   [ -s "$d/box/before.tsv" ] || { echo "not measured: the panel's box never had the cursor"; return 3; }
-  pill_over "$d/box/held.tsv" "$pid" 96 || bad=1
+  pill_across "$d/box/held.tsv" "$pid" 96 || bad=1
   pill=$(frame_of "$d/box/held.tsv" "$pid" "Dictation pill")
   panel=$(frame_of "$d/box/held.tsv" "$pid" "Quick panel")
   if [ -z "$panel" ] || [ "$panel" != "$(frame_of "$d/box/before.tsv" "$pid" "Quick panel")" ]; then echo "the panel moved or went: '$panel', was '$(frame_of "$d/box/before.tsv" "$pid" "Quick panel")'"; bad=1; fi
   if [ -n "$pill" ] && [ -n "$panel" ] && echo "$pill $panel" | awk '{ exit !($1 < $5 + $7 && $5 < $1 + $3 && $2 < $6 + $8 && $6 < $2 + $4) }'; then echo "the pill ($pill) and the panel ($panel) overlap"; bad=1; fi
   if [ "$(cat "$d/box/said.txt" 2> /dev/null)" != "$text" ]; then echo "the box holds '$(cat "$d/box/said.txt" 2> /dev/null)', not the dictated words"; bad=1; fi
-  pill_over "$d/click/clicked.tsv" "$pid" 96 || { echo "the dictation did not go on after a click on its pill"; bad=1; }
+  pill_across "$d/click/clicked.tsv" "$pid" 96 || { echo "the dictation did not go on after a click on its pill"; bad=1; }
   if [ -n "$(frame_of "$d/click/clicked.tsv" "$pid" "Quick panel")" ]; then echo "a click on the pill left the panel open"; bad=1; fi
   if [ "$(cat "$d/click/clip.txt" 2> /dev/null)" != "$text" ]; then echo "the clipboard holds '$(cat "$d/click/clip.txt" 2> /dev/null)', not the dictated words"; bad=1; fi
   if ! [ -r "$d/click/said.txt" ] || [ -n "$(cat "$d/click/said.txt")" ]; then echo "the box, open again, does not read empty: '$(cat "$d/click/said.txt" 2> /dev/null)'"; bad=1; fi
@@ -2533,11 +2541,11 @@ pill_dragged_verdict() {
 # rest.state).
 pill_keeps_focus_verdict() {
   local pid=$1 d=$2 bad=0
-  pill_over "$d/held.tsv" "$pid" 120 || bad=1
+  pill_across "$d/held.tsv" "$pid" 120 || bad=1
   if [ "$(cat "$d/clicked" 2> /dev/null)" != yes ]; then echo "the pill was not clicked: no point of it outside Hyper's cell"; bad=1; fi
-  pill_over "$d/clicked.tsv" "$pid" 120 || bad=1
+  pill_across "$d/clicked.tsv" "$pid" 120 || bad=1
   if [ -n "$(frame_of "$d/clicked.tsv" "$pid" "Quick panel")" ]; then echo "a click on the pill opened the panel"; bad=1; fi
-  pill_over "$d/free.tsv" "$pid" 140 || bad=1
+  pill_across "$d/free.tsv" "$pid" 140 || bad=1
   no_press "$d" || bad=1
   same_focus "$d" held before || bad=1
   same_focus "$d" clicked before || bad=1
@@ -2552,12 +2560,12 @@ pill_full_screen_verdict() {
   local pid=$1 d=$2 width=$3 bad=0 full
   full=$(fixture_frame "$d/full.tsv")
   case "$full" in *" ${width:-none}x"*) ;; *) echo "not measured: the fixture did not fill the screen: $full"; return 3 ;; esac
-  pill_over "$d/full.tsv" "$pid" 120 || bad=1
+  pill_across "$d/full.tsv" "$pid" 120 || bad=1
   if ! awk -F'\t' -v pid="$pid" '$5 == 1 && $2 == pid && $10 == "Dictation pill" { pill = NR } $5 == 1 && $10 == "Rig live fixture" { fixture = NR } END { exit !(pill && fixture && pill < fixture) }' "$d/full.tsv"; then
     echo "the pill is not in front of the full-screen window"
     bad=1
   fi
-  case "$(fixture_frame "$d/space.tsv")" in none | *" ${width}x"*) echo "not measured: the fixture did not leave full screen"; [ "$bad" = 1 ] || return 3 ;; *) pill_over "$d/space.tsv" "$pid" 120 || bad=1 ;; esac
+  case "$(fixture_frame "$d/space.tsv")" in none | *" ${width}x"*) echo "not measured: the fixture did not leave full screen"; [ "$bad" = 1 ] || return 3 ;; *) pill_across "$d/space.tsv" "$pid" 120 || bad=1 ;; esac
   return "$bad"
 }
 

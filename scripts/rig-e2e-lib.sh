@@ -11724,6 +11724,10 @@ meet_sign_open() {
   meet_sign_up && read -r _ x y w h <<< "$(meet_sign_row)" \
     && real_gesture click $((x + w / 2)) $((y + h / 2)) && until_n 5 meet_sign_button "$1"
 }
+# meet_sign_closed: the sign is on the screen, and its words are read without a button.
+meet_sign_closed() {
+  meet_sign_up && meet_sign_read && jq -se 'length > 0 and all(.[]; .role != "AXButton" or (.title // "") == "")' "$work/panel/sign.jsonl" > /dev/null 2>&1
+}
 # meet_sign_says <words>: the open sign has them among what it reads out as its value.
 meet_sign_says() {
   meet_sign_read && jq -se --arg t "$1" 'any(.[]; (.value | strings) | contains($t))' "$work/panel/sign.jsonl" > /dev/null 2>&1

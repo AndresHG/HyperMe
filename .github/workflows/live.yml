@@ -294,6 +294,15 @@ jobs:
             ${{ runner.temp }}/live-retry/real-streams/*.txt
             ${{ runner.temp }}/live/real-budgets/*.json*
             ${{ runner.temp }}/live/real-budgets/*.txt
+            # The countdown read in the pill, the red sign and the card of a meeting, and the asks of
+            # a deep task: pictures and words of made-up data (run 52349448283 kept none of them).
+            ${{ runner.temp }}/live*/countdown/*.png
+            ${{ runner.temp }}/live*/countdown/*.t*
+            ${{ runner.temp }}/live*/meeting/*/*.png
+            ${{ runner.temp }}/live*/meeting/*/*.t*
+            ${{ runner.temp }}/live*/meeting/*/*.json
+            ${{ runner.temp }}/live*/ask-keys/*.t*
+            ${{ runner.temp }}/live*/ask-keys/deep_*/*.t*
             ${{ runner.temp }}/live-lock/live.tap
             ${{ runner.temp }}/live-lock/*.out
             ${{ runner.temp }}/live-lock/real-lock/*.json*

@@ -16,6 +16,8 @@
 //       The number of distinct colours in the image, below its top SKIP_TOP points (a window's
 //       title bar; the image's own scale is read from its width against the window's, so give
 //       points): a window whose page never drew is one or two flat colours there.
+//   swift scripts/rig-windows.swift colours FILE.png beside HEIGHT FROM TO
+//       The same without the rows FROM to TO, in points of a window HEIGHT points high.
 //   swift scripts/rig-windows.swift compare CAPTURE.png APPROVED.png [WIDTH X,Y,W,H ...]
 //       One line for scripts/rig-live-lib.sh's look_verdict (spec 671 AC-31): `diff N TOTAL`, the
 //       pixels whose red, green, blue or alpha differ by more than 24 of 255, of all; `size WxH
@@ -130,7 +132,7 @@ func compare(_ capture: String, _ approved: String, width: Double = 0, ignored: 
     print("diff \(differing) \(compared)")
 }
 
-func colours(_ path: String, skipTop: Int) {
+func colours(_ path: String, skipTop: Int, beside: (height: Int, from: Int, to: Int)? = nil) {
     guard let (pixels, width, height) = rgba(path) else {
         FileHandle.standardError.write("cannot read \(path)\n".data(using: .utf8)!)
         exit(1)
@@ -140,6 +142,10 @@ func colours(_ path: String, skipTop: Int) {
     var seen = Set<UInt32>()
     var i = min(skipTop * scale, height) * width * 4
     while i < pixels.count {
+        if let beside {
+            let y = i / 4 / width * beside.height / height
+            if y >= beside.from && y < beside.to { i += 4; continue }
+        }
         seen.insert(UInt32(pixels[i]) << 16 | UInt32(pixels[i + 1]) << 8 | UInt32(pixels[i + 2]))
         i += 4
     }
@@ -300,6 +306,10 @@ case "frames" where (5...6).contains(arguments.count):
     }
     frames(pid: pid, seconds: seconds, out: arguments[4], name: arguments.count == 6 ? arguments[5] : "Quick panel")
 case "colours" where arguments.count == 3: colours(arguments[2], skipTop: 0)
+case "colours" where arguments.count == 7 && arguments[3] == "beside":
+    let rows = arguments[4...].compactMap { Int($0) }
+    guard rows.count == 3, rows[0] > 0 else { exit(2) }
+    colours(arguments[2], skipTop: 0, beside: (rows[0], rows[1], rows[2]))
 case "colours" where arguments.count == 4: colours(arguments[2], skipTop: Int(arguments[3]) ?? 0)
 case "reds" where arguments.count == 3: reds(arguments[2])
 case "words" where arguments.count >= 3: arguments.dropFirst(2).forEach(words)
@@ -309,6 +319,6 @@ case "compare" where arguments.count > 5:
     guard let width = Double(arguments[4]), width > 0, rects.allSatisfy({ $0.count == 4 }) else { exit(2) }
     compare(arguments[2], arguments[3], width: width, ignored: rects.map { CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) })
 default:
-    FileHandle.standardError.write("usage: rig-windows.swift list | screens | pointer | motion | reds FILE.png | words FILE.png… | colours FILE.png [SKIP_TOP] | compare CAPTURE.png APPROVED.png [WIDTH X,Y,W,H ...] | frames PID SECONDS OUT.tsv [NAME]\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: rig-windows.swift list | screens | pointer | motion | reds FILE.png | words FILE.png… | colours FILE.png [SKIP_TOP | beside HEIGHT FROM TO] | compare CAPTURE.png APPROVED.png [WIDTH X,Y,W,H ...] | frames PID SECONDS OUT.tsv [NAME]\n".data(using: .utf8)!)
     exit(2)
 }

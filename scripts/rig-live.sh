@@ -313,13 +313,22 @@ finish() {
   fi
   exit 0
 }
-reduced_motion=""
+# What macOS was asked before run 2i changed it. A hosted Mac starts with Reduce motion on, and the
+# approved pictures are of that: left off, the retry's Hyper moved (run 52349448283).
+motion_was=""
+# ask_motion <full|reduced>
+ask_motion() {
+  local reduce=false
+  if [ "$1" = reduced ]; then reduce=true; fi
+  defaults write com.apple.universalaccess reduceMotion -bool "$reduce" 2> "$work/motion.txt" \
+    || say "#   run 2i: motion could not be set to $1: $(head -1 "$work/motion.txt")"
+}
 # Whatever ends the script, all it started ends with it, by pid.
 # shellcheck disable=SC2329 # called by the trap
 stop_all() {
   local p
   stop
-  [ -n "$reduced_motion" ] && defaults write com.apple.universalaccess reduceMotion -bool false 2> /dev/null
+  [ -n "$motion_was" ] && ask_motion "$motion_was"
   for p in $fixture_pid $tone_pid $watch_pid $sampler_pid $sense_clients ${live_call:-} ${live_voice:-} ${live_witness:-} $busy_pids $hear_pid; do kill "$p" 2> /dev/null; done
 }
 trap stop_all EXIT
@@ -1121,6 +1130,14 @@ fi
 report_check focus_stays focus_verdict "$flog" "$expect" "$fixture_pid_logged"
 report_check native_look look_verdict "$look_results"
 
+# On a workday from 06:00 the morning card is up after a start, and its ↵ opens Home, which takes the
+# keyboard (run 52231362934). With it up the black pill is 96 pt wide (R-7; run 52349448283).
+no_start_card() { # <run>
+  if page_has pill "Good morning"; then say "#   run $1: the morning card was up, and is put away"; fi
+  clear_pill
+  until_n 5 card_gone || say "#   run $1: a card of the start is still shown 5 s after it was dismissed"
+}
+
 # --- Run 2d: a dictation at its limit (#1233) -----------------------------------------------------
 
 # One press held past a limit of 30 s: the window that draws the dictation captured for 65 s, from
@@ -1142,8 +1159,10 @@ delay_ms = 120
 [cleanup]
 text = \"$cleaned\"
 [[keys]]
-at_ms = 20000
+at_ms = 35000
 hold_ms = 40000"; then
+  sleep "$SETTLED_S" # #1221
+  no_start_card 2d
   look=$(dictation_look "$work/app-countdown.out")
   # shellcheck disable=SC2209 # a function's name
   dictation_drawn=bubble_window
@@ -1231,8 +1250,8 @@ come_back() {
     return 1
   fi
 }
-# came_back <dock|switch|click>: Home's correction after that way back: kept, or why not.
-came_back() {
+# home_came_back <dock|switch|click>: Home's correction after that way back: kept, or why not.
+home_came_back() {
   local why
   if ! why=$(come_back "$1"); then
     echo "did not come back: $why"
@@ -1262,13 +1281,13 @@ text = \"$cleaned\""; then
     # The fixture is raised once, so only after Home has come up (#1244).
     until_n 10 home_up || say "#   run 2b: Home not in front over the fixture's field at rest in about 30 s"
     home_frame=$("$gesture" frame "$pid" 2>&1)
-    dock_open=$(came_back dock)
+    dock_open=$(home_came_back dock)
     # The owner's question of 17 December: ⌘Tab and a click on Home keep it too.
     # ⌘Tab goes back to the app used before the fixture, which is HyperMe only once the Dock click
     # brought it forward.
     if [ "$dock_open" = kept ]; then
-      dock_switched=$(came_back switch)
-      dock_clicked=$(came_back click)
+      dock_switched=$(home_came_back switch)
+      dock_clicked=$(home_came_back click)
     else
       dock_switched="not run: the Dock click did not keep Home"
       dock_clicked="not run: the Dock click did not keep Home"
@@ -2397,9 +2416,9 @@ alert_press() {
   tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$d/$n-keys.txt" || true
   sleep 3
 }
-# pill_point <script expression>: the global point at the middle of that element of the pill's page,
+# page_point <script expression>: the global point at the middle of that element of the pill's page,
 # which fills its window (no title strip).
-pill_point() {
+page_point() {
   local list="$work/choice-windows.tsv" number at
   rw list > "$list" 2> /dev/null
   number=$(panel_window "$list" "$pid") || return 1
@@ -2408,7 +2427,7 @@ pill_point() {
   awk -F'\t' -v n="$number" -v at="$at" '$1 == n { split(at, p, " "); printf "%d %d\n", $6 + p[1], $7 + p[2] }' "$list"
 }
 # choice_point <words>: the same, of that choice of Later.
-choice_point() { pill_point "[...document.querySelectorAll('.task.pick')].find((b) => b.innerText.includes('$1'))"; }
+choice_point() { page_point "[...document.querySelectorAll('.task.pick')].find((b) => b.innerText.includes('$1'))"; }
 # done_by_keys <due s> <title>: that to-do's alert, put off by a real ⌘K and 2; fails with no Done card.
 done_by_keys() {
   alert_at "$1" "$2"
@@ -2544,7 +2563,7 @@ text = \"$cleaned\""; then
   d="$alert_keys/pointer"
   title="Task 5"
   "$gesture" move 5 5
-  if done_by_keys $((at + 1502)) "$title" && point=$(pill_point "document.querySelector('#card h1')"); then
+  if done_by_keys $((at + 1502)) "$title" && point=$(page_point "document.querySelector('#card h1')"); then
     put_off_by=$(remind_at "$title")
     if until_n 3 keys_on_card; then echo yes > "$d/held"; fi
     # shellcheck disable=SC2086 # the point's "x y"
@@ -2568,7 +2587,7 @@ text = \"$cleaned\""; then
       from=$(date +%s)
       # The pointer is on this card too: its title is where the first one's was, give or take the
       # width of another time.
-      second=$(pill_point "document.querySelector('#card h1')")
+      second=$(page_point "document.querySelector('#card h1')")
       until_n 30 later_done_gone || true
       if echo "$second $point" | awk 'NF == 4 && ($1 - $3) ^ 2 <= 100 && ($2 - $4) ^ 2 <= 100 { ok = 1 } END { exit !ok }'; then
         echo $(($(date +%s) - from)) > "$d/still"
@@ -2647,13 +2666,6 @@ meet_keys() {
 }
 # shellcheck disable=SC2329 # called through until_n
 meet_no_card() { meet_is '.card == null'; }
-# On a workday from 06:00 the morning card is up after a start, and its ↵ opens Home, which takes the
-# keyboard (run 52231362934).
-no_start_card() {
-  if page_has pill "Good morning"; then say "#   run 2l: the morning card was up, and is put away"; fi
-  clear_pill
-  until_n 5 card_gone || say "#   run 2l: a card of the start is still shown 5 s after it was dismissed"
-}
 meet_scenario() { # <name> [more]
   echo "data_dir = \"$meet_dir/$1/data\"
 logs_dir = \"$meet_dir/$1/logs\"
@@ -2672,7 +2684,7 @@ if HYPERME_NO_WALKTHROUGH=1 start_app meeting-card "$(meet_scenario card)"; then
   d="$meet_dir/card"
   echo yes > "$d/started"
   sleep "$SETTLED_S" # #1221
-  no_start_card
+  no_start_card 2l
   "$gesture" move 5 5
   front
 
@@ -2749,7 +2761,7 @@ if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app meeting-sign "
   d="$meet_dir/sign"
   echo yes > "$d/started"
   sleep "$SETTLED_S" # #1221
-  no_start_card
+  no_start_card 2l
   "$gesture" move 5 5
   front
   if meet_sign_gone; then echo yes > "$d/sign-none"; fi
@@ -2787,9 +2799,10 @@ if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app meeting-sign "
     sleep 2
     tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$d/$n-keys.txt" || true
     meet_keep "$d" "$n-after"
-    # Closed again, as it was, for the next time.
-    if read -r _ x y w h <<< "$(meet_sign_row)"; then "$gesture" click $((x + w / 2)) $((y + 8)); fi
-    sleep 1
+    # Closed again, as it was, for the next time. Open it is larger and elsewhere, so by a new list:
+    # by the old one the click missed it, and the next opened nothing (run 52349448283).
+    if meet_sign_up && read -r _ x y w h <<< "$(meet_sign_row)"; then "$gesture" click $((x + w / 2)) $((y + 8)); fi
+    until_n 5 meet_sign_closed || missed_click "run 2l: the sign did not close ($n)"
   }
   if id=$(meet_begin) && [ -n "$id" ]; then
     front
@@ -3286,11 +3299,14 @@ done_over() { [ "$(done_count)" -gt "${1:-0}" ] 2> /dev/null; }
 field_says() { fx "value $1/value.txt"; sleep 0.3; [ "$(cat "$1/value.txt" 2> /dev/null)" = "$cleaned" ]; }
 # presses_since <line of the fixture's log>
 presses_since() { tail -n +$(($1 + 1)) "$flog" | grep '^mousedown ' || true; }
-# hyper_colours <folder> <held|after>: how many colours Hyper's own window shows now.
+# hyper_colours <folder> <held|after>: how many colours Hyper's own window shows now, above and below
+# the pill's rows: macOS's picture of a window has its children in it, and the pill is one.
 hyper_colours() {
-  local n
-  n=$(bubble_window "$1/$2.tsv" "$pid") && screencapture -x -o -l "$n" "$1/hyper-$2.png" 2> /dev/null \
-    && rw colours "$1/hyper-$2.png" > "$1/hyper-$2.txt" 2> /dev/null
+  local n rows
+  # shellcheck disable=SC2086 # three numbers
+  n=$(bubble_window "$1/$2.tsv" "$pid") && rows=$(rows_beside_pill "$1/held.tsv" "$pid") \
+    && screencapture -x -o -l "$n" "$1/hyper-$2.png" 2> /dev/null \
+    && rw colours "$1/hyper-$2.png" beside $rows > "$1/hyper-$2.txt" 2> /dev/null
 }
 # pill_picture <list> <folder>: the screen around Hyper, for the design pass.
 pill_picture() {
@@ -3344,6 +3360,8 @@ transcript = \"$pill_said\"
 delay_ms = 120
 [cleanup]
 text = \"$cleaned\""
+motion_was=$(rw motion 2> /dev/null)
+ask_motion full
 if HYPERME_NO_WALKTHROUGH=1 start_app black-pill "$pill_scenario" && until_n 30 bubble_up; then
   look=$(dictation_look "$work/app-black-pill.out")
   pill_pid=$pid
@@ -3547,9 +3565,7 @@ stop
 # AC-5 again with Reduce motion on, which the app reads as it starts; the exit trap puts it back too.
 # Hyper from his own place again: AC-8 left him at the right edge, where the pill slides over him.
 rm -f "$data_dir/bubble-place.json"
-reduced_motion=yes
-defaults write com.apple.universalaccess reduceMotion -bool true 2> "$pills/reduce.txt" \
-  || say "#   run 2i: Reduce motion could not be turned on: $(head -1 "$pills/reduce.txt")"
+ask_motion reduced
 if HYPERME_NO_WALKTHROUGH=1 start_app black-pill-reduced "$pill_scenario" && until_n 30 bubble_up; then
   sleep "$SETTLED_S" # #1221
   clear_pill
@@ -3559,8 +3575,8 @@ else
   say "#   run 2i: with Reduce motion, the rig build's driver did not answer in 60 s, or no Hyper on screen 30 s later"
 fi
 stop
-defaults write com.apple.universalaccess reduceMotion -bool false 2> /dev/null || true
-reduced_motion=""
+if [ -n "$motion_was" ]; then ask_motion "$motion_was"; fi
+motion_was=""
 data_dir=""
 report_check black_pill_held black_pill_verdict held "$look" "$pill_pid" "$pills/held"
 report_check black_pill_buttons black_pill_verdict buttons "$look" "$pill_pid" "$pills/buttons" "$cleaned"
