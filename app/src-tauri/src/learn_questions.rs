@@ -2,10 +2,13 @@
 //! `hyperme_platform::questions` asks of the app. Off unless the knowledge base is on and the settings
 //! file says all that `Config::learns_from_questions` needs.
 
-use hyperme_core::config::FromQuestions;
+use std::sync::{Mutex, PoisonError};
+
+use hyperme_core::config::{self, Config, FromChat, FromQuestions};
 use hyperme_core::schedule::Zone;
 use hyperme_core::traits::Error;
 use hyperme_platform::history::SqliteHistory;
+use hyperme_platform::knowledge_page::worth_keeping;
 use hyperme_platform::learning::{Home, Outcome};
 use hyperme_platform::power::{MacPower, is_low};
 use hyperme_platform::presence::MacClock;
@@ -19,6 +22,37 @@ use crate::remember_card::{TURN, on, places};
 use crate::runtime;
 
 static ANSWERED: Notify = Notify::const_new();
+
+/// Why the last read stopped, and when, while it may still be so (R-117).
+static LAST: Mutex<Option<(Outcome, String)>> = Mutex::new(None);
+
+pub fn last() -> Option<(Outcome, String)> {
+    LAST.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// The user changed what learning may do: what stopped it may be over, so it looks again.
+pub fn changed() {
+    *LAST.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    answered();
+}
+
+/// A yes that nothing stands behind any more, as after an edit by hand, is taken out of the file, so
+/// that it does not come on again by itself (R-116).
+pub fn drop_old_yes(app: &AppHandle) {
+    let old = |config: &Config| {
+        config.learning.questions.since.is_some() && config.from_chat() != FromChat::On
+    };
+    if !runtime::config(app).is_ok_and(|config| old(&config)) {
+        return;
+    }
+    let drop = |text: &str| {
+        let without = config::drop_old_yes(text)?;
+        Ok(without.unwrap_or_else(|| text.to_owned()))
+    };
+    if let Err(error) = runtime::config_file(app).rewrite(drop) {
+        tracing::warn!("learning's old yes is still in the settings: {error}");
+    }
+}
 
 /// An answer is in its chat.
 pub fn answered() {
@@ -49,6 +83,7 @@ pub fn start(app: &AppHandle) {
     }
     let here = Here(app.clone());
     std::thread::spawn(move || {
+        drop_old_yes(&here.0);
         tauri::async_runtime::block_on(questions::run(&here, &ANSWERED));
     });
 }
@@ -108,6 +143,10 @@ impl App for Here {
     }
 
     fn ended(&self, outcome: Outcome) {
+        if let Some(last) = worth_keeping(outcome) {
+            let at = questions::rfc3339(self);
+            *LAST.lock().unwrap_or_else(PoisonError::into_inner) = last.map(|last| (last, at));
+        }
         if matches!(outcome, Outcome::Read { .. }) {
             crate::knowledge_page::changed(&self.0);
         }

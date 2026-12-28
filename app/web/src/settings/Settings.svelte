@@ -10,6 +10,7 @@
   import Connectors from './connectors/Connectors.svelte';
   import Diagnostics from './Diagnostics.svelte';
   import General from './General.svelte';
+  import Knowledge from './Knowledge.svelte';
   import Privacy from './Privacy.svelte';
   import Providers from './providers/Providers.svelte';
   import Setup from './Setup.svelte';
@@ -37,6 +38,8 @@
     ...(s.view?.roles.some((r) => r.role === 'commands') ? [{ id: 'commands', title: 'Voice commands' }] : []),
     'Setup',
     { id: 'connectors', title: 'Connectors' },
+    // Spec 12, R-105: only while the knowledge base is on.
+    ...(s.view?.knowledge ? [{ id: 'knowledge', title: 'Knowledge' }] : []),
     { id: 'privacy', title: 'Privacy' },
     { id: 'diagnostics', title: 'Diagnostics' },
     { id: 'advanced', title: 'Advanced' },
@@ -102,6 +105,7 @@
     <Shortcuts on={shown('shortcuts')} />
     <Providers {shown} />
     <Connectors on={shown('connectors')} />
+    {#if s.view?.knowledge}<Knowledge on={shown('knowledge')} />{/if}
     <Privacy on={shown('privacy')} />
     <Diagnostics on={shown('diagnostics')} />
     <Advanced on={shown('advanced')} />

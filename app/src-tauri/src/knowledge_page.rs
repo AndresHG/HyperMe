@@ -5,16 +5,21 @@
 
 use std::sync::{LazyLock, Mutex};
 
+use hyperme_core::config::{self, ConfigError, FromChat, SetLearning};
 use hyperme_core::knowledge::change::{From as Source, SourceKind};
 use hyperme_core::knowledge::page::Kind;
-use hyperme_platform::knowledge_page::{self as page, Asks, Did, Do, Held, Say, Seen, Side, What};
+use hyperme_core::traits::SecretStore;
+use hyperme_platform::knowledge_page::{
+    self as page, Asks, Did, Do, Held, Say, Seen, Side, Stopped, What,
+};
 use hyperme_platform::learned::State;
+use hyperme_platform::questions::{App, rfc3339};
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use crate::learn_questions::Here;
+use crate::learn_questions::{self, Here};
 use crate::remember_card::{on, places};
 
 /// What a wrong click needs, until the page is left. Always taken before the turn on the folder, never
@@ -142,6 +147,8 @@ pub struct KnowledgeView {
     unread: usize,
     missing: Vec<String>,
     not_gone: Vec<NotForgotten>,
+    /// Learning from Chat is on.
+    learns: bool,
 }
 
 /// A forgotten fact that can still be read somewhere.
@@ -400,8 +407,10 @@ pub async fn knowledge_view(
     query: String,
     limit: usize,
 ) -> Result<KnowledgeView, String> {
+    let config = crate::runtime::config(&app);
     let mut all = away(app, |here, _| page::open(here)).await?;
     page::search(&mut all, &query);
+    let learns = config.is_ok_and(|config| config.from_chat() == FromChat::On);
     let more = all.learned.len() > limit;
     let pages = all.pages.into_iter();
     Ok(KnowledgeView {
@@ -416,6 +425,7 @@ pub async fn knowledge_view(
         learned: all.learned.into_iter().take(limit).map(learned).collect(),
         more,
         pages: pages.map(|page| known((page.name, page.id))).collect(),
+        learns,
         unread: all.unread,
         missing: all.missing,
         not_gone: all
@@ -529,6 +539,171 @@ pub fn knowledge_reveal(app: AppHandle) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+/// A model that can write down facts, of a provider the user has a key for (R-83).
+#[derive(Serialize, specta::Type)]
+pub struct LearnModel {
+    provider: String,
+    provider_name: String,
+    model: String,
+}
+
+/// Whether Hyper learns from Chat, and if not, what is missing first.
+#[derive(Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum LearnsFromChat {
+    On,
+    Off,
+    NoModel,
+    ModelGone,
+    NoLimit,
+    NoChats,
+}
+
+/// Why it learns nothing though it is on (R-117).
+#[derive(Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum LearningStopped {
+    Month,
+    Day,
+    Refused,
+    /// The key of its provider was taken away.
+    NoKey,
+}
+
+#[derive(Serialize, specta::Type)]
+pub struct KnowledgeSettings {
+    /// Where the folder is, in words, and whether it is there yet.
+    folder: String,
+    made: bool,
+    models: Vec<LearnModel>,
+    /// The one chosen, which may not be among them any more.
+    model: Option<LearnModel>,
+    month_usd: Option<f64>,
+    spent_usd: f64,
+    chat: LearnsFromChat,
+    stopped: Option<LearningStopped>,
+}
+
+#[derive(Deserialize, specta::Type)]
+#[serde(tag = "set", rename_all = "snake_case")]
+pub enum LearningChange {
+    /// With the provider and the model whose names were on the screen.
+    ChatOn {
+        provider: String,
+        model: String,
+    },
+    ChatOff,
+    Model {
+        provider: String,
+        model: String,
+    },
+    /// Dollars a month; `None` when the field is emptied.
+    Month {
+        usd: Option<f64>,
+    },
+}
+
+fn settings(here: &Here) -> Result<KnowledgeSettings, String> {
+    let app = &here.0;
+    learn_questions::drop_old_yes(app);
+    let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+    let (folder, _) = places(app)?;
+    let keys = crate::settings::provider_keychain();
+    let has_key = |provider: &str| {
+        config.provider(provider).is_some_and(|p| {
+            !p.key_required || matches!(keys.get(config.key_account(provider)), Ok(Some(_)))
+        })
+    };
+    let named = |provider: String, model: String| LearnModel {
+        provider_name: config
+            .provider(&provider)
+            .map_or_else(|| provider.clone(), |p| p.name.clone()),
+        provider,
+        model,
+    };
+    let mut models = config.models_to_learn_with();
+    let mut with_key: Vec<String> = models
+        .iter()
+        .map(|(provider, _)| provider.clone())
+        .collect();
+    with_key.dedup();
+    with_key.retain(|provider| has_key(provider));
+    models.retain(|(provider, _)| with_key.contains(provider));
+    let chosen = &config.learning.model;
+    let chosen = chosen.provider.clone().zip(chosen.model.clone());
+    let chat = config.from_chat();
+    let stopped = match &chosen {
+        _ if chat != FromChat::On => None,
+        Some((provider, _)) if !has_key(provider) => Some(LearningStopped::NoKey),
+        _ => learn_questions::last()
+            .and_then(|(last, at)| page::stopped(last, &at, &rfc3339(here)))
+            .map(|why| match why {
+                Stopped::Month => LearningStopped::Month,
+                Stopped::Day => LearningStopped::Day,
+                Stopped::Refused => LearningStopped::Refused,
+            }),
+    };
+    Ok(KnowledgeSettings {
+        made: folder.exists(),
+        folder: if crate::install::running_test_copy() || cfg!(feature = "rig") {
+            folder.display().to_string()
+        } else {
+            "HyperMe, in your home folder".to_owned()
+        },
+        models: models.into_iter().map(|(p, m)| named(p, m)).collect(),
+        model: chosen.map(|(p, m)| named(p, m)),
+        month_usd: config.learning.month_usd,
+        spent_usd: page::spent_usd(here).map_err(|e| e.to_string())?,
+        chat: match chat {
+            FromChat::On => LearnsFromChat::On,
+            FromChat::Off => LearnsFromChat::Off,
+            FromChat::NoModel => LearnsFromChat::NoModel,
+            FromChat::ModelGone => LearnsFromChat::ModelGone,
+            FromChat::NoLimit => LearnsFromChat::NoLimit,
+            FromChat::NoChats => LearnsFromChat::NoChats,
+        },
+        stopped,
+    })
+}
+
+/// One change to the file, in one write (R-116).
+fn change(text: &str, change: &LearningChange, now: &str) -> Result<String, ConfigError> {
+    let set = match change {
+        LearningChange::ChatOn { provider, model } => {
+            return config::turn_on(text, now, (provider, model));
+        }
+        LearningChange::ChatOff => SetLearning::Questions(None),
+        LearningChange::Model { provider, model } => SetLearning::Model { provider, model },
+        LearningChange::Month { usd } => SetLearning::Month(*usd),
+    };
+    config::set_learning(text, set)
+}
+
+/// Settings, Knowledge (R-115).
+#[tauri::command(async)]
+#[specta::specta]
+pub async fn knowledge_settings(app: AppHandle) -> Result<KnowledgeSettings, String> {
+    away(app, |here, _| settings(here).map_err(page::Why::Other)).await
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub async fn knowledge_settings_set(
+    app: AppHandle,
+    set: LearningChange,
+) -> Result<KnowledgeSettings, String> {
+    away(app, move |here, _| {
+        let now = rfc3339(here);
+        crate::runtime::config_file(&here.0)
+            .rewrite(|text| change(text, &set, &now))
+            .map_err(|e| page::Why::Other(e.to_string()))?;
+        learn_questions::changed();
+        changed(&here.0);
+        settings(here).map_err(page::Why::Other)
+    })
+    .await
 }
 
 /// Home's window is gone, and the page with it, on whatever thread that is said.

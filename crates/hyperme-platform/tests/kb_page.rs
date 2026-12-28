@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use hyperme_core::config::{
-    Config, DEFAULT_CONFIG, FromChat, SetLearning, drop_old_yes, set_learning,
+    Config, DEFAULT_CONFIG, FromChat, SetLearning, drop_old_yes, set_learning, turn_on as say_yes,
 };
 use hyperme_core::knowledge::change::SourceKind;
 use hyperme_core::knowledge::intake::Why as Waits;
@@ -17,7 +17,7 @@ use hyperme_core::knowledge::page::Kind;
 use hyperme_core::traits::ErrorKind;
 use hyperme_platform::knowledge_page::{
     Asks, Did, Do, Held, Learned, Page, Say, Seen, Stopped, Waiting, What, act, answer, both,
-    count, is_right, keep_all, open, search, stopped, take_back,
+    count, is_right, keep_all, open, search, spent_usd, stopped, take_back, worth_keeping,
 };
 use hyperme_platform::knowledge_store::KnowledgeStore;
 use hyperme_platform::learned::State;
@@ -974,6 +974,15 @@ fn the_switch() {
 
     let on = set(&ready, turn_on);
     assert_eq!(is(&on), (FromChat::On, Some(NOW.to_owned())));
+    // The yes is to the provider and the model on the screen, and to no other.
+    let shown = ("anthropic", "claude-sonnet-5-5");
+    assert_eq!(say_yes(&ready, NOW, shown).unwrap(), on);
+    for other in [("groq", shown.1), (shown.0, "claude-haiku-5-5")] {
+        say_yes(&ready, NOW, other).unwrap_err();
+    }
+    // Keep chats is turned off where nobody ever set learning too.
+    let never = set(&nothing, SetLearning::KeepChats(false));
+    assert_eq!(is(&never), (FromChat::NoChats, None));
     // Pressed again, it began the first time.
     let later = SetLearning::Questions(Some("2026-04-04T10:00:00Z"));
     assert_eq!(set(&on, later), on);
@@ -1058,6 +1067,28 @@ async fn why_it_stopped() {
         assert_eq!(next_month, Some(why).filter(|why| *why == Stopped::Refused));
     }
     assert_eq!(stopped(Outcome::GaveUp, NOW, NOW), None);
+    // The reason stays until a read shows that it is over.
+    let read = Outcome::Read {
+        saved: 0,
+        waiting: 1,
+        more: false,
+    };
+    assert_eq!(worth_keeping(Outcome::Month), Some(Some(Outcome::Month)));
+    assert_eq!(worth_keeping(Outcome::Busy), None);
+    assert_eq!(worth_keeping(read), Some(None));
+}
+
+/// R-115: what this month cost, and nothing made to say it.
+#[tokio::test]
+async fn what_it_cost() {
+    let mac = mac();
+    assert!((spent_usd(&mac).unwrap()).abs() < f64::EPSILON);
+    learn(&mac, vec![plain("Ana Ruiz", "paints fences")]).await;
+    let (millionths, _) = mac.spent();
+    assert!(millionths > 0);
+    #[expect(clippy::cast_precision_loss, reason = "a small sum")]
+    let dollars = millionths as f64 / 1_000_000.0;
+    assert!((spent_usd(&mac).unwrap() - dollars).abs() < 1e-9);
 }
 
 /// Writes down every event, as the app's log would.

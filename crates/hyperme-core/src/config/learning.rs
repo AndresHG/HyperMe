@@ -214,6 +214,21 @@ pub fn set_learning(text: &str, set: SetLearning<'_>) -> Result<String, ConfigEr
     }
 }
 
+/// The settings file with learning from Chat turned on at `at`, when it still names the provider and
+/// the model that the user was shown: the yes is to those (R-116).
+pub fn turn_on(text: &str, at: &str, shown: (&str, &str)) -> Result<String, ConfigError> {
+    let path = Path::new("config.toml");
+    let now = Config::parse(text, path)?.learning.model;
+    if (now.provider.as_deref(), now.model.as_deref()) != (Some(shown.0), Some(shown.1)) {
+        return Err(ConfigError::Invalid {
+            path: path.to_owned(),
+            key: MODEL.to_owned(),
+            message: "changed meanwhile".to_owned(),
+        });
+    }
+    set_learning(text, SetLearning::Questions(Some(at)))
+}
+
 /// The settings file without a yes that nothing stands behind any more, as after an edit by hand or
 /// when the model left the catalogue: it must not come on again by itself (R-116). `None` when there is
 /// nothing to change.

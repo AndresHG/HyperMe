@@ -94,6 +94,9 @@ tests="$tests remember_not_in_their_folder remember_unknown_name remember_a_fact
 # Spec 12 AC-57: a question in Chat teaches nothing with the switch off, and with it on puts a fact in
 # what waits; in the same start, in this order: each starts the app again, the second with the switch.
 tests="$tests learning_is_off learn_from_a_question"
+# Spec 12 AC-81: Settings' Knowledge page turns that same switch off and on; after the test before it,
+# which shows that with it on a request does go.
+tests="$tests learning_settings"
 # Spec 12 AC-83: the Knowledge page, on the fact that the test before it left waiting.
 tests="$tests knowledge_page"
 # Spec 12 AC-96 and AC-97: Forget, on a fact of its own that was told, asked about and dictated.
@@ -1948,6 +1951,50 @@ learn_from_a_question() {
   fi
   clear_pill
   report learn_from_a_question "$why"
+}
+# learn_since: the moment in the settings file from which chats are read; nothing when it is off.
+learn_since() { sed -n 's/^since = "\(.*\)"$/\1/p' "${data_dir:-$work/data}/config.toml"; }
+learn_is_off() { [ -z "$(learn_since)" ]; }
+learn_is_on() { [ -n "$(learn_since)" ]; }
+learn_place() { settings_place knowledge "!!document.querySelector('#knowledge.on input[type=checkbox]:not(:disabled)')"; }
+# learn_click: clicks Chat's switch in Settings.
+learn_click() {
+  [ "$(js home "const b = document.querySelector('#knowledge input[type=checkbox]:not(:disabled)'); if (b) b.click(); return !!b")" = true ]
+}
+# AC-81: Chat's switch in Settings, off, takes the moment out of the file and no question goes to the
+# model; Meetings, Mail and To-dos have nothing to turn on, and a click on them changes nothing; on
+# again, it begins from now.
+learning_settings() {
+  local why="" sent was file="${data_dir:-$work/data}/config.toml"
+  sent=$(learn_count)
+  was=$(learn_since)
+  if ! open_home home || ! until_n 10 learn_place; then
+    why="no switch for Chat in Settings: $(js home 'return document.body.innerText.slice(0, 300)')"
+  elif [ "$(js home "return document.querySelector('#knowledge input[type=checkbox]').checked")" != true ]; then
+    why="the switch does not show that learning is on"
+  elif shot home settings-knowledge-on; ! learn_click || ! until_n 10 learn_is_off; then
+    why="the switch turned off left learning on in the settings file"
+  elif [ "$(js home "const rows = [...document.querySelectorAll('#knowledge .not-yet')];
+      rows.forEach(r => { r.click(); r.querySelector('.tag').click(); });
+      return rows.length === 3 && !rows.some(r => r.querySelector('input, button, select, a'))")" != true ]; then
+    why="Meetings, Mail and To-dos are not three rows with nothing to turn on"
+  elif ! learn_question "$LEARN_OFF"; then
+    why="the question had no answer in Chat: $(pill_text)"
+  else
+    sleep $((LEARN_QUIET_S * 2))
+    if [ "$(learn_count)" != "$sent" ]; then
+      why="requests for facts with the switch off: $(learn_count), and $sent before"
+    elif learn_is_on || grep -qE '^\[learning\.(mail|meetings|tasks|todos)' "$file"; then
+      why="a click on a row that is not yet changed the settings file"
+    elif ! learn_place || ! learn_click || ! until_n 10 learn_is_on; then
+      why="the switch did not turn learning on again"
+    elif [ "$(learn_since)" = "$was" ]; then
+      why="on again, it begins from the first time and not from now"
+    fi
+  fi
+  clear_pill
+  gone_home
+  report learning_settings "$why"
 }
 # knowledge_press <button> <list>: presses that button on the row of the Knowledge page with the fact,
 # in `#knowledge-waiting` or in `.press`, what was learned; fails while there is none.
@@ -10670,7 +10717,7 @@ start_of() {
     a_long_dictation_is_pasted_in_paragraphs) echo paragraphs ;;
     a_saved_key_keeps_its_works_line) echo keysave ;;
     remember_not_in_their_folder | remember_unknown_name | remember_a_fact | remember_something_private) echo knowledge ;;
-    learning_is_off | learn_from_a_question | knowledge_page | forget_everywhere) echo knowledge ;;
+    learning_is_off | learn_from_a_question | learning_settings | knowledge_page | forget_everywhere) echo knowledge ;;
     privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
     a_spoken_command_reaches_only_the_commands_host | the_commands_model_is_set_under_advanced) echo auto ;;
     the_selected_text_goes_only_when_the_words_refer_to_it) echo selected ;;

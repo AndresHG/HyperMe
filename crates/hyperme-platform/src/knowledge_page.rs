@@ -332,6 +332,27 @@ pub fn count(app: &impl App) -> Result<usize, Why> {
     Ok(all.unwrap_or(0))
 }
 
+/// What learning cost this month, in dollars. It makes no file either.
+pub fn spent_usd(app: &impl App) -> Result<f64, Why> {
+    if app.home().is_none_or(|home| !home.waiting.exists()) {
+        return Ok(0.0);
+    }
+    let at = rfc3339(app);
+    let spent = turn(app, |store, _| Ok(store.spent(&at)?.0))?;
+    #[expect(clippy::cast_precision_loss, reason = "millionths of a dollar")]
+    Ok(spent.unwrap_or(0) as f64 / 1_000_000.0)
+}
+
+/// What to remember of how a read ended, for [`stopped`]: `None` leaves what is remembered, since that
+/// look sent nothing that could show the reason is over.
+pub fn worth_keeping(outcome: Outcome) -> Option<Option<Outcome>> {
+    match outcome {
+        Outcome::Month | Outcome::Day | Outcome::Refused(_) => Some(Some(outcome)),
+        Outcome::Read { .. } | Outcome::CutOff => Some(None),
+        _ => None,
+    }
+}
+
 /// Reads it all, and puts on its page what a yes had left half done, with learning off too (R-121).
 pub fn open(app: &impl App) -> Result<Page, Why> {
     let now = Now::of(app);

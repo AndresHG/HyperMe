@@ -303,6 +303,6 @@ fn millis(at: UtcDateTime) -> i64 {
     i64::try_from(at.unix_timestamp_nanos() / 1_000_000).unwrap_or(i64::MAX)
 }
 
-pub(crate) fn rfc3339(app: &impl App) -> String {
+pub fn rfc3339(app: &impl App) -> String {
     app.now().format(&Rfc3339).unwrap_or_default()
 }

@@ -65,6 +65,8 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::knowledge_page::knowledge_take_back,
         crate::knowledge_page::knowledge_left,
         crate::knowledge_page::knowledge_reveal,
+        crate::knowledge_page::knowledge_settings,
+        crate::knowledge_page::knowledge_settings_set,
         crate::forget_card::knowledge_forget_card,
         crate::forget_card::knowledge_forget,
         crate::forget_card::knowledge_forget_close,

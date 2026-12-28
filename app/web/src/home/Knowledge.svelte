@@ -12,6 +12,7 @@
   import { dayLabel, dayOf, groupByDay, timeFormat } from '../lib/format';
   import ForgetSheet from './ForgetSheet.svelte';
   import Icon from './Icon.svelte';
+  import { openSettings } from './settings.svelte';
 
   /** `changed`: something was kept or taken back, so Home's count is read again. */
   let { changed }: { changed: () => void } = $props();
@@ -389,6 +390,11 @@
     {#if view.more}<p class="line"><Button onclick={() => { limit += PAGE; load(); }}>Show more</Button></p>{/if}
     {#if !view.closed && !items.length && !view.learned.length}
       <p class="empty">{query.trim() ? 'Nothing Hyper knows has those words.' : 'Nothing yet. Say “Hyper, remember that Alex prefers calls” and it shows here.'}</p>
+      {#if !query.trim() && !view.learns}
+        <p class="empty">
+          Learning from Chat is off. <a href="#settings" onclick={(e) => { e.preventDefault(); openSettings('knowledge'); }}>Open Settings</a>
+        </p>
+      {/if}
     {/if}
   {/if}
 </section>

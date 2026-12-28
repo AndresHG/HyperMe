@@ -4330,7 +4330,7 @@ const mockKnowledge = (page, more = {}) => page.addInitScript((more) => {
   const waits = (fact, words, said, asks, extra = {}) => ({ page: null, said, source: chat(27), asks, private: false, of_you: false, ...extra, seen: seen(fact, words, extra.page ? 'p1' : null, extra.seen) });
   const learned = (fact, words, page, when, extra = {}) => ({ seen: seen(fact, words, 'p1'), at_ms: when, page, state: 'current', private: false, stays_out: false, said: words.toLowerCase(), source: chat(27), chat: null, names: [], replaced: null, ...extra });
   const state = {
-    closed: null, more: false, unread: 0, missing: [], not_gone: [],
+    closed: null, more: false, unread: 0, missing: [], not_gone: [], learns: true,
     pages: [{ id: 'alex1', name: 'Alex Example' }, { id: 'alex2', name: 'Alex Sample' }, { id: 'acme', name: 'Acme' }],
     waiting: [
       waits('w1', 'Kim Sample signs the offer', 'is it Kim Sample who signs the offer on Friday', { what: 'who_is', name: 'Kim Sample', kinds: ['person', 'company', 'project'] }),
@@ -4418,12 +4418,152 @@ const mockKnowledge = (page, more = {}) => page.addInitScript((more) => {
 }, more);
 const asked = (page, cmd) => page.evaluate((cmd) => window.__mockInvokes.filter((c) => c.cmd === cmd).map((c) => c.args), cmd);
 
+// Settings, Knowledge, whose answers follow the changes as `knowledge_settings_set` gives them.
+const mockKnowledgeSettings = (page, more = {}) => page.addInitScript((more) => {
+  window.__mockSettingsPatch = { knowledge: true };
+  const model = (model) => ({ provider: 'anthropic', provider_name: 'Anthropic', model });
+  const state = { folder: 'HyperMe, in your home folder', made: true, models: [model('claude-haiku-5-5'), model('claude-sonnet-5-5')], model: null, month_usd: null, spent_usd: 0, chat: 'no_model', stopped: null, ...more };
+  window.__learning = state;
+  window.__mockOverrides = {
+    ...window.__mockOverrides,
+    knowledge_settings: () => structuredClone(state),
+    knowledge_settings_set: ({ set }) => {
+      if (window.__learningRefuses) throw window.__learningRefuses;
+      if (set.set === 'model') Object.assign(state, { model: model(set.model), chat: state.month_usd ? 'off' : 'no_limit' });
+      if (set.set === 'month') Object.assign(state, { month_usd: set.usd, chat: set.usd === null ? 'no_limit' : state.chat === 'on' ? 'on' : state.model ? 'off' : 'no_model' });
+      if (set.set === 'chat_on') state.chat = 'on';
+      if (set.set === 'chat_off') state.chat = 'off';
+      return structuredClone(state);
+    },
+  };
+}, more);
+const openKnowledgeSettings = async (page) => {
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('knowledge'));
+  await expect(page.locator('#knowledge')).toBeVisible();
+  await expect(page.locator('#knowledge .row').first()).toContainText('Folder');
+};
+
+// AC-81 (R-115, R-116): what is missing is said, the words he says yes to show before the switch is on,
+// and only Chat has one.
+test('knowledge-settings', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-28T10:00:00Z'));
+  await mockKnowledgeSettings(page);
+  await openKnowledgeSettings(page);
+  const at = page.locator('#knowledge');
+  const chat = at.getByRole('checkbox', { name: 'Learn from Chat' });
+  const model = at.getByRole('combobox', { name: 'Learning model' });
+  const limit = at.getByRole('textbox', { name: 'Monthly limit in dollars' });
+  const sent = async () => (await asked(page, 'knowledge_settings_set')).map((a) => a.set);
+  await expect(page.locator('.settings nav')).toHaveText(/Connectors\s*Knowledge\s*Privacy/i);
+  await expect(at).toContainText('Choose a model and a limit first.');
+  await expect(chat).toBeDisabled();
+  await expect(page).toHaveScreenshot('settings-knowledge.png');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+  // The rows that are not yet have no control, and a click on them asks for nothing.
+  const notYet = at.locator('.not-yet');
+  await expect(notYet).toHaveCount(3);
+  await expect(notYet).toHaveText([/^Meetings.*Not yet$/s, /^Mail.*Not yet$/s, /^To-dos.*Not yet$/s]);
+  await expect(notYet.locator('input, button, select, a')).toHaveCount(0);
+  for (const row of await notYet.all()) await row.click();
+  expect(await sent()).toEqual([]);
+  await model.selectOption({ label: 'Anthropic claude-sonnet-5-5' });
+  await expect(chat).toBeDisabled();
+  // No limit is no number: it is not saved, and the field goes back.
+  await limit.fill('three');
+  await limit.blur();
+  await expect(page.locator('#error')).toHaveText('Write the limit in dollars, such as 3.');
+  await expect(limit).toHaveValue('');
+  await limit.fill('3,5');
+  await limit.blur();
+  await expect(limit).toHaveValue('$3.50');
+  await expect(page.locator('#error')).toHaveText('');
+  await expect(at).toContainText('$0.00 spent in December.');
+  // All is there: the words show, and the switch is still off.
+  const words = 'When a chat names somebody or something Hyper knows, all your questions in it go to Anthropic, private matters too, with what Hyper knows about them and about you, except what is marked private. Only chats that begin from now on. What comes of it waits for your yes.';
+  await expect(at.locator('.row', { has: chat })).toContainText(words);
+  await expect(chat).toBeEnabled();
+  await expect(chat).not.toBeChecked();
+  await chat.check();
+  await expect(chat).toBeChecked();
+  await expect(page).toHaveScreenshot('settings-knowledge-on.png');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+  // Another model turns it off; so does an emptied limit.
+  await model.selectOption({ label: 'Anthropic claude-haiku-5-5' });
+  await expect(chat).not.toBeChecked();
+  await chat.check();
+  await limit.fill('');
+  await limit.blur();
+  await expect(chat).not.toBeChecked();
+  await expect(chat).toBeDisabled();
+  expect(await sent()).toEqual([
+    { set: 'model', provider: 'anthropic', model: 'claude-sonnet-5-5' },
+    { set: 'month', usd: 3.5 },
+    { set: 'chat_on', provider: 'anthropic', model: 'claude-sonnet-5-5' },
+    { set: 'model', provider: 'anthropic', model: 'claude-haiku-5-5' },
+    { set: 'chat_on', provider: 'anthropic', model: 'claude-haiku-5-5' },
+    { set: 'month', usd: null },
+  ]);
+});
+
+// A yes that was refused leaves the switch off on the screen too.
+test('knowledge-settings-refused', async ({ page }) => {
+  const model = { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-sonnet-5-5' };
+  await mockKnowledgeSettings(page, { model, month_usd: 3, chat: 'off' });
+  await openKnowledgeSettings(page);
+  await page.evaluate(() => (window.__learningRefuses = 'the model changed meanwhile'));
+  const chat = page.getByRole('checkbox', { name: 'Learn from Chat' });
+  await chat.click();
+  await expect(page.locator('#error')).toContainText('changed meanwhile');
+  await expect(chat).not.toBeChecked();
+});
+
+// AC-82 (R-117) and what is missing: each reason has its line.
+for (const [why, more, says] of [
+  ['month', { chat: 'on', stopped: 'month' }, 'This month’s limit is reached. Learning goes on on 1 January.'],
+  ['day', { chat: 'on', stopped: 'day' }, 'Today’s reads are used up. Learning goes on tomorrow.'],
+  ['refused', { chat: 'on', stopped: 'refused' }, 'Anthropic refused the key last time, or its own limit was reached.'],
+  ['no-key', { chat: 'on', stopped: 'no_key' }, 'Anthropic has no key, so Hyper learns nothing.'],
+  ['no-chats', { chat: 'no_chats' }, 'Your chats are not kept, so there is nothing to learn from.'],
+  ['model-gone', { chat: 'model_gone', models: [] }, 'The model above cannot be used any more. Choose another first.'],
+]) {
+  test(`knowledge-settings-${why}`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-12-28T10:00:00Z'));
+    const model = { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-sonnet-5-5' };
+    await mockKnowledgeSettings(page, { model, month_usd: 3, spent_usd: 2.98, ...more });
+    await openKnowledgeSettings(page);
+    await expect(page.locator('#knowledge')).toContainText(says);
+    const chat = page.getByRole('checkbox', { name: 'Learn from Chat' });
+    await expect(chat).toBeChecked({ checked: more.chat === 'on' });
+    await expect(chat).toBeEnabled({ enabled: more.chat === 'on' });
+    if (why === 'month' || why === 'model-gone') await expect(page).toHaveScreenshot(`settings-knowledge-${why}.png`);
+    expect(await layoutProblems(page, '.settings')).toEqual([]);
+  });
+}
+
+// R-114, R-115: the empty page says that learning is off and leads to its settings; Privacy says what goes.
+test('knowledge-empty-leads-to-settings', async ({ page }) => {
+  await mockKnowledge(page, { waiting: [], disagree: [], learned: [], learns: false });
+  await mockKnowledgeSettings(page);
+  await open(page, 'home.html#knowledge');
+  await expect(page.locator('#page-knowledge, main').first()).toContainText('Learning from Chat is off.');
+  await expect(page).toHaveScreenshot('home-knowledge-empty.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.getByRole('link', { name: 'Open Settings' }).click();
+  await expect(page.locator('#knowledge.on')).toBeVisible();
+  await page.evaluate(() => window.openSettings('privacy'));
+  await expect(page.locator('#privacy')).toContainText('all your questions in it go to the provider you chose there, private matters too');
+});
+
 // AC-73 (R-105, R-122): off, nothing is on screen and nothing is asked.
 test('knowledge-off', async ({ page }) => {
   await open(page, 'home.html#knowledge');
   await expect(page.locator('#page-home')).toBeVisible();
   await expect(page.locator('#sections')).not.toContainText('Knowledge');
   await expect(page.locator('#facts-line')).toHaveCount(0);
+  await page.evaluate(() => window.openSettings('privacy'));
+  await expect(page.locator('#privacy')).toBeVisible();
+  await expect(page.locator('.settings')).not.toContainText(/Knowledge|Learning from Chat/);
   expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd.startsWith('knowledge')).length)).toBe(0);
 });
 
