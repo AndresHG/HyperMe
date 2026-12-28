@@ -8,6 +8,7 @@
 //! can stay in that page's unused middle, which `secure_delete` does not clear. The words of a row
 //! deleted later can then stay there until the page is used again.
 
+use std::path::Path;
 use std::time::Duration;
 
 use rusqlite::Connection;
@@ -40,6 +41,14 @@ pub(crate) fn empty_log(db: &Connection) -> rusqlite::Result<bool> {
     });
     db.busy_timeout(BUSY)?;
     Ok(busy? == 0)
+}
+
+/// Copies what is in the write-ahead log into the file, on a connection of its own. Nobody waits for it,
+/// and [`empty_log`] is short after it.
+pub(crate) fn copy_log(file: &Path) -> rusqlite::Result<()> {
+    let db = Connection::open(file)?;
+    overwrite(&db)?;
+    db.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))
 }
 
 /// The same after a delete that is already done: a log that cannot be emptied now is no reason to

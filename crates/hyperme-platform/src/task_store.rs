@@ -1314,6 +1314,11 @@ impl SqliteTaskStore {
         sql(holding::rows(&self.db(), words))
     }
 
+    /// Whether nothing deleted is left in the write-ahead log.
+    pub(crate) fn empty_log(&self) -> Result<bool, TaskError> {
+        sql(deleted_words::empty_log(&self.db()))
+    }
+
     /// Deletes the task when its row is still `whole`, or gone already. `false`: it says something
     /// else now, or its id is another one's, and it stays.
     pub(crate) fn remove_as(&self, id: TaskId, whole: &str) -> Result<bool, TaskError> {

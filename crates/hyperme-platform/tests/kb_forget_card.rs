@@ -40,6 +40,8 @@ const QUOTE: &str = "Ana Ruiz has moved to support";
 /// The Mac and all that the app adds for Forget.
 struct Desk {
     mac: Mac,
+    /// In the file of History, which has a write-ahead log for it.
+    _traces: TraceStore,
     samples: Mutex<SampleStore>,
     tasks: SqliteTaskStore,
     last: Mutex<Option<String>>,
@@ -149,7 +151,14 @@ impl card::App for Desk {
 fn desk() -> Desk {
     let mac = mac();
     let root = &mac.0.home.0;
+    let settings = TraceSettings {
+        keep: true,
+        history: true,
+        retention: Retention::Unlimited,
+    };
+    let history = root.join("history/history.sqlite3");
     Desk {
+        _traces: TraceStore::open(&history, settings).unwrap(),
         samples: Mutex::new(SampleStore::open(&root.join("samples")).unwrap()),
         tasks: SqliteTaskStore::open(&root.join("hyperme.sqlite3")).unwrap(),
         last: Mutex::default(),
@@ -597,8 +606,38 @@ async fn a_dictation_in_the_middle() {
     let end = card::yes(&desk, &mut held, card.number, &all).unwrap();
     assert!(desk.spoken_early.load(Relaxed));
     assert!(end == End::Forgotten, "{end:?}");
-    // Two looks and two times at the other places, after the card's.
-    assert_eq!(desk.opened.load(Relaxed), 3);
+    // Two looks, after the card's, and the log of the to-dos.
+    assert_eq!(desk.opened.load(Relaxed), 4);
+}
+
+/// AC-96: what was deleted is in the log of History's file while someone reads it. Then it is not
+/// finished, the fact is still there, and it can be asked for again.
+#[tokio::test]
+async fn a_log_that_is_in_use() {
+    let desk = desk();
+    let mut held = Held::default();
+    let (fact, _) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+    desk.dictated(&format!("so Ana {FACT}"), 1);
+    let reader =
+        rusqlite::Connection::open(desk.mac.0.home.0.join("history/history.sqlite3")).unwrap();
+    reader
+        .execute_batch("BEGIN; SELECT count(*) FROM dictations;")
+        .unwrap();
+    let card = card::open(&desk, &mut held, &fact).unwrap();
+    let all: Vec<_> = (0..card.choices.len()).collect();
+    let end = card::yes(&desk, &mut held, card.number, &all).unwrap();
+    let End::Halfway { gone, learned, .. } = end else {
+        panic!("{end:?}");
+    };
+    assert_eq!((gone.len(), learned), (all.len(), Some(true)));
+
+    reader.execute_batch("COMMIT").unwrap();
+    let card = card::open(&desk, &mut held, &fact).unwrap();
+    assert!(card.choices.is_empty());
+    let end = card::yes(&desk, &mut held, card.number, &[]).unwrap();
+    assert!(end == End::Forgotten, "{end:?}");
+    no_byte_of(&desk.mac.0.home, FACT);
+    no_byte_of(&desk.mac.0.home, QUOTE);
 }
 
 /// AC-97 (R-130): an answer that is being written is stopped, whatever was ticked.
@@ -695,12 +734,6 @@ async fn history_is_free() {
         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
         INSERT INTO chat_turns (thread_id, asked_ms, question, answer, state)
         SELECT 900000 + i, ?2 + i, i || ' ' || ?1, ?1 || ?1 || ?1 || ?1, 'answered' FROM n;";
-    let settings = TraceSettings {
-        keep: true,
-        history: true,
-        retention: Retention::Unlimited,
-    };
-    drop(TraceStore::open(&history, settings).unwrap());
     let db = rusqlite::Connection::open(&history).unwrap();
     db.execute_batch(
         "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000)

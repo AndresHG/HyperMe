@@ -32,14 +32,14 @@ mod diagnostics;
 mod dictionary;
 #[cfg(target_os = "macos")]
 mod events;
+#[cfg(target_os = "macos")]
+mod forget_card;
 // Pure and tested everywhere; only the macOS app uses them until Linux and Windows follow.
 #[cfg(any(target_os = "macos", test))]
 mod geometry;
 #[cfg(any(target_os = "macos", test))]
 mod home;
 // The one way the app listens to keys pressed in other apps (T-1 AC-3).
-#[cfg(target_os = "macos")]
-mod forget_card;
 #[cfg(target_os = "macos")]
 mod global_keys;
 mod icon;

@@ -2,11 +2,15 @@
 //! and chats of History, the samples and the to-dos. One look over all of it, one comparison at the
 //! user's yes, and the fact itself goes last: until then a stop loses nothing.
 
+use std::time::Duration;
+
 use hyperme_core::knowledge::forget::same;
 use hyperme_core::knowledge::remember;
 use hyperme_core::traits::Error;
+use serde_json::Value;
 
 use super::{Plan, Stay, Stop, as_shown, erase, stay};
+use crate::deleted_words::copy_log;
 use crate::history::{SqliteHistory, sound_ms};
 use crate::holding::Row;
 use crate::intake_store::IntakeStore;
@@ -234,6 +238,20 @@ fn copy(row: &Row, words: Vec<String>, at: &str, item: fn(i64) -> Item) -> Optio
         _ => &["title", "notes"],
     };
     let mut all: Vec<_> = read.iter().filter_map(|name| row.text(name)).collect();
+    // Its row stays without any of these.
+    let more = ["fields", "steps"].map(|name| row.text(name).map(texts).unwrap_or_default());
+    if row.table == "command_log" {
+        for text in more
+            .iter()
+            .flatten()
+            .map(String::as_str)
+            .chain(row.text("link"))
+        {
+            if !all.contains(&text) {
+                all.push(text);
+            }
+        }
+    }
     if row.table == "dictations" {
         // What was heard is much the same as what was typed.
         all.truncate(1);
@@ -253,6 +271,21 @@ fn copy(row: &Row, words: Vec<String>, at: &str, item: fn(i64) -> Item) -> Optio
         sound: sound.filter(|bytes| *bytes > 0).map(sound_ms),
         whole: row.whole(),
     })
+}
+
+/// The texts in some JSON.
+fn texts(json: &str) -> Vec<String> {
+    fn add(all: &mut Vec<String>, json: Value) {
+        match json {
+            Value::String(text) => all.push(text),
+            Value::Array(some) => some.into_iter().for_each(|one| add(all, one)),
+            Value::Object(some) => some.into_iter().for_each(|(_, one)| add(all, one)),
+            _ => {}
+        }
+    }
+    let mut all = Vec::new();
+    add(&mut all, serde_json::from_str(json).unwrap_or_default());
+    all
 }
 
 /// Where a row that is not offered is, in the user's words.
@@ -296,13 +329,35 @@ pub fn forget<D: Disk>(
     if !went {
         return Err(Stop::Changed);
     }
+    // The fact is still there, and these are not.
+    let halfway = || Stop::Halfway {
+        gone: all.iter().map(|&found| found.clone()).collect(),
+        left: Vec::new(),
+    };
+    // Before the fact goes, so that the user can ask for it again.
+    if !empty_logs(open) {
+        return Err(halfway());
+    }
     erase(store, waits, &shown.plan, now).map_err(|stop| match stop {
-        // The fact is still there, and these are not.
-        Stop::Other(_) => Stop::Halfway {
-            gone: all.into_iter().cloned().collect(),
-            left: Vec::new(),
-        },
+        Stop::Other(_) => halfway(),
         stop => stop,
+    })
+}
+
+/// What was deleted is still in the write-ahead logs of the two files until these are emptied, which
+/// cannot be while someone else reads them: a trace being written, for a moment.
+fn empty_logs(open: &impl Open) -> bool {
+    (0..20).any(|n| {
+        if n > 0 {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let file = open.history_and_last(|history, _| history.file());
+        if let Ok(Err(error)) = file.map(|file| copy_log(&file)) {
+            tracing::warn!("the log of History was not copied: {error}");
+        }
+        let history = open.history_and_last(|history, _| history.empty_log());
+        let tasks = open.places(|places| places.tasks.empty_log());
+        matches!((history, tasks), (Ok(Ok(true)), Ok(Ok(true))))
     })
 }
 
