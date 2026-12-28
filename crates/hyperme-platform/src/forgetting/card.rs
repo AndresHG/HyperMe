@@ -220,8 +220,6 @@ pub fn yes(app: &impl App, held: &mut Held, number: u32, ticked: &[usize]) -> Re
         return Err(No::because("This card is not open any more"));
     };
     let items: Vec<Item> = chosen.iter().map(|found| found.item.clone()).collect();
-    // Of any chat: it may be about to say the words.
-    app.stop_answer();
     let fact = &shown.plan.forgot.fact;
     let now = Now::of(app);
     let done = turn(app, |store, folder| {
@@ -229,6 +227,8 @@ pub fn yes(app: &impl App, held: &mut Held, number: u32, ticked: &[usize]) -> Re
         if let Some(why) = app.in_the_way() {
             return Ok(Err(why));
         }
+        // Of any chat: it may be about to say the words.
+        app.stop_answer();
         let done = everywhere::forget(folder, store, app, shown, &items, now.moment());
         // Read again and not supposed.
         let learned = learned::list(folder).ok();
