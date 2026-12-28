@@ -141,26 +141,31 @@ jobs:
           data="$HOME/Library/Application Support/HyperMe Dev"
           store="$data/hyperme.sqlite3"
           mkdir -p "$RUNNER_TEMP/stores"
-          visit() { # SIDE: starts its copy, waits, and stops it
+          visit() { # SIDE SECONDS: starts its copy, waits, and stops it
             HYPERME_NO_WALKTHROUGH=1 "$RUNNER_TEMP/apps/$1/HyperMe Dev.app/Contents/MacOS/hyperme" > /dev/null 2>&1 &
             pid=$!
-            sleep 40
+            sleep "$2"
             kill "$pid"
             wait "$pid" || true
           }
           fill() { # SIDE FOLDER
             [ ! -e "$data" ]
-            visit "$1"
+            visit "$1" 40
             sqlite3 -cmd ".timeout 5000" "$store" "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < $TODOS)
               INSERT INTO task (title, due_date, due_time, created_at, arrived_day)
               SELECT 'To-do ' || i, date('now', 'localtime', '+' || (1 + i % 9) || ' days'), printf('%02d:%02d', 9 + i % 9, i % 60),
                 unixepoch() * 1000, date('now', 'localtime') FROM n;"
-            visit "$1"
+            # Past the minute after which a build may rebuild its files once and mark them (deleted
+            # words): a folder set aside before that would make it rebuild them in every round.
+            visit "$1" 90
             echo "$1: $(sqlite3 "$store" "SELECT count(*) FROM task WHERE status = 'open'") to-dos, all from tomorrow on, schema $(sqlite3 "$store" 'PRAGMA user_version')" | tee -a "$GITHUB_STEP_SUMMARY"
             if [ "$1" = point ]; then
               planned=$(sqlite3 "$store" "SELECT count(*) FROM alert WHERE key LIKE 'task:%' AND at > (unixepoch() + 14400) * 1000")
               echo "point: $planned alerts planned" | tee -a "$GITHUB_STEP_SUMMARY"
               [ "$planned" -ge "$TODOS" ]
+              for f in hyperme.sqlite3 dictionary.sqlite; do
+                [ "$(sqlite3 "$data/$f" 'PRAGMA application_id')" = 1215909221 ] || { echo "point: $f was not rebuilt and marked before the rounds" >&2; exit 1; }
+              done
             fi
             mv "$data" "$RUNNER_TEMP/stores/$2"
           }
