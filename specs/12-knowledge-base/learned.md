@@ -1,12 +1,12 @@
 # The Learned page and its switches
 
-For [the spec](spec.md), R-9 to R-15, R-21, R-22, R-26 and AC-33, and [the intake](intake.md), R-64 to R-70 and R-82 to R-90. Issue #12. 27 December 2026. **Design; no code before the owner has seen the mockups.** [Mockup](../../docs/ux/learned-page.html), with invented data: `#page`, `#all`, `#sheet`, `#empty`, `#settings`, `#settings-on`, `#home`. An architect, a critic and a design pass read the first version; what they found is in this one.
+For [the spec](spec.md), R-9 to R-15, R-21, R-22, R-26 and AC-33, and [the intake](intake.md), R-64 to R-70 and R-82 to R-90. Issue #12. 27 December 2026. **Approved by the owner on 28 December 2026, with L-1 to L-5 as proposed; the settings page is to show in one place where Hyper learns from, and that part waits for its own mockup.** [Mockup](../../docs/ux/learned-page.html), with invented data: `#page`, `#all`, `#sheet`, `#empty`, `#settings`, `#settings-on`, `#home`. An architect, a critic and a design pass read the first version; what they found is in this one.
 
 What is behind it is built and has no screen: the list, Undo, Wrong and the change of a link (`learned.rs`), what waits and its yes and no (`intake_store.rs`, `learning.rs`), learning from questions (`questions.rs`).
 
-## 1. What the owner decides
+## 1. What the owner decided (28 December 2026)
 
-| | Question | Proposed |
+| | Question | His answer |
 | --- | --- | --- |
 | L-1 | An eighth section in Home, **Knowledge**? The sidebar takes no new one without his word (`docs/UX.md`) | Yes, the last one, so that no ⌘ key he knows changes. After Meetings if 0.4 brings one |
 | L-2 | Undo and Wrong are two things. Both on every row? | Only **Undo** on the row. A click opens the fact, where Undo, Wrong and Forget each say what they do |
@@ -57,7 +57,7 @@ The pages of people, companies and projects are not in this: they are files he c
   - **Learn from what you ask in Chat**, off, and greyed until the two above are set. Off when *Keep chats* is off, and says why. Its text (L-5): "When a chat names somebody or something Hyper knows, all your questions in it go to Anthropic, private matters too, with what Hyper knows about them and about you, except what is marked private. Only chats that begin from now on. What comes of it waits for your yes."
 - R-116. Turning it on writes `since` with this moment; off removes it, and what waits stays (R-70). **Whatever makes the switch show off removes `since`**: another model or provider, the limit emptied, *Keep chats* turned off. It never comes on again by itself. The setting and `since` are written in one write, so that no question goes to a provider the user did not agree to.
 - R-117. When learning stopped by itself, the page says why in one line: the month's limit, today's 50 reads, the key refused, or the model gone. The month and the day, and a missing model and a switch that is off, are told apart, which today they are not.
-- Mail has no row before the owner's yes (`sources.md`, OPEN 1).
+- **Where Hyper learns from is one compact place, not a pile of switches** (owner, 28 December 2026): Chat, Mail, Meetings, with room for to-dos. The row of Chat is the switch above. Mail's row shows and cannot be turned on: no mail is read, listed or counted before his answer to OPEN 1 (`sources.md`). Meetings only shows its state, since learning is turned on where meetings are. Its mockup goes to him before this part is coded; the rest of the page does not wait for it.
 - `Privacy` gets the same line about the questions and the provider, as it has for each other use.
 
 ## 4. How it is made
@@ -75,7 +75,7 @@ The pages of people, companies and projects are not in this: they are files he c
 - **What A adds** (it also changes R-66 and AC-41 of the intake, which said that one yes saves the others: for facts that are shown first it does not):
   - *Settle on this page* (core): sets the page, takes away only the question about the name, and repeats the checks that need a page. Today `is_whom` and `accept` repeat none, and `accept` takes away *Private* too. What the fact may replace is not known for a name without a page; then both stay.
   - Keep for a fact from a question, without model, price or limits, and with an unreadable History as a no; what else a yes does, sent along (R-118); `finish` for the page, and the list of what has a yes and is not written yet (R-121); Discard of such a one.
-  - "Keep both" as a settled pair in the log; the private mark taken off, as a `Change`; words discarded, if L-4 is a yes; putting back what was discarded; a list that leaves out settled pairs taken back.
+  - "Keep both" as a settled pair in the log; the private mark taken off, as a `Change`; words discarded, kept as a mark (L-4); putting back what was discarded; a list that leaves out settled pairs taken back.
   - Undo that follows the page's own later changes (today `undo_fact` compares with the first line and says "Edited since").
   - For the list: what a fact replaced, whether its chat is there, how many pages could not be read and which are missing.
   - The reasons of R-117.
@@ -106,4 +106,4 @@ The pages of people, companies and projects are not in this: they are files he c
 - AC-83. In the app, on the test rig: a question teaches, Home says that something waits, Keep saves it on its page, Undo takes it off. [check: e2e::knowledge_page]
 - AC-84. No planted word of a fact, a quote or a name is in the app's log after all of these. (R-79) [check: kb_page::no_words_in_the_log]
 - AC-85. The page, the opened fact, the settings and the empty page look as approved, light and dark, at 900 × 600 and wider; all is reached by keyboard. (AC-33) [check: pages::knowledge, pages::knowledge_settings]
-- AC-90. *If L-4 is a yes:* discarded words are not asked again for that page from another chat, and are kept as a mark, never as words. (L-4) [check: kb_page::not_asked_again]
+- AC-90. Discarded words are not asked again for that page from another chat, and are kept as a mark, never as words. (L-4) [check: kb_page::not_asked_again]
