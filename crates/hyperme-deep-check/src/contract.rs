@@ -660,6 +660,8 @@ impl Proxy {
                     misses.store(true, Ordering::Relaxed);
                     continue;
                 };
+                let open = AT_ONCE - places.available_permits();
+                trace::line("size", &json!({"proxy_at_once": open}));
                 let (heard, misses) = (Arc::clone(&heard), Arc::clone(&misses));
                 tokio::spawn(async move {
                     let _one = one;

@@ -208,6 +208,12 @@ line_of() {
     }' "$2"
 }
 
+# largest: the largest of each number that a check's trace has about its requests, from its input. The
+# limits of the stand-in are set from them (specs/507-check-it, R-27).
+largest() {
+  jq -nr '[inputs | .size // empty | to_entries[]] | group_by(.key)[] | "\(.[0].key) \(map(.value) | max)"'
+}
+
 # judged FOLDER: the six questions the run asks, each with its word, from the files it saved and from
 # nothing else. So the verdict can be worked out again from the artifact, on any machine, once a
 # person has said whose an unlisted program was:
