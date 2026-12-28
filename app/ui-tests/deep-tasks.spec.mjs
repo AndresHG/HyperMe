@@ -136,6 +136,8 @@ test('deep-tasks lists its folders', async ({ page }) => {
 // The page in Settings, asking the app for each change. `window.__deep` is what the app would say, and
 // a refusal is what a command answers with. That the app does each change is the end to end tests'.
 async function openInSettings(page, view, { refuses = {}, picks = '/Users/sam/Projects/recipes' } = {}) {
+  // Home is behind Settings, and its greeting follows the hour (the red of 28 December 2026).
+  await page.clock.setFixedTime(new Date('2026-11-27T09:30:00+01:00'));
   await page.setViewportSize({ width: 900, height: 760 });
   await page.addInitScript(({ view, refuses, picks }) => {
     window.__deep = { claude: { is: 'not-checked', may_ask: false }, folders: [], most_folders: 4, on: false, ...view };
