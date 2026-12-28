@@ -12,14 +12,36 @@ You will get an answer within a week. This is a spare-time project, so there is 
 
 ## What HyperMe promises
 
-From `docs/SPEC.md` and `CLAUDE.md`:
+This is what HyperMe 0.4 does. Settings > Privacy names each service that yours uses.
 
-- Keys live in the OS keychain or environment variables, never in files, logs or commits.
-- No telemetry. No audio is kept on disk.
-- Audio, transcript, dictionary, app name and the text before the cursor may leave the machine,
-  only to the providers the user configured with their own keys. Window text and screenshots
-  only behind a visible switch that is off by default. Never password fields.
-- Anything that creates, sends or posts outside the app shows a preview and waits for
-  confirmation.
+- **Keys.** Provider keys and sign-ins are kept in the macOS keychain, never in files, logs or
+  commits.
+- **No telemetry.** HyperMe looks for updates only when you ask.
+- **What stays on your Mac.** HyperMe keeps a copy of your dictations and chats, sound and text, and
+  of your commands, with what it understood, such as a ticket's text: on by default, for 30 days
+  unless you change it. Dictations and chats also have a size limit. If you turn History off,
+  commands already kept stay for up to 30 days, and a dictation that fails keeps its sound for 24
+  hours, so you can retry it. What is past its time is deleted the next time you dictate, ask Hyper
+  something or start HyperMe. Dictations you correct and keep as ground truth stay until you delete
+  them. HyperMe also keeps your to-dos, and copies of calendar events and of who writes to you, the
+  subject and the first words of a mail.
+- **Meetings** are recorded only after your yes. The sound never leaves your Mac and is deleted after
+  30 days by default. Sound that could not be turned into text stays until you delete the meeting,
+  and so do its text and notes.
+- **What leaves your Mac: sound.** What you say to HyperMe goes, as sound, only to the speech
+  providers you set up. AssemblyAI also gets words from your dictionary.
+- **What leaves your Mac: text.** It goes only to the services and accounts you set up: dictations,
+  edits, commands and questions, with what they need, such as the text you selected; mail and calendar
+  content, when a summary, an answer or a draft you ask for needs it; and a meeting's text, if a
+  service writes its notes.
+- **Deep tasks** are off by default. One that you start gives the mail, and what it reads, to your own
+  Claude Code and through it to Anthropic. Its web searches, the addresses it opens and what it asks
+  your tool servers can leave your Mac too. Claude Code also keeps the conversation on your Mac.
+- **Password fields.** A dictation does not start while macOS says that one has the focus.
+- **Your yes.** In Google, GitHub and Linear, HyperMe creates or changes something only after you
+  confirm it. It never sends mail; it only saves drafts. On a server you add yourself, you decide which
+  tools run without asking.
 
-A way to break any of these is a vulnerability.
+The [changelog](CHANGELOG.md) lists each version's known limits, some of them on what is deleted.
+Apart from those, a way to break any of these is a vulnerability, and so is a new way past one of
+HyperMe's checks.
