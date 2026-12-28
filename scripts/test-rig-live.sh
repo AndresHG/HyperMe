@@ -2255,7 +2255,7 @@ s5_case 1 "507-check-it AC-12a: what the check said is red" page deep_live_verdi
 s5_case 1 "507-check-it AC-12a: a check that did not run is red" page deep_live_verdict 'rm ran'
 s5_case 0 "507-check-it AC-17a: five key-downs, the middle one 48 ms, are ok" page deep_dictation_verdict
 s5_case 1 "507-check-it AC-17a: a middle one of 51 ms is red" page deep_dictation_verdict "printf '%s\\n' 31 90 51 40 62 > key.txt"
-s5_case 1 "507-check-it AC-17a: four key-downs are red" page deep_dictation_verdict "sed -i '' 1d key.txt"
+s5_case 1 "507-check-it AC-17a: four key-downs are red" page deep_dictation_verdict "sed -i.bak 1d key.txt"
 s5_case 1 "507-check-it AC-17a: a dictation that is not whole is red" page deep_dictation_verdict 'echo "dictation 2: it is not whole" > why.txt'
 esc_set_up_failed() { # the reason is a folder up, and the check's own folder was never made
   mkdir -p "$scratch/esc-none" && echo "the driver did not answer" > "$scratch/esc-none/why.txt"
