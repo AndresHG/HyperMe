@@ -8,11 +8,14 @@
 #
 #   sh scripts/test-idle-compare.sh
 set -eu
+# Nothing here reaches this Mac's windows, clipboard, keys or other apps.
+# shellcheck source=scripts/offline-guard.sh
+. "$(dirname "$0")/offline-guard.sh"
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 compare="$root/scripts/idle-compare.sh"
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "$work" "$offline_dir"' EXIT
 
 failures=0
 fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
@@ -262,7 +265,10 @@ real() { # BEFORE AFTER: the exit code, output in $work/out
 }
 mkdir -p "$work/nofootprint"
 printf '#!/bin/sh\nexit 1\n' > "$work/nofootprint/footprint"
-chmod +x "$work/nofootprint/footprint"
+# top answers, so that what cannot be read is only what the case is about.
+# shellcheck disable=SC2016 # the stand-in's own
+printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -pid ] && echo "$2 5"; shift; done\n' > "$work/nofootprint/top"
+chmod +x "$work/nofootprint/footprint" "$work/nofootprint/top"
 [ "$(real "$dev_a" "$dev_b")" = 2 ] && grep -q "NOT MEASURED: round 1 of before exited" "$work/out" && ! grep -q "verdict:" "$work/out" &&
   pass "a real round whose copy exits is never a verdict" || fail "an exited copy gave a verdict: $(cat "$work/out")"
 stay=$(bundle stay org.hyperme.HyperMe.dev yes)
@@ -278,6 +284,7 @@ exit 1
 printf '#!/bin/sh
 echo "hyperme [1]: 64-bit    Footprint: 24 MB"
 ' > "$work/nops/footprint"
+cp "$work/nofootprint/top" "$work/nops/top"
 chmod +x "$work/nops/ps" "$work/nops/footprint"
 set +e
 env -u HM_IDLE_SAMPLER PATH="$work/nops:$PATH" sh "$compare" --settle 1 --seconds 1 --rounds 1 "$stay" "$stay" >"$work/out" 2>&1

@@ -30,6 +30,7 @@ on:
       - scripts/release-macos.sh
       - scripts/release-rehearsal.sh
       - scripts/test-release-rehearsal.sh
+      - scripts/offline-guard.sh
       - scripts/release-symbols.sh
       - scripts/macos-minimum.sh
       - scripts/bundle-macos.sh

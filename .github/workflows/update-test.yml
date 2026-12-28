@@ -46,6 +46,7 @@ on:
     paths:
       - .github/workflows/update-test.yml
       - scripts/update-test.sh
+      - scripts/offline-guard.sh
       - rig/update/**
       - rig/probe/guard.sh
       - rig/probe/grant.sh

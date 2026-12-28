@@ -5,11 +5,14 @@
 #
 #   sh scripts/test-mic-first-sample.sh
 set -eu
+# Nothing here reaches this Mac's windows, clipboard, keys or other apps.
+# shellcheck source=scripts/offline-guard.sh
+. "$(dirname "$0")/offline-guard.sh"
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 script="$root/scripts/mic-first-sample.sh"
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "$work" "$offline_dir"' EXIT
 failures=0
 tab=$(printf '\t')
 fail() { echo "FAIL: $1" >&2; failures=$((failures + 1)); }
