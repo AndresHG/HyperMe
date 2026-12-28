@@ -15,7 +15,8 @@
 //! usual behaviour whatever the turns say. A file `version_ms` beside it says how long the question
 //! of its version takes. A file `sign_in_ms` beside it says how long the question of who is signed in
 //! takes, a file `sign_in` the kind it answers, and a file `account` who pays as the start of a run
-//! says it.
+//! says it. A file `starts` beside it gets one line for each start: what it was for, and `shell` when it
+//! was given the key of the shell HyperMe runs in (`SHELL_KEY`), else `clean`.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -29,20 +30,29 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 pub const VERSION: &str = "2.1.352";
+/// What `scripts/rig-e2e-lib.sh` (`deep_shell_key`) gives HyperMe as `ANTHROPIC_API_KEY`.
+const SHELL_KEY: &str = "a-word-of-the-shell";
 
 pub fn run() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).is_some_and(|arg| arg == "--version") {
+        started("version");
         wait_as_in("version_ms");
         println!("{VERSION} (Claude Code)");
         return;
     }
     if args[1..] == ["auth", "status", "--json"] {
+        started("sign-in");
         wait_as_in("sign_in_ms");
-        let kind = std::fs::read_to_string(beside("sign_in")).unwrap_or("claude.ai".to_owned());
+        let own = match has_key() {
+            true => "api_key",
+            false => "claude.ai",
+        };
+        let kind = std::fs::read_to_string(beside("sign_in")).unwrap_or(own.to_owned());
         println!("{}", json!({"loggedIn": true, "authMethod": kind.trim()}));
         return;
     }
+    started(if is_checked() { "check" } else { "task" });
     let beside = Path::new(&args[0]).with_file_name("fault");
     let fault = std::fs::read_to_string(beside).unwrap_or_default();
     let (send, lines) = channel();
@@ -115,11 +125,29 @@ fn wait_as_in(name: &str) {
 
 /// The turns written beside it, but for the contract check, which has a model of its own.
 fn turns() -> Option<Vec<Value>> {
-    if std::env::var_os("ANTHROPIC_BASE_URL").is_some() {
+    if is_checked() {
         return None;
     }
     let turns = std::fs::read_to_string(beside("turns.json")).ok()?;
     Some(serde_json::from_str(&turns).unwrap())
+}
+
+/// Whether the contract check started it, which names a model's address.
+fn is_checked() -> bool {
+    std::env::var_os("ANTHROPIC_BASE_URL").is_some()
+}
+
+fn has_key() -> bool {
+    std::env::var_os("ANTHROPIC_API_KEY").is_some()
+}
+
+/// Writes this start down, where a test asks for it with the file `starts`.
+fn started(what: &str) {
+    if beside("starts").exists() {
+        let shell = std::env::var("ANTHROPIC_API_KEY").is_ok_and(|key| key == SHELL_KEY);
+        let key = if shell { "shell" } else { "clean" };
+        add_line("starts", &format!("{what} {key}"));
+    }
 }
 
 fn add_line(name: &str, line: &str) {
@@ -141,7 +169,7 @@ fn account() -> Value {
     if let Ok(account) = std::fs::read_to_string(beside("account")) {
         return serde_json::from_str(&account).unwrap();
     }
-    if std::env::var_os("ANTHROPIC_API_KEY").is_some() {
+    if has_key() {
         return json!({"tokenSource": "none", "apiKeySource": "ANTHROPIC_API_KEY",
             "apiProvider": "firstParty"});
     }

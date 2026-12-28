@@ -205,3 +205,16 @@ test('deep-tasks in Settings adds nothing when no folder was picked', async ({ p
   await expect(page.getByRole('alert')).toHaveCount(0);
   expect(await said(page)).toBe('');
 });
+
+// AC-18: the page in each state, light and dark, as the machine draws it.
+test('settings-deep-tasks', async ({ page }) => {
+  const recipes = '&folders=1';
+  for (const [name, query] of [
+    ['not-installed', 'not-installed'], ['not-checked', 'not-checked-marked'], ['checking', 'checking-marked'], ['passed', `passed&on${recipes}`],
+    ['did-not-pass', `did-not-pass${recipes}`], ['broke-a-rule', `broke-a-rule&on${recipes}`], ['not-finished', 'not-finished'],
+    ['macos-kept-it-shut', 'macos-kept-it-shut'], ['refused', 'passed&error=That+is+your+home+folder.+Pick+a+project%27s+folder+inside+it.'],
+  ]) {
+    await open(page, query);
+    await expect(page).toHaveScreenshot(`settings-deep-tasks-${name}.png`);
+  }
+});
