@@ -30,17 +30,18 @@ All notable changes to HyperMe are recorded here. The format follows
 - Deep tasks, off by default: on a reply's card, **Deep task** gives the mail to your own Claude Code,
   on the account it is signed in with; it looks things up and writes a new draft. To turn it on, open
   Settings → Deep tasks, press **Check it**, add a folder and use the switch. The check tries your
-  Claude Code on an invented project, to see that it only reads, and costs nothing. HyperMe does it
-  again by itself at the first deep task after Claude Code was updated or HyperMe was opened. A deep
-  task can read the folder you choose on its card, but not files named like secrets, and the web; it
-  never changes your files, runs commands or sends. The draft is saved only when you press Enter. The
-  tool servers you added to Claude Code for all projects start with it, and HyperMe can't see what those
-  really do; the folder's own start only after your yes, asked again if they change. A tool HyperMe
-  doesn't know runs only if it says it only reads and you allow it. The thread's last three messages,
-  your name, your words and what it reads go to Anthropic; web searches, the addresses it opens and
-  what it asks a tool server leave your Mac too. Claude Code keeps the conversation on your Mac. Before
-  it starts, its card says whether it counts towards your plan or your key. If Claude Code would use
-  the other one, HyperMe stops it before it gets the mail (#507).
+  Claude Code on an invented project, to see that it only reads; HyperMe itself answers it, on your
+  Mac, in place of the real model. HyperMe checks again by itself at the first deep task after Claude
+  Code was updated or HyperMe was opened. In a deep task HyperMe allows Claude Code to read the folder
+  you choose on its card and the web, and refuses files named like secrets, changes to files, commands
+  and anything that sends. The draft is saved only when you press Enter. The tool servers you added to
+  Claude Code for all projects start with it, and HyperMe can't see what those really do; the folder's
+  own start only after your yes, asked again if they change. A tool HyperMe doesn't know runs only if
+  it says it only reads and you allow it. Up to the last three messages of the thread, your name, your
+  words and what it reads go to Anthropic; web searches, the addresses it opens and what it asks a tool
+  server leave your Mac too. Claude Code keeps the conversation on your Mac. Before it starts, its card
+  says whether Claude Code reports a plan or a key; if it then reports the other kind, HyperMe stops
+  it before it gets the mail. HyperMe can't tell one plan, or one key, from another (#507).
 - "Hyper, remind me to call Ana on Thursday" adds a to-do that comes back then, and "remind me of the
   budget in half an hour" does the same with one you have, in English or Spanish. If two fit, Hyper
   asks which. After an alert, "remind me of it tomorrow" is enough (#1291).
