@@ -18,6 +18,7 @@ use hyperme_core::mail::deep::{DeepReply, marks, shown, shown_whole};
 use hyperme_core::mail::draft::ReadForReply;
 use hyperme_core::sync::ThreadMessage;
 
+use crate::deep_check::NotUsed;
 use crate::mail_draft::{self, DraftCard, Target, failed_view, notice};
 use crate::pill::{CommandView, DraftNote, DraftNotes, Working};
 use crate::voice_commands::{Said, Step as Command};
@@ -42,10 +43,6 @@ pub const STOPPED: &str = "Deep task stopped. Nothing was saved.";
 /// Said after a dictation that came before the start card (AC-63).
 const INTERRUPTED: &str = "The deep task didn't start, because you dictated first. Press Close to \
     go back to your draft, then Deep task to try again.";
-
-/// The line when macOS does not let go of Claude Code at its start (R-72).
-const NOT_LET_GO: &str =
-    "Deep tasks can't start safely on this version of macOS, so nothing was started.";
 
 /// The most lines the running card shows, newest first.
 const SHOWN_LINES: usize = 50;
@@ -226,10 +223,14 @@ pub enum Ready {
     Yes(SignIn),
     /// Claude Code is in none of the known folders.
     Missing,
-    /// Not the program that passed the contract check: its version, when it says one.
-    Unchecked(Option<String>),
-    /// macOS would not let go of it (R-72).
-    NotLetGo,
+    /// No check of it counts now. `updated`: it is another file than the one that passed.
+    Unchecked {
+        updated: bool,
+    },
+    /// Its check runs, for the page.
+    Checking,
+    /// A check, a task or macOS spoke against it.
+    Not(NotUsed),
 }
 
 /// The start card (R-4), with several projects to choose from when there are (R-4a). Without a
@@ -246,14 +247,21 @@ pub fn start_view(projects: &[DeepProject], chosen: usize, ready: &Ready) -> Com
                     .to_owned(),
             );
         }
-        Ready::Unchecked(version) => {
-            let version = version.as_deref().map(|v| format!(" {v}"));
+        Ready::Unchecked { updated } => {
+            let why = match updated {
+                true => "was updated just now",
+                false => "is not checked yet",
+            };
             return refused(format!(
-                "Claude Code{} is not checked yet",
-                version.unwrap_or_default()
+                "Claude Code {why}. Press Deep task again to check it."
             ));
         }
-        Ready::NotLetGo => return refused(NOT_LET_GO.to_owned()),
+        Ready::Checking => {
+            return refused(
+                "Claude Code is being checked. Press Deep task again in a moment.".to_owned(),
+            );
+        }
+        Ready::Not(why) => return notice(&title, why.lines(), None),
         Ready::Yes(SignIn::Nobody) => {
             return refused(
                 "Sign in to Claude Code first: open Terminal and run claude once".into(),
@@ -285,6 +293,23 @@ pub fn start_view(projects: &[DeepProject], chosen: usize, ready: &Ready) -> Com
         options: names.filter(|_| several).collect(),
         chosen: several.then_some(chosen as u8 + 1),
         ..notice(&title, lines, Some("Start"))
+    }
+}
+
+/// The card while Claude Code is checked before a deep task, and why (specs/507-check-it, R-18).
+/// `asks`: macOS may ask before it opens it (R-17).
+fn checking_view(updated: bool, asks: bool) -> CommandView {
+    let why = match updated {
+        true => "It was updated.",
+        false => "HyperMe checks it once each time it opens.",
+    };
+    let mut lines = vec![why.to_owned()];
+    if asks {
+        lines.push("If macOS asks, press Open.".to_owned());
+    }
+    CommandView {
+        working: Some(Working::Deep),
+        ..notice("Checking Claude Code first", lines, None)
     }
 }
 

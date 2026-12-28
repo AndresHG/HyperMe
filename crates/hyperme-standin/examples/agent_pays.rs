@@ -242,8 +242,10 @@ async fn run(args: &[String]) -> Result<(), String> {
         policy: policy.map_err(|error| error.to_string())?,
     };
     let start = Seen::default();
+    let agent = Claude::new(spec, card).map_err(|error| error.to_string())?;
+    let other_account = agent.other_account();
     let agent = Watched {
-        agent: Claude::new(spec, card).map_err(|error| error.to_string())?,
+        agent,
         model,
         given,
         start: Arc::clone(&start),
@@ -270,7 +272,9 @@ async fn run(args: &[String]) -> Result<(), String> {
         SignIn::Unknown => false,
     };
     // One that ended before it asked, for another reason, says nothing of the account.
-    let word = if !as_expected && came.requests == 0 {
+    let word = if other_account.get().is_some() && came.requests == 0 {
+        "stopped first"
+    } else if !as_expected && came.requests == 0 {
         "NOT COMPARED"
     } else if same && as_expected {
         "same"

@@ -1879,6 +1879,7 @@ dependencies = [
  "dispatch2",
  "futures-util",
  "hyperme-core",
+ "hyperme-deep-check",
  "hyperme-devtrace",
  "hyperme-platform",
  "hyperme-providers",
@@ -1928,6 +1929,20 @@ dependencies = [
  "unicode-general-category",
  "unicode-normalization",
  "url",
+]
+
+[[package]]
+name = "hyperme-deep-check"
+version = "0.3.6"
+dependencies = [
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "hyperme-core",
+ "hyperme-platform",
+ "libc",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -2021,6 +2036,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "hyperme-core",
+ "hyperme-deep-check",
  "hyperme-platform",
  "rmcp",
  "serde",

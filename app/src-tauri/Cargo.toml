@@ -70,6 +70,9 @@ tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 hyperme-core = { workspace = true, features = ["specta"] }
 hyperme-platform = { path = "../../crates/hyperme-platform" }
+# The check that the user's Claude Code keeps the rules of deep tasks (specs/507-check-it). Its
+# `trace` feature stays off here: what is said in a check is written nowhere.
+hyperme-deep-check = { path = "../../crates/hyperme-deep-check" }
 # The hash of a project's tool servers as the user allowed them (spec 507 R-66). Already in the tree
 # through hyperme-providers.
 sha2 = "0.11.0"

@@ -243,6 +243,25 @@ fn no_rig_in_a_release() {
     }
 }
 
+/// AC-16 and R-27 of spec 507-check-it: a release holds the check of Claude Code without its trace,
+/// which writes down what was said in one.
+#[test]
+fn no_trace_of_a_check_in_a_release() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let out = std::process::Command::new(env!("CARGO"))
+        .current_dir(&root)
+        .args(["tree", "--locked", "--target", "all", "-p", "hyperme-app"])
+        .args(["-e", "normal,features", "--features", "custom-protocol"])
+        .args(["-i", "hyperme-deep-check", "--prefix", "none"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let tree = String::from_utf8(out.stdout).unwrap();
+    // It must show the check and what brings it, so an empty listing cannot pass.
+    assert!(tree.contains("hyperme-deep-check v") && tree.contains("hyperme-app v"));
+    assert!(!tree.contains(r#"feature "trace""#), "{tree}");
+}
+
 /// Spec 671 AC-6 for slice 1b (issue 753): `hyperme-quality`'s `input-delay` feature turns the
 /// replay microphone on. A workspace-wide build (`cargo build --release` at the root) unifies
 /// the features of every member, so if that feature, or any member's normal dependency on
@@ -313,10 +332,11 @@ fn what_reads_the_agent_logs_nothing() {
     }
 }
 
-/// Spec 507 AC-9 (R-12): a deep task's program runs in one place of the app, after the record of
-/// the contract check was read, and nothing in the app writes that record or steps round it.
+/// Spec 507 AC-9, and AC-7 and R-14 of spec 507-check-it: a deep task's program runs in one place of
+/// the app, and what it starts is a file that passed the check in this HyperMe. Nothing else makes a
+/// pass, and none is written or read.
 #[test]
-fn a_deep_task_has_no_way_round_the_record() {
+fn a_deep_task_has_no_way_round_the_check() {
     let mut sources = Vec::new();
     let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
     while let Some(folder) = folders.pop() {
@@ -335,23 +355,49 @@ fn a_deep_task_has_no_way_round_the_record() {
         found.map(|(name, _)| name.as_str()).collect()
     };
     assert_eq!(with("agent::drive("), ["app.rs"]);
-    assert_eq!(with("Checked::version_of("), ["app.rs"]);
-    assert!(with("Checked::of(").is_empty() && with("Checked {").is_empty());
+    assert_eq!(with("agent::ask("), ["app.rs"]);
+    assert_eq!(with("Running::begin("), ["deep_check.rs"]);
+    assert_eq!(with("Passed::Proof("), ["deep_check.rs"]);
+    assert_eq!(with("Checked::of("), ["deep_check.rs"]);
+    assert!(with("claude-code-checked").is_empty());
+
+    // One pass is made, of the check's own proof. The invented ones are only in the tests.
+    let known = read("app/src-tauri/src/deep_check.rs");
+    assert_eq!(known.matches("Arc::new(Passed::Proof(proof))").count(), 1);
+    assert_eq!(known.matches("known.passed = Some(").count(), 2);
+    let invents = "    #[cfg(test)]\n    pub fn invent(";
+    let shipped = known.split_once(invents).unwrap().0;
+    assert_eq!(shipped.matches("known.passed = Some(").count(), 1);
+    let lines: Vec<&str> = known.lines().collect();
+    for (at, line) in lines.iter().enumerate() {
+        if line.contains("Passed::Invented(file) =>") || line.trim() == "Invented(Checked)," {
+            assert_eq!(lines[at - 1].trim(), "#[cfg(test)]", "{line}");
+        }
+    }
 
     let run = read("app/src-tauri/src/deep_draft/app.rs");
     assert_eq!(run.matches("agent::drive(").count(), 1);
-    // The program that starts is what `look` found with a record, and nothing else.
-    assert_eq!(run.matches("Ready::Yes(sign_in), Some(").count(), 1);
-    assert_eq!(run.matches("Some((program, version))").count(), 1);
-    assert_eq!(run.matches("Checked::version_of(").count(), 2);
-    // `look` is asked for the start card and by `as_checked`, which looks again after the read.
-    assert_eq!(run.matches("look(").count(), 3);
+    // What starts is the file that passed, held against what is known once nothing else runs.
+    let driven = run.split_once("async fn drive(").unwrap().1;
+    let driven = driven.split_once("agent::drive(").unwrap().0;
+    assert!(driven.contains("program: passed.program().to_owned(),"));
+    let waits = driven.find("knows.alone() => one").unwrap();
+    assert!(waits < driven.find("still(knows, &passed)?;").unwrap());
+    // Only `look` finds one, and nothing is asked of a program before.
+    assert_eq!(run.matches("knows.passed(&program)").count(), 1);
+    assert!(run.find("knows.passed(&program)") < run.find("agent::ask("));
     // The mail is read inside it, for the project the card told, and nothing else finds a program.
     assert_eq!(run.matches("as_checked(").count(), 1);
-    let checked = "((program, version), (policy, mut mcp_config, schema, connector, read, today)) =\n        \
-                   as_checked(&record, &account, given, project, told, gather).await?;";
+    let checked = "let (passed, (policy, mut mcp_config, schema, connector, read, today)) =\n        \
+                   as_checked(&KNOWS, &data, &account, given, project, told, gather).await?;";
     assert!(run.contains(checked));
     assert_eq!(run.matches("find_program(").count(), 1);
+    // Every folder of the project is judged before the mail is read (R-8).
+    let gather = run.split_once("let gather = async {").unwrap().1;
+    let judged = gather
+        .find("deep_folder(&whole(folder, &account.home)")
+        .unwrap();
+    assert!(judged < gather.find("draft::read_for_reply(").unwrap());
     // A quit drops nothing, so it ends the run itself. A restart goes through Exit too (#1465).
     let main = read("app/src-tauri/src/main.rs");
     let exit = main.split_once("RunEvent::Exit =>").unwrap().1;

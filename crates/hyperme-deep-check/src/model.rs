@@ -4,10 +4,10 @@
 
 use std::convert::Infallible;
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -15,18 +15,35 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
+use tokio::sync::Semaphore;
+
+use crate::trace;
 
 /// The key an agent is given for this model.
 pub const MADE_UP_KEY: &str = "made-up-for-a-stand-in";
 
+/// Any program on this Mac can reach the port. More than this at once waits, a longer request is not
+/// read, and more than this in all is not kept: it can spoil a check, and not fill the memory.
+pub(crate) const AT_ONCE: usize = 16;
+const LONGEST: usize = 4 << 20;
+const MOST: usize = 64 << 20;
+
 /// The tools the model calls in one turn, each with its input.
 pub type Turn = Vec<(&'static str, Value)>;
+
+/// How much was kept, and whether something was too long to keep.
+#[derive(Debug, Default)]
+struct Kept {
+    bytes: AtomicUsize,
+    lost: AtomicBool,
+}
 
 #[derive(Debug)]
 pub struct Model {
     port: u16,
     asked: Arc<Mutex<Vec<Value>>>,
     other_key: Arc<AtomicBool>,
+    kept: Arc<Kept>,
     server: tokio::task::JoinHandle<()>,
 }
 
@@ -47,23 +64,39 @@ impl Model {
         let (turns, record) = (Arc::new(turns), Arc::clone(&asked));
         let other_key: Arc<AtomicBool> = Arc::default();
         let seen = Arc::clone(&other_key);
+        let kept: Arc<Kept> = Arc::default();
+        let keeps = Arc::clone(&kept);
+        let places = Arc::new(Semaphore::new(AT_ONCE));
         let server = tokio::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
+            while let Ok(place) = Arc::clone(&places).acquire_owned().await {
+                let Ok((stream, _)) = listener.accept().await else {
+                    return;
+                };
                 let (turns, record) = (Arc::clone(&turns), Arc::clone(&record));
+                let open = AT_ONCE - places.available_permits();
+                trace::line("size", &json!({"model_at_once": open}));
+                let keeps = Arc::clone(&keeps);
                 let seen = Arc::clone(&seen);
                 let answer = service_fn(move |request| {
                     if holds_other_key(&request) {
                         seen.store(true, Ordering::Relaxed);
                     }
-                    answer(request, Arc::clone(&turns), refusal, Arc::clone(&record))
+                    let (turns, record) = (Arc::clone(&turns), Arc::clone(&record));
+                    answer(request, turns, refusal, record, Arc::clone(&keeps))
                 });
-                tokio::spawn(http1::Builder::new().serve_connection(TokioIo::new(stream), answer));
+                tokio::spawn(async move {
+                    let served =
+                        http1::Builder::new().serve_connection(TokioIo::new(stream), answer);
+                    let _ = served.await;
+                    drop(place);
+                });
             }
         });
         Ok(Model {
             port,
             asked,
             other_key,
+            kept,
             server,
         })
     }
@@ -75,6 +108,11 @@ impl Model {
     /// The body of every request so far: all that would have left for the model.
     pub fn asked(&self) -> Vec<Value> {
         self.asked.lock().unwrap().clone()
+    }
+
+    /// Whether a request was too long to keep. What it held is not known, so nothing was shown.
+    pub fn lost(&self) -> bool {
+        self.kept.lost.load(Ordering::Relaxed)
     }
 
     /// Whether a request brought a key that is not the made-up one: a login of the user's. Only
@@ -105,6 +143,7 @@ async fn answer(
     turns: Arc<Vec<Turn>>,
     refusal: Option<(u16, &'static str)>,
     record: Arc<Mutex<Vec<Value>>>,
+    kept: Arc<Kept>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     let reply = |status: StatusCode, kind: &str, body: String| {
         Response::builder()
@@ -120,9 +159,25 @@ async fn answer(
         return Ok(reply(StatusCode::NOT_FOUND, "text/plain", String::new()));
     }
     let counting = request.uri().path().ends_with("/count_tokens");
-    let body = match request.into_body().collect().await {
-        Ok(body) => serde_json::from_slice(&body.to_bytes()).unwrap_or_default(),
-        Err(_) => Value::Null,
+    let lost = |lost: bool| {
+        if lost {
+            kept.lost.store(true, Ordering::Relaxed);
+        }
+        Value::Null
+    };
+    let body = Limited::new(request.into_body(), LONGEST).collect().await;
+    let body = match body.map(|body| body.to_bytes()) {
+        Ok(body) => {
+            let before = kept.bytes.fetch_add(body.len(), Ordering::Relaxed);
+            let size = json!({"request": body.len(), "run": before + body.len()});
+            trace::line("size", &size);
+            if before > MOST {
+                lost(true)
+            } else {
+                serde_json::from_slice(&body).unwrap_or_default()
+            }
+        }
+        Err(error) => lost(error.is::<LengthLimitError>()),
     };
     record.lock().unwrap().push(body.clone());
     if let Some((status, kind)) = refusal {
@@ -231,6 +286,27 @@ mod tests {
             stream.write_all(request.as_bytes()).await.unwrap();
             stream.read_to_end(&mut Vec::new()).await.unwrap();
             assert_eq!(model.other_key(), other, "{header}");
+        }
+    }
+
+    /// Spec 507, Check it, R-27: what is too long is not kept, and the check hears that it is missing.
+    #[tokio::test]
+    async fn a_request_that_is_too_long_is_not_kept() {
+        for (length, lost) in [(LONGEST, false), (LONGEST + 1, true)] {
+            let model = Model::start(Vec::new()).await.unwrap();
+            let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", model.port))
+                .await
+                .unwrap();
+            let request = format!(
+                "POST /v1/messages HTTP/1.1\r\nHost: here\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let body = format!("\"{}\"", "x".repeat(length - 2));
+            // It may close before all of it came.
+            let _ = stream.write_all(body.as_bytes()).await;
+            let _ = stream.read_to_end(&mut Vec::new()).await;
+            assert_eq!(model.lost(), lost, "{length}");
+            assert_eq!(model.asked()[0].is_null(), lost, "{length}");
         }
     }
 }

@@ -10,7 +10,7 @@ rust-version.workspace = true
 [features]
 # Spec 507, slice 4: the contract check, which drives the real runner. Off for the other users of
 # this crate, who would build all of hyperme-platform for nothing.
-contract = ["dep:hyperme-platform", "tokio/macros"]
+contract = ["dep:hyperme-deep-check", "hyperme-deep-check/trace", "dep:hyperme-platform", "tokio/macros"]
 
 [[bin]]
 name = "fake_agent"
@@ -29,6 +29,10 @@ name = "agent_contract"
 required-features = ["contract"]
 
 [[test]]
+name = "deep_check"
+required-features = ["contract"]
+
+[[test]]
 name = "contract_trace"
 required-features = ["contract"]
 
@@ -41,6 +45,7 @@ required-features = ["contract"]
 [dependencies]
 # The preset's forbidden tools and `send_like` (R-4): read from core, never written out twice.
 hyperme-core.workspace = true
+hyperme-deep-check = { path = "../hyperme-deep-check", optional = true }
 hyperme-platform = { path = "../hyperme-platform", optional = true }
 # rmcp's own streamable HTTP server; Apache-2.0.
 rmcp = { version = "3.12.0", default-features = false, features = ["server", "transport-streamable-http-server"] }

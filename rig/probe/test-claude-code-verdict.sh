@@ -253,6 +253,14 @@ five() { judged "$saved" | sed 1d | whole_word; }
 expect "not passed" "one was not asked" five
 expect "not passed" "nobody asked anything" whole_word < /dev/null
 
+cat > "$work/sizes" << 'TRACE'
+{"size":{"request":90,"run":90}}
+{"row":{"name":"a rule","holds":true}}
+{"size":{"request":1200,"run":1290}}
+{"size":{"model_at_once":2}}
+TRACE
+expect "$(printf 'model_at_once 2\nrequest 1200\nrun 1290')" "the largest of each size, as a number" largest < "$work/sizes"
+
 # What may be made public. No line of this file has the shape of a secret: each is put together here.
 long=0123456789abcdefABCDEF0123456789
 open="$work/open"

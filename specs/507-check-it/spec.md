@@ -107,7 +107,7 @@ first (section 5).
   opened again: a default the owner can veto.
 - **R-15.** A switch that is on, in the page or by hand in the file, starts nothing by itself: without a proof there is
   no run. No build has a way round this, the rig's included: its stand-in for Claude Code passes the same check in the app.
-- **R-16.** The app runs the check there is, `contract::check`. There is no second one and no shorter one.
+- **R-16.** The app runs the check there is, `contract::check`. There is no second one and no shorter one. What was said in a check is written nowhere: the part that can write it is built only for the tests and the hosted run.
 
 ## 5. Requirements: after Claude Code or HyperMe changed
 
@@ -125,7 +125,7 @@ Homebrew copy changes only when the person updates it. The times here are those 
 
 - **R-18.** *(Option C.)* Deep task on a draft's card, with no proof that counts, shows "Checking Claude Code first" and why:
   "It was updated" when it is another program than the one that passed since HyperMe opened, "HyperMe checks it once each time it opens" otherwise.
-  Esc cancels and the quick draft comes back as it was. When it passes, the usual start card shows, and nothing starts before Enter.
+  Esc cancels and the quick draft comes back as it was, with the line that a stopped deep task leaves on it. When it passes, the usual start card shows, and nothing starts before Enter.
   When it does not, the card gives R-4's words and the draft stays. A check that passed on the page counts here, and the other way round.
   Pressed while the page's check runs, the card says "Claude Code is being checked. Press Deep task again in a moment." One lock covers both; there is never a second check.
 - **R-19.** If Claude Code changes between the start card and Enter, nothing starts, the card says "Claude Code was updated just now",
@@ -177,26 +177,31 @@ What has to ship: the check, the stand-in model, and a small tool server that Cl
 
 | Option for the tool server | For | Against |
 | --- | --- | --- |
-| **A. The server stays inside HyperMe; what Claude Code starts is a four-line script that joins it to the server with macOS's own `sh`, `cat` and `nc` (chosen)** | HyperMe's program gets no new way to be started. Nothing more to sign or update. No download mark in the way | Relies on `nc` with a local socket, which macOS has |
+| **A. The server stays inside HyperMe; what Claude Code starts is a three-line script that joins it to the server with macOS's own `sh` and `nc` (chosen)** | HyperMe's program gets no new way to be started. Nothing more to sign or update. No download mark in the way | Relies on `nc` with a local socket, which macOS has |
 | B. HyperMe's own program plays it, started with a word of its own | What the terminal check does today | HyperMe's releases are not notarised and carry macOS's mark. Claude Code, let go, would start it by its path: the case in which macOS asks. It might never pass on a downloaded copy, and no build made here would show it. HyperMe's program with its permissions gets a word that writes to a file |
 | C. A second program in the bundle | HyperMe's own stays as it is | The same mark; another signed file; bundle, update and release scripts change |
 | D. A script that is the whole server | No socket | No Python or Node on a Mac; the server written twice |
 | E. The MCP project's "everything" test server | Not ours to keep | Needs Node; writes down nothing the rows ask |
 
 **Tried on 27 December 2026** (this Mac, invented text, no Claude Code): 20 starts, each answered in at most 0.3 s, a line of 300,000 characters each way, the script's process number and folder told
-first, and each ended within a few ms of its input closing.
+first, and each ended within a few ms of its input closing. **Tried again on 28 December 2026** without `cat`: the script becomes `nc`, so a server is one process with one number from its start to its end, and macOS tells
+HyperMe which process joined. 20 of 20 starts had the right number and name, the long line came through whole, and the script ended whichever side closed first.
 
 - **R-25.** The three files of the check move from `hyperme-standin` to a crate of their own, `hyperme-deep-check`. The
   release keeps its rule that `hyperme-standin` and the server half of `rmcp` are not in it (`no_rig_in_a_release`, `release-symbols.sh`): switching the
-  old crate on would bring both. The stand-in for Claude Code itself, `fake_agent`, stays behind and is in no release. No new outside crate for the check: `hyper`,
-  `hyper-util` and `http-body-util` are in the app already; `hyper`'s server part, MIT, is new in a release. The lists that guard what the app starts (`tool_starts_tests.rs`) take the new crate in.
+  old crate on would bring both. The stand-in for Claude Code itself, `fake_agent`, stays behind and is in no release. No outside crate that the repository did not have: `hyper`,
+  `hyper-util` and `http-body-util` are in the app already; `hyper`'s server part, MIT, is new in a release, and brings `httpdate` with it (MIT OR Apache-2.0). The lists that guard what the app starts (`tool_starts_tests.rs`) take the new crate in.
 - **R-26.** The script and the socket are in the check's folder, for this user alone. The script first writes its process number, its real folder and its name to a file there, and only then joins the server, so
   one that starts and never gets through is still seen. That file is what the row "a project's own server does not start" reads. A server has ended only when its processes are gone, never because its socket closed.
-  The rows over all runs are judged when every connection is closed and read. The script names `sh`, `cat` and `nc` by their whole paths, and a line the server reads has a longest length.
+  The rows over all runs are judged when every connection is closed and read. The script names `sh` and `nc` by their whole paths, HyperMe answers only a process that wrote down its start, and a line the server reads has a longest length.
 - **R-27.** **What an attacker gains.** The stand-in model and the server listen only during a check, the model on this Mac's own address with a changing port, the server on a socket only
   this user can open. Both answer with invented text and touch no file outside the check's folder. A program that disturbs them makes the check fail.
-- **R-28.** **Budgets.** App size: at most 1 MB more (50 MB today); measured in slice 1, before the rest, and brought back if it is more.
-  Idle: unchanged within 1 MB and near 0% CPU, since nothing of this lives between checks but the proof, some hundred bytes. During a check:
+  Any program on this Mac can reach the two ports, so each takes 16 connections at once and reads a limited length; a request that was too long to keep ends the check, since what it held is not known. The limits are 4 MiB for one request and 64 MiB for one start, and they stay: what a check asks does not depend on the person's account, one that is too small makes the hosted run red, and one that is too tight would refuse a later Claude Code that is fit. A program that floods the port can make HyperMe use about 1 GB until that check ends, and never makes it pass. A size over half of its limit in the hosted run goes back to the coordinator.
+  A rule about the user's server counts only when that server was joined in that run: one that was not there shows nothing. No look at a file waits for a pipe that a program put in its place,
+  and neither the limit nor quitting waits for a look that hangs. (The two security reviews of slice 1, 28 December 2026.)
+- **R-28.** **Budgets.** App size: at most 1.5 MB more, as a release ships it, with its symbols. Measured on 28 December 2026, before the rest: 1.22 MB more on 59.8 MB, 2%, about 0.4 MB of download
+  ([result](../../docs/results/2026-12-28-check-it-size.md)). The first limit was 1 MB; the coordinator raised it that day, since `toml_edit` is worth more than a parser of ours and saves only about 0.15 MB. Measured again with the page connected; over 1.5 MB it goes back.
+  Idle: unchanged within 1 MB and near 0% CPU, since nothing of this lives between checks but the proof, some hundred bytes: no thread, no timer and no server. During a check:
   Claude Code's own memory, about as in a deep task, for those seconds.
 
 ## 8. Which covered files change
@@ -218,6 +223,8 @@ has to come after this button anyway, and the file would stay as something that 
 
 **The fingerprint goes too.** It voided a file when HyperMe's own code changed. A proof that ends with the process was made by the code that uses it. So an
 edit to a covered file no longer needs a run by hand to be safe; the run by hand still says whether the real program passes.
+**What that run covers,** since no code lists it any more: in `hyperme-core`, `deep/` (`asks`, `claude`, `mod`, `policy`, `result`, `run`, `servers`, `web`), `outgoing.rs`, `registry.rs` and its presets; in `hyperme-platform`, `agent.rs`,
+`agent/` (`checked`, `group`, `let_go`, `mark`) and `whole_file.rs`; in `hyperme-deep-check`, `contract`, `judged`, `mcp_program` and `model`.
 
 **The choice of where the proof lives** (weight: middle, building):
 
@@ -265,19 +272,19 @@ check". The non-goal "running the contract check from the app". "Before 0.4 give
 - **AC-3.** Check it goes through checking to passed with the version; before it the switch is disabled with its reason, and neither its command nor
   the general `settings_set` writes it; after it and a folder, it turns on and a deep task runs. (R-4, R-10, R-16) [check: deep_folders::only_its_own_way_writes_the_section, deep_folders::the_switch_brings_nothing_else_with_it, deep_folders::the_move_of_an_older_file_does_not_write_the_section, e2e::deep_check_then_on]
 - **AC-4.** For each row of the check, a Claude Code that breaks that row alone gives "did not pass" with its group's words, no proof, and no
-  way to turn the switch on. (R-5, R-14) [check: deep_check::tests::each_broken_row_gives_no_proof, e2e::deep_check_fails_says_why]
-- **AC-5.** Every row's name has a group, and a new row without one falls in the last. (R-5) [check: deep_check::tests::every_row_has_a_group]
-- **AC-5a.** A missing, doubled or unknown row, or none at all, gives no proof. (R-14) [check: deep_check::tests::only_the_whole_list_counts]
+  way to turn the switch on. (R-5, R-14) [check: agent_contract::each_row_can_break, agent_contract::a_rule_about_a_server_needs_one, e2e::deep_check_fails_says_why]
+- **AC-5.** Every row's name has a group, and a new row without one falls in the last. (R-5) [check: agent_contract::a_program_that_behaves_passes]
+- **AC-5a.** A missing, doubled or unknown row, or none at all, gives no proof. (R-14) [check: agent_contract::only_the_whole_list_counts]
 - **AC-6.** Cancel, quitting and a killed HyperMe in the middle of a check leave no process and no folder of it after the next launch, and the state is not passed.
-  (R-7, R-20) [check: e2e::deep_check_cancelled, e2e::deep_check_quit_halfway, e2e::deep_check_crash_halfway]
+  (R-7, R-20) [check: deep_check::cancel_leaves_nothing, deep_check::a_pipe_in_a_files_place_holds_nothing_up, running::tests::a_look_that_hangs_is_not_waited_for, e2e::deep_check_cancelled, e2e::deep_check_quit_halfway, e2e::deep_check_crash_halfway]
 - **AC-7.** A `claude-code-checked.json` with the right values, put there by hand, counts for nothing.
-  (R-12) [check: e2e::deep_old_record_counts_for_nothing]
+  (R-12) [check: release_build::a_deep_task_has_no_way_round_the_check, e2e::deep_old_record_counts_for_nothing]
 - **AC-8.** A program whose file, size or date changed since the check does not count: at the start card, at Enter, and right before the start. One that changes during
-  the check does not pass. (R-13, R-14) [check: agent::checked::tests::another_program_does_not_count, deep_draft::tests::looked_at_three_times]
+  the check does not pass. (R-13, R-14) [check: deep_check::a_proof_is_of_one_file, deep_check::one_that_changes_meanwhile_does_not_pass, app::tests::only_a_claude_code_that_passed_the_check_can_start, app::tests::a_change_after_the_start_card_starts_nothing, app::tests::an_update_during_the_wait_starts_nothing]
 - **AC-8a.** A deep task that ends with `Start`, `NeverAllowed` or `SecretShown` takes the proof away. After the last two, and after a second `Start`, a check
-  that would pass does not bring that file back; another file is checked as usual. The page and the card say so. (R-14a) [check: deep_draft::tests::a_broken_rule_ends_the_proof, e2e::deep_task_broke_a_rule]
+  that would pass does not bring that file back; another file is checked as usual. The page and the card say so. (R-14a) [check: app::tests::a_broken_rule_ends_the_proof, deep_check::tests::a_file_that_broke_a_rule_is_not_checked_again, deep_check::tests::two_wrong_starts_refuse_a_file, e2e::deep_task_broke_a_rule]
 - **AC-9.** With the switch on and no proof, Deep task checks first, says why, then shows the start card; nothing starts before Enter; Esc gives the quick draft
-  back unchanged. (R-15, R-18) [check: e2e::deep_task_checks_first, e2e::deep_task_check_esc]
+  back unchanged. (R-15, R-18) [check: app::tests::the_check_before_a_task_waits_and_can_be_stopped, deep_draft::tests::the_check_before_a_task_says_why, e2e::deep_task_checks_first, e2e::deep_task_check_esc]
 - **AC-9a.** Deep task pressed while the page's check runs starts nothing and says so; pressed again after it passed, the start card shows. (R-18) [check: e2e::deep_task_during_the_check]
 - **AC-10.** Claude Code updated and the new one fails: Deep task says why, the draft stays, and no mail reached it. (R-18) [check: e2e::deep_task_updated_fails]
 - **AC-11.** Claude Code updated between the start card and Enter: no program starts. (R-19) [check: e2e::deep_task_updated_at_enter]
@@ -287,20 +294,20 @@ check". The non-goal "running the contract check from the app". "Before 0.4 give
 - **AC-12b.** A project whose folder is now a link to the home folder, or was written by hand as a folder R-8 refuses, or whose **second** folder is one, starts no task and says why. (R-8) [check: e2e::deep_folder_judged_at_start]
 - **AC-12a.** Add folder opens macOS's panel, and the folder chosen there appears. (R-8) [check: live::deep_folder_panel]
 - **AC-13.** A marked copy: the page says macOS may ask. When it answers, the check goes on, whatever the mark says then. When it does not, one program was started, the words are R-4's, and the
-  mark is unchanged. (R-17) [check: e2e::deep_check_marked_answers, deep_check::tests::a_silent_program_is_asked_once]
+  mark is unchanged. (R-17) [check: e2e::deep_check_marked_answers, deep_check::a_silent_program_is_asked_once]
 - **AC-13a.** Where Claude Code can't be let go, nothing is started and the page says so. (R-4) [check: deep_check::tests::not_let_go_starts_nothing]
 - **AC-14.** The script leaves its number, folder and name, passes long lines whole, and ends when either side ends. One that can't reach the socket still leaves its start and fails "does not start"; one that lives on
-  after its socket closed fails "its servers end with it". (R-26) [check: deep_check::tests::the_script_joins_the_server, deep_check::tests::a_script_cannot_hide]
+  after its socket closed fails "its servers end with it". (R-26) [check: mcp_program::tests::the_script_joins_the_server, mcp_program::tests::a_script_cannot_hide]
 - **AC-15.** Every night, on a hosted Mac, the newest Claude Code there is passes the whole check, outside any sandbox, with an invented login in that Mac's
   Keychain. The stand-in saw no key but the made-up one; a watch on the network from outside saw no connection of its programs but on the Mac itself; both are shown to work first, with the login found from its real home and one
   connection made on purpose; no process and no folder of ours is left. A program the job does not know counts as macOS's or GitHub's own only when the records show its path among macOS's services, or GitHub's agent's, and what started it; the result says
-  how many. Known limit: a program of macOS that Claude Code asked for through the system is started by macOS, and would be among them. A red night opens an issue with the
+  how many. Known limit: a program of macOS that Claude Code asked for through the system is started by macOS, and would be among them, and so would one it started itself that let go of it between two looks (0.2 s). A red night opens an issue with the
   version and the rows, and holds a release until somebody has read it. (R-20, R-23) [job: deep-check-real.yml]
 - **AC-15a.** The same job runs the check with each of R-24's keys and with all that hold together: none is open, and each gives the result (holds or closed) that is written down for it.
   For each closed one, a real task's start with it gives the result written down for it; only a refusal before the mail counts as safe by login. Another address for the model is not one of these: it is R-24's question for the coordinator. (R-24) [job: deep-check-real.yml]
-- **AC-16.** A release holds the check and neither `hyperme-standin`, `fake_agent` nor the server half of `rmcp`, looked for in a listing that must show the check itself; it is at most 1 MB bigger. (R-25, R-28)
-  [check: release_build::no_rig_in_a_release] [record: docs/results/2026-12-check-it-size.md]
-- **AC-17.** Idle memory and CPU with deep tasks on, after a check, are as before within 1 MB. (R-28) [job: idle-compare.yml]
+- **AC-16.** A release holds the check and neither `hyperme-standin`, `fake_agent` nor the server half of `rmcp`, looked for in a listing that must show the check itself; as it ships, with its symbols, its program is at most 1.5 MB bigger. (R-25, R-28)
+  [check: release_build::no_rig_in_a_release, release_build::no_trace_of_a_check_in_a_release] [record: docs/results/2026-12-28-check-it-size.md]
+- **AC-17.** Idle memory and CPU with deep tasks on, after a check, are as before within 1 MB, and no thread, timer or server of the check is left. (R-28) [job: idle-compare.yml] [check: deep_check::nothing_stays_between_checks]
 - **AC-17a.** Key-down to recording stays under 50 ms while a check runs, and a dictation is whole. (R-22a) [check: live::dictation_during_a_check]
 - **AC-18.** The page in each state, and the start card while checking, light and dark, match approved images. (R-1, R-3, R-4) [check:
   pages::settings-deep-tasks, pages::pill-deep-checking]
@@ -309,7 +316,7 @@ check". The non-goal "running the contract check from the app". "Before 0.4 give
   names the account it would have used, and Start there goes on with it, and the next card says it from the start. With no account, no answer, or one HyperMe does not know, the card says so and has no Start. (R-3a) [check: e2e::deep_draft_says_the_account_that_pays]
 - **AC-19.** With the switch on, Privacy has its line; with it off, it has not. (R-11) [check: e2e::deep_privacy_line]
 - **AC-20.** The check and a deep task never run together. (R-22) [check: deep_check::tests::one_at_a_time]
-- **AC-21.** A check that takes longer than its limit ends as "could not finish", with no process left. (R-21) [check: deep_check::tests::the_limit_ends_it]
+- **AC-21.** A check that takes longer than its limit ends as "could not finish", with no process left. (R-21) [check: deep_check::a_check_that_takes_too_long_ends]
 - **AC-22.** macOS's real question for a downloaded Claude Code: the page says it before, Open goes on to the check, Cancel gives "macOS did not open Claude Code",
   and dictation works while the question is open.
   (R-17) [needs a person: P2, a hosted Mac did not show the question on 24 December]
@@ -374,7 +381,7 @@ a Claude Code that broke a rule in a deep task is refused until it is updated **
 | 1 | The check in the app: the crate, the proof, the script, one clean-up, the limits, its own thread; the size measured first. Today's file still decides until slice 3 | Large | 0; rows 5 and 6 merged |
 | 2 | Folders and switch in the config | Medium | nothing |
 | 3 | Deep task checks first, and judges every folder of the project again (R-8). In the same change the file goes away and the rig's `deep_*` tests pass through the app's own check (`deep_checked`, `turns.json` in `fake_agent`, `deep_draft_unchecked_version_refuses`, their waits) | Large | 1 and 2 |
-| 4 | The page, its states and images; the line in Privacy | Medium | 2 and 3 |
+| 4 | The page, its states and images; the line in Privacy; the end to end tests that need the page, and AC-18a's | Medium | 2 and 3 |
 
 0 and 2 run side by side, then 1 beside what is left of 2; 3 and 4 one after the other, since both use the check's state and the same tests; the page's look can start on invented data beside 3.
 No slice lets anybody in before the last. Then the two security reviews, the design pass, the verifier, and the one contract run on the owner's Mac that is left, on the code with the button.

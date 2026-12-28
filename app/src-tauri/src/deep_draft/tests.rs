@@ -149,10 +149,18 @@ fn a_start_card_that_cannot_start_takes_no_enter() {
     for (ready, words) in [
         (Ready::Missing, "Claude Code is not installed"),
         (
-            Ready::Unchecked(Some("2.1.360".to_owned())),
-            "Claude Code 2.1.360 is not checked yet",
+            Ready::Unchecked { updated: false },
+            "Claude Code is not checked yet",
         ),
-        (Ready::Unchecked(None), "Claude Code is not checked yet"),
+        (
+            Ready::Unchecked { updated: true },
+            "Claude Code was updated just now",
+        ),
+        (Ready::Checking, "Claude Code is being checked"),
+        (
+            Ready::Not(NotUsed::KeptShut),
+            "macOS did not open Claude Code",
+        ),
         (Ready::Yes(SignIn::Nobody), "Sign in to Claude Code first"),
     ] {
         let view = start_view(&[project()], 0, &ready);
@@ -161,6 +169,26 @@ fn a_start_card_that_cannot_start_takes_no_enter() {
         let card = crate::pill::Card::Command(view);
         assert_eq!(card.answer(CardKey::Return, 0), None);
     }
+}
+
+/// AC-9 of spec 507-check-it (R-17, R-18): the card says why it checks, can be stopped, and starts
+/// nothing on Enter.
+#[test]
+fn the_check_before_a_task_says_why() {
+    use hyperme_platform::card_keys::CardKey;
+    let view = checking_view(false, true);
+    assert_eq!(view.title, "Checking Claude Code first");
+    assert_eq!(
+        view.lines,
+        [
+            "HyperMe checks it once each time it opens.",
+            "If macOS asks, press Open."
+        ]
+    );
+    assert_eq!(view.working, Some(Working::Deep));
+    let card = crate::pill::Card::Command(view);
+    assert_eq!(card.answer(CardKey::Return, 0), None);
+    assert_eq!(checking_view(true, false).lines, ["It was updated."]);
 }
 
 /// AC-44, AC-45 (R-19): time and the last tool by name alone; what went to the web and what was

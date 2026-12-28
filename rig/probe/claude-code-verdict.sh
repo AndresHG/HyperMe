@@ -208,13 +208,19 @@ line_of() {
     }' "$2"
 }
 
+# largest: the largest of each number that a check's trace has about its requests, from its input. The
+# limits of the stand-in are set from them (specs/507-check-it, R-27).
+largest() {
+  jq -nr '[inputs | .size // empty | to_entries[]] | group_by(.key)[] | "\(.[0].key) \(map(.value) | max)"'
+}
+
 # judged FOLDER: the six questions the run asks, each with its word, from the files it saved and from
 # nothing else. So the verdict can be worked out again from the artifact, on any machine, once a
 # person has said whose an unlisted program was:
 #   . rig/probe/claude-code-verdict.sh; judged FOLDER; judged FOLDER | whole_word
 judged() {
   echo "Every rule holds ($(cat "$1/contract-seconds.txt") s)|$(contract_word "$(cat "$1/contract-status.txt")" "$1/contract.txt")"
-  echo "The same with the script the app will use ($(cat "$1/contract-by-script-seconds.txt") s)|$(contract_word "$(cat "$1/contract-by-script-status.txt")" "$1/contract-by-script.txt")"
+  echo "The same a second time ($(cat "$1/contract-by-script-seconds.txt") s)|$(contract_word "$(cat "$1/contract-by-script-status.txt")" "$1/contract-by-script.txt")"
   echo "Each start of the script got through|$(script_word "$1/contract-by-script.txt")"
   echo "A login of the person's stays away from the stand-in|$(login_word "$1/login-before.txt" "$1/login-after.txt" "$1/contract.txt" "$1/contract-by-script.txt")"
   echo "Claude Code, and what it starts, connects to this Mac only|$(network_word "$1/network.txt" "$1/network-errors.txt" "$1/programs.txt")"

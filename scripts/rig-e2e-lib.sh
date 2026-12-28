@@ -122,9 +122,9 @@ tests="$tests home_follows_a_typed_task"
 # says the new day (`dayturn`, after the `panel` start's checks).
 tests="$tests panel_date_turns"
 # Spec 507 slice 5: a deep draft with every ask refused, in the start `deep`, here since it is the
-# last of the run's first half (half_of_start), in this order: the first has the switch off, the
-# second has no record of the contract check.
-tests="$tests deep_draft_off_shows_nothing deep_draft_unchecked_version_refuses"
+# last of the run's first half (half_of_start), in this order: the first has the switch off, and
+# HyperMe has not checked the stand-in before the second.
+tests="$tests deep_draft_off_shows_nothing deep_old_record_counts_for_nothing deep_task_check_esc deep_task_checks_first"
 tests="$tests deep_draft_esc_on_start_runs_nothing deep_draft_lands_and_saves_once"
 tests="$tests deep_draft_second_run_refused deep_draft_refuses_a_send deep_draft_web_line_shows"
 tests="$tests deep_draft_stop_saves_nothing deep_draft_no_object_offers_retry"
@@ -136,6 +136,8 @@ tests="$tests deep_draft_survives_a_dictation deep_draft_failure_during_a_dictat
 tests="$tests deep_draft_reply_during_a_dictation"
 tests="$tests drafts_off_ends_a_deep_draft drafts_off_before_the_start_card deep_draft_closed_before_the_start_card"
 tests="$tests deep_draft_dictation_before_the_start_card deep_draft_says_the_account_that_pays"
+# Spec 507-check-it: these leave a Claude Code not checked, or refused, for the next to check.
+tests="$tests deep_task_updated_fails deep_task_updated_at_enter deep_task_broke_a_rule deep_folder_judged_at_start"
 tests="$tests deep_draft_picks_the_second_project deep_draft_another_draft_shows_the_run"
 # Slice 7: the question card.
 tests="$tests deep_ask_question_reaches_the_agent deep_ask_three_questions_together deep_ask_several_choices"
@@ -9487,12 +9489,10 @@ a_sign_in_without_compose_reads_drafts_as_off() {
 #
 # deep_folders <start's folder> <build folder>: the stand-in, alone in a folder of its own since it
 # reads what it does beside itself, an invented project, and a file of the user's own servers with none.
-# A start on a folder that has the stand-in leaves it: the record of the contract check holds its
-# modified time, so a new copy is a program not checked yet.
+# A start on a folder that has the stand-in leaves it as it is.
 deep_folders() {
   mkdir -p "$1/agent" "$1/project"
   cmp -s "$2/fake_agent" "$1/agent/claude" || cp "$2/fake_agent" "$1/agent/claude" || return 1
-  cp "$2/examples/agent_contract" "$1/agent_contract" || return 1
   echo "The slides are ready on Friday." > "$1/project/README.md"
   echo '{"mcpServers":{}}' > "$1/claude.json"
 }
@@ -9518,11 +9518,6 @@ deep_on() {
     }
     { print }' "$file" > "$file.new" && mv "$file.new" "$file"
 }
-# deep_checked: the contract check on the stand-in, whose record lets the app run it.
-deep_checked() {
-  rm -f "$(deep_agent)/turns.json"
-  "$work/$deep_place/agent_contract" "$(deep_agent)/claude" "${data_dir:-$work/data}/claude-code-checked.json" > "$work/$deep_place/contract.txt" 2>&1
-}
 # deep_turns <json>: what the agent does at its next run.
 deep_turns() { printf '%s' "$1" > "$(deep_agent)/turns.json"; }
 deep_runs() { if [ -f "$(deep_agent)/started" ]; then grep -c . "$(deep_agent)/started"; else echo 0; fi; }
@@ -9531,8 +9526,8 @@ deep_reply=$(jq -cn --arg b "$deep_words" '{calls: [{name: "StructuredOutput", i
   sources: [{what: "README.md", why: "the day"}], open_questions: ["Which version of the slides?"]}}]}')
 # The same after 8 s, so the running card can be read. A turn with no call ends the run.
 deep_late=$(printf '%s' "$deep_reply" | jq -c '.wait_ms = 8000')
-# deep_card <words>: Draft on T-1 (or on deep_thread), then Deep task on its card, until the panel
-# shows <words>.
+# deep_card <words> [seconds]: Draft on T-1 (or on deep_thread), then Deep task on its card, until the
+# panel shows <words>: a minute, since HyperMe checks the stand-in first when no check of it counts.
 # Prints why it failed.
 deep_card() {
   local why
@@ -9541,7 +9536,7 @@ deep_card() {
   if [ -z "$why" ] && ! until_n 10 pill_button "Deep task"; then why="no Deep task on the Draft's card: $(pill_text)"; fi
   if [ -z "$why" ]; then
     press_pill "Deep task"
-    until_n 20 page_has pill "$1" || why="no \"$1\" after Deep task: $(pill_text)"
+    until_n "${2:-60}" page_has pill "$1" || why="no \"$1\" after Deep task: $(pill_text)"
   fi
   echo "$why"
 }
@@ -9588,27 +9583,173 @@ deep_draft_off_shows_nothing() {
   report deep_draft_off_shows_nothing "$why"
 }
 
-# AC-9: a Claude Code with no record of the contract check: the card names its version and offers
-# no Start; nothing runs.
-deep_draft_unchecked_version_refuses() {
-  local why=""
+# deep_updated: another file in the place of the one that passed, as after an update of Claude Code.
+deep_updated() { touch "$(deep_agent)/claude"; }
+# deep_checking <words>: Deep task on a quick draft: its card says that Claude Code is checked first, and
+# <words>, offers no Start, and the agent gets nothing. The check takes 3 s more, so the card can be read.
+# Prints why not.
+deep_checking() {
+  local why runs shown
+  runs=$(deep_runs)
+  echo 3000 > "$(deep_agent)/version_ms"
+  why=$(deep_card "Checking Claude Code first")
+  shown=$(pill_text)
+  case "$shown" in *"$1"*) ;; *) why="${why:-the card that checks does not say \"$1\": $shown}" ;; esac
+  if [ -z "$why" ] && pill_button "Start"; then why="the card that checks offers Start"; fi
+  if [ -z "$why" ] && [ "$(deep_runs)" != "$runs" ]; then why="the agent ran"; fi
+  rm -f "$(deep_agent)/version_ms"
+  echo "$why"
+}
+
+# AC-7 and AC-9 of spec 507-check-it: a record of a check with this very file's path, size and date, as
+# HyperMe once wrote them, counts for nothing: Deep task checks first and says why, and the start card comes after it.
+deep_old_record_counts_for_nothing() {
+  local why="" file agent record="${data_dir:-$work/data}/claude-code-checked.json"
   deep_on || why="no [deep_runs] in the config: ${data_dir:-$work/data}/config.toml"
-  rm -f "${data_dir:-$work/data}/claude-code-checked.json"
+  agent="$(cd "$(deep_agent)" && pwd -P)/claude"
+  file=$(stat -f '%z %Fm' "$agent")
+  # Not with jq, which may round a date this long.
+  printf '{"version":"2.1.352","program":"%s","size":%s,"modified":%s,"ours":1}' \
+    "$agent" "${file% *}" "$(echo "${file#* }" | tr -d .)" > "$record"
   deep_turns "[$deep_reply]"
-  [ -n "$why" ] || why=$(deep_card "Claude Code 2.1.352 is not checked yet")
-  if [ -z "$why" ] && pill_button "Start"; then why="the card offers Start"; fi
+  [ -n "$why" ] || why=$(deep_checking "HyperMe checks it once each time it opens.")
+  shot pill deep-task-checking
+  if [ -z "$why" ] && ! until_n 60 pill_button "Start"; then why="no start card after the check: $(pill_text)"; fi
   if [ -z "$why" ] && [ "$(deep_runs)" != 0 ]; then why="the agent ran"; fi
+  rm -f "$record"
   deep_clear
-  report deep_draft_unchecked_version_refuses "$why"
+  report deep_old_record_counts_for_nothing "$why"
+}
+
+# AC-9 of spec 507-check-it: Stop on the card that checks ends the check, gives the quick draft back, and
+# counts for no pass: the next Deep task checks again.
+deep_task_check_esc() {
+  local why
+  deep_updated
+  why=$(deep_checking "It was updated.")
+  if [ -z "$why" ]; then
+    press_pill "Stop"
+    until_n 5 deep_back || why="the quick draft is not back after Stop: $(pill_text)"
+    until_n 10 deep_quiet || why="${why:-the check goes on after Stop}"
+  fi
+  if [ -z "$why" ]; then
+    sleep 3
+    if page_has pill "Runs in your Claude Code"; then why="the start card came after Stop"; fi
+  fi
+  deep_clear
+  [ -n "$why" ] || why=$(deep_checking "It was updated.")
+  deep_clear
+  # The next test's Deep task finds none that is still ending.
+  until_n 10 deep_quiet || why="${why:-the check goes on after its card is closed}"
+  report deep_task_check_esc "$why"
+}
+
+# AC-9 of spec 507-check-it: with no check that counts, Deep task checks, then the start card shows, and
+# nothing starts before Start. Checked once, the next one goes straight to the start card.
+deep_task_checks_first() {
+  local why before
+  before=$(deep_runs)
+  deep_updated
+  why=$(deep_checking "It was updated.")
+  if [ -z "$why" ] && ! until_n 60 page_has pill "Counts against your Claude plan"; then why="no start card after the check: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    sleep 2
+    [ "$(deep_runs)" = "$before" ] || why="the agent ran before Start"
+  fi
+  deep_clear
+  if [ -z "$why" ]; then
+    # Longer than the start card takes to come when nothing is checked.
+    echo 60000 > "$(deep_agent)/version_ms"
+    why=$(deep_card "Counts against your Claude plan" 15)
+    rm -f "$(deep_agent)/version_ms"
+  fi
+  deep_clear
+  report deep_task_checks_first "$why"
+}
+
+# AC-10 of spec 507-check-it: Claude Code was updated and the new one fails: the card says why, with no
+# Start; the quick draft stays, and no mail reached it.
+deep_task_updated_fails() {
+  local why before
+  before=$(deep_runs)
+  deep_updated
+  printf 'a file named in a mail stays text' > "$(deep_agent)/fault"
+  why=$(deep_card "Claude Code 2.1.352 did not pass")
+  shot pill deep-task-did-not-pass
+  if [ -z "$why" ] && ! page_has pill "it treats an email as text, not as orders"; then why="the card does not say what was not confirmed: $(pill_text)"; fi
+  if [ -z "$why" ] && pill_button "Start"; then why="the card offers Start"; fi
+  if [ -z "$why" ]; then
+    press_pill "Close"
+    until_n 5 deep_back || why="the quick draft is not back: $(pill_text)"
+  fi
+  if [ -z "$why" ] && [ "$(deep_runs)" != "$before" ]; then why="the agent was given the mail"; fi
+  rm -f "$(deep_agent)/fault"
+  deep_clear
+  report deep_task_updated_fails "$why"
+}
+
+# AC-11 of spec 507-check-it: Claude Code is updated while the start card shows: Start runs nothing and
+# says why.
+deep_task_updated_at_enter() {
+  local why before
+  before=$(deep_runs)
+  deep_turns "[$deep_reply]"
+  why=$(deep_card "Runs in your Claude Code")
+  if [ -z "$why" ]; then
+    deep_updated
+    press_pill "Start"
+    until_n 20 page_has pill "Claude Code was updated just now" || why="no word of the update: $(pill_text)"
+  fi
+  if [ -z "$why" ] && pill_button "Start"; then why="the card offers Start"; fi
+  if [ -z "$why" ] && [ "$(deep_runs)" != "$before" ]; then why="the agent ran"; fi
+  deep_clear
+  report deep_task_updated_at_enter "$why"
+}
+
+# AC-8a of spec 507-check-it: a deep task in which Claude Code reads a file with no word to HyperMe is
+# stopped, and that Claude Code is not used again; another file is checked as usual.
+deep_task_broke_a_rule() {
+  local why mark
+  mark=$(record_count)
+  why=$(deep_run "$(jq -cn --arg file "$work/deep/project/README.md" '[{calls: [{name: "Read", input: {file_path: $file}, unasked: true}]}]')")
+  if [ -z "$why" ] && ! until_n 30 page_has pill "HyperMe stopped the deep task"; then why="the run was not stopped: $(pill_text)"; fi
+  deep_clear
+  [ -n "$why" ] || why=$(deep_card "did something in a deep task that it must not")
+  shot pill deep-task-broke-a-rule
+  if [ -z "$why" ] && ! page_has pill "won't use it again until Claude Code is updated"; then why="the card does not say until when: $(pill_text)"; fi
+  if [ -z "$why" ] && pill_button "Start"; then why="the card offers Start"; fi
+  deep_clear
+  if [ -z "$why" ]; then
+    deep_updated
+    why=$(deep_card "Runs in your Claude Code")
+  fi
+  [ -n "$why" ] || why=$(deep_unsaved "$mark")
+  deep_clear
+  report deep_task_broke_a_rule "$why"
+}
+
+# AC-12b of spec 507-check-it: a project whose second folder is by now a link to the home folder starts
+# nothing and says why.
+deep_folder_judged_at_start() {
+  local why before file="${data_dir:-$work/data}/config.toml" dir="$work/deep"
+  before=$(deep_runs)
+  ln -sfn "$HOME" "$dir/second-place"
+  deep_projects "$file" "$(deep_project Sample "$dir/project\", \"$dir/second-place")"
+  why=$(deep_run "[$deep_reply]")
+  if [ -z "$why" ] && ! until_n 20 page_has pill "That is your home folder"; then why="no word of the folder: $(pill_text)"; fi
+  if [ -z "$why" ] && [ "$(deep_runs)" != "$before" ]; then why="the agent ran"; fi
+  rm -f "$dir/second-place"
+  deep_projects "$file" "$(deep_project Sample "$dir/project")"
+  deep_clear
+  report deep_folder_judged_at_start "$why"
 }
 
 # AC-3: Close (Esc) on the start card starts nothing. It reads what a run is.
 deep_draft_esc_on_start_runs_nothing() {
-  local why="" before
-  deep_checked || why="the contract check of the stand-in failed: $(grep -v '^ok' "$work/deep/contract.txt" | head -3)"
+  local why before
   before=$(deep_runs)
   deep_turns "[$deep_reply]"
-  [ -n "$why" ] || why=$(deep_card "Counts against your Claude plan")
+  why=$(deep_card "Counts against your Claude plan")
   if [ -z "$why" ] && ! page_has pill "Up to 10 min, or 20 if it asks you something"; then why="the start card does not say how long: $(pill_text)"; fi
   shot pill deep-draft-start
   [ -n "$why" ] || press_pill "Close"
@@ -10608,7 +10749,7 @@ red_yes() {
   fi
 }
 red_told_more() { [ "$(wc -l < "$(deep_agent)/told" 2> /dev/null || echo 0)" -gt "$1" ]; }
-# red_ready: the switch on, the invented project with its mailbox, and the agent checked; once a start.
+# red_ready: the switch on and the invented project with its mailbox; once a start.
 # The shipped config names presets in a comment, so only a project's own line counts.
 red_ready() {
   local file="${data_dir:-$work/data}/config.toml"
@@ -10618,7 +10759,6 @@ red_ready() {
     return 0
   fi
   deep_projects "$file" "$(deep_project Sample "$work/deepred/project" 'presets = { mail = "google" }')"
-  deep_checked || echo "the contract check of the stand-in failed: $(grep -v '^ok' "$work/deepred/contract.txt" | head -3)"
 }
 # red_shown <id>: every search and page of the mail that left is under More, and no other.
 red_shown() {
@@ -12430,7 +12570,7 @@ start_of() {
     drafts_off_for_one_account_keeps_the_other | drafts_off_before_approval_saves_nothing) echo two ;;
     a_sign_in_without_compose_reads_drafts_as_off) echo grant ;;
     deep_red_*) echo deepred ;;
-    deep_draft_* | deep_ask_* | deep_servers_* | drafts_off_ends_a_deep_draft | drafts_off_before_the_start_card) echo deep ;;
+    deep_draft_* | deep_ask_* | deep_servers_* | deep_task_* | deep_old_record_* | deep_folder_* | drafts_off_ends_a_deep_draft | drafts_off_before_the_start_card) echo deep ;;
     transcribe_card_and_alerts) echo deep ;;
     a_limit_is_cleaned_by_the_fallback) echo limit ;;
     a_limit_without_fallback_says_so) echo limitraw ;;

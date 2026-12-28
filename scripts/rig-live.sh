@@ -2877,8 +2877,8 @@ features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
     : > "$d/ran"
     deep_clear
   }
-  if ! deep_on || ! deep_checked; then
-    echo "the deep task could not be set up: $(tail -3 "$work/deep/contract.txt" 2> /dev/null)" > "$ask_keys/why.txt"
+  if ! deep_on; then
+    echo "the deep task could not be set up: no [deep_runs] in the config" > "$ask_keys/why.txt"
   else
     front
     ask_at start

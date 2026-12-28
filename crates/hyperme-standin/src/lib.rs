@@ -9,22 +9,12 @@
 //! keep a record of every request ([`StandIn::record`], R-5, R-6).
 
 #[cfg(all(unix, feature = "contract"))]
-pub mod contract;
-#[cfg(all(unix, feature = "contract"))]
 pub mod fake_agent;
 pub mod github;
 pub mod google;
-#[cfg(all(unix, feature = "contract"))]
-pub mod judged;
-#[cfg(all(unix, feature = "contract"))]
-pub mod mcp_program;
-#[cfg(all(unix, feature = "contract"))]
-pub mod model;
 pub mod oauth;
 mod record;
 mod script;
-#[cfg(all(unix, feature = "contract"))]
-pub mod trace;
 
 use std::convert::Infallible;
 use std::path::PathBuf;
@@ -48,6 +38,10 @@ use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, Stream
 use tokio::net::TcpListener;
 
 pub use google::Seed;
+/// The contract check is a crate of its own, which the app has too; the tests and examples here run
+/// it against the stand-in for Claude Code.
+#[cfg(all(unix, feature = "contract"))]
+pub use hyperme_deep_check::{contract, judged, mcp_program, model, running, trace};
 use record::{Marks, Record};
 pub use script::{Failure, Script};
 use script::{Scripts, Turn};
