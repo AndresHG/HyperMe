@@ -172,9 +172,9 @@ export const commands = {
 	/**  Show in Finder. It makes no folder (R-113). */
 	knowledgeReveal: (options?: InvokeOptions) => __TAURI_INVOKE<null>("knowledge_reveal", undefined, options),
 	/**  Everything that forgetting this fact would erase, and what it would not. Erases nothing. */
-	knowledgeForgetCard: (fact: string, options?: InvokeOptions) => __TAURI_INVOKE<ForgetSays>("knowledge_forget_card", { fact }, options),
+	knowledgeForgetCard: (fact: string, options?: InvokeOptions) => __TAURI_INVOKE<ForgetSays_Serialize>("knowledge_forget_card", { fact }, options),
 	/**  The user's yes to the card with this number, with the choices they ticked. */
-	knowledgeForget: (number: number, ticked: number[], options?: InvokeOptions) => __TAURI_INVOKE<ForgetSays>("knowledge_forget", { number, ticked }, options),
+	knowledgeForget: (number: number, ticked: number[], options?: InvokeOptions) => __TAURI_INVOKE<ForgetSays_Serialize>("knowledge_forget", { number, ticked }, options),
 	/**  The card was closed: its words are not held any more. */
 	knowledgeForgetClose: (options?: InvokeOptions) => __TAURI_INVOKE<null>("knowledge_forget_close", undefined, options),
 	/**
@@ -2373,6 +2373,95 @@ export type FixOutcome =
 /**  The dictionary warns that the word is common; ask, then send again confirmed. */
 { outcome: "needs_confirm"; heard: string };
 
+export type ForgetCard = ForgetCard_Serialize | ForgetCard_Deserialize;
+
+export type ForgetCard_Deserialize = {
+	/**  What the yes is for. */
+	number: number,
+	/**  Something changed since the card before. */
+	again: boolean,
+	words: string,
+	page: string,
+	goes: ForgetPart_Deserialize[],
+	choices: ForgetChoice_Deserialize[],
+	stays: ForgetPart_Deserialize[],
+	notes: string[],
+	out_of_reach: string[],
+};
+
+export type ForgetCard_Serialize = {
+	/**  What the yes is for. */
+	number: number,
+	/**  Something changed since the card before. */
+	again: boolean,
+	words: string,
+	page: string,
+	goes: ForgetPart_Serialize[],
+	choices: ForgetChoice_Serialize[],
+	stays: ForgetPart_Serialize[],
+	notes: string[],
+	out_of_reach: string[],
+};
+
+export type ForgetChoice = ForgetChoice_Serialize | ForgetChoice_Deserialize;
+
+export type ForgetChoice_Deserialize = {
+	part: ForgetPart_Deserialize,
+	/**  Where it is, when `part` does not say it. */
+	place?: string | null,
+	/**  All it says, when that is more than the extract in `part`. */
+	all?: string | null,
+};
+
+export type ForgetChoice_Serialize = {
+	part: ForgetPart_Serialize,
+	/**  Where it is, when `part` does not say it. */
+	place: string | null,
+	/**  All it says, when that is more than the extract in `part`. */
+	all: string | null,
+};
+
+export type ForgetPart = ForgetPart_Serialize | ForgetPart_Deserialize;
+
+export type ForgetPart_Deserialize = {
+	what: string,
+	/**  `2026-12-18`. */
+	day?: string | null,
+	words: string[],
+};
+
+export type ForgetPart_Serialize = {
+	what: string,
+	/**  `2026-12-18`. */
+	day: string | null,
+	words: string[],
+};
+
+/**  What the sheet shows. */
+export type ForgetSays = ForgetSays_Serialize | ForgetSays_Deserialize;
+
+/**  What the sheet shows. */
+export type ForgetSays_Deserialize = { says: "card"; card: ForgetCard_Deserialize } | 
+/**  It cannot be done, or not now. With `by_hand` the user has to mend a page. */
+{ says: "no"; why: string; by_hand: boolean } | { says: "forgotten" } | { says: "still"; parts: ForgetPart_Deserialize[]; 
+/**  Some of its words were not looked for elsewhere. */
+short: boolean } | { says: "not_all"; pages: ForgetPart_Deserialize[]; 
+/**  It can be forgotten again. */
+again: boolean; still: ForgetPart_Deserialize[] } | { says: "halfway"; why: string; gone: ForgetPart_Deserialize[]; left: ForgetPart_Deserialize[]; 
+/**  Whether the fact is still in Learned, when that is known. */
+learned?: boolean | null };
+
+/**  What the sheet shows. */
+export type ForgetSays_Serialize = { says: "card"; card: ForgetCard_Serialize } | 
+/**  It cannot be done, or not now. With `by_hand` the user has to mend a page. */
+{ says: "no"; why: string; by_hand: boolean } | { says: "forgotten" } | { says: "still"; parts: ForgetPart_Serialize[]; 
+/**  Some of its words were not looked for elsewhere. */
+short: boolean } | { says: "not_all"; pages: ForgetPart_Serialize[]; 
+/**  It can be forgotten again. */
+again: boolean; still: ForgetPart_Serialize[] } | { says: "halfway"; why: string; gone: ForgetPart_Serialize[]; left: ForgetPart_Serialize[]; 
+/**  Whether the fact is still in Learned, when that is known. */
+learned: boolean | null };
+
 /**  A timed item on the hour grid: an event block or a task chip. */
 export type GridItem = GridItem_Serialize | GridItem_Deserialize;
 
@@ -2655,7 +2744,7 @@ export type KnowledgeView_Deserialize = {
 	pages: KnownPage[],
 	unread: number,
 	missing: string[],
-	not_gone: NotForgotten[],
+	not_gone: NotForgotten_Deserialize[],
 };
 
 export type KnowledgeView_Serialize = {
@@ -2668,7 +2757,7 @@ export type KnowledgeView_Serialize = {
 	pages: KnownPage[],
 	unread: number,
 	missing: string[],
-	not_gone: NotForgotten[],
+	not_gone: NotForgotten_Serialize[],
 };
 
 export type KnownPage = {
@@ -2993,6 +3082,27 @@ export type MorningCard_Serialize = {
 	todos_more: string | null,
 	/**  Spec 381 R-7: mail waiting for you, with a mail feed. */
 	mail_part: MailPart_Serialize | null,
+};
+
+/**  A forgotten fact that can still be read somewhere. */
+export type NotForgotten = NotForgotten_Serialize | NotForgotten_Deserialize;
+
+/**  A forgotten fact that can still be read somewhere. */
+export type NotForgotten_Deserialize = {
+	fact: string,
+	/**  The name of the page. `None` when only HyperMe's own log has it. */
+	page?: string | null,
+	/**  It can be forgotten again. */
+	again: boolean,
+};
+
+/**  A forgotten fact that can still be read somewhere. */
+export type NotForgotten_Serialize = {
+	fact: string,
+	/**  The name of the page. `None` when only HyperMe's own log has it. */
+	page: string | null,
+	/**  It can be forgotten again. */
+	again: boolean,
 };
 
 /**  The walkthrough's microphone level, and whether a voice was heard. */
@@ -4011,9 +4121,3 @@ function makeEvent<TListen, TEmit = TListen>(name: string, serialize?: (payload:
 
     return Object.assign(fn, base);
 }
-
-export type ForgetPart = { what: string, day: string | null, words: string[] };
-export type ForgetChoice = { part: ForgetPart, place: string | null, all: string | null };
-export type ForgetCard = { number: number, again: boolean, words: string, page: string, goes: ForgetPart[], choices: ForgetChoice[], stays: ForgetPart[], notes: string[], out_of_reach: string[] };
-export type ForgetSays = { says: "card", card: ForgetCard } | { says: "no", why: string, by_hand: boolean } | { says: "forgotten" } | { says: "still", parts: ForgetPart[], short: boolean } | { says: "not_all", pages: ForgetPart[], again: boolean, still: ForgetPart[] } | { says: "halfway", why: string, gone: ForgetPart[], left: ForgetPart[], learned: boolean | null };
-export type NotForgotten = { fact: string, page: string | null, again: boolean };

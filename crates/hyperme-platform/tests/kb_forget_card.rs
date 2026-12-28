@@ -4,6 +4,7 @@
 mod kb_home;
 mod kb_mac;
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -210,8 +211,17 @@ impl Desk {
         self.tasks.add(task).await.unwrap()
     }
 
-    fn all(&self) -> std::collections::BTreeMap<String, Vec<u8>> {
-        files(&self.mac.0.home.0)
+    /// Every file, by a number made of its bytes. Not SQLite's index of its log (`-shm`), where
+    /// reading leaves a mark and no words are.
+    fn all(&self) -> std::collections::BTreeMap<String, u64> {
+        let all = files(&self.mac.0.home.0).into_iter();
+        all.filter(|(path, _)| !path.ends_with("-shm"))
+            .map(|(path, bytes)| {
+                let mut number = DefaultHasher::new();
+                bytes.hash(&mut number);
+                (path, number.finish())
+            })
+            .collect()
     }
 }
 
@@ -269,9 +279,9 @@ async fn names_every_place() {
     };
     let sound = std::fs::read(desk.mac.0.home.0.join(format!("history/audio/{note}.wav")));
     let gold = format!("Ana {FACT}");
-    let mut samples = desk.samples.lock().unwrap();
-    samples.save(&facts, &sound.unwrap(), &gold).unwrap();
-    drop(samples);
+    let sound = sound.unwrap();
+    let saved = desk.samples.lock().unwrap().save(&facts, &sound, &gold);
+    saved.unwrap();
     desk.command("add that", &format!("Tell Lee that Ana {FACT}"));
     desk.todo(&format!("Tell Lee that Ana {FACT}")).await;
     desk.add(

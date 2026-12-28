@@ -121,7 +121,7 @@
           <div class="choice">
             <label>
               <input type="checkbox" class="ui-checkbox" disabled={working} bind:checked={ticked[n]} />
-              <span>{choice.part.what}<span class="meta">{` · ${[choice.place, choice.part.day && dayOf(choice.part.day)].filter(Boolean).join(', ')}`}</span></span>
+              <span>{choice.part.what}{` · ${[choice.place, choice.part.day && dayOf(choice.part.day)].filter(Boolean).join(', ')}`}</span>
             </label>
             {#if whole[n]}
               <span class="words all">{choice.all}</span>
@@ -199,8 +199,9 @@
 </Sheet>
 
 <style>
-  h2 { margin: 0 0 var(--space-2); font-size: var(--text-title2); line-height: var(--leading-title2); font-weight: var(--weight-semibold); }
-  h3 { margin: var(--space-4) 0 var(--space-2); }
+  h2 { margin: 0 0 var(--space-2); font-size: var(--text-title2); line-height: var(--leading-title2); font-weight: var(--weight-semibold); letter-spacing: normal; text-transform: none; color: var(--color-label); }
+  /* The parts of the card, as the headings of Home's sheets. */
+  h3 { margin: var(--space-4) 0 var(--space-2); font-size: var(--text-subheadline); font-weight: var(--weight-semibold); letter-spacing: .06em; text-transform: uppercase; color: var(--color-label-secondary); }
   .forget { overflow-wrap: anywhere; }
   p { margin: 0 0 var(--space-1); }
   .again { color: var(--color-red-text); margin-bottom: var(--space-2); }
@@ -210,7 +211,7 @@
   .words.all { white-space: pre-wrap; max-height: 160px; overflow-y: auto; }
   q { quotes: '“' '”'; }
   label { display: flex; align-items: flex-start; gap: var(--space-2); }
-  .choice > :not(label) { margin-left: calc(var(--space-2) + 16px); }
+  .choice > :not(label) { margin-left: var(--space-5); }
   .link { padding: 0; border: 0; background: none; color: var(--color-accent-text); font: inherit; font-size: var(--text-subheadline); line-height: var(--leading-subheadline); }
   .head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-2); margin: var(--space-4) 0 var(--space-2); }
   .head h3 { margin: 0; }
@@ -219,7 +220,7 @@
   .foot {
     position: sticky; bottom: calc(-1 * var(--space-5)); display: flex; justify-content: flex-end; gap: var(--space-2);
     margin: var(--space-3) calc(-1 * var(--space-5)) calc(-1 * var(--space-5)); padding: var(--space-3) var(--space-5) var(--space-5);
-    background: var(--color-content-bg);
+    background: var(--color-content-bg); border-top: 1px solid var(--color-separator);
   }
   .red > :global(.button:not(:disabled)) { color: var(--color-red-text); }
 </style>
