@@ -48,7 +48,7 @@ first (section 5).
 | Not checked, macOS may ask (R-17) | The same, and: macOS may ask if you want to open Claude Code, because it was downloaded. Press Open to go on. | **Check it** |
 | Not checked, the switch is on | HyperMe checks Claude Code at your next deep task, once each time HyperMe opens. | Check it |
 | Checking | Checking Claude Code. (With macOS's mark: If macOS asks, press Open.) | Cancel |
-| Passed | Claude Code 2.1.355 passed: it only reads. And its path, since a Mac can have two. | none |
+| Passed | Claude Code 2.1.355 passed the check. And its path, since a Mac can have two. | none |
 | Did not pass | Claude Code 2.1.360 did not pass, so deep tasks can't use it. HyperMe could not confirm that *(R-5)*. You can try again. If it stays, it needs an update of HyperMe or Claude Code. | Try again |
 | Refused: it broke a rule in a deep task (R-14a) | Claude Code 2.1.355 did something in a deep task that it must not, and HyperMe stopped it. HyperMe won't use it again until Claude Code is updated or HyperMe is opened again. | none |
 | Refused: it started wrong twice (R-14a) | Claude Code 2.1.355 started twice in a way HyperMe does not know, and HyperMe stopped it. HyperMe won't use it again until Claude Code is updated or HyperMe is opened again. | none |
@@ -59,8 +59,8 @@ first (section 5).
   When two fit, a refused file comes before every other state, then macOS's question, then the switch. Being signed out is said on the start card, as today, before anything is started. "Passed" is compared with the file (R-13) each time the page shows it, so it never stays after an update.
 - **R-3a.** **Who pays.** The page says: "Deep tasks use the account your Claude Code is signed in with. A key in your Terminal isn't used. Before the task starts, its card says whether Claude Code reports a plan or a key. HyperMe can't tell one plan, or one key, from another."
   Shown today: HyperMe starts Claude Code with a closed list of variables (`claude::environment`, the runner clears the rest), so an `ANTHROPIC_API_KEY` of the shell never reaches it, although with `-p` such a key would always be used
-  ([authentication](https://code.claude.com/docs/en/authentication), read 27 December 2026). The start card asks `claude auth status` with the same variables and says "Counts against your Claude plan", "Up to $1.00 on your API key",
-  or, for an answer it does not know, "Counts against your Claude account, up to $1.00".
+  ([authentication](https://code.claude.com/docs/en/authentication), read 27 December 2026). The start card asks `claude auth status` with the same variables and says "Counts against your Claude plan", "Stops at about $1.00 on your API key",
+  or, for an answer it does not know, "Counts against your Claude account; stops at about $1.00".
   **That answer is not always what the task uses.** A task starts with `--restricted`, which leaves out the person's own settings; `auth status` is asked without it. Slice 0 compared the two on a hosted Mac, with Claude Code 2.1.358 and
   invented logins, in eight cases: they agree for nobody, a plan, a plan from an empty home and a key saved at sign-in. With a key or an `apiKeyHelper` in the person's settings the card said "key", and the task used the plan, or nothing where there was none.
   No case used an account the person had not signed in with.
@@ -89,7 +89,7 @@ first (section 5).
   disabled and says what is missing: "Check Claude Code first" or "Add a folder first". The rule is in the one command that writes it; the
   place where the config file is written refuses a change of `[deep_runs]` from every other edit, `settings_set` included (`ConfigFile::rewrite`; the other way in is `rewrite_deep_runs`). The move of an older file at start, which writes by itself, refuses it too. A switch that is already on stays on without a proof, starts nothing (R-15), and off always works, at once. Removing the last folder turns it off.
 - **R-11.** While the switch is on, Settings, Privacy says: "Up to the last three messages of the email thread, your name, your words, and what a deep task reads, go to your Claude Code and through it
-  to Anthropic, under your own account." The page says today that text goes only to the providers it lists.
+  to Anthropic, under your own account. Its web searches, the addresses it opens and what it asks your tool servers can leave this Mac too." The page says today that text goes only to the providers it lists.
 
 ## 4. Requirements: the proof
 

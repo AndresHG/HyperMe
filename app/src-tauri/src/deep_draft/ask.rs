@@ -32,8 +32,9 @@ const MOST_CHARS: usize = 20_000;
 /// Said on every ask (R-26).
 const ASKED_BY: &str = "Asked by the agent; the mail it read may have shaped this";
 
-/// Said of a call to a program, or to an address on this Mac (R-71).
-const MAY_SEND_ON: &str = "This program may send it on";
+/// Said of a call to a program, to an address on this Mac, or to a server whose address HyperMe
+/// does not know (R-71).
+const MAY_LEAVE: &str = "This may leave your Mac. HyperMe can't see where it goes";
 
 /// Said when a project's servers would take more to show than anyone reads.
 const TOO_MANY: &str =
@@ -394,7 +395,7 @@ impl Asking {
                 ));
                 lines.push(match leaves_to {
                     Some(host) => format!("This leaves your Mac, to {}", shown_exactly(&host.0)),
-                    None => MAY_SEND_ON.to_owned(),
+                    None => MAY_LEAVE.to_owned(),
                 });
                 Some(AskCall {
                     server,

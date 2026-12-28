@@ -29,7 +29,7 @@ export function said({ claude: c, on }: DeepTasks): Said {
     case 'checking':
       return { title: 'Checking Claude Code.', tone: 'warn', lines: c.may_ask ? ['If macOS asks, press Open.'] : [], button: 'Cancel' };
     case 'passed':
-      return { title: `Claude Code ${c.version} passed: it only reads.`, tone: 'ok', lines: [c.path], button: null };
+      return { title: `Claude Code ${c.version} passed the check.`, tone: 'ok', lines: [c.path], button: null };
     case 'did-not-pass':
       return {
         title: `Claude Code ${c.version} did not pass, so deep tasks can't use it.`,

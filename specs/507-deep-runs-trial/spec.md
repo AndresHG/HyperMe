@@ -120,7 +120,7 @@ Settings) and does not rewrite it.
 - **R-4.** ⌘↵ **Deep task** on the Draft card, and its button there **[22 Dec: the approved text also
   offered a button beside Draft on a mail item; the trial takes the first only, so the owner has seen the
   quick draft when he judges R-40, and nothing changes in the native quick panel]**, shows the **start card**: "Deep task · runs in your Claude Code · Sample · counts against your
-  Claude plan · up to 10 min, or 20 if it asks you something · keeps a thread you can open" ("up to $1.00" on an API key, as `claude auth
+  Claude plan · up to 10 min, or 20 if it asks you something · keeps a thread you can open" ("stops at about $1.00" on an API key, as `claude auth
   status --json` reports the sign-in kind). Enter starts the run; Esc starts nothing.
 - **R-4a [22 Dec].** With one project, the start card names it. With several (at most 4 in the trial),
   it lists them with the first of the config chosen, and 1 to 4 choose another; Enter runs the one shown
@@ -1287,7 +1287,7 @@ server already runs its command on this Mac, before any tool is called; Claude C
   and AC-17, which let any unknown tool ask, and changes them now that slice 7b is written **[25 Dec]**. It also holds for a mapped preset's tool
   that no list names (default and veto: stricter than before). A name with a write verb is refused whatever it declares (R-16).
 - **R-71. The card of a call.** As R-24, with its line changed to "**notes** says this tool only reads. HyperMe can't check that". It adds where the words
-  go: "This leaves your Mac, to wiki.example" for a server reached by an address that is not on this Mac, "This program may send it on" for any other.
+  go: "This leaves your Mac, to wiki.example" for a server reached by an address that is not on this Mac, "This may leave your Mac. HyperMe can't see where it goes" for any other.
   `A` is not offered when the call holds an email address or phone number of the thread, on any server that is not a mapped preset, since a program can pass them on too. A project's server never counts as a mapped preset, so none of its tools runs unasked and the yes to mail words (O-6) never reaches it.
 
 #### What this cannot do
