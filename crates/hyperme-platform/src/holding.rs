@@ -6,6 +6,7 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, Params, Result};
 
 /// One row, with every column it has. No `Debug`: it holds the user's words (R-79).
+#[derive(Clone)]
 pub(crate) struct Row {
     pub table: String,
     cells: Vec<(String, Value)>,
@@ -66,17 +67,18 @@ fn lines(words: &Words, text: &str) -> Vec<String> {
     }
 }
 
-/// Every row that holds `words`.
-pub(crate) fn rows(db: &Connection, words: &Words) -> Result<Vec<Row>> {
+pub(crate) fn tables(db: &Connection) -> Result<Vec<String>> {
     let mut names = db.prepare(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
          ORDER BY name",
     )?;
-    let names: Vec<String> = names
-        .query_map([], |row| row.get(0))?
-        .collect::<Result<_>>()?;
+    names.query_map([], |row| row.get(0))?.collect()
+}
+
+/// Every row that holds `words`.
+pub(crate) fn rows(db: &Connection, words: &Words) -> Result<Vec<Row>> {
     let mut all = Vec::new();
-    for table in names {
+    for table in tables(db)? {
         all.extend(read(db, &table, "", [], |row| {
             !row.lines(words).is_empty()
         })?);

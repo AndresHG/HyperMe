@@ -5,6 +5,7 @@
 
 use hyperme_platform::forgetting::card::{self, App, Card, Choice, End, No, Part};
 use hyperme_platform::forgetting::everywhere::{Item, Open, Places};
+use hyperme_platform::history::SqliteHistory;
 use serde::Serialize;
 use tauri::AppHandle;
 
@@ -119,15 +120,18 @@ impl Open for Here {
         let tasks = crate::tasks::shared_store(&self.0)
             .ok_or_else(|| "The app's data file could not open; restart HyperMe".to_owned())?;
         crate::samples::with_store(&self.0, |samples| {
-            runtime::with_history_and_last(&self.0, |history, last| {
-                work(&mut Places {
-                    history,
-                    samples,
-                    tasks: &tasks,
-                    last,
-                })
-            })
+            Ok(work(&mut Places {
+                samples,
+                tasks: &tasks,
+            }))
         })
+    }
+
+    fn history_and_last<T>(
+        &self,
+        work: impl FnOnce(&mut SqliteHistory, &mut Option<String>) -> T,
+    ) -> Result<T, String> {
+        runtime::with_history_and_last(&self.0, work)
     }
 }
 

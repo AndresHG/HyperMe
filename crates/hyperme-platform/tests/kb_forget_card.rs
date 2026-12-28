@@ -8,7 +8,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use hyperme_core::config::FromQuestions;
@@ -47,6 +47,11 @@ struct Desk {
     /// A command that comes after the first time it is asked.
     comes_late: AtomicBool,
     deep: AtomicBool,
+    /// Before which look at History from now a dictation comes, what it says, and whether that was
+    /// before the last one in memory went.
+    spoken_in: AtomicI32,
+    speaks: Mutex<String>,
+    spoken_early: AtomicBool,
     /// How often the other places were opened, and what was said to be gone.
     opened: AtomicU32,
     took: Mutex<Vec<Duration>>,
@@ -90,15 +95,27 @@ impl Open for Desk {
         self.opened.fetch_add(1, Relaxed);
         // Whoever is at the folder comes first (R-131).
         assert!(self.mac.0.turn.try_lock().is_err());
-        let mut samples = self.samples.lock().unwrap();
+        Ok(work(&mut Places {
+            samples: &mut self.samples.lock().unwrap(),
+            tasks: &self.tasks,
+        }))
+    }
+
+    fn history_and_last<T>(
+        &self,
+        work: impl FnOnce(&mut SqliteHistory, &mut Option<String>) -> T,
+    ) -> Result<T, String> {
+        // The samples come before it (R-131).
+        assert!(self.samples.try_lock().is_err());
+        if self.spoken_in.fetch_sub(1, Relaxed) == 1 {
+            let says = self.speaks.lock().unwrap().clone();
+            self.dictated(&says, 0);
+            let early = self.last.lock().unwrap().is_some();
+            self.spoken_early.store(early, Relaxed);
+        }
         let mut history = self.mac.0.history.lock().unwrap();
         let start = Instant::now();
-        let done = work(&mut Places {
-            samples: &mut samples,
-            history: &mut history,
-            tasks: &self.tasks,
-            last: &mut self.last.lock().unwrap(),
-        });
+        let done = work(&mut history, &mut self.last.lock().unwrap());
         self.took.lock().unwrap().push(start.elapsed());
         Ok(done)
     }
@@ -134,6 +151,9 @@ fn desk() -> Desk {
         command: AtomicBool::new(false),
         comes_late: AtomicBool::new(false),
         deep: AtomicBool::new(false),
+        spoken_in: AtomicI32::new(0),
+        speaks: Mutex::new(format!("so Ana {FACT}")),
+        spoken_early: AtomicBool::new(false),
         opened: AtomicU32::new(0),
         took: Mutex::default(),
         erased: Mutex::default(),
@@ -162,15 +182,19 @@ impl Desk {
     /// The user asks, the model writes these down, and the user keeps the first. Its id, and the
     /// question's.
     async fn learns(&self, held: &mut Held, facts: Vec<Value>) -> (String, i64) {
+        self.learns_that(held, facts, FACT).await
+    }
+
+    async fn learns_that(&self, held: &mut Held, facts: Vec<Value>, words: &str) -> (String, i64) {
         *self.mac.0.says.lock().unwrap() = facts;
         let (_, question) = self.mac.asks(ASKED);
         look(&self.mac).await.unwrap();
         let page = open(&self.mac).unwrap();
-        let row = page.waiting.iter().find(|row| row.seen.words == FACT);
+        let row = page.waiting.iter().find(|row| row.seen.words == words);
         let did = answer(&self.mac, held, &row.unwrap().seen, &Say::Keep).unwrap();
         assert_eq!(did.what, What::Done);
         let learned = open(&self.mac).unwrap().learned;
-        let row = learned.into_iter().find(|one| one.row.words == FACT);
+        let row = learned.into_iter().find(|one| one.row.words == words);
         (row.unwrap().row.fact, question)
     }
 
@@ -518,6 +542,57 @@ async fn no_way_back() {
     assert!(open(&desk.mac).unwrap().waiting.is_empty());
 }
 
+/// AC-93 and AC-99: History is let go of between its rows, and a dictation with the words that comes at
+/// any moment of the look is seen before anything goes.
+#[tokio::test]
+async fn a_dictation_in_the_middle() {
+    let (mut early, mut late) = (0, 0);
+    for n in 1.. {
+        let desk = desk();
+        let mut held = Held::default();
+        let (fact, _) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+        *desk.last.lock().unwrap() = Some(format!("Ana {FACT}"));
+        let card = card::open(&desk, &mut held, &fact).unwrap();
+        desk.spoken_in.store(n, Relaxed);
+        let all: Vec<_> = (0..card.choices.len()).collect();
+        let end = card::yes(&desk, &mut held, card.number, &all).unwrap();
+        if desk.spoken_in.load(Relaxed) > 0 {
+            break;
+        }
+        if desk.spoken_early.load(Relaxed) {
+            early += 1;
+            let End::Again(new) = end else {
+                panic!("{n}: it went on");
+            };
+            assert_eq!(new.choices.len(), card.choices.len() + 1);
+            assert!(desk.last.lock().unwrap().is_some());
+            assert!(
+                std::fs::read_to_string(desk.path(ANA))
+                    .unwrap()
+                    .contains(FACT)
+            );
+            assert!(desk.erased.lock().unwrap().is_empty());
+        } else {
+            late += 1;
+            assert!(end == End::Forgotten, "{n}: {end:?}");
+        }
+    }
+    assert!(early > 2 && late > 0, "{early} {late}");
+
+    // One without the words does not stop it: it looks again.
+    let desk = desk();
+    let mut held = Held::default();
+    let (fact, _) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+    *desk.last.lock().unwrap() = Some(format!("Ana {FACT}"));
+    let card = card::open(&desk, &mut held, &fact).unwrap();
+    "Buy oat milk".clone_into(&mut desk.speaks.lock().unwrap());
+    desk.spoken_in.store(3, Relaxed);
+    let all: Vec<_> = (0..card.choices.len()).collect();
+    let end = card::yes(&desk, &mut held, card.number, &all).unwrap();
+    assert!(desk.spoken_early.load(Relaxed));
+    assert!(end == End::Forgotten, "{end:?}");
+}
+
 /// AC-98 (R-127): a box left empty, and one of three that cannot be deleted.
 #[tokio::test]
 async fn says_what_is_left() {
@@ -584,14 +659,29 @@ async fn a_page_in_the_way() {
 #[tokio::test]
 #[ignore = "a measurement"]
 async fn history_is_free() {
+    const RUNS: usize = 20;
     let desk = desk();
     let mut held = Held::default();
-    let (fact, _) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
-    for n in 0..2000 {
-        let page = format!(
-            "---\nid: p{n}\ntype: person\n---\n# Person {n}\n\n## Now\n\n- likes tea (2026-01-01) ^tea{n:0>7}\n"
-        );
-        std::fs::write(desk.path(&format!("people/Person {n}.md")), page).unwrap();
+    // A heavy user's: 10,000 dictations, 2,000 commands, 1,000 questions and 300 samples, all from
+    // before learning was on.
+    let line = "some words of the day ".repeat(20);
+    let history = desk.mac.0.home.0.join("history/history.sqlite3");
+    let sql = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
+        INSERT INTO dictations (started_ms, finished_ms, app, language, text, transcript, first_text, state)
+        SELECT ?2 + i, ?2 + i, 'Notes', 'en', i || ' ' || ?1, i || ' ' || ?1, i || ' ' || ?1, 'done' FROM n;
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+        INSERT INTO command_log (started_ms, said, tool, label, field, class, outcome, fields, search)
+        SELECT ?2 + i, i || ' ' || ?1, 'add_tasks', 'Task', ?1, 'local', 'done', ?1, ?1 FROM n;
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
+        INSERT INTO chat_turns (thread_id, asked_ms, question, answer, state)
+        SELECT 900000 + i, ?2 + i, i || ' ' || ?1, ?1 || ?1 || ?1 || ?1, 'answered' FROM n;";
+    let db = rusqlite::Connection::open(&history).unwrap();
+    for one in sql
+        .split_inclusive(';')
+        .filter(|one| !one.trim().is_empty())
+    {
+        db.execute(one, rusqlite::params![line, kb_mac::START - kb_mac::DAY])
+            .unwrap();
     }
     for n in 0..300 {
         let facts = SampleFacts {
@@ -599,19 +689,41 @@ async fn history_is_free() {
             dictated_ms: kb_mac::START + n,
             ..SampleFacts::default()
         };
-        let gold = format!("{n} {}", "some words of the day ".repeat(20));
-        let saved = desk
-            .samples
-            .lock()
-            .unwrap()
-            .save(&facts, &[7; 48_000], &gold);
-        saved.unwrap();
+        let mut samples = desk.samples.lock().unwrap();
+        samples
+            .save(&facts, &[7; 48_000], &format!("{n} {line}"))
+            .unwrap();
     }
-    for n in 0..5000 {
-        desk.dictated(&format!("{n} {}", "some words of the day ".repeat(20)), 0);
+
+    let (mut looks, mut yeses) = (Vec::new(), Vec::new());
+    for n in 0..RUNS {
+        // Another each time: what was forgotten is not learned again.
+        let team = char::from(b'a' + u8::try_from(n).unwrap())
+            .to_string()
+            .repeat(6);
+        let words = format!("runs the {team} team");
+        let facts = vec![runs_support(json!({ "sentence": words }))];
+        let (fact, _) = desk.learns_that(&mut held, facts, &words).await;
+        desk.dictated(&format!("Ana {words}"), 10);
+        let card = card::open(&desk, &mut held, &fact).unwrap();
+        looks.extend(desk.longest());
+        let all: Vec<_> = (0..card.choices.len()).collect();
+        let end = card::yes(&desk, &mut held, card.number, &all).unwrap();
+        assert!(matches!(end, End::Forgotten | End::Still { .. }), "{end:?}");
+        yeses.extend(desk.longest());
+        println!("{n}: {:?} {:?}", looks[n], yeses[n]);
     }
-    let card = card::open(&desk, &mut held, &fact).unwrap();
-    println!("open for the card: {:?}", desk.longest());
-    card::yes(&desk, &mut held, card.number, &[]).unwrap();
-    println!("open for the yes: {:?}", desk.longest());
+    let there: i64 = db
+        .query_row("SELECT count(*) FROM dictations", [], |row| row.get(0))
+        .unwrap();
+    println!("{there} dictations in History");
+    for (what, mut took) in [("card", looks), ("yes", yeses)] {
+        assert_eq!(took.len(), RUNS);
+        took.sort_unstable();
+        let (middle, most) = (took[RUNS / 2], took[RUNS * 9 / 10 - 1]);
+        println!(
+            "{what}: median {middle:?}, 90th {most:?}, longest {:?}",
+            took[RUNS - 1]
+        );
+    }
 }

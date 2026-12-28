@@ -49,11 +49,22 @@ struct All {
 }
 
 /// All the places, open to one at a time.
-struct Desk<'a>(RefCell<Places<'a>>);
+struct Desk<'a> {
+    places: RefCell<Places<'a>>,
+    history: RefCell<(&'a mut SqliteHistory, &'a mut Option<String>)>,
+}
 
 impl Open for Desk<'_> {
     fn places<T>(&self, work: impl FnOnce(&mut Places<'_>) -> T) -> Result<T, String> {
-        Ok(work(&mut self.0.borrow_mut()))
+        Ok(work(&mut self.places.borrow_mut()))
+    }
+
+    fn history_and_last<T>(
+        &self,
+        work: impl FnOnce(&mut SqliteHistory, &mut Option<String>) -> T,
+    ) -> Result<T, String> {
+        let (history, last) = &mut *self.history.borrow_mut();
+        Ok(work(history, last))
     }
 }
 
@@ -171,23 +182,25 @@ impl All {
     }
 
     fn look(&mut self, fact: &str) -> Shown {
-        let desk = Desk(RefCell::new(Places {
-            history: &mut self.history,
-            samples: &mut self.samples,
-            tasks: &self.tasks,
-            last: &mut self.last,
-        }));
+        let desk = Desk {
+            places: RefCell::new(Places {
+                samples: &mut self.samples,
+                tasks: &self.tasks,
+            }),
+            history: RefCell::new((&mut self.history, &mut self.last)),
+        };
         let (folder, waits) = (&mut self.home.folder(), &mut self.home.store());
         look(folder, waits, &desk, fact, at(NOW)).unwrap()
     }
 
     fn forget(&mut self, shown: &Shown, chosen: &[Item]) -> Result<Vec<String>, Stop> {
-        let desk = Desk(RefCell::new(Places {
-            history: &mut self.history,
-            samples: &mut self.samples,
-            tasks: &self.tasks,
-            last: &mut self.last,
-        }));
+        let desk = Desk {
+            places: RefCell::new(Places {
+                samples: &mut self.samples,
+                tasks: &self.tasks,
+            }),
+            history: RefCell::new((&mut self.history, &mut self.last)),
+        };
         let (folder, waits) = (&mut self.home.folder(), &mut self.home.store());
         forget(folder, waits, &desk, shown, chosen, at(NOW))
     }
@@ -435,12 +448,13 @@ async fn a_folder_of_another_mac() {
     let (fact, spoken, command) = all.remembers(HEARD, FACT);
     let shown = all.look(&fact);
     let mut folder = KnowledgeStore::new(all.home.0.join("kb"), "other-mac");
-    let desk = Desk(RefCell::new(Places {
-        history: &mut all.history,
-        samples: &mut all.samples,
-        tasks: &all.tasks,
-        last: &mut all.last,
-    }));
+    let desk = Desk {
+        places: RefCell::new(Places {
+            samples: &mut all.samples,
+            tasks: &all.tasks,
+        }),
+        history: RefCell::new((&mut all.history, &mut all.last)),
+    };
     let chosen = [Item::Dictation(spoken)];
     let waits = &mut all.home.store();
     forget(&mut folder, waits, &desk, &shown, &chosen, at(NOW)).unwrap_err();

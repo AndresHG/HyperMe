@@ -8,21 +8,30 @@ use super::{SqliteHistory, fold};
 use crate::holding::{self, Row};
 
 impl SqliteHistory {
-    /// Every row, of any table, that holds `words`.
-    pub(crate) fn rows_with(&self, words: &Words) -> Result<Vec<Row>, Error> {
-        Self::sql(holding::rows(&self.db, words))
+    /// How many rows were ever written, changed or deleted while it is open. When it says the same
+    /// again, all is as it was.
+    pub(crate) fn writes(&self) -> Result<i64, Error> {
+        Self::sql(
+            self.db
+                .query_row("SELECT total_changes()", [], |row| row.get(0)),
+        )
     }
 
-    /// The commands that called `tool`.
-    pub(crate) fn commands_of(&self, tool: &str) -> Result<Vec<Row>, Error> {
-        let filter = "WHERE tool = ?1 AND said IS NOT NULL ORDER BY id";
-        Self::sql(holding::read(
-            &self.db,
-            "command_log",
-            filter,
-            [tool],
-            |_| true,
-        ))
+    pub(crate) fn tables(&self) -> Result<Vec<String>, Error> {
+        Self::sql(holding::tables(&self.db))
+    }
+
+    /// Some rows of `table` after its first `from`, none at its end. A few at a time, since nobody can
+    /// dictate while they are read (R-131).
+    pub(crate) fn some_rows(&self, table: &str, from: usize) -> Result<Vec<Row>, Error> {
+        let filter = format!("LIMIT 100 OFFSET {from}");
+        Self::sql(holding::read(&self.db, table, &filter, [], |_| true))
+    }
+
+    /// The row with this id is still `whole`, or gone.
+    pub(crate) fn is_still(&self, table: &str, id: i64, whole: &str) -> Result<bool, Error> {
+        let row = holding::read(&self.db, table, "WHERE id = ?1", [id], |_| true);
+        Ok(Self::sql(row)?.iter().all(|row| row.whole() == whole))
     }
 
     /// The dictation with this id, if it had begun by `ms`.

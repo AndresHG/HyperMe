@@ -4,6 +4,7 @@
 
 use hyperme_core::knowledge::forget::same;
 use hyperme_core::knowledge::remember;
+use hyperme_core::traits::Error;
 
 use super::{Plan, Stay, Stop, as_shown, erase, stay};
 use crate::history::{SqliteHistory, sound_ms};
@@ -14,22 +15,28 @@ use crate::remembering::{Moment, Why};
 use crate::sample_store::SampleStore;
 use crate::task_store::SqliteTaskStore;
 
-/// The other places that may hold the words.
-#[expect(missing_debug_implementations, reason = "`last` has the user's words")]
+/// The other places that may hold the words, besides History.
+#[derive(Debug)]
 pub struct Places<'a> {
-    pub history: &'a mut SqliteHistory,
     pub samples: &'a mut SampleStore,
     pub tasks: &'a SqliteTaskStore,
-    /// The last dictation, as the app has it in memory to paste it again.
-    pub last: &'a mut Option<String>,
 }
 
-/// The way to them. Nobody dictates while they are open, so they are open for as little as can be, and
-/// after whoever is at the folder: the samples first, then History, then the to-dos (R-131).
+/// The way to them, after whoever is at the folder: the samples first, then History, then the to-dos
+/// (R-131). An error says why they cannot be opened.
 pub trait Open {
-    /// An error says why they cannot be opened.
     fn places<T>(&self, work: impl FnOnce(&mut Places<'_>) -> T) -> Result<T, String>;
+
+    /// History, and the last dictation as the app has it in memory to paste it again. Nobody dictates
+    /// while it is open, so it is for a moment, and again and again while the places are open.
+    fn history_and_last<T>(
+        &self,
+        work: impl FnOnce(&mut SqliteHistory, &mut Option<String>) -> T,
+    ) -> Result<T, String>;
 }
+
+/// How often History is looked through at the yes when it is written to meanwhile.
+const LOOKS: usize = 3;
 
 /// One thing in one of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,27 +98,74 @@ pub fn look<D: Disk>(
     now: Moment<'_>,
 ) -> Result<Shown, Stop> {
     let plan = super::look(store, waits, fact, now)?;
-    let found = open.places(|places| find(plan, places));
-    found.map_err(|why| Stop::Other(Why::Other(why)))?
+    let found = open.places(|places| find(plan, open, places));
+    let (shown, _) = found.map_err(|why| Stop::Other(Why::Other(why)))??;
+    Ok(shown)
 }
 
-/// The same in the other places, for a `plan` just made.
-fn find(plan: Plan, places: &Places<'_>) -> Result<Shown, Stop> {
+/// What History has of a plan's words.
+#[derive(Default)]
+struct Has {
+    /// The commands that told the fact.
+    told: Vec<Row>,
+    rows: Vec<Row>,
+    /// What [`SqliteHistory::writes`] said before the first of them was read.
+    writes: i64,
+}
+
+/// Looks History through a few rows at a time, and for the words with it closed.
+fn in_history(plan: &Plan, open: &impl Open) -> Result<Has, Stop> {
+    let mut has = Has::default();
+    let tables = of_history(open, |history| {
+        has.writes = history.writes()?;
+        history.tables()
+    })?;
+    for table in tables {
+        let mut from = 0;
+        loop {
+            let some = of_history(open, |history| history.some_rows(&table, from))?;
+            if some.is_empty() {
+                break;
+            }
+            from += some.len();
+            for row in some {
+                // Known by what was heard, since its Undo is cleared each midnight, and also when that
+                // is too short to be looked for.
+                let said = row.text("said").filter(|_| {
+                    row.table == "command_log" && row.text("tool") == Some(remember::NAME)
+                });
+                if said.is_some_and(|said| plan.heard.iter().any(|heard| same(heard, said))) {
+                    has.told.push(row.clone());
+                }
+                if !row.lines(&plan.seek).is_empty() {
+                    has.rows.push(row);
+                }
+            }
+        }
+    }
+    Ok(has)
+}
+
+fn of_history<T>(
+    open: &impl Open,
+    read: impl FnOnce(&SqliteHistory) -> Result<T, Error>,
+) -> Result<T, Stop> {
+    let read = open.history_and_last(|history, _| read(history));
+    let read = read.map_err(|why| Stop::Other(Why::Other(why)))?;
+    read.map_err(|_| Stop::Unread("your history"))
+}
+
+/// The same in the other places, for a `plan` just made, and what [`Has::writes`] was.
+fn find(plan: Plan, open: &impl Open, places: &Places<'_>) -> Result<(Shown, i64), Stop> {
     let unread = Stop::Unread;
     let (mut told, mut may_go, mut stays) = (Vec::new(), Vec::<Found>::new(), Vec::new());
 
-    // Known by what was heard, since its Undo is cleared each midnight, and also when that is too
-    // short to be looked for.
-    let commands = places.history.commands_of(remember::NAME);
-    for row in commands.map_err(|_| unread("your history"))? {
+    let history = in_history(&plan, open)?;
+    for row in history.told {
         let said = row.text("said").unwrap_or_default();
-        if !plan.heard.iter().any(|heard| same(heard, said)) {
-            continue;
-        }
         // The id of a deleted dictation may be another one's now, which began after this ended.
         if let Some((id, ended)) = row.number("history_id").zip(row.number("started_ms")) {
-            let spoken = places.history.dictation_before(id, ended);
-            for spoken in spoken.map_err(|_| unread("your history"))? {
+            for spoken in of_history(open, |history| history.dictation_before(id, ended))? {
                 let text = spoken.text("text").or(spoken.text("transcript"));
                 let words = text.map(str::to_owned).into_iter().collect();
                 let spoken = copy(&spoken, words, "started_ms", Item::Dictation);
@@ -126,11 +180,9 @@ fn find(plan: Plan, places: &Places<'_>) -> Result<Shown, Stop> {
         ));
     }
 
-    let history = places.history.rows_with(&plan.seek);
-    let history = history.map_err(|_| unread("your history"))?;
     let tasks = places.tasks.rows_with(&plan.seek);
     let tasks = tasks.map_err(|_| unread("your to-do list"))?;
-    for row in history.iter().chain(&tasks) {
+    for row in history.rows.iter().chain(&tasks) {
         let words = row.lines(&plan.seek);
         let found = match row.table.as_str() {
             "command_log" => copy(row, words, "started_ms", Item::Command),
@@ -228,7 +280,7 @@ pub fn forget<D: Disk>(
         .chain(&shown.told)
         .collect();
     as_shown(store, waits, &shown.plan, now)?;
-    let went = open.places(|places| places.forget(shown, &all));
+    let went = open.places(|places| places.forget(open, shown, &all));
     went.map_err(|why| Stop::Other(Why::Other(why)))??;
     erase(store, waits, &shown.plan, now).map_err(|stop| match stop {
         // The fact is still there, and these are not.
@@ -242,17 +294,35 @@ pub fn forget<D: Disk>(
 
 impl Places<'_> {
     /// Erases `all`, one by one, if each place is still as it was shown.
-    fn forget(&mut self, shown: &Shown, all: &[&Found]) -> Result<(), Stop> {
-        if find(shown.plan.clone(), self)? != *shown {
-            return Err(Stop::Changed);
-        }
+    fn forget(&mut self, open: &impl Open, shown: &Shown, all: &[&Found]) -> Result<(), Stop> {
         let plan = &shown.plan;
         let has = |text: &mut String| {
             plan.seek.are_in(text) || plan.heard.iter().any(|heard| text.contains(heard))
         };
-        self.last.take_if(has);
+        let mut as_shown = false;
+        for _ in 0..LOOKS {
+            let (now, writes) = find(plan.clone(), open, self)?;
+            if now != *shown {
+                return Err(Stop::Changed);
+            }
+            // What came while it was looked through may have the words.
+            let same = open.history_and_last(|history, last| {
+                let same = history.writes().is_ok_and(|now| now == writes);
+                if same {
+                    last.take_if(has);
+                }
+                same
+            });
+            as_shown = same.map_err(|why| Stop::Other(Why::Other(why)))?;
+            if as_shown {
+                break;
+            }
+        }
+        if !as_shown {
+            return Err(Stop::Changed);
+        }
         for (n, found) in all.iter().enumerate() {
-            if !self.erase(found) {
+            if !self.erase(open, found) {
                 let these = |some: &[&Found]| some.iter().map(|&found| found.clone()).collect();
                 return Err(Stop::Halfway {
                     gone: these(&all[..n]),
@@ -263,13 +333,20 @@ impl Places<'_> {
         Ok(())
     }
 
-    fn erase(&mut self, found: &Found) -> bool {
+    /// Others may write to History and to the to-dos meanwhile, so what is theirs is compared again.
+    fn erase(&mut self, open: &impl Open, found: &Found) -> bool {
+        let of_history = |table, id, erase: fn(&mut SqliteHistory, i64) -> Result<(), Error>| {
+            let done = open.history_and_last(|history, _| {
+                let same = history.is_still(table, id, &found.whole);
+                same.unwrap_or(false) && erase(history, id).is_ok()
+            });
+            done.unwrap_or(false)
+        };
         match &found.item {
-            Item::Command(id) => self.history.forget_command(*id).is_ok(),
-            Item::Dictation(id) => self.history.delete_item(*id).is_ok(),
-            Item::Question(id) => self.history.delete_turn(*id).is_ok(),
+            Item::Command(id) => of_history("command_log", *id, SqliteHistory::forget_command),
+            Item::Dictation(id) => of_history("dictations", *id, SqliteHistory::delete_item),
+            Item::Question(id) => of_history("chat_turns", *id, SqliteHistory::delete_turn),
             Item::Sample(name) => self.samples.delete_named(name).is_ok(),
-            // Another thread may write to the to-dos at any time, so this one is compared again.
             Item::Todo(id) => self.tasks.remove_as(*id, &found.whole).unwrap_or(false),
         }
     }
