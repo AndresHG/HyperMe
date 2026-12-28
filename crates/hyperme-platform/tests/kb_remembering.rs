@@ -7,7 +7,7 @@ use hyperme_core::knowledge::remember::Told;
 use hyperme_platform::knowledge_store::{KnowledgeStore, StoreError};
 use hyperme_platform::learned;
 use hyperme_platform::remembering::{Answer, Asked, Moment, PRIVATE, Pick, Shown, Why};
-use hyperme_platform::remembering::{open, replace, save, tell, tell_own_words, undo};
+use hyperme_platform::remembering::{give_up, open, replace, save, tell, tell_own_words, undo};
 use serde_json::{Value, json};
 use time::macros::datetime;
 
@@ -491,4 +491,22 @@ fn own_words_go_to_the_page_they_name() {
             );
         }
     }
+}
+
+/// R-136: only an error keeps the fact. With a page nobody can read in the folder it is taken back all
+/// the same, so the to-do it became must stay, and what may be left is said.
+#[test]
+fn a_fact_given_up_is_gone_though_a_page_cannot_be_read() {
+    let mut home = Home::new("remembering-given-up");
+    let time = "2026-12-24T10:00:00.2Z";
+    let first = saved(tell(&mut home.store, &prefers(), CALLS, at(time)).unwrap()).changes;
+    let left = give_up(&mut home.store, &first, at("2026-12-24T10:00:01.4Z"));
+    assert_eq!(left, Ok(None));
+    std::fs::write(home.root.join("people/Kim.md"), [0xff, 0xfe]).unwrap();
+    let time = "2026-12-24T10:00:02.2Z";
+    let second = saved(tell(&mut home.store, &prefers(), CALLS, at(time)).unwrap()).changes;
+    let left = give_up(&mut home.store, &second, at("2026-12-24T10:00:03.4Z"));
+    assert_eq!(left, Ok(Some("It may still be on: Kim".to_owned())));
+    let now = home.read(ALEX);
+    assert!(!now.contains("prefers a call"), "{now}");
 }

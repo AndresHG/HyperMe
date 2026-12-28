@@ -4771,7 +4771,7 @@ test('pill-remember-cards', async ({ page }) => {
   };
   const picked = () => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_pick').map((c) => c.args));
 
-  await card(3, 'To-do', ['El viernes entregamos el informe \u00b7 reminder Fri 1 Jan, 9:00'], ['Remember it instead']);
+  await card(3, 'To-do', ['El viernes entregamos el informe', 'Reminder Fri 1 Jan, 09:00'], ['Remember it instead']);
   await expect(page).toHaveScreenshot('pill-remember-to-do.png');
   await page.locator('#card button', { hasText: 'Remember it instead' }).click();
   expect(await picked()).toEqual([{ serial: 3, n: 1 }]);

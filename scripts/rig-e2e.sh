@@ -299,6 +299,9 @@ scenario() {
         printf "[[commands]]\nwhen = \"%s\"\ntool = \"remember\"\narguments = '%s'\n" "$fact" \
           "{\"sentence\":\"$fact\",\"about\":{\"said\":\"Alex Example\",\"whole\":\"Alex Example\",\"other\":\"\"},\"kind\":\"$kind\",\"sensitive\":$private}"
       done
+      # Offered `remember`, the model would take it: something to do must not offer it (R-132).
+      printf "[[commands]]\nwhen = \"llamar a Ana el jueves\"\ntool = \"remember\"\narguments = '%s'\n" \
+        '{"sentence":"llamar a Ana el jueves","about":{"said":"Ana"},"kind":"event","sensitive":false}'
       printf "[[commands]]\nwhen = \"llamar a Ana el jueves\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
         '{"tasks":[{"title":"llamar a Ana","day":"el jueves"}]}'
       # The model calls it a fact: that it is a to-do is the app's to say.

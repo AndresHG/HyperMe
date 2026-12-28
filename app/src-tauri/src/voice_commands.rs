@@ -1308,7 +1308,11 @@ async fn work_out_in<H: CommandHost>(
         }
         Understood::TooLong => return Err(Handed::Failed(TOO_LONG.to_owned())),
         // R-22: offline, a task command still saves the words, to check the date.
-        Understood::Failed(error) if error.kind == ErrorKind::Network && tasks_row => {
+        Understood::Failed(error)
+            if error.kind == ErrorKind::Network
+                && (tasks_row
+                    || crate::remember_card::is_sure_to_do(&command.text, context.today())) =>
+        {
             Act::OfflineTask
         }
         // Spec 232 R-31: offline, an event command saves nothing to send later.
@@ -1728,8 +1732,9 @@ async fn reverse(app: &impl TaskWrites, undo: Undo) -> Result<(), (String, bool)
 }
 
 /// [`reverse`], for a to-do that becomes a fact (spec 12, R-136).
-pub(crate) async fn take_back(app: &impl TaskWrites, undo: Undo) -> Result<(), String> {
-    reverse(app, undo).await.map_err(|(why, _)| why)
+pub(crate) async fn take_back(app: &impl TaskWrites, undo: Undo) -> Result<Option<String>, String> {
+    let gone = reverse(app, undo).await;
+    gone.map(|()| None).map_err(|(why, _)| why)
 }
 
 /// A to-do made of a fact, saved, before its card.

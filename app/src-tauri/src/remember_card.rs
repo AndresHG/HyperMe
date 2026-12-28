@@ -10,7 +10,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use hyperme_core::commands::task_actions::Undo;
+use hyperme_core::commands::task_actions::{Undo, task_title};
 use hyperme_core::commands::tools::ToolRegistry;
 use hyperme_core::config::Config;
 use hyperme_core::knowledge::remember::{NAME, Told, keywords};
@@ -92,6 +92,11 @@ impl Step {
     }
 }
 
+/// Whether it is something to do, whatever a model would say: offline too it is saved as a to-do.
+pub fn is_sure_to_do(said: &str, today: time::Date) -> bool {
+    on() && to_do::is_to_do(said, today, None)
+}
+
 /// Whether "remember" was said with the knowledge base on: a to-do of it comes back that day as
 /// "remind me" does (R-135), and its card offers the other (R-136).
 pub fn is_remember(said: &str) -> bool {
@@ -101,10 +106,20 @@ pub fn is_remember(said: &str) -> bool {
 const AS_FACT: &str = "Remember it instead";
 const AS_TO_DO: &str = "Make it a to-do";
 
-/// The card of a to-do that "remember" made.
+/// The card of a to-do that "remember" made. When it comes back has a line of its own: the title is
+/// all that was said, and a line too long is cut at its end.
 pub fn to_do_card(card: CommandView) -> CommandView {
+    let mut lines = Vec::new();
+    for line in &card.lines {
+        let (title, when) = line.split_once(" · ").unwrap_or((line, ""));
+        lines.push(title.to_owned());
+        if !when.is_empty() {
+            lines.push(task_title(when));
+        }
+    }
     CommandView {
         title: "To-do".to_owned(),
+        lines,
         options: vec![AS_FACT.to_owned()],
         ..card
     }
@@ -345,17 +360,19 @@ fn stays(app: &impl Ends, said: &Said, first: First, why: &str) -> Next {
     voice_commands::notice_for(None, "Not changed", why)
 }
 
+/// What was taken back, with what may be left of it; an error when it is still all there.
+type Gone = Result<Option<String>, String>;
+
 /// Takes the first back now that the other is saved. When it cannot, the other goes, so that one of
 /// the two is left and never both.
-async fn swap(
-    first: impl Future<Output = Result<(), String>>,
-    other: impl Future<Output = Result<(), String>>,
-) -> Result<(), String> {
-    let Err(why) = first.await else {
-        return Ok(());
+async fn swap(first: impl Future<Output = Gone>, other: impl Future<Output = Gone>) -> Gone {
+    let why = match first.await {
+        Ok(left) => return Ok(left),
+        Err(why) => why,
     };
     match other.await {
-        Ok(()) => Err(why),
+        Ok(None) => Err(why),
+        Ok(Some(left)) => Err(format!("{why}\n{left}")),
         Err(both) => Err(format!("{why}\nIt is saved as both: {both}")),
     }
 }
@@ -378,7 +395,7 @@ pub async fn make_fact(app: &AppHandle, said: Said, first: First) -> Next {
 
 async fn now_a_fact(app: &AppHandle, shown: Shown, said: Said, first: First) -> Next {
     let to_do = voice_commands::take_back(app, first.undo.clone());
-    if let Err(why) = swap(to_do, undo(app, shown.changes.clone())).await {
+    if let Err(why) = swap(to_do, give_up(app, shown.changes.clone())).await {
         return stays(app, &said, first, &why);
     }
     saved(shown, said.now_by(NAME), first.confirmed)
@@ -392,10 +409,19 @@ async fn make_to_do(app: &AppHandle, shown: Shown, said: Said, confirmed: bool) 
         Err(why) => return stays(app, &said, first, &why),
     };
     let to_do = voice_commands::take_back(app, made.undo.clone());
-    if let Err(why) = swap(undo(app, shown.changes), to_do).await {
-        return stays(app, &said, first, &why);
-    }
-    made.card(said.now_by("add_tasks"), confirmed)
+    let left = match swap(give_up(app, shown.changes), to_do).await {
+        Ok(left) => left,
+        Err(why) => return stays(app, &said, first, &why),
+    };
+    let (step, card) = made.card(said.now_by("add_tasks"), confirmed);
+    (step, CommandView { note: left, ..card })
+}
+
+async fn give_up(app: &AppHandle, changes: Vec<String>) -> Gone {
+    on_folder(app, move |store, now| {
+        remembering::give_up(store, &changes, now)
+    })
+    .await
 }
 
 /// Takes a told fact back, from its card or from the Commands page (R-14): one and the same undo.
@@ -407,7 +433,7 @@ pub async fn undo(app: &AppHandle, changes: Vec<String>) -> Result<(), String> {
     if left.is_empty() {
         return Ok(());
     }
-    Err(format!("It may still be on: {}", left.join(", ")))
+    Err(remembering::may_still_be_on(&left))
 }
 
 /// The user's folder, and the file with the name this Mac writes under. `~/HyperMe` is the owner's
@@ -506,9 +532,16 @@ mod tests {
     fn a_to_do_offers_the_other_and_stays_until_it_is_saved() {
         let view = to_do_card(voice_commands::done_card(
             "Added",
-            vec!["Call Ana".to_owned()],
+            vec![
+                "Call Ana · reminder Fri 1 Jan, 09:00".to_owned(),
+                "Buy bread".to_owned(),
+            ],
         ));
         assert_eq!(view.title, "To-do");
+        assert_eq!(
+            view.lines,
+            ["Call Ana", "Reminder Fri 1 Jan, 09:00", "Buy bread"]
+        );
         assert_eq!(view.options, ["Remember it instead"]);
         let card = Card::Command(view);
         assert_eq!(card.answer(CardKey::Digit(1), 0), Some(CardAnswer::Pick(1)));
@@ -544,18 +577,26 @@ mod tests {
     /// AC-103: one of the two is left and never both; when the first cannot go, it is the first.
     #[test]
     fn one_of_the_two_is_left() {
-        let run = |first: Result<(), &str>, other: Result<(), &str>| {
+        type Given = Result<Option<&'static str>, &'static str>;
+        let owned = |gone: Given| {
+            gone.map(|left| left.map(str::to_owned))
+                .map_err(str::to_owned)
+        };
+        let run = |first: Given, other: Given| {
             let went = std::cell::Cell::new(false);
-            let first = std::future::ready(first.map_err(str::to_owned));
+            let first = std::future::ready(owned(first));
             let other = async {
                 went.set(true);
-                other.map_err(str::to_owned)
+                owned(other)
             };
             let done = tauri::async_runtime::block_on(swap(first, other));
             (done, went.get())
         };
-        assert_eq!(run(Ok(()), Ok(())), (Ok(()), false));
-        assert_eq!(run(Err("edited"), Ok(())), (Err("edited".into()), true));
+        assert_eq!(run(Ok(None), Ok(None)), (Ok(None), false));
+        // Taken back, though a page could not be read: the other must stay.
+        let left = Ok(Some("It may still be on: Notes"));
+        assert_eq!(run(left, Ok(None)), (owned(left), false));
+        assert_eq!(run(Err("edited"), Ok(None)), (Err("edited".into()), true));
         let both = "edited\nIt is saved as both: gone";
         assert_eq!(run(Err("edited"), Err("gone")), (Err(both.into()), true));
     }

@@ -929,7 +929,7 @@ pub fn offline(words: &str, now_ms: i64, today: Date) -> NewTask {
 /// path) is left as it was, so names, acronyms, URLs and paths are never changed. A domain,
 /// path or file name is a word with a `/` in it, or a `.` followed by a letter or digit
 /// ("example.com", "src/main.rs", "package.json"; #1057); "etc." still gets its capital.
-fn task_title(title: &str) -> String {
+pub fn task_title(title: &str) -> String {
     let Some((at, first)) = title.char_indices().find(|(_, c)| c.is_alphanumeric()) else {
         return title.to_owned();
     };

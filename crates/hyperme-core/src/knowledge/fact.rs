@@ -160,13 +160,13 @@ impl Fact {
         self.kind == Some(FactKind::Commitment) && section == Section::Now && !is_done(&self.words)
     }
 
-    /// Whether a page of this kind can be its home: a commitment is at home with whoever owes it,
-    /// and a project or a meeting owes nothing. When not, a card asks who does.
     /// Something somebody has to do.
     pub fn is_owed(&self) -> bool {
         self.kind == Some(FactKind::Commitment)
     }
 
+    /// Whether a page of this kind can be its home: a commitment is at home with whoever owes it,
+    /// and a project or a meeting owes nothing. When not, a card asks who does.
     pub fn may_be_of(&self, page: Kind) -> bool {
         !self.is_owed() || !matches!(page, Kind::Context | Kind::Meeting)
     }

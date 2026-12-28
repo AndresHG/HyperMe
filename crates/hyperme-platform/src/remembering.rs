@@ -195,6 +195,8 @@ fn kind_name(kind: Kind) -> &'static str {
 pub enum Why {
     /// The user changed that line or page since.
     Edited,
+    /// What was asked is in the log and is finished when the folder is next opened.
+    Unfinished,
     Other(String),
 }
 
@@ -202,6 +204,7 @@ impl std::fmt::Display for Why {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Edited => write!(f, "Edited since: your words stay as they are"),
+            Self::Unfinished => write!(f, "Not finished: press Undo again on the Commands page"),
             Self::Other(why) => write!(f, "{why}"),
         }
     }
@@ -396,10 +399,7 @@ pub fn undo<D: Disk>(
         let gone = || Why::Other("The knowledge log does not have this change".to_owned());
         let id = now.id(&format!("undo {change}"));
         let done = match store.undo(change, &id, now.at) {
-            Err(StoreError::Unfinished(_)) => {
-                let later = "Not finished: press Undo again on the Commands page";
-                return Err(Why::Other(later.to_owned()));
-            }
+            Err(StoreError::Unfinished(_)) => return Err(Why::Unfinished),
             done => done?.ok_or_else(gone)?,
         };
         left.extend(done.left.iter().map(|path| file(path)));
@@ -407,6 +407,26 @@ pub fn undo<D: Disk>(
     left.sort();
     left.dedup();
     Ok(left)
+}
+
+/// [`undo`] of a fact that becomes a to-do (R-136). An error means that it is still there. One taken
+/// back, or that will be, is not: then what may be left of it is said, or `None`.
+pub fn give_up<D: Disk>(
+    store: &mut KnowledgeStore<D>,
+    changes: &[String],
+    now: Moment<'_>,
+) -> Result<Option<String>, Why> {
+    match undo(store, changes, now) {
+        Ok(left) if left.is_empty() => Ok(None),
+        Ok(left) => Ok(Some(may_still_be_on(&left))),
+        Err(Why::Unfinished) => Ok(Some("The fact may still be in Knowledge".to_owned())),
+        Err(why) => Err(why),
+    }
+}
+
+/// What is said of the pages [`undo`] gives.
+pub fn may_still_be_on(left: &[String]) -> String {
+    format!("It may still be on: {}", left.join(", "))
 }
 
 /// Makes the change, and says which pages it could not be written to and whether it waits in the log.

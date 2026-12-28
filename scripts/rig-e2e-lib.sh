@@ -1317,8 +1317,9 @@ known() { cat "${data_dir:-$work/data}/Knowledge/$1" 2> /dev/null; }
 known_has() { known "$1" | grep -qF -- "$2"; }
 known_lacks() { ! known_has "$1" "$2"; }
 # card_press <label>: the first button of the pill's card with those words in it, whatever key it
-# shows beside them.
+# shows beside them, past the half second in which a click is taken for a double click on the card before.
 card_press() {
+  sleep 1
   [ "$(js pill "const b = [...document.querySelectorAll('button')].find(b => b.textContent.includes($(jq -n --arg t "$1" '$t')) && !b.disabled);
     if (b) b.click(); return !!b")" = true ]
 }
@@ -1461,7 +1462,8 @@ remember_something_to_do() {
 remember_the_other_way() {
   local why="" title="Mañana entregamos el informe" words="mañana entregamos el informe"
   local folder="${data_dir:-$work/data}/Knowledge" away="$work/knowledge-away"
-  in_folder() { grep -rqF -- "- $words" "$folder" 2> /dev/null; }
+  # The pages only: its log keeps the line of a fact taken back.
+  in_folder() { grep -rqF --include='*.md' -- "- $words" "$folder" 2> /dev/null; }
   not_in_folder() { ! in_folder; }
   is_to_do() { [ -n "$(task_id "$title")" ]; }
   is_no_to_do() { [ -z "$(task_id "$title")" ]; }

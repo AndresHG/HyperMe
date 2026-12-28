@@ -173,24 +173,23 @@ pub fn one_to_do(said: &str, arguments: &Value) -> Option<Value> {
         .or(arguments["sentence"].as_str())
         .or(first.as_str())?;
     let mut task = Map::from_iter([("title".to_owned(), json!(title))]);
-    let mut put = |key: &str, value: &Value| {
-        if value.is_string() && !task.contains_key(key) {
-            task.insert(key.to_owned(), value.clone());
+    // A time goes in once, its words and its reading together.
+    let mut put = |key: &str, words: &Value, iso: &Value| {
+        if words.is_string() && !task.contains_key(key) {
+            task.insert(key.to_owned(), words.clone());
+            if iso.is_string() {
+                task.insert(format!("{key}_iso"), iso.clone());
+            }
         }
     };
     for item in arguments["tasks"].as_array().into_iter().flatten() {
         for key in ["day", "due", "remind"] {
-            if item[key].is_string() {
-                put(key, &item[key]);
-                put(&format!("{key}_iso"), &item[format!("{key}_iso")]);
-            }
+            put(key, &item[key], &item[format!("{key}_iso")]);
         }
     }
-    put("day", &arguments["due"]);
     // A month alone is no day.
     let iso = &arguments["due_iso"];
-    if iso.as_str().is_some_and(|day| day.len() == 10) {
-        put("day_iso", iso);
-    }
+    let day = iso.as_str().filter(|day| day.len() == 10);
+    put("day", &arguments["due"], &json!(day));
     Some(json!({"tasks": [task]}))
 }
