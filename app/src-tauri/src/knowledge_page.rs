@@ -6,6 +6,7 @@
 use std::sync::{LazyLock, Mutex};
 
 use hyperme_core::config::{self, ConfigError, FromChat, SetLearning};
+use hyperme_core::config_file::ConfigFile;
 use hyperme_core::knowledge::change::{From as Source, SourceKind};
 use hyperme_core::knowledge::page::Kind;
 use hyperme_core::secrets::SecretStore;
@@ -13,10 +14,10 @@ use hyperme_platform::knowledge_page::{
     self as page, Asks, Did, Do, Held, Say, Seen, Side, Stopped, What,
 };
 use hyperme_platform::learned::State;
-use hyperme_platform::learning::least_usd;
+use hyperme_platform::learning::too_low;
 use hyperme_platform::questions::rfc3339;
 use serde::{Deserialize, Serialize};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager as _, Runtime};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -644,7 +645,7 @@ fn settings(here: &Here) -> Result<KnowledgeSettings, String> {
         Some((provider, _)) if !has_key(provider) => Some(LearningStopped::NoKey),
         _ if config
             .learns_from_questions()
-            .is_some_and(|on| on.month_usd < least_usd(on.price)) =>
+            .is_some_and(|on| too_low(&on)) =>
         {
             Some(LearningStopped::TooLow)
         }
@@ -701,21 +702,31 @@ pub async fn knowledge_settings(app: AppHandle) -> Result<KnowledgeSettings, Str
     away(app, |here, _| settings(here).map_err(page::Why::Other)).await
 }
 
-/// One change, written before anything waits for the folder: turned off is off at once.
+/// One change.
 #[tauri::command(async)]
 #[specta::specta]
 pub async fn knowledge_settings_set(app: AppHandle, set: LearningChange) -> Result<(), String> {
     if !on() {
         return Err("The knowledge base is off".into());
     }
+    let now = rfc3339(&Here(app.clone()));
+    save(app.clone(), set, now).await?;
+    changed(&app);
+    Ok(())
+}
+
+/// Writes the change, and waits for nothing that is at the folder or at the page: turned off is off at
+/// once, however slow the folder.
+async fn save<R: Runtime>(
+    app: AppHandle<R>,
+    set: LearningChange,
+    now: String,
+) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
-        let here = Here(app);
-        let now = rfc3339(&here);
-        crate::runtime::config_file(&here.0)
+        app.state::<ConfigFile>()
             .rewrite(|text| change(text, &set, &now))
             .map_err(|e| e.to_string())?;
         learn_questions::changed();
-        changed(&here.0);
         Ok(())
     })
     .await
@@ -732,4 +743,47 @@ pub fn closed(app: &AppHandle) {
 /// Something was learned, taken back or deleted: an open page and Home's line read it again.
 pub fn changed(app: &AppHandle) {
     crate::home::refresh(app, "knowledge");
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::remember_card::TURN;
+
+    /// R-116: the user's "off" is in the file at once, though the folder is stuck and the page waits for
+    /// it. That nothing is sent from then on is `kb_questions::off_with_the_folder_stuck`.
+    #[test]
+    fn off_waits_for_nothing() {
+        let dir = std::env::temp_dir().join(format!("hyperme-learn-off-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let model = "provider = \"anthropic\"\nmodel = \"claude-sonnet-5-5\"";
+        let since = "since = \"2026-03-03T10:00:00Z\"";
+        let text = format!(
+            "{}\n[learning]\nmonth_usd = 5\n[learning.model]\n{model}\n[learning.questions]\n{since}\n",
+            config::DEFAULT_CONFIG
+        );
+        std::fs::write(&path, text).unwrap();
+        let app = tauri::test::mock_builder()
+            .manage(ConfigFile::new(&path))
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        // What `Here::on` asks before each request.
+        let learns = || {
+            let config = app.state::<ConfigFile>().load().unwrap();
+            config.learns_from_questions().is_some()
+        };
+        assert!(learns());
+        let _page = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _folder = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let off = save(app.handle().clone(), LearningChange::ChatOff, String::new());
+        let saved = tauri::async_runtime::block_on(async {
+            tokio::time::timeout(Duration::from_secs(5), off).await
+        });
+        saved.expect("it waited for the folder").unwrap();
+        assert!(!learns());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

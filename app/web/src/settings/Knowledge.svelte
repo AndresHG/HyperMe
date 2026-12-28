@@ -32,6 +32,8 @@
     try {
       const now = await commands.knowledgeSettings();
       if (mine !== looks) return;
+      // Its error is over; another's stays.
+      if (unread) s.error = '';
       [view, unread] = [now, false];
     } catch (e) {
       if (mine !== looks) return;
@@ -57,6 +59,8 @@
         s.error = '';
       } catch (e) {
         s.fail(e);
+        // Before the look, which may wait for a slow folder.
+        if (waiting === 1) void restore();
       }
       if (--waiting === 0) void look();
     });
@@ -91,14 +95,16 @@
   });
   const ready = $derived(view?.chat === 'on' || view?.chat === 'off');
   const name = $derived(view?.model?.provider_name ?? '');
-  const FIRST: Record<string, string> = {
-    no_model: 'Choose a model and a limit first.',
+  const NONE = 'None of your providers can do it yet. Add a key in Language model first.';
+  const none = $derived(view?.models.length === 0);
+  const FIRST = $derived<Record<string, string>>({
+    no_model: none ? NONE : 'Choose a model and a limit first.',
     no_limit: 'Choose a model and a limit first.',
-    model_gone: 'The model above cannot be used any more. Choose another first.',
+    model_gone: none ? NONE : 'The model above cannot be used any more. Choose another first.',
     no_chats: 'Your chats are not kept, so there is nothing to learn from. Turn on Keep chats in Privacy first.',
-  };
+  });
   const STOPPED = $derived<Record<string, string>>({
-    month: `Too little is left of this month’s limit for another read. Learning goes on on 1 ${month(1)}, or with a higher limit.`,
+    month: `Too little is left of this month’s limit for another read. Learning starts again on 1 ${month(1)}, or with a higher limit.`,
     too_low: 'The limit is less than one read may cost, so Hyper learns nothing. Choose a higher one.',
     day: 'Today’s reads are used up. Learning goes on tomorrow.',
     refused: `${name} refused the key last time, or its own limit was reached. Hyper tries again after your next question.`,
@@ -127,9 +133,7 @@
       <div class="row" data-words="knowledge learning model provider">
         <div class="what">
           Model<small
-            >Reads what is turned on below, and writes down the facts.{view && !view.models.length
-              ? ' None of your providers with a key can do it yet.'
-              : ''}</small
+            >Reads what is turned on below, and writes down the facts.</small
           >
         </div>
         <select class="ui-field" aria-label="Learning model" bind:this={model} onchange={(e) => choose(e.currentTarget.value)}>
@@ -176,6 +180,6 @@
     text-transform: uppercase; color: var(--color-label-secondary);
   }
   .limit { width: 72px; min-width: 0; }
-  .warn { color: var(--color-orange-text); }
+  .what .warn { color: var(--color-orange-text); }
   .tag, select, input { flex: none; }
 </style>

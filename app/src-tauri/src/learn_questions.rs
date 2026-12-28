@@ -35,7 +35,11 @@ static ASKED: Mutex<(String, String)> = Mutex::new((String::new(), String::new()
 /// Why the last read of this provider and model stopped, and when.
 pub fn last(provider: &str, model: &str) -> Option<(Outcome, String)> {
     let last = LAST.lock().unwrap_or_else(PoisonError::into_inner).clone();
-    let (outcome, at, asked) = last?;
+    told_of(last?, provider, model)
+}
+
+/// An answer that comes after the user chose another is not told of that other.
+fn told_of((outcome, at, asked): Ended, provider: &str, model: &str) -> Option<(Outcome, String)> {
     (asked.0 == provider && asked.1 == model).then_some((outcome, at))
 }
 
@@ -169,5 +173,19 @@ impl App for Here {
     fn quiet(&self) -> std::time::Duration {
         let seconds = crate::rig::scenario().and_then(|rig| rig.learn_quiet_s);
         seconds.map_or(questions::QUIET, std::time::Duration::from_secs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_late_refusal_is_of_its_own_provider() {
+        let refused = Outcome::Refused(hyperme_core::traits::ErrorKind::Auth);
+        let last = || (refused, String::new(), ("one".to_owned(), "m".to_owned()));
+        assert!(told_of(last(), "one", "m").is_some());
+        assert!(told_of(last(), "two", "m").is_none());
+        assert!(told_of(last(), "one", "n").is_none());
     }
 }

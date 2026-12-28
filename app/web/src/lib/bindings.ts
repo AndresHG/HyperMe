@@ -173,7 +173,7 @@ export const commands = {
 	knowledgeReveal: (options?: InvokeOptions) => __TAURI_INVOKE<null>("knowledge_reveal", undefined, options),
 	/**  Settings, Knowledge (R-115). */
 	knowledgeSettings: (options?: InvokeOptions) => __TAURI_INVOKE<KnowledgeSettings_Serialize>("knowledge_settings", undefined, options),
-	/**  One change, written before anything waits for the folder: turned off is off at once. */
+	/**  One change. */
 	knowledgeSettingsSet: (set: LearningChange_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("knowledge_settings_set", { set }, options),
 	/**  Everything that forgetting this fact would erase, and what it would not. Erases nothing. */
 	knowledgeForgetCard: (fact: string, options?: InvokeOptions) => __TAURI_INVOKE<ForgetSays_Serialize>("knowledge_forget_card", { fact }, options),

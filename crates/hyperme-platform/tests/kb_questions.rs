@@ -4,8 +4,8 @@
 mod kb_home;
 mod kb_mac;
 
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use hyperme_core::config::FromQuestions;
@@ -411,6 +411,67 @@ async fn deleted_meanwhile() {
             assert_eq!(read.unwrap().len(), 0, "{n} {connecting}");
         }
     }
+}
+
+/// AC-81 (R-116): turned off while a read waits for a folder that is stuck, nothing is sent when it comes
+/// free: neither a read that has not begun, nor one that has connected and is about to send.
+#[test]
+fn off_with_the_folder_stuck() {
+    for (connected, off) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mac = mac();
+        mac.asks(LEADS);
+        let (says, hears) = mpsc::channel();
+        let (go, goes) = mpsc::channel::<()>();
+        if connected {
+            *mac.0.connecting.lock().unwrap() = Some(Box::new(move |_| {
+                says.send(()).unwrap();
+                goes.recv().unwrap();
+            }));
+        }
+        let read = |mac: Mac| {
+            let mut runtime = tokio::runtime::Builder::new_current_thread();
+            let runtime = runtime.enable_all().build().unwrap();
+            std::thread::spawn(move || runtime.block_on(look(&mac)))
+        };
+        let (stuck, reading) = if connected {
+            let reading = read(mac.clone());
+            hears.recv().unwrap();
+            let stuck = mac.0.turn.lock().unwrap();
+            go.send(()).unwrap();
+            (stuck, reading)
+        } else {
+            let stuck = mac.0.turn.lock().unwrap();
+            (stuck, read(mac.clone()))
+        };
+        // Long enough to be at the folder.
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!reading.is_finished());
+        if off {
+            *mac.0.on.lock().unwrap() = None;
+        }
+        drop(stuck);
+        reading.join().unwrap().unwrap();
+        let sent = usize::from(!off);
+        assert_eq!(mac.asked().len(), sent, "connected: {connected}");
+        assert_eq!(mac.spent().1, u32::from(!off));
+    }
+}
+
+/// AC-81 (R-116): the same when the last look had already seen the switch on, and is slow to read the
+/// folder: it asks again after that.
+#[tokio::test]
+async fn off_while_the_folder_is_read() {
+    let mac = mac();
+    mac.asks(LEADS);
+    *mac.0.connecting.lock().unwrap() = Some(Box::new(|mac: &Mac| {
+        let first_of_the_last_look = mac.0.ons.load(Ordering::Relaxed) + 1;
+        mac.0
+            .off_from
+            .store(first_of_the_last_look, Ordering::Relaxed);
+    }));
+    look(&mac).await.unwrap();
+    assert!(mac.asked().is_empty());
+    assert_eq!(mac.spent(), (0, 0));
 }
 
 /// AC-55 (R-69): answers that arrive while one is read do not start another read of the same.

@@ -40,6 +40,9 @@ pub struct Inner {
     pub history: Mutex<SqliteHistory>,
     pub clock: Arc<AtomicI64>,
     pub on: Mutex<Option<FromQuestions>>,
+    /// How often the switch was asked, and from which time on it is off.
+    pub ons: AtomicU32,
+    pub off_from: AtomicU32,
     pub busy: AtomicBool,
     /// What the model writes down, in place of what the first question says.
     pub says: Mutex<Vec<Value>>,
@@ -72,7 +75,9 @@ impl Zone for Mac {
 impl App for Mac {
     type Model = Mac;
     fn on(&self) -> Option<FromQuestions> {
-        self.0.on.lock().unwrap().clone()
+        let asked = self.0.ons.fetch_add(1, Ordering::Relaxed);
+        let off = asked >= self.0.off_from.load(Ordering::Relaxed);
+        self.0.on.lock().unwrap().clone().filter(|_| !off)
     }
     fn model(&self, on: &FromQuestions) -> Option<Mac> {
         self.0.models.lock().unwrap().push(on.task.model.clone());
@@ -220,6 +225,8 @@ pub fn mac() -> Mac {
             month_usd: 5.0,
             reads_a_day: 50,
         })),
+        ons: AtomicU32::new(0),
+        off_from: AtomicU32::new(u32::MAX),
         busy: AtomicBool::new(false),
         says: Mutex::default(),
         ended: Mutex::default(),

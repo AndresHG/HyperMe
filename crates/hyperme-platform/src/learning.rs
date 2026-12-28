@@ -9,7 +9,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use hyperme_core::commands::tools::Tool;
-use hyperme_core::config::ReasoningWire;
+use hyperme_core::config::{FromQuestions, ReasoningWire};
 use hyperme_core::knowledge::change::{SourceKind, Struck};
 use hyperme_core::knowledge::intake::{ABOUT_TOOL, Checked, No, ROOM, Source, TOOL};
 use hyperme_core::knowledge::intake::{Ask, ask, check, schema};
@@ -58,9 +58,9 @@ pub struct Price {
     pub output: f64,
 }
 
-/// The least that must be left of a month's limit for one read, in dollars: what its answer may cost.
-pub fn least_usd((_, output): (f64, f64)) -> f64 {
-    f64::from(ANSWER) * output / 1e6
+/// The month's limit is less than one answer may cost, so no month has room for a read.
+pub fn too_low(on: &FromQuestions) -> bool {
+    on.month_usd < f64::from(ANSWER) * on.price.1 / 1e6
 }
 
 impl Price {

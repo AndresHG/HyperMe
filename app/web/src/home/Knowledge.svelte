@@ -392,7 +392,7 @@
       <p class="empty">{query.trim() ? 'Nothing Hyper knows has those words.' : 'Nothing yet. Say “Hyper, remember that Alex prefers calls” and it shows here.'}</p>
       {#if !query.trim() && !view.learns}
         <p class="empty off">
-          Learning from Chat is off. <a href="#settings" onclick={(e) => { e.preventDefault(); openSettings('knowledge'); }}>Open Settings</a>
+          Hyper can also learn from what you ask in Chat. It is off. <a href="#settings" onclick={(e) => { e.preventDefault(); openSettings('knowledge'); }}>Open Settings</a>
         </p>
       {/if}
     {/if}

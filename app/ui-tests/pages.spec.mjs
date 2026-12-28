@@ -4485,6 +4485,7 @@ test('knowledge-settings', async ({ page }) => {
   await expect(at.locator('.row', { has: page.getByRole('checkbox') })).toContainText(words);
   await expect(chat).toBeEnabled();
   await expect(chat).not.toBeChecked();
+  await expect(page).toHaveScreenshot('settings-knowledge-ready.png');
   await chat.check();
   await expect(chat).toBeChecked();
   await expect(page).toHaveScreenshot('settings-knowledge-on.png');
@@ -4531,9 +4532,11 @@ test('knowledge-settings-unread', async ({ page }) => {
   await chat.click();
   await expect(at).toContainText('Hyper could not read whether this is on.');
   await expect(chat).toHaveCount(0);
+  await expect(page.locator('#error')).toContainText('disk I/O error');
   await page.evaluate(() => { window.__learningUnread = false; window.openSettings('privacy'); });
   await page.evaluate(() => window.openSettings('knowledge'));
   await expect(chat).toBeChecked();
+  await expect(page.locator('#error')).toHaveText('');
 });
 
 // AC-85: a change keeps the keyboard where it is, and an answer that comes while he types leaves his words.
@@ -4554,9 +4557,8 @@ test('knowledge-settings-keyboard', async ({ page }) => {
   await limit.focus();
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.type('4');
-  const looks = (await asked(page, 'knowledge_settings')).length;
-  await page.evaluate(() => { const b = document.querySelector('#knowledge input[type=checkbox]'); b.checked = true; b.dispatchEvent(new Event('change', { bubbles: true })); });
-  await expect.poll(async () => (await asked(page, 'knowledge_settings')).length).toBeGreaterThan(looks);
+  await page.evaluate(() => { window.__learning.spent_usd = 0.25; const b = document.querySelector('#knowledge input[type=checkbox]'); b.checked = true; b.dispatchEvent(new Event('change', { bubbles: true })); });
+  await expect(page.locator('#knowledge')).toContainText('$0.25 spent');
   await expect(limit).toHaveValue('4');
   await page.keyboard.press('Enter');
   await expect(limit).toHaveValue('$4.00');
@@ -4564,13 +4566,14 @@ test('knowledge-settings-keyboard', async ({ page }) => {
 
 // AC-82 (R-117) and what is missing: each reason has its line.
 for (const [why, more, says] of [
-  ['month', { chat: 'on', stopped: 'month' }, 'Too little is left of this month’s limit for another read. Learning goes on on 1 December, or with a higher limit.'],
+  ['month', { chat: 'on', stopped: 'month' }, 'Too little is left of this month’s limit for another read. Learning starts again on 1 December, or with a higher limit.'],
   ['too-low', { chat: 'on', stopped: 'too_low' }, 'The limit is less than one read may cost, so Hyper learns nothing. Choose a higher one.'],
   ['day', { chat: 'on', stopped: 'day' }, 'Today’s reads are used up. Learning goes on tomorrow.'],
   ['refused', { chat: 'on', stopped: 'refused' }, 'Anthropic refused the key last time, or its own limit was reached.'],
   ['no-key', { chat: 'on', stopped: 'no_key' }, 'Anthropic has no key, so Hyper learns nothing.'],
   ['no-chats', { chat: 'no_chats' }, 'Your chats are not kept, so there is nothing to learn from.'],
-  ['model-gone', { chat: 'model_gone', models: [] }, 'The model above cannot be used any more. Choose another first.'],
+  ['model-gone', { chat: 'model_gone', models: [{ provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-haiku-5-5' }] }, 'The model above cannot be used any more. Choose another first.'],
+  ['no-provider', { chat: 'model_gone', models: [] }, 'None of your providers can do it yet. Add a key in Language model first.'],
 ]) {
   test(`knowledge-settings-${why}`, async ({ page }) => {
     const model = { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-sonnet-5-5' };
@@ -4580,6 +4583,7 @@ for (const [why, more, says] of [
     const chat = page.getByRole('checkbox', { name: 'Learn from Chat' });
     await expect(chat).toBeChecked({ checked: more.chat === 'on' });
     await expect(chat).toBeEnabled({ enabled: more.chat === 'on' });
+    if (more.stopped) await expect(page.locator('#knowledge .warn')).toHaveCSS('color', await page.evaluate(() => { const e = document.body.appendChild(document.createElement('i')); e.style.color = 'var(--color-orange-text)'; const c = getComputedStyle(e).color; e.remove(); return c; }));
     if (why === 'month' || why === 'model-gone') await expect(page).toHaveScreenshot(`settings-knowledge-${why}.png`);
     expect(await layoutProblems(page, '.settings')).toEqual([]);
   });
@@ -4590,13 +4594,15 @@ test('knowledge-empty-leads-to-settings', async ({ page }) => {
   await mockKnowledge(page, { waiting: [], disagree: [], learned: [], learns: false });
   await mockKnowledgeSettings(page);
   await open(page, 'home.html#knowledge');
-  await expect(page.locator('#page-knowledge, main').first()).toContainText('Learning from Chat is off.');
-  await expect(page).toHaveScreenshot('home-knowledge-empty.png');
+  await expect(page.locator('#page-knowledge, main').first()).toContainText('Hyper can also learn from what you ask in Chat. It is off.');
+  await expect(page).toHaveScreenshot('home-knowledge-empty-off.png');
   expect(await layoutProblems(page)).toEqual([]);
   await page.getByRole('link', { name: 'Open Settings' }).click();
   await expect(page.locator('#knowledge.on')).toBeVisible();
   await page.evaluate(() => window.openSettings('privacy'));
   await expect(page.locator('#privacy')).toContainText('all your questions in it go to the provider you chose there, private matters too');
+  await page.locator('#privacy .row', { hasText: 'Learning from Chat' }).scrollIntoViewIfNeeded();
+  await expect(page).toHaveScreenshot('settings-knowledge-privacy.png');
 });
 
 // AC-73 (R-105, R-122): off, nothing is on screen and nothing is asked.

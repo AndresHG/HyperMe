@@ -21,7 +21,7 @@ use hyperme_platform::knowledge_page::{
 };
 use hyperme_platform::knowledge_store::KnowledgeStore;
 use hyperme_platform::learned::State;
-use hyperme_platform::learning::{Outcome, least_usd};
+use hyperme_platform::learning::{Outcome, too_low};
 use hyperme_platform::questions::look;
 use kb_home::{Stops, files, no_byte_of};
 use kb_mac::{LEADS, MINUTE, Mac, mac};
@@ -1091,12 +1091,14 @@ async fn why_it_stopped() {
     }
     assert_eq!(stopped(Outcome::GaveUp, NOW, NOW), None);
     // No month has room for one read when the limit is less than its answer may cost.
-    let ready = Config::parse(&format!("{DEFAULT_CONFIG}{READY}"), "config.toml".as_ref()).unwrap();
-    let sonnet = ready
-        .listed_model("anthropic", "claude-sonnet-5-5")
-        .unwrap();
-    let output = sonnet.price_output_per_million_usd.unwrap();
-    assert!((least_usd((0.0, output)) - 0.016 * output).abs() < 1e-9);
+    let ready = format!("{DEFAULT_CONFIG}{READY}");
+    let on = set_learning(&ready, SetLearning::Questions(Some(NOW))).unwrap();
+    for (limit, low) in [(0.01, true), (5.0, false)] {
+        let text = set_learning(&on, SetLearning::Month(Some(limit))).unwrap();
+        let config = Config::parse(&text, "config.toml".as_ref()).unwrap();
+        let on = config.learns_from_questions().unwrap();
+        assert_eq!(too_low(&on), low, "{limit}");
+    }
     // The reason stays until a read shows that it is over.
     let read = Outcome::Read {
         saved: 0,
