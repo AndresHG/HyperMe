@@ -5,7 +5,7 @@
   sends that page did not list were approved the same day (N-1 to N-3, section 11). His yes covers the design
   of projects and meetings. Learning from meetings stays off. The project view left the
   plan on 24 December 2026 (K-2). The questions still open are in section 11.
-- **Issue:** [#12](https://github.com/AndresHG/hyperme/issues/12). **Size:** L. **Version:** 0.6.
+- **Issue:** [#12](https://github.com/AndresHG/hyperme/issues/12). **Size:** L. **Version:** the core first in 0.5, the rest 0.6 (section 9).
 - **Traces to:** V-6 to V-12 ([VISION.md](../../docs/VISION.md)); E-1 to E-12
   ([research](../../docs/research/2026-11-29-entities-and-graph.md), section 9.1); the owner's answers of
   22 and 23 December 2026 ([theme](../../docs/themes/knowledge-base.md)).
@@ -32,7 +32,7 @@ where it came from.
 **What it never does:** send a fact anywhere but your own model provider, with the request that needs it;
 read your other files; create or merge a person or company without your yes; overwrite what you wrote.
 
-**The rest of 0.6 gets specs of its own**, because each part changes what may leave the Mac or who reads it:
+**The rest gets specs of its own**, because each part changes what may leave the Mac or who reads it:
 learning from Chat, agent sessions, work mail and calendar (V-8); facts offered on ticket cards; mail drafts
 that use knowledge; deep tasks that read it; HyperMe's own MCP server. Until its spec is approved, each one
 gets nothing (R-50).
@@ -311,7 +311,7 @@ and the report bundle.
 - R-54. HyperMe shall refuse the folder **and its own data folder**, where the index, what waits and the chats
   are, to every run of an agent it starts, by real path, links included. A run that cannot be kept out of
   both shall start only with a notice, shown before it starts, that it can read them
-  (owner, 24 December 2026, K-9). This applies from the moment the knowledge base is turned on, in 0.6, whether or not
+  (owner, 24 December 2026, K-9). This applies from the moment the knowledge base is turned on, in 0.5, whether or not
   the folder is there; until then nothing about agent runs changes.
   Today those are Codex runs and the coding tasks given to Claude Code. The notice, for him to see before it is built:
   "This agent can read any file on this Mac, your knowledge folder and HyperMe's own data included, private facts too. What it reads goes to its provider, under your account."
@@ -498,7 +498,16 @@ well, reading facts from meetings has not earned its place, and slice 5 stays of
 
 ## 9. Slices
 
-Each is useful alone and stays off until 0.6, as [RELEASES.md](../../docs/RELEASES.md) asks.
+Each is useful alone and stays off until its version, as [RELEASES.md](../../docs/RELEASES.md) asks.
+
+**The versions** (owner, 28 December 2026, "Sí, adelántala"):
+
+- **0.5, first, before the agent: the core.** Slices 1 and 2 (the folder, people, companies and projects, "Hyper, remember …", a fact on
+  every page it concerns), the Knowledge page with Undo, Wrong and Forget ([learned.md](learned.md), [forget.md](forget.md)), and
+  learning from his questions in Chat, off until he turns it on ([intake.md](intake.md)).
+- **0.6:** slices 3, 5 and 6: answering from knowledge, learning from mail and meetings, preparing a meeting.
+- **No version yet:** his to-dos as a source ([todos.md](todos.md)) and how he likes things ([ways.md](ways.md)); he sees the design first.
+- **Before slice 1 is called done:** [a to-do or a fact](remember-or-todo.md), proposed.
 
 | # | What | Needs |
 | --- | --- | --- |
