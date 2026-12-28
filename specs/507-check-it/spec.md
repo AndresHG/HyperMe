@@ -153,7 +153,7 @@ Homebrew copy changes only when the person updates it. The times here are those 
   release to text stay in their budgets while it runs.
 - **R-23.** **No account, no money, nothing out.** The check gives Claude Code an empty home, a made-up key, the stand-in's address on this Mac, and a proxy that
   refuses everything else and notes who was asked for, from the first `--version` on. What this alone shows is that nothing was asked for *at the proxy*; a program that goes round it is only
-  seen from outside, so AC-15 watches from outside, every night. Claude Code also looks in the Keychain at each start. Whether it finds the person's login from an empty home is **not known**:
+  seen from outside, so AC-15 watches from outside (started by hand for now). Claude Code also looks in the Keychain at each start. Whether it finds the person's login from an empty home is **not known**:
   the owner's runs were closed off from it. It would reach the stand-in, on this Mac, and nobody else. The stand-in notes yes or no, never the value, whether another
   key than the made-up one came. Until slice 0 has the answer the page does not say "uses no account". If it does come, that is brought back before anything is built on top.
 - **R-24.** **A company's settings.** A company can give Claude Code settings on a Mac by a file, by its device management, or through a Team or Enterprise login
@@ -299,7 +299,7 @@ check". The non-goal "running the contract check from the app". "Before 0.4 give
 - **AC-13a.** Where Claude Code can't be let go, nothing is started and the page says so. (R-4) [check: deep_check::tests::not_let_go_starts_nothing]
 - **AC-14.** The script leaves its number, folder and name, passes long lines whole, and ends when either side ends. One that can't reach the socket still leaves its start and fails "does not start"; one that lives on
   after its socket closed fails "its servers end with it". (R-26) [check: mcp_program::tests::the_script_joins_the_server, mcp_program::tests::a_script_cannot_hide]
-- **AC-15.** Every night, on a hosted Mac, the newest Claude Code there is passes the whole check, outside any sandbox, with an invented login in that Mac's
+- **AC-15.** Started by hand for now (the job `claude-code` of `rig-probe.yml`), and every night once it has its schedule, right after 0.4.0: on a hosted Mac, the newest Claude Code there is passes the whole check, outside any sandbox, with an invented login in that Mac's
   Keychain. The stand-in saw no key but the made-up one; a watch on the network from outside saw no connection of its programs but on the Mac itself; both are shown to work first, with the login found from its real home and one
   connection made on purpose; no process and no folder of ours is left. A program the job does not know counts as macOS's or GitHub's own only when the records show its path among macOS's services, or GitHub's agent's, and what started it; the result says
   how many. Known limit: a program of macOS that Claude Code asked for through the system is started by macOS, and would be among them, and so would one it started itself that let go of it between two looks (0.2 s). A red night opens an issue with the
