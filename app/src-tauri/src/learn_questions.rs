@@ -23,11 +23,20 @@ use crate::runtime;
 
 static ANSWERED: Notify = Notify::const_new();
 
-/// Why the last read stopped, and when, while it may still be so (R-117).
-static LAST: Mutex<Option<(Outcome, String)>> = Mutex::new(None);
+/// How a read ended, when, and the provider and the model it asked.
+type Ended = (Outcome, String, (String, String));
 
-pub fn last() -> Option<(Outcome, String)> {
-    LAST.lock().unwrap_or_else(PoisonError::into_inner).clone()
+/// Why the last read stopped, while it may still be so (R-117).
+static LAST: Mutex<Option<Ended>> = Mutex::new(None);
+
+/// Whom the reads ask. There is one thread that reads, so an answer that comes late is this one's.
+static ASKED: Mutex<(String, String)> = Mutex::new((String::new(), String::new()));
+
+/// Why the last read of this provider and model stopped, and when.
+pub fn last(provider: &str, model: &str) -> Option<(Outcome, String)> {
+    let last = LAST.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let (outcome, at, asked) = last?;
+    (asked.0 == provider && asked.1 == model).then_some((outcome, at))
 }
 
 /// The user changed what learning may do: what stopped it may be over, so it looks again.
@@ -106,6 +115,8 @@ impl App for Here {
     fn model(&self, on: &FromQuestions) -> Option<AnyModel> {
         let config = runtime::config(&self.0).ok()?;
         let live = runtime::live_providers(&self.0)?;
+        *ASKED.lock().unwrap_or_else(PoisonError::into_inner) =
+            (on.task.provider.clone(), on.task.model.clone());
         let keys = crate::settings::provider_keychain();
         match hyperme_providers::any::task_model(&config, &on.task, &keys, &live.cleanup) {
             Ok(model) => Some(model.into_inner()),
@@ -145,7 +156,9 @@ impl App for Here {
     fn ended(&self, outcome: Outcome) {
         if let Some(last) = worth_keeping(outcome) {
             let at = questions::rfc3339(self);
-            *LAST.lock().unwrap_or_else(PoisonError::into_inner) = last.map(|last| (last, at));
+            let asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
+            *LAST.lock().unwrap_or_else(PoisonError::into_inner) =
+                last.map(|last| (last, at, asked.clone()));
         }
         if matches!(outcome, Outcome::Read { .. }) {
             crate::knowledge_page::changed(&self.0);

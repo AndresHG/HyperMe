@@ -13,6 +13,7 @@ use hyperme_platform::knowledge_page::{
     self as page, Asks, Did, Do, Held, Say, Seen, Side, Stopped, What,
 };
 use hyperme_platform::learned::State;
+use hyperme_platform::learning::least_usd;
 use hyperme_platform::questions::rfc3339;
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
@@ -568,6 +569,8 @@ pub enum LearningStopped {
     Month,
     Day,
     Refused,
+    /// The limit is less than one read may cost, in any month.
+    TooLow,
     /// The key of its provider was taken away.
     NoKey,
 }
@@ -581,7 +584,8 @@ pub struct KnowledgeSettings {
     /// The one chosen, which may not be among them any more.
     model: Option<LearnModel>,
     month_usd: Option<f64>,
-    spent_usd: f64,
+    /// `None` when it could not be read, which must not hide whether learning is on.
+    spent_usd: Option<f64>,
     chat: LearnsFromChat,
     stopped: Option<LearningStopped>,
 }
@@ -635,9 +639,16 @@ fn settings(here: &Here) -> Result<KnowledgeSettings, String> {
     let chosen = chosen.provider.clone().zip(chosen.model.clone());
     let chat = config.from_chat();
     let stopped = match &chosen {
+        None => None,
         _ if chat != FromChat::On => None,
         Some((provider, _)) if !has_key(provider) => Some(LearningStopped::NoKey),
-        _ => learn_questions::last()
+        _ if config
+            .learns_from_questions()
+            .is_some_and(|on| on.month_usd < least_usd(on.price)) =>
+        {
+            Some(LearningStopped::TooLow)
+        }
+        Some((provider, model)) => learn_questions::last(provider, model)
             .and_then(|(last, at)| page::stopped(last, &at, &rfc3339(here)))
             .map(|why| match why {
                 Stopped::Month => LearningStopped::Month,
@@ -655,7 +666,9 @@ fn settings(here: &Here) -> Result<KnowledgeSettings, String> {
         models: models.into_iter().map(|(p, m)| named(p, m)).collect(),
         model: chosen.map(|(p, m)| named(p, m)),
         month_usd: config.learning.month_usd,
-        spent_usd: page::spent_usd(here).map_err(|e| e.to_string())?,
+        spent_usd: page::spent_usd(here)
+            .inspect_err(|error| tracing::warn!("what learning cost: {error}"))
+            .ok(),
         chat: match chat {
             FromChat::On => LearnsFromChat::On,
             FromChat::Off => LearnsFromChat::Off,
@@ -688,22 +701,25 @@ pub async fn knowledge_settings(app: AppHandle) -> Result<KnowledgeSettings, Str
     away(app, |here, _| settings(here).map_err(page::Why::Other)).await
 }
 
+/// One change, written before anything waits for the folder: turned off is off at once.
 #[tauri::command(async)]
 #[specta::specta]
-pub async fn knowledge_settings_set(
-    app: AppHandle,
-    set: LearningChange,
-) -> Result<KnowledgeSettings, String> {
-    away(app, move |here, _| {
-        let now = rfc3339(here);
+pub async fn knowledge_settings_set(app: AppHandle, set: LearningChange) -> Result<(), String> {
+    if !on() {
+        return Err("The knowledge base is off".into());
+    }
+    tokio::task::spawn_blocking(move || {
+        let here = Here(app);
+        let now = rfc3339(&here);
         crate::runtime::config_file(&here.0)
             .rewrite(|text| change(text, &set, &now))
-            .map_err(|e| page::Why::Other(e.to_string()))?;
+            .map_err(|e| e.to_string())?;
         learn_questions::changed();
         changed(&here.0);
-        settings(here).map_err(page::Why::Other)
+        Ok(())
     })
     .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Home's window is gone, and the page with it, on whatever thread that is said.

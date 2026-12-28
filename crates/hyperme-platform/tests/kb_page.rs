@@ -21,7 +21,7 @@ use hyperme_platform::knowledge_page::{
 };
 use hyperme_platform::knowledge_store::KnowledgeStore;
 use hyperme_platform::learned::State;
-use hyperme_platform::learning::Outcome;
+use hyperme_platform::learning::{Outcome, least_usd};
 use hyperme_platform::questions::look;
 use kb_home::{Stops, files, no_byte_of};
 use kb_mac::{LEADS, MINUTE, Mac, mac};
@@ -1027,6 +1027,29 @@ fn the_switch() {
     assert_eq!(is(&dropped).1, None);
     assert_eq!(drop_old_yes(&on).unwrap(), None);
     assert_eq!(drop_old_yes(&ready).unwrap(), None);
+    // A yes in another form of the file is taken out by nothing here, so nothing is changed beside it.
+    let since = format!("since = \"{NOW}\"");
+    let inline = [
+        (
+            "[learning]\n",
+            format!("[learning]\nquestions = {{ {since} }}\n"),
+        ),
+        ("[learning]\n", format!("[learning]\nquestions.{since}\n")),
+    ];
+    for (from, to) in inline {
+        let by_hand = ready.replace(from, &to);
+        assert_eq!(is(&by_hand).0, FromChat::On, "{to}");
+        for what in [
+            other,
+            SetLearning::Questions(None),
+            SetLearning::Month(None),
+            SetLearning::KeepChats(false),
+        ] {
+            set_learning(&by_hand, what).unwrap_err();
+        }
+        let no_limit = by_hand.replace("month_usd = 5", "");
+        drop_old_yes(&no_limit).unwrap_err();
+    }
     // It does not come on again with what brings back the missing part either.
     for (from, to, give) in [
         ("month_usd = 5", "", SetLearning::Month(Some(5.0))),
@@ -1067,6 +1090,13 @@ async fn why_it_stopped() {
         assert_eq!(next_month, Some(why).filter(|why| *why == Stopped::Refused));
     }
     assert_eq!(stopped(Outcome::GaveUp, NOW, NOW), None);
+    // No month has room for one read when the limit is less than its answer may cost.
+    let ready = Config::parse(&format!("{DEFAULT_CONFIG}{READY}"), "config.toml".as_ref()).unwrap();
+    let sonnet = ready
+        .listed_model("anthropic", "claude-sonnet-5-5")
+        .unwrap();
+    let output = sonnet.price_output_per_million_usd.unwrap();
+    assert!((least_usd((0.0, output)) - 0.016 * output).abs() < 1e-9);
     // The reason stays until a read shows that it is over.
     let read = Outcome::Read {
         saved: 0,

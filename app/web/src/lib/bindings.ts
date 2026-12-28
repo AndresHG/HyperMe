@@ -173,7 +173,8 @@ export const commands = {
 	knowledgeReveal: (options?: InvokeOptions) => __TAURI_INVOKE<null>("knowledge_reveal", undefined, options),
 	/**  Settings, Knowledge (R-115). */
 	knowledgeSettings: (options?: InvokeOptions) => __TAURI_INVOKE<KnowledgeSettings_Serialize>("knowledge_settings", undefined, options),
-	knowledgeSettingsSet: (set: LearningChange_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<KnowledgeSettings_Serialize>("knowledge_settings_set", { set }, options),
+	/**  One change, written before anything waits for the folder: turned off is off at once. */
+	knowledgeSettingsSet: (set: LearningChange_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("knowledge_settings_set", { set }, options),
 	/**  Everything that forgetting this fact would erase, and what it would not. Erases nothing. */
 	knowledgeForgetCard: (fact: string, options?: InvokeOptions) => __TAURI_INVOKE<ForgetSays_Serialize>("knowledge_forget_card", { fact }, options),
 	/**  The user's yes to the card with this number, with the choices they ticked. */
@@ -2745,7 +2746,8 @@ export type KnowledgeSettings_Deserialize = {
 	/**  The one chosen, which may not be among them any more. */
 	model?: LearnModel | null,
 	month_usd?: number | null,
-	spent_usd: number | null,
+	/**  `None` when it could not be read, which must not hide whether learning is on. */
+	spent_usd?: number | null,
 	chat: LearnsFromChat,
 	stopped?: LearningStopped | null,
 };
@@ -2758,6 +2760,7 @@ export type KnowledgeSettings_Serialize = {
 	/**  The one chosen, which may not be among them any more. */
 	model: LearnModel | null,
 	month_usd: number | null,
+	/**  `None` when it could not be read, which must not hide whether learning is on. */
 	spent_usd: number | null,
 	chat: LearnsFromChat,
 	stopped: LearningStopped | null,
@@ -2875,6 +2878,8 @@ export type LearningChange_Serialize =
 
 /**  Why it learns nothing though it is on (R-117). */
 export type LearningStopped = "month" | "day" | "refused" | 
+/**  The limit is less than one read may cost, in any month. */
+"too_low" | 
 /**  The key of its provider was taken away. */
 "no_key";
 

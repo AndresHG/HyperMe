@@ -147,6 +147,27 @@ impl Config {
     }
 }
 
+/// The settings file without the yes. A yes written in a form that `clear_value` does not find, as
+/// `questions = { since = "…" }`, is an error and never left standing: the caller goes on to write
+/// another model beside it.
+fn without_yes(text: &str) -> Result<String, ConfigError> {
+    let path = Path::new("config.toml");
+    let out = clear_value(text, QUESTIONS, "since")?;
+    if Config::parse(&out, path)?
+        .learning
+        .questions
+        .since
+        .is_some()
+    {
+        return Err(ConfigError::Invalid {
+            path: path.to_owned(),
+            key: "learning.questions.since".to_owned(),
+            message: "was written by hand, and has to be taken out by hand".to_owned(),
+        });
+    }
+    Ok(out)
+}
+
 /// The settings file with one change to learning, and with learning from Chat turned off by whatever
 /// leaves it without what the user agreed to (R-116). It is one text for one write, so the file never
 /// has another model with the old yes.
@@ -162,7 +183,7 @@ pub fn set_learning(text: &str, set: SetLearning<'_>) -> Result<String, ConfigEr
         message: message.to_owned(),
     };
     match set {
-        SetLearning::Questions(None) => clear_value(text, QUESTIONS, "since"),
+        SetLearning::Questions(None) => without_yes(text),
         SetLearning::Questions(Some(now)) => {
             match before.from_chat() {
                 FromChat::Off => {}
@@ -185,7 +206,7 @@ pub fn set_learning(text: &str, set: SetLearning<'_>) -> Result<String, ConfigEr
             if !can.any(|(p, m)| p == provider && m == model) {
                 return Err(refused(MODEL, "cannot be used to learn"));
             }
-            let mut out = clear_value(text, QUESTIONS, "since")?;
+            let mut out = without_yes(text)?;
             // The level and the address were of the one before.
             for key in ["reasoning", "endpoint"] {
                 out = clear_value(&out, MODEL, key)?;
@@ -194,7 +215,7 @@ pub fn set_learning(text: &str, set: SetLearning<'_>) -> Result<String, ConfigEr
             set_value(&out, MODEL, "model", &quoted(model))
         }
         SetLearning::Month(None) => {
-            let out = clear_value(text, QUESTIONS, "since")?;
+            let out = without_yes(text)?;
             clear_value(&out, "learning", "month_usd")
         }
         SetLearning::Month(Some(usd)) => {
@@ -207,7 +228,7 @@ pub fn set_learning(text: &str, set: SetLearning<'_>) -> Result<String, ConfigEr
             let out = if keep {
                 text.to_owned()
             } else {
-                clear_value(text, QUESTIONS, "since")?
+                without_yes(text)?
             };
             set_value(&out, "history", "keep_chats", &keep.to_string())
         }
@@ -237,7 +258,7 @@ pub fn drop_old_yes(text: &str) -> Result<Option<String>, ConfigError> {
     if config.learning.questions.since.is_none() || config.from_chat() == FromChat::On {
         return Ok(None);
     }
-    clear_value(text, QUESTIONS, "since").map(Some)
+    without_yes(text).map(Some)
 }
 
 /// Its keys, for the check of misspelt ones.

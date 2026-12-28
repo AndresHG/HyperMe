@@ -58,6 +58,11 @@ pub struct Price {
     pub output: f64,
 }
 
+/// The least that must be left of a month's limit for one read, in dollars: what its answer may cost.
+pub fn least_usd((_, output): (f64, f64)) -> f64 {
+    f64::from(ANSWER) * output / 1e6
+}
+
 impl Price {
     #[expect(
         clippy::cast_precision_loss,

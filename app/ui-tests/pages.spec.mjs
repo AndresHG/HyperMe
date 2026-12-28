@@ -4426,14 +4426,16 @@ const mockKnowledgeSettings = (page, more = {}) => page.addInitScript((more) => 
   window.__learning = state;
   window.__mockOverrides = {
     ...window.__mockOverrides,
-    knowledge_settings: () => structuredClone(state),
+    knowledge_settings: () => {
+      if (window.__learningUnread) throw 'disk I/O error';
+      return structuredClone(state);
+    },
     knowledge_settings_set: ({ set }) => {
       if (window.__learningRefuses) throw window.__learningRefuses;
       if (set.set === 'model') Object.assign(state, { model: model(set.model), chat: state.month_usd ? 'off' : 'no_limit' });
       if (set.set === 'month') Object.assign(state, { month_usd: set.usd, chat: set.usd === null ? 'no_limit' : state.chat === 'on' ? 'on' : state.model ? 'off' : 'no_model' });
       if (set.set === 'chat_on') state.chat = 'on';
       if (set.set === 'chat_off') state.chat = 'off';
-      return structuredClone(state);
     },
   };
 }, more);
@@ -4517,9 +4519,53 @@ test('knowledge-settings-change-refused', async ({ page }) => {
   await expect(chat).not.toBeChecked();
 });
 
+// A change that was written and then could not be read: the page does not say that learning is off.
+test('knowledge-settings-unread', async ({ page }) => {
+  const model = { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-sonnet-5-5' };
+  await mockKnowledgeSettings(page, { model, month_usd: 3, spent_usd: null, chat: 'off' });
+  await openKnowledgeSettings(page);
+  const at = page.locator('#knowledge');
+  const chat = page.getByRole('checkbox', { name: 'Learn from Chat' });
+  await expect(at).toContainText('What was spent could not be read.');
+  await page.evaluate(() => (window.__learningUnread = true));
+  await chat.click();
+  await expect(at).toContainText('Hyper could not read whether this is on.');
+  await expect(chat).toHaveCount(0);
+  await page.evaluate(() => { window.__learningUnread = false; window.openSettings('privacy'); });
+  await page.evaluate(() => window.openSettings('knowledge'));
+  await expect(chat).toBeChecked();
+});
+
+// AC-85: a change keeps the keyboard where it is, and an answer that comes while he types leaves his words.
+test('knowledge-settings-keyboard', async ({ page }) => {
+  const model = { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-sonnet-5-5' };
+  await mockKnowledgeSettings(page, { model, month_usd: 3, chat: 'off' });
+  await openKnowledgeSettings(page);
+  const chat = page.getByRole('checkbox', { name: 'Learn from Chat' });
+  const limit = page.getByRole('textbox', { name: 'Monthly limit in dollars' });
+  await expect(chat).toBeEnabled();
+  await chat.focus();
+  await page.keyboard.press('Space');
+  await expect(page.locator('#knowledge')).toContainText('$0.00 spent');
+  await expect.poll(async () => (await asked(page, 'knowledge_settings')).length).toBeGreaterThan(1);
+  await expect(chat).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(chat).not.toBeChecked();
+  await limit.focus();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('4');
+  const looks = (await asked(page, 'knowledge_settings')).length;
+  await page.evaluate(() => { const b = document.querySelector('#knowledge input[type=checkbox]'); b.checked = true; b.dispatchEvent(new Event('change', { bubbles: true })); });
+  await expect.poll(async () => (await asked(page, 'knowledge_settings')).length).toBeGreaterThan(looks);
+  await expect(limit).toHaveValue('4');
+  await page.keyboard.press('Enter');
+  await expect(limit).toHaveValue('$4.00');
+});
+
 // AC-82 (R-117) and what is missing: each reason has its line.
 for (const [why, more, says] of [
-  ['month', { chat: 'on', stopped: 'month' }, 'This month’s limit is reached. Learning goes on on 1 December.'],
+  ['month', { chat: 'on', stopped: 'month' }, 'Too little is left of this month’s limit for another read. Learning goes on on 1 December, or with a higher limit.'],
+  ['too-low', { chat: 'on', stopped: 'too_low' }, 'The limit is less than one read may cost, so Hyper learns nothing. Choose a higher one.'],
   ['day', { chat: 'on', stopped: 'day' }, 'Today’s reads are used up. Learning goes on tomorrow.'],
   ['refused', { chat: 'on', stopped: 'refused' }, 'Anthropic refused the key last time, or its own limit was reached.'],
   ['no-key', { chat: 'on', stopped: 'no_key' }, 'Anthropic has no key, so Hyper learns nothing.'],
