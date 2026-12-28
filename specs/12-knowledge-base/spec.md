@@ -504,7 +504,8 @@ Each is useful alone and stays off until its version, as [RELEASES.md](../../doc
 
 - **0.5, first, before the agent: the core.** Slices 1 and 2 (the folder, people, companies and projects, "Hyper, remember …", a fact on
   every page it concerns), the Knowledge page with Undo, Wrong and Forget ([learned.md](learned.md), [forget.md](forget.md)), and
-  learning from his questions in Chat, off until he turns it on ([intake.md](intake.md)).
+  learning from his questions in Chat, off until he turns it on ([intake.md](intake.md)). Knowledge itself is on for everybody
+  (owner, 28 December 2026, "Sí, encendido"; R-105).
 - **0.6:** slices 3, 5 and 6: answering from knowledge, learning from mail and meetings, preparing a meeting.
 - **No version yet:** his to-dos as a source ([todos.md](todos.md)), a design on paper; he sees it first.
 - **For the future (owner, 28 December 2026):** how he likes things and his tone ([ways.md](ways.md)).

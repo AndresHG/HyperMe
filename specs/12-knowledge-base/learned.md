@@ -18,7 +18,7 @@ The pages of people, companies and projects are not in this: they are files he c
 
 ## 2. The page
 
-- R-105. The section **Knowledge** shall show only while the knowledge base is on, which today is a build started with `HYPERME_KNOWLEDGE=1`. With it off nothing of this is on screen, in the settings or asked of the disk.
+- R-105. The section **Knowledge** and its page in Settings shall be there for everybody from 0.5, on a fresh install and after an update, with no switch (owner, 28 December 2026, "Sí, encendido"). Learning from Chat stays off until the user turns it on (R-116). Being there and being looked at send nothing and make no folder and no file (R-113): the folder is made at the first "Hyper, remember …", also when its card is then closed with nothing saved.
 - R-106. It has two parts: **Waiting for you**, and what was learned, by day, the newest first, 50 at a time. With nothing waiting the first part is not there; with more than three it shows three and **Show all 5**. Search looks in the words, the page's name and the exact words quoted, of both parts and of all rows, on the Mac; *Keep all* then takes only the rows on screen.
 - R-107. **A row that waits** shows the fact, whom it is for, where it comes from and the exact words, whole. What it asks depends on why it waits, the first that applies:
 
@@ -50,7 +50,7 @@ The pages of people, companies and projects are not in this: they are files he c
 
 ## 3. Settings, Knowledge
 
-- R-115. A page of its own in Settings, only when R-105 holds, with:
+- R-115. A page of its own in Settings, with:
   - **Folder:** where it is, and Show in Finder.
   - **Model**: those of the user's own providers that can be used (R-83: a price, tools). None is chosen; the first line says "Choose one".
   - **Monthly limit**, in dollars, empty until the user writes it; what was spent this month. When it is reached, the line says so and when it goes on.
@@ -89,7 +89,7 @@ The pages of people, companies and projects are not in this: they are files he c
 
 ## 5. Acceptance criteria
 
-- AC-73. With the switch off: no section, no settings page, no line on Home, no file made or read. (R-105) [check: pages::knowledge_off; kb_page::nothing_when_off]
+- AC-73. On a fresh install, and after an update with the settings and the chats of before: the section and the settings page are there, learning from Chat is off, nothing is sent, no folder and no file is made by looking, and no key known before changes. (R-105, R-113) [check: kb_page::a_fresh_install, kb_page::an_update, home::sections_list_only_what_exists; e2e::knowledge_on_a_fresh_install, e2e::knowledge_after_an_update]
 - AC-74. One waiting fact of each kind asks what R-107 says, and each answer does it; a private one is saved private and by no answer about a name, nor by *Keep all*. (R-107) [check: kb_page::each_why, pages::knowledge]
 - AC-75. With facts made by the path of the questions: "A person" for a new name makes one page and saves the fact of that row; the others of that name wait to be shown, with that page. "Which Alex?" answered on one row leaves the question on the other rows that say Alex. Words called wrong on a page, given to it by an answer, are not saved; a private one asks; a commitment is not offered a project. (R-66, R-119) [check: kb_page::one_answer_for_the_name, kb_page::checked_again_on_its_page]
 - AC-86. A fact that ends another, or contradicts one, says so on its row and is not in *Keep all*; if the other changed meanwhile, Keep does nothing. (R-118) [check: kb_page::says_what_it_replaces, pages::knowledge]
