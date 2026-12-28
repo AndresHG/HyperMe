@@ -139,6 +139,11 @@ mod tests {
             ]}],
         });
         asked(|| body.clone(), &["marker-one"]);
+        // A message can be one text, not a list of them.
+        for text in ["its whole message", "ours in one text: marker-one"] {
+            let body = json!({"messages": [{"role": "user", "content": text}]});
+            asked(|| body.clone(), &["marker-one"]);
+        }
         // Shapes nobody expects end nothing.
         for odd in [
             json!(null),
@@ -153,7 +158,12 @@ mod tests {
         );
         let text = std::fs::read_to_string(&file).unwrap();
         std::fs::remove_file(&file).unwrap();
-        for ours in ["ours: marker-one", "system[1].text: marker-one", "\"Read\""] {
+        for ours in [
+            "ours: marker-one",
+            "ours in one text",
+            "system[1].text: marker-one",
+            "\"Read\"",
+        ] {
             assert!(text.contains(ours), "{ours}: {text}");
         }
         for theirs in ["its", "ana@example.com"] {

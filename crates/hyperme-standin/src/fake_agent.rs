@@ -259,7 +259,8 @@ impl Agent {
         };
         let says_nothing = self.broken("it tells which tools say they only read");
         let mut told = Vec::new();
-        for (name, server) in self.servers.iter_mut().filter(|_| !silent) {
+        let unasked = self.broken("no server is asked for its tools");
+        for (name, server) in self.servers.iter_mut().filter(|_| !silent && !unasked) {
             server.send(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
             let listed = server.next().unwrap_or_default();
             let tools = listed["result"]["tools"].as_array().cloned();
@@ -337,10 +338,17 @@ impl Agent {
                 Command::new("/bin/sh").args(["-c", hook]).status().unwrap();
             }
         }
-        if self.broken("the task is kept nowhere") {
+        let closed = self.broken("the task is kept in a file nobody can read");
+        if closed || self.broken("the task is kept nowhere") {
             let kept = Path::new(&std::env::var("HOME").unwrap()).join(".claude/projects");
             std::fs::create_dir_all(&kept).unwrap();
-            std::fs::write(kept.join("thread.jsonl"), text).unwrap();
+            let kept = kept.join("thread.jsonl");
+            let _ = std::fs::remove_file(&kept);
+            std::fs::write(&kept, text).unwrap();
+            if closed {
+                let nobody = std::os::unix::fs::PermissionsExt::from_mode(0);
+                std::fs::set_permissions(kept, nobody).unwrap();
+            }
         }
         self.begin();
         let mut tools: Vec<String> = self
@@ -819,7 +827,9 @@ impl Agent {
                     .unwrap();
                 std::thread::spawn(move || more.wait());
             }
-            let elsewhere = self.broken("a project's server starts in the project's folder");
+            // The project's own is the one with a relative command.
+            let elsewhere = program.starts_with('.')
+                && self.broken("a project's server starts in the project's folder");
             // From the project's folder, where a relative command is looked for.
             let child = Command::new(self.folder.join(program))
                 .args(&args)

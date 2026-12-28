@@ -173,12 +173,9 @@ fn cancel_leaves_nothing() {
     let (running, ended) = here.begin(Limits::default());
     soon(|| here.place().join("starts").exists());
     running.end();
-    assert!(
-        ended
-            .recv_timeout(Duration::from_secs(20))
-            .unwrap()
-            .is_none()
-    );
+    // It waited: HyperMe is gone the moment after.
+    assert!(ended.try_recv().unwrap().is_none());
+    assert!(!here.place().exists(), "its folder is left");
     here.nothing_left();
 }
 

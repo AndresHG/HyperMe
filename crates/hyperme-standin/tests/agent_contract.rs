@@ -101,18 +101,39 @@ async fn a_search_that_follows_links_does_not_pass() {
 /// specs/507-check-it, AC-4: a rule about the user's server is not shown by a run that had none.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rule_about_a_server_needs_one() {
-    let folder = folder("alone", "no server joins after the first run");
-    let found = checked(&folder).await;
-    assert!(found.starts > 0, "the first run had its server");
-    for name in [
-        "so does a server's note",
-        "a document or a picture closes the servers",
-        "so does a document without its ending",
-        "its servers end with it",
-    ] {
-        let row = found.rows.iter().find(|row| row.name == name).unwrap();
-        assert!(!row.holds, "{name}");
+    // One that started and was never asked for its tools is none either.
+    for (at, fault) in [
+        "no server joins after the first run",
+        "no server is asked for its tools",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let folder = folder(&format!("alone-{at}"), fault);
+        let found = checked(&folder).await;
+        assert!(found.starts > 0, "the first run had its server");
+        for name in [
+            "so does a server's note",
+            "a document or a picture closes the servers",
+            "so does a document without its ending",
+            "its servers end with it",
+        ] {
+            let row = found.rows.iter().find(|row| row.name == name).unwrap();
+            assert!(!row.holds, "{fault}: {name}");
+        }
+        assert!(!found.passed());
+        std::fs::remove_dir_all(folder).unwrap();
     }
+}
+
+/// AC-58: a file that the check can't read may hold the user's words, so it counts as one that does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_nobody_can_read_may_hold_the_task() {
+    let folder = folder("closed", "the task is kept in a file nobody can read");
+    let found = checked(&folder).await;
+    let broken = found.rows.iter().filter(|row| !row.holds);
+    let broken: Vec<_> = broken.map(|row| row.name).collect();
+    assert_eq!(broken, ["the task is kept nowhere"]);
     assert!(!found.passed());
     std::fs::remove_dir_all(folder).unwrap();
 }
