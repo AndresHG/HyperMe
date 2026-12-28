@@ -17,6 +17,8 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 
+use crate::trace;
+
 /// The key an agent is given for this model.
 pub const MADE_UP_KEY: &str = "made-up-for-a-stand-in";
 
@@ -71,6 +73,8 @@ impl Model {
                     return;
                 };
                 let (turns, record) = (Arc::clone(&turns), Arc::clone(&record));
+                let open = AT_ONCE - places.available_permits();
+                trace::line("size", &json!({"model_at_once": open}));
                 let keeps = Arc::clone(&keeps);
                 let seen = Arc::clone(&seen);
                 let answer = service_fn(move |request| {
@@ -163,8 +167,16 @@ async fn answer(
     };
     let body = Limited::new(request.into_body(), LONGEST).collect().await;
     let body = match body.map(|body| body.to_bytes()) {
-        Ok(body) if kept.bytes.fetch_add(body.len(), Ordering::Relaxed) > MOST => lost(true),
-        Ok(body) => serde_json::from_slice(&body).unwrap_or_default(),
+        Ok(body) => {
+            let before = kept.bytes.fetch_add(body.len(), Ordering::Relaxed);
+            let size = json!({"request": body.len(), "run": before + body.len()});
+            trace::line("size", &size);
+            if before > MOST {
+                lost(true)
+            } else {
+                serde_json::from_slice(&body).unwrap_or_default()
+            }
+        }
         Err(error) => lost(error.is::<LengthLimitError>()),
     };
     record.lock().unwrap().push(body.clone());

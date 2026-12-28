@@ -161,6 +161,7 @@ checked() {
   within 600 "$bin/agent_contract" "$@" --trace "$out/$name-trace.txt" "$claude" > "$out/$name.txt" 2> "$out/$name-errors.txt"
   echo "$?" > "$out/$name-status.txt"
   perl -MTime::HiRes=time -e 'printf "%.1f\n", time - shift' "$began" > "$out/$name-seconds.txt"
+  largest < "$out/$name-trace.txt" > "$out/$name-sizes.txt"
 }
 
 echo "== the watch, and what it must see"
