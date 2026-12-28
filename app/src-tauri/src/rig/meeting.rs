@@ -346,7 +346,10 @@ impl Run {
                 crate::runtime::menu_action(app, "start-meeting");
             }
             "call" => super::call::talk(call_app(body), true),
-            "hang-up" => super::call::talk(call_app(body), false),
+            "hang-up" => {
+                super::call::talk(call_app(body), false);
+                eprintln!("rig: hung up by {} ms", now().as_millis());
+            }
             "say/me" => self.say(Side::Me, body)?,
             "say/them" => self.say(Side::Them, body)?,
             "lose/me" => self.made_up()?.act(Act::Lose(Side::Me)),
@@ -384,7 +387,16 @@ impl Run {
         let known = TAUGHT.1.get(words).copied();
         let value = known.or_else(|| READER.learn(words));
         let value = value.ok_or_else(|| failed("too many phrases"))?;
-        streams.says_at(side, value, now());
+        let at = now();
+        let (streams_at, stamp) = streams.says_at(side, value, at);
+        // So that a red about what was kept can be read from the log, since no sound of a run is kept.
+        // By its number and never its words: the tests look for those in this log too.
+        eprintln!(
+            "rig: {side:?} says phrase {value} at {} ms, stamped {} ms, the streams at {} ms",
+            at.as_millis(),
+            stamp.as_millis(),
+            streams_at.as_millis()
+        );
         Ok(())
     }
 }

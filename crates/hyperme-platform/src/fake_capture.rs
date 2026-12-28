@@ -177,11 +177,13 @@ impl FakeCapture {
     }
 
     /// As [`Act::Says`], at `at` and not at the streams' own time, which may be behind the clock: then
-    /// what is said after a hang-up would count as said before it.
-    pub fn says_at(&self, side: Side, value: i16, at: At) {
+    /// what is said after a hang-up would count as said before it. Answers the streams' own time, and
+    /// the stamp of the phrase's first sound.
+    pub fn says_at(&self, side: Side, value: i16, at: At) -> (At, At) {
         let mut s = self.streams();
         let since = at.max(s.now);
         s.phrases.insert(side, (value, since, since + PHRASE));
+        (s.now, since)
     }
 
     /// Time goes on to `to`, 100 ms at most: what the streams say of it.
