@@ -55,7 +55,7 @@ Nothing here has run yet: each starts a hosted Mac. In this order, a red one fix
 | 1 | `deep_draft_lands_and_saves_once` | **AC-43**, AC-40: nothing saved before Save, one draft after |
 | 2 | `deep_draft_esc_on_start_runs_nothing` | AC-3: no other test proves it |
 | 3 | `deep_draft_stop_saves_nothing`, `deep_draft_quit_ends_the_run` | AC-46 in the app, Restart included |
-| 4 | `deep_draft_unchecked_version_refuses` | AC-9, with no record |
+| 4 | `deep_old_record_counts_for_nothing` | AC-9, with no check that counts |
 | 5 | `deep_draft_refuses_a_send` | AC-45: the card is drawn again as refusals come |
 | 6 | `deep_draft_web_line_shows` | AC-44: the same for a search |
 | 7 | `deep_draft_off_shows_nothing` | AC-1 on screen |
@@ -186,7 +186,7 @@ live checks cover. For the owner, on his day: idle memory and CPU with the switc
   Enter, none before); `deep_draft_esc_on_start_runs_nothing` (AC-3); `deep_draft_second_run_refused` (AC-4);
   `deep_draft_refuses_a_send` (AC-45, with a refusal of HyperMe's and one of Claude Code's own);
   `deep_draft_web_line_shows` (AC-44); `deep_draft_stop_saves_nothing` (AC-46);
-  `deep_draft_no_object_offers_retry` (AC-41); `deep_draft_unchecked_version_refuses` (AC-9). Approved images:
+  `deep_draft_no_object_offers_retry` (AC-41); `deep_old_record_counts_for_nothing` (AC-9). Approved images:
   start card, running line, result. Live: none new; Enter and ⌘↵ go through the existing key tap.
 - **Shares:** with PR #1232 `rig.rs`, `scripts/rig-e2e*.sh`; with spec 1192 `runtime.rs`, `pill.rs`, the page's
   payload. Hence after both.

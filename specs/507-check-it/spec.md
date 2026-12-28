@@ -381,7 +381,7 @@ a Claude Code that broke a rule in a deep task is refused until it is updated **
 | 1 | The check in the app: the crate, the proof, the script, one clean-up, the limits, its own thread; the size measured first. Today's file still decides until slice 3 | Large | 0; rows 5 and 6 merged |
 | 2 | Folders and switch in the config | Medium | nothing |
 | 3 | Deep task checks first, and judges every folder of the project again (R-8). In the same change the file goes away and the rig's `deep_*` tests pass through the app's own check (`deep_checked`, `turns.json` in `fake_agent`, `deep_draft_unchecked_version_refuses`, their waits) | Large | 1 and 2 |
-| 4 | The page, its states and images; the line in Privacy | Medium | 2 and 3 |
+| 4 | The page, its states and images; the line in Privacy; the end to end tests that need the page, and AC-18a's | Medium | 2 and 3 |
 
 0 and 2 run side by side, then 1 beside what is left of 2; 3 and 4 one after the other, since both use the check's state and the same tests; the page's look can start on invented data beside 3.
 No slice lets anybody in before the last. Then the two security reviews, the design pass, the verifier, and the one contract run on the owner's Mac that is left, on the code with the button.
