@@ -145,7 +145,7 @@ live_end_app() {
 
 # live_ear <arguments>: the program that listens, in its own bundle.
 live_ear() {
-  open -g -n --env "GITHUB_ACTIONS=$GITHUB_ACTIONS" --env "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" --env "ImageOS=$ImageOS" "$work/bundle/HyperMe Rig Ear.app" --args "$@"
+  open -g -n --env HYPERME_REQUIRE_TEST_COPY=1 --env "GITHUB_ACTIONS=$GITHUB_ACTIONS" --env "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" --env "ImageOS=$ImageOS" "$work/bundle/HyperMe Rig Ear.app" --args "$@"
 }
 # live_beside <seconds>: it takes the Mac's sound beside HyperMe, with HyperMe's own left out as HyperMe does,
 # into heard/system.wav. Whatever only one of the two files has is that program's. No microphone, and no
