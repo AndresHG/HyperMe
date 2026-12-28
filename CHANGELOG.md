@@ -27,6 +27,26 @@ All notable changes to HyperMe are recorded here. The format follows
   and the others say, from the start of the recording; open the red sign to see the last words. It is made
   on your Mac only while you look, and is not kept: the text after the call is read again from the
   sound (#1293).
+- Deep tasks, off by default: on a reply's card, **Deep task** gives the mail to your own Claude Code,
+  on the account it is signed in with; it looks things up and writes a new draft. To turn it on, open
+  Settings → Deep tasks, press **Check it**, add a folder and use the switch. The check tries your
+  Claude Code on an invented project, to see that it only reads, and costs nothing. HyperMe does it
+  again by itself at the first deep task after Claude Code was updated or HyperMe was opened. A deep
+  task can read the folders you add, but not files named like secrets, and the web; it never writes
+  files, runs commands or sends. The draft is saved only when you press Enter. Your tool servers start
+  with it, and HyperMe can't see what those do by themselves; the folder's own wait for your yes. The
+  thread's last three messages, your words and what it reads go to Anthropic; web searches and what it
+  asks a tool server leave your Mac too. Before you press Enter the card says whether it counts towards
+  your plan or your key. If Claude Code would use another account, HyperMe stops it before it gets
+  the mail (#507).
+- "Hyper, remind me to call Ana on Thursday" adds a to-do that comes back then, and "remind me of the
+  budget in half an hour" does the same with one you have, in English or Spanish. If two fit, Hyper
+  asks which. After an alert, "remind me of it tomorrow" is enough (#1291).
+- Settings → General → Alerts: how long before its time a to-do alerts, or not at all; whether
+  meetings alert as in Google Calendar and 2 minutes before, only 2 minutes before, or not at all; and
+  the hour meant by a day with no hour. A reminder you asked for always comes (#1291).
+- **Pause alerts for 1 hour**, in Hyper's menu. What comes meanwhile shows when the hour ends, or when
+  you press **Resume alerts** (#1291).
 
 ### Changed
 
