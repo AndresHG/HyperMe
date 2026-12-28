@@ -62,8 +62,9 @@ pub fn drop_old_yes(app: &AppHandle) {
         let without = config::drop_old_yes(text)?;
         Ok(without.unwrap_or_else(|| text.to_owned()))
     };
-    if let Err(error) = runtime::config_file(app).rewrite(drop) {
-        tracing::warn!("learning's old yes is still in the settings: {error}");
+    // Without the error, which names the file and may quote a line of it.
+    if runtime::config_file(app).rewrite(drop).is_err() {
+        tracing::warn!("learning's old yes is still in the settings");
     }
 }
 

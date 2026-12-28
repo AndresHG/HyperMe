@@ -668,7 +668,7 @@ fn settings(here: &Here) -> Result<KnowledgeSettings, String> {
         model: chosen.map(|(p, m)| named(p, m)),
         month_usd: config.learning.month_usd,
         spent_usd: page::spent_usd(here)
-            .inspect_err(|error| tracing::warn!("what learning cost: {error}"))
+            .inspect_err(|_| tracing::warn!("what learning cost could not be read"))
             .ok(),
         chat: match chat {
             FromChat::On => LearnsFromChat::On,
