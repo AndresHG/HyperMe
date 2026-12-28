@@ -583,7 +583,9 @@ Not in those times: `giveway` (spec 1291) and `deep` (spec 507) in part 1; `rebu
 alerts, 24 minutes) and `websheet`, whose Google account gives the end check a record. With 0.4's
 three rows together (run 52053218171, 27 December 2026) the parts took 30, 41 and 30 minutes; `countdown` and
 `stall`, 4 minutes, then moved from part 2 to part 1, which leaves about 28 minutes of tests in each and 5 to 7
-to set up. The next group of long tests needs a fourth part.
+to set up. Measured on the row with the live text (run 52177144222), the tests took 26, 28 and 25 minutes.
+The checks of Claude Code (spec 507-check-it) add seven tests to `deep`, in part 1, so `dayturn`, 3 minutes,
+moved to part 3; the time they add is not measured yet. The next group of long tests needs a fourth part.
 
 What read the whole run is read in each part: its Google record, its Keychain count, its packets and
 the tools the app started. The first part's check is `the_first_half_saw_nothing_forbidden`, the
