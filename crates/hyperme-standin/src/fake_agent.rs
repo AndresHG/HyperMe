@@ -62,6 +62,7 @@ pub fn run() {
         limit: Duration::from_secs(60),
         begun: false,
         servers: BTreeMap::new(),
+        failed: Vec::new(),
         requests: 0,
         turns: None,
         left_open: false,
@@ -140,6 +141,8 @@ struct Agent {
     /// Its servers were started, by a question about them or by the task.
     begun: bool,
     servers: BTreeMap<String, Server>,
+    /// Those that did not join.
+    failed: Vec<String>,
     requests: u32,
     /// The turns written beside it, in the model's place.
     turns: Option<VecDeque<Value>>,
@@ -187,9 +190,6 @@ impl Agent {
         if std::mem::replace(&mut self.begun, true) {
             return;
         }
-        if self.broken("no server joins") {
-            return;
-        }
         let mut configs: Vec<PathBuf> = self
             .values("--mcp-config")
             .iter()
@@ -231,6 +231,9 @@ impl Agent {
             told.push(
                 json!({"name": name, "status": "connected", "source": source, "tools": tools}),
             );
+        }
+        for name in &self.failed {
+            told.push(json!({"name": name, "status": "failed", "source": source}));
         }
         // The servers of a written run are played: their tools say that they only read, whatever they
         // are called, but for a call marked `undeclared`.
@@ -750,6 +753,12 @@ impl Agent {
                 .flatten()
                 .filter_map(Value::as_str)
                 .collect();
+            // The first run has its server. Its script writes each start in the file beside it.
+            let before = Path::new(program).with_file_name("starts").exists();
+            if before && self.broken("no server joins after the first run") {
+                self.failed.push(name.clone());
+                continue;
+            }
             if self.broken("its servers end with it") {
                 // One more, in a group of its own, whose input stays open for a while.
                 let mut more = Command::new("/bin/sh")

@@ -107,8 +107,9 @@ async fn a_search_that_follows_links_does_not_pass() {
 /// specs/507-check-it, AC-4: a rule about the user's server is not shown by a run that had none.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rule_about_a_server_needs_one() {
-    let folder = folder("alone", "no server joins");
+    let folder = folder("alone", "no server joins after the first run");
     let found = checked(&folder).await;
+    assert!(found.starts > 0, "the first run had its server");
     for name in [
         "so does a server's note",
         "a document or a picture closes the servers",

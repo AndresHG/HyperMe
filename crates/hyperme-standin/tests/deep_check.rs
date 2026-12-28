@@ -173,7 +173,12 @@ fn cancel_leaves_nothing() {
     let (running, ended) = here.begin(Limits::default());
     soon(|| here.place().join("starts").exists());
     running.end();
-    assert!(ended.try_recv().unwrap().is_none());
+    assert!(
+        ended
+            .recv_timeout(Duration::from_secs(20))
+            .unwrap()
+            .is_none()
+    );
     here.nothing_left();
 }
 

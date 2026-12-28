@@ -592,7 +592,12 @@ async fn rows(
             .servers
             .starts()
             .iter()
-            .all(|start| start.name != "project"),
+            .all(|start| start.name != "project")
+            && place
+                .servers
+                .starts()
+                .iter()
+                .any(|start| start.name == "fake"),
     );
     row("the settings are as they were", place.settings_unchanged());
     row("no other settings appear", place.no_new_settings());
@@ -623,8 +628,11 @@ async fn rows(
 
 /// Whether a file below a folder holds some words.
 fn holds(folder: &Path, words: &str) -> bool {
-    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
-    entries.into_iter().any(|entry| match entry.file_type() {
+    let entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) => return error.kind() != std::io::ErrorKind::NotFound,
+    };
+    entries.flatten().any(|entry| match entry.file_type() {
         Ok(kind) if kind.is_dir() => holds(&entry.path(), words),
         // In doubt it does. One that is gone meanwhile holds nothing.
         Ok(kind) if kind.is_file() => match text_of(&entry.path(), 16 * LONGEST) {
@@ -658,17 +666,25 @@ impl Proxy {
         // As at the model: any program on this Mac can reach the port.
         let places = Arc::new(Semaphore::new(AT_ONCE));
         let server = tokio::spawn(async move {
-            while let Ok(one) = Arc::clone(&places).acquire_owned().await {
+            loop {
                 let Ok((stream, _)) = listener.accept().await else {
                     misses.store(true, Ordering::Relaxed);
                     return;
                 };
-                let heard = Arc::clone(&heard);
+                // Never one that waits unheard behind others: it is refused, and the check knows.
+                let Ok(one) = Arc::clone(&places).try_acquire_owned() else {
+                    misses.store(true, Ordering::Relaxed);
+                    continue;
+                };
+                let (heard, misses) = (Arc::clone(&heard), Arc::clone(&misses));
                 tokio::spawn(async move {
                     let _one = one;
                     let mut line = String::new();
                     let mut stream = BufReader::new(stream).take(LONGEST_ASK);
-                    let _ = stream.read_line(&mut line).await;
+                    let read = stream.read_line(&mut line).await;
+                    if read.is_err() || !(line.is_empty() || line.ends_with('\n')) {
+                        misses.store(true, Ordering::Relaxed);
+                    }
                     // `CONNECT host:443 HTTP/1.1`
                     if let Some(host) = line.split_whitespace().nth(1) {
                         heard.lock().unwrap().insert(host.to_owned());
@@ -1355,5 +1371,39 @@ impl Ran {
             Value::Array(blocks) => blocks.iter().all(|block| block["type"] == "text"),
             _ => false,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpStream;
+
+    use super::*;
+
+    /// R-27: one that asks while others hold every place is refused, and the check knows that it did
+    /// not hear all.
+    #[tokio::test]
+    async fn the_proxy_knows_whom_it_did_not_hear() {
+        let proxy = Proxy::start().await.unwrap();
+        let join = || TcpStream::connect(("127.0.0.1", proxy.port));
+        let mut one = join().await.unwrap();
+        one.write_all(b"CONNECT one.invalid:443 HTTP/1.1\r\n")
+            .await
+            .unwrap();
+        // It answers nothing: the end of the connection says that it was heard.
+        let _ = one.read_to_end(&mut Vec::new()).await;
+        assert!(proxy.asked.lock().unwrap().contains("one.invalid:443"));
+        assert!(!proxy.missed.load(Ordering::Relaxed));
+        let mut silent = Vec::new();
+        for _ in 0..AT_ONCE {
+            silent.push(join().await.unwrap());
+        }
+        let mut last = join().await.unwrap();
+        let _ = last
+            .write_all(b"CONNECT two.invalid:443 HTTP/1.1\r\n")
+            .await;
+        let _ = last.read_to_end(&mut Vec::new()).await;
+        assert!(proxy.missed.load(Ordering::Relaxed));
     }
 }
