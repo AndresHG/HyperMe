@@ -36,6 +36,8 @@ on:
       - "scripts/rig-capture.sh"
       - "scripts/test-rig-e2e.sh"
       - "scripts/test-rig-guards.sh"
+      - "scripts/offline-guard.sh"
+      - "scripts/test-offline-guard.sh"
       - "scripts/quick-panel-spike.sh"
       - "spikes/quickpanel-child/**"
       - "scripts/rig-live.sh"
@@ -77,7 +79,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false  # the job runs a binary built from pull-request code
-      - run: shellcheck -x scripts/rig-sealed.sh scripts/test-rig-guards.sh scripts/rig-e2e.sh scripts/rig-e2e-lib.sh scripts/rig-capture.sh scripts/test-rig-e2e.sh scripts/quick-panel-spike.sh
+      - run: shellcheck -x scripts/rig-sealed.sh scripts/test-rig-guards.sh scripts/rig-e2e.sh scripts/rig-e2e-lib.sh scripts/rig-capture.sh scripts/test-rig-e2e.sh scripts/offline-guard.sh scripts/test-offline-guard.sh scripts/quick-panel-spike.sh
       - name: The end-to-end run's decision logic, offline (AC-28)
         run: |
           command -v sqlite3 > /dev/null || { sudo apt-get update -q && sudo apt-get install -yq sqlite3; }
@@ -166,6 +168,9 @@ jobs:
           for name in real_streams 'loop is held once in a run'; do
             grep -aq "$name" target/debug/hyperme || { echo "::error::the rig binary does not hold '$name'"; exit 1; }
           done
+      # On a Mac too: the sandbox the offline tests run in is only there.
+      - name: The offline tests reach nothing of the Mac they run on
+        run: sh scripts/rig-ledger.sh --record-shell scripts/test-offline-guard.sh --runner rig-build
       - name: Guards (spec 671, AC-27)
         env:
           RIG_BINARY: target/debug/hyperme

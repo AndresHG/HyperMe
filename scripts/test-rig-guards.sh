@@ -14,11 +14,14 @@
 # RIG_BINARY is a build with `--features rig`. Without it the binary's cases are "not ok": a
 # check that was expected and did not run counts as failed (R-8).
 set -u
+# Nothing here reaches this Mac's windows, clipboard, keys or other apps.
+# shellcheck source=scripts/offline-guard.sh
+. "$(dirname "$0")/offline-guard.sh"
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 failures=0
 scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT
+trap 'rm -rf "$scratch" "$offline_dir"' EXIT
 
 ok() { echo "ok $1"; }
 not_ok() {

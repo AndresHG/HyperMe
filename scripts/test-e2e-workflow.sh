@@ -14,11 +14,14 @@
 #
 #   sh scripts/test-e2e-workflow.sh
 set -eu
+# Nothing here reaches this Mac's windows, clipboard, keys or other apps.
+# shellcheck source=scripts/offline-guard.sh
+. "$(dirname "$0")/offline-guard.sh"
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 wf="$root/.github/workflows/e2e.yml"
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "$work" "$offline_dir"' EXIT
 failures=0
 ok() { echo "ok $1"; }
 not_ok() {
