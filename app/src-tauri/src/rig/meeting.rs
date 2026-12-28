@@ -384,7 +384,7 @@ impl Run {
         let known = TAUGHT.1.get(words).copied();
         let value = known.or_else(|| READER.learn(words));
         let value = value.ok_or_else(|| failed("too many phrases"))?;
-        streams.act(Act::Says(side, value));
+        streams.says_at(side, value, now());
         Ok(())
     }
 }

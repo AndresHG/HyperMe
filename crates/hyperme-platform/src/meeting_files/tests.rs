@@ -1989,3 +1989,30 @@ async fn the_fakes_follow_their_script() {
     assert_eq!((turns[0].side, turns[0].start_ms), (Side::Me, 1_000));
     assert_eq!(reader.readings(), 2);
 }
+
+/// Issue 1429: the made-up streams were 500 ms behind the clock at the hang-up. What is said after it
+/// is stamped after it, so none of it is kept; at the streams' own time it would be.
+#[test]
+fn a_phrase_after_the_hang_up_is_after_it_with_the_streams_behind() {
+    let (mut rig, id) = Rig::recording("streams-behind");
+    for side in [Side::Me, Side::Them] {
+        rig.capture.act(Act::Quiet(side));
+    }
+    rig.run(2_000);
+    let behind = ms(rig.now);
+    rig.now += 500;
+    rig.calls(&[]);
+    rig.capture.says_at(Side::Them, 1_000, ms(rig.now));
+    let mut at = behind;
+    while at < ms(rig.now) {
+        at += ms(STEP);
+        for news in rig.capture.pass(at) {
+            rig.send(Input::Capture(news));
+        }
+    }
+    rig.run(2_000);
+    rig.send(Input::Stop(id.clone()));
+    rig.assert_closed(Why::Stopped);
+    let them = rig.sound(&id, Side::Them);
+    assert!(!them.is_empty() && them.iter().all(|sample| *sample == 1));
+}
