@@ -172,10 +172,11 @@ impl Knows {
         self.alone.lock().await
     }
 
-    /// That `program` passed the check and is still that file.
+    /// That `program` passed the check and is still that file. Never one that is refused: a link may
+    /// have led back to it while its check began.
     pub fn passed(&self, program: &Path) -> Option<Arc<Passed>> {
         let passed = self.known().passed.clone()?;
-        passed.counts_for(program).then_some(passed)
+        (passed.counts_for(program) && self.refused(program).is_none()).then_some(passed)
     }
 
     /// Whether `passed` counts still: no check or task took it away, and its file is as it was.
@@ -186,10 +187,11 @@ impl Knows {
 
     /// Why no check can bring `program` back while HyperMe runs.
     pub fn refused(&self, program: &Path) -> Option<NotUsed> {
-        let known = self.known();
-        let mut refused = known.refused.iter();
+        // The disk is looked at without the lock, which the end of HyperMe needs.
+        let refused = self.known().refused.clone();
+        let mut refused = refused.into_iter();
         let (_, why) = refused.find(|(file, _)| file.counts_for(program))?;
-        Some(why.clone())
+        Some(why)
     }
 
     /// Whether `program` is another file than the one that passed since HyperMe opened.
@@ -249,6 +251,8 @@ impl Knows {
     }
 
     fn over(&self, program: &Path, found: Option<Result<Found, Unfinished>>) -> Ended {
+        let kept_shut = matches!(found, Some(Err(Unfinished::Silent)))
+            && agent::macos_will_ask(program).unwrap_or(false);
         let mut known = self.known();
         known.running = None;
         let not = match found {
@@ -278,9 +282,7 @@ impl Knows {
                 }
             }
             Some(Err(Unfinished::NotLetGo)) => NotUsed::NotLetGo,
-            Some(Err(Unfinished::Silent)) if agent::macos_will_ask(program).unwrap_or(false) => {
-                NotUsed::KeptShut
-            }
+            Some(Err(Unfinished::Silent)) if kept_shut => NotUsed::KeptShut,
             Some(Err(why)) => {
                 // The kind alone: the rest may hold words of the program's.
                 let kind = match why {
@@ -305,9 +307,10 @@ impl Knows {
     /// A deep task started in a way HyperMe does not know. A new check is made; a second time in a
     /// row that file is refused too (R-14a).
     pub fn started_wrong(&self, passed: &Arc<Passed>) {
+        let before = self.known().wrong.take();
+        let again = before.is_some_and(|file| file.counts_for(passed.program()));
         let mut known = self.known();
-        let again = known.wrong.take();
-        if again.is_some_and(|file| file.counts_for(passed.program())) {
+        if again {
             let why = NotUsed::StartedWrong(passed.version().to_owned());
             known.refuse(passed, why);
         } else {

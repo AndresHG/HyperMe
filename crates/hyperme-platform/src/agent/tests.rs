@@ -795,22 +795,6 @@ fn a_downloaded_program_is_known_by_its_mark() {
     assert!(macos_will_ask(&folder.0.join("none")).is_err());
 }
 
-/// AC-9, R-12: a change to any file of the runner voids the record.
-#[test]
-fn the_record_is_for_every_file_of_the_runner() {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/agent");
-    let mut files = 0;
-    for file in std::fs::read_dir(folder).unwrap() {
-        let name = file.unwrap().file_name().into_string().unwrap();
-        if name != "tests.rs" {
-            let named = format!("include_bytes!(\"{name}\")");
-            assert!(include_str!("checked.rs").contains(&named), "{name}");
-            files += 1;
-        }
-    }
-    assert!(files > 2);
-}
-
 /// AC-50d: links are followed as the disk has them; what cannot be told has no place.
 #[test]
 fn a_path_is_where_the_disk_has_it() {

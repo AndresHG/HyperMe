@@ -9601,15 +9601,16 @@ deep_checking() {
   echo "$why"
 }
 
-# AC-7 and AC-9 of spec 507-check-it: a record of a check with the right values, as HyperMe once wrote
-# them, counts for nothing: Deep task checks first and says why, and the start card comes after it.
+# AC-7 and AC-9 of spec 507-check-it: a record of a check with this very file's path, size and date, as
+# HyperMe once wrote them, counts for nothing: Deep task checks first and says why, and the start card comes after it.
 deep_old_record_counts_for_nothing() {
   local why="" file agent record="${data_dir:-$work/data}/claude-code-checked.json"
   deep_on || why="no [deep_runs] in the config: ${data_dir:-$work/data}/config.toml"
   agent="$(cd "$(deep_agent)" && pwd -P)/claude"
-  file=$(stat -f '%z %m' "$agent")
-  jq -cn --arg program "$agent" --argjson size "${file% *}" --argjson modified "${file#* }000000000" \
-    '{version: "2.1.352", program: $program, size: $size, modified: $modified, ours: 1}' > "$record"
+  file=$(stat -f '%z %Fm' "$agent")
+  # Not with jq, which may round a date this long.
+  printf '{"version":"2.1.352","program":"%s","size":%s,"modified":%s,"ours":1}' \
+    "$agent" "${file% *}" "$(echo "${file#* }" | tr -d .)" > "$record"
   deep_turns "[$deep_reply]"
   [ -n "$why" ] || why=$(deep_checking "HyperMe checks it once each time it opens.")
   shot pill deep-task-checking
@@ -9638,6 +9639,8 @@ deep_task_check_esc() {
   deep_clear
   [ -n "$why" ] || why=$(deep_checking "It was updated.")
   deep_clear
+  # The next test's Deep task finds none that is still ending.
+  until_n 10 deep_quiet || why="${why:-the check goes on after its card is closed}"
   report deep_task_check_esc "$why"
 }
 

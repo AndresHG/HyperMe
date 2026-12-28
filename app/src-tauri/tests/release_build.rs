@@ -243,6 +243,25 @@ fn no_rig_in_a_release() {
     }
 }
 
+/// AC-16 and R-27 of spec 507-check-it: a release holds the check of Claude Code without its trace,
+/// which writes down what was said in one.
+#[test]
+fn no_trace_of_a_check_in_a_release() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let out = std::process::Command::new(env!("CARGO"))
+        .current_dir(&root)
+        .args(["tree", "--locked", "--target", "all", "-p", "hyperme-app"])
+        .args(["-e", "normal,features", "--features", "custom-protocol"])
+        .args(["-i", "hyperme-deep-check", "--prefix", "none"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let tree = String::from_utf8(out.stdout).unwrap();
+    // It must show the check and what brings it, so an empty listing cannot pass.
+    assert!(tree.contains("hyperme-deep-check v") && tree.contains("hyperme-app v"));
+    assert!(!tree.contains(r#"feature "trace""#), "{tree}");
+}
+
 /// Spec 671 AC-6 for slice 1b (issue 753): `hyperme-quality`'s `input-delay` feature turns the
 /// replay microphone on. A workspace-wide build (`cargo build --release` at the root) unifies
 /// the features of every member, so if that feature, or any member's normal dependency on

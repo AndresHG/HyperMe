@@ -177,6 +177,9 @@ async fn a_file_that_broke_a_rule_is_not_checked_again() {
     let ended = knows.check(knows.alone().await, &program, its, Limits::default());
     assert_eq!(ended.await.unwrap(), Ended::Not(why));
     assert!(!here.folder.join("starts").exists());
+    // Nor does a check that passed it all the same count, as one begun on another file could.
+    let passed = knows.invent(&program, "2.1.355");
+    assert!(knows.passed(&program).is_none() && !knows.holds(&passed));
     here.update("# another file");
     assert_eq!(knows.refused(&program), None);
 }

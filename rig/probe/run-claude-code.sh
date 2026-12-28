@@ -196,7 +196,9 @@ kill "$decoy"
 rmdir "$TMPDIR/hyperme-contract-on-purpose"
 
 # Whose key: written down for a person to read. A line that says DIFFERS is brought back before
-# anything is built on it (R-3a), and so is one that says NOT COMPARED or has no answer.
+# anything is built on it (R-3a), and so is one that says NOT COMPARED or has no answer. "stopped
+# first" is HyperMe's own doing: the start named no account, or another than the card, and nothing was
+# asked of the model.
 {
   echo "| Signed in with | What was found |"
   echo "| --- | --- |"
