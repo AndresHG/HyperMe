@@ -9992,7 +9992,7 @@ deep_folders() {
 # AC-19: Privacy says what a deep task gives to Claude Code while the switch is on, and has no such line
 # once it is off.
 deep_privacy_shows() { settings_place privacy "!!document.querySelector('#privacy.on')"; }
-deep_privacy_has() { [ "$(js home "return document.querySelector('#privacy-deep-tasks')?.innerText.includes('through it to Anthropic, under your own account') ?? false")" = true ]; }
+deep_privacy_has() { [ "$(js home "return document.querySelector('#privacy-deep-tasks')?.innerText.includes('Up to the last three messages of the email thread') ?? false")" = true ]; }
 deep_privacy_has_not() { [ "$(js home "return !!document.querySelector('#privacy.on') && !document.querySelector('#privacy-deep-tasks')")" = true ]; }
 deep_privacy_line() {
   local why=""

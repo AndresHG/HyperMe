@@ -51,8 +51,9 @@
 <section id="deep-tasks" class:on>
   <h1>Deep tasks</h1>
   <p class="lead">
-    A deep task gives one email, and what it needs to answer it, to your own Claude Code. It can read the folders you add here, your Claude Code tools and
-    the web. It can't change files or send anything.
+    A deep task gives up to the last three messages of an email thread, your name, and what it needs to answer, to your own Claude Code. Each task can read
+    the folder chosen on its card, your Claude Code tools and the web. HyperMe refuses commands, changes to files, and tools whose name says they send or
+    change something. Your tool servers start with the task, and HyperMe can't see what they do by themselves.
   </p>
   <p class="lead">
     What it reads goes to Anthropic through your own account and counts towards your plan or key. Claude Code keeps the conversation on this Mac. If your
@@ -71,8 +72,8 @@
       </div>
     </div>
     <p class="lead">
-      Deep tasks use the account your Claude Code is signed in with. A key in your Terminal isn't used. Before you press Enter, the card says what Claude
-      Code tells HyperMe about it.
+      Deep tasks use the account your Claude Code is signed in with. A key in your Terminal isn't used. Before the task starts, its card says whether
+      Claude Code reports a plan or a key. HyperMe can't tell one plan, or one key, from another.
     </p>
   </div>
 
