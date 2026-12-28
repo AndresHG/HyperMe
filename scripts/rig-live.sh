@@ -2647,6 +2647,8 @@ meet_keys() {
 }
 # shellcheck disable=SC2329 # called through until_n
 meet_no_card() { meet_is '.card == null'; }
+# The morning card is up from a workday's start after 06:00, and takes the first ↵ (run 52231362934).
+no_start_card() { clear_pill; until_n 5 card_gone || say "#   run 2l: a card of the start is still shown 5 s after it was dismissed"; }
 meet_scenario() { # <name> [more]
   echo "data_dir = \"$meet_dir/$1/data\"
 logs_dir = \"$meet_dir/$1/logs\"
@@ -2665,6 +2667,7 @@ if HYPERME_NO_WALKTHROUGH=1 start_app meeting-card "$(meet_scenario card)"; then
   d="$meet_dir/card"
   echo yes > "$d/started"
   sleep "$SETTLED_S" # #1221
+  no_start_card
   "$gesture" move 5 5
   front
 
@@ -2741,6 +2744,7 @@ if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app meeting-sign "
   d="$meet_dir/sign"
   echo yes > "$d/started"
   sleep "$SETTLED_S" # #1221
+  no_start_card
   "$gesture" move 5 5
   front
   if meet_sign_gone; then echo yes > "$d/sign-none"; fi
