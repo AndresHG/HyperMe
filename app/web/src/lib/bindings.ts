@@ -159,14 +159,14 @@ export const commands = {
 	/**  How many facts wait, for Home's line and its dot (R-122). */
 	knowledgeWaiting: (options?: InvokeOptions) => __TAURI_INVOKE<number>("knowledge_waiting", undefined, options),
 	/**  What waits, all of it, and the newest `limit` of what was learned, with these words in them. */
-	knowledgeView: (query: string, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<KnowledgeView>("knowledge_view", { query, limit }, options),
-	knowledgeAnswer: (seen: SeenFact, answer: RowAnswer, options?: InvokeOptions) => __TAURI_INVOKE<ClickDid>("knowledge_answer", { seen, answer }, options),
+	knowledgeView: (query: string, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<KnowledgeView_Serialize>("knowledge_view", { query, limit }, options),
+	knowledgeAnswer: (seen: SeenFact_Deserialize, answer: RowAnswer, options?: InvokeOptions) => __TAURI_INVOKE<ClickDid_Serialize>("knowledge_answer", { seen, answer }, options),
 	/**  How many got the yes. */
-	knowledgeKeepAll: (seen: SeenFact[], options?: InvokeOptions) => __TAURI_INVOKE<number>("knowledge_keep_all", { seen }, options),
-	knowledgeAct: (seen: SeenFact, act: FactAct, options?: InvokeOptions) => __TAURI_INVOKE<ClickDid>("knowledge_act", { seen, act }, options),
+	knowledgeKeepAll: (seen: SeenFact_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<number>("knowledge_keep_all", { seen }, options),
+	knowledgeAct: (seen: SeenFact_Deserialize, act: FactAct_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ClickDid_Serialize>("knowledge_act", { seen, act }, options),
 	/**  Two that do not agree: `right` is, or both are. */
-	knowledgeChoose: (right: SeenFact, other: SeenFact, both: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ClickDid>("knowledge_choose", { right, other, both }, options),
-	knowledgeTakeBack: (undo: number, options?: InvokeOptions) => __TAURI_INVOKE<ClickDid>("knowledge_take_back", { undo }, options),
+	knowledgeChoose: (right: SeenFact_Deserialize, other: SeenFact_Deserialize, both: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ClickDid_Serialize>("knowledge_choose", { right, other, both }, options),
+	knowledgeTakeBack: (undo: number, options?: InvokeOptions) => __TAURI_INVOKE<ClickDid_Serialize>("knowledge_take_back", { undo }, options),
 	/**  The page was left. */
 	knowledgeLeft: (options?: InvokeOptions) => __TAURI_INVOKE<null>("knowledge_left", undefined, options),
 	/**  Show in Finder. It makes no folder (R-113). */
@@ -1203,7 +1203,15 @@ export type ChoiceView = {
 	deny: boolean,
 };
 
-export type ClickDid = {
+export type ClickDid = ClickDid_Serialize | ClickDid_Deserialize;
+
+export type ClickDid_Deserialize = {
+	what: ClickEnd,
+	undo?: number | null,
+	left: string[],
+};
+
+export type ClickDid_Serialize = {
 	what: ClickEnd,
 	undo: number | null,
 	left: string[],
@@ -2277,10 +2285,26 @@ export type EventRow_Serialize = {
 	link_text: string | null,
 };
 
-export type FactAct = { act: "undo" } | { act: "wrong" } | { act: "link"; said: string; was: string | null; to: string | null } | { act: "not_private" };
+export type FactAct = FactAct_Serialize | FactAct_Deserialize;
+
+export type FactAct_Deserialize = { act: "undo" } | { act: "wrong" } | { act: "link"; said: string; was?: string | null; to?: string | null } | { act: "not_private" };
+
+export type FactAct_Serialize = { act: "undo" } | { act: "wrong" } | { act: "link"; said: string; was: string | null; to: string | null } | { act: "not_private" };
 
 /**  A name in the words, and the page it leads to. */
-export type FactName = {
+export type FactName = FactName_Serialize | FactName_Deserialize;
+
+/**  A name in the words, and the page it leads to. */
+export type FactName_Deserialize = {
+	said: string,
+	/**  `None` when it leads nowhere yet. */
+	page?: KnownPage | null,
+	/**  The words that settled it. */
+	why?: string | null,
+};
+
+/**  A name in the words, and the page it leads to. */
+export type FactName_Serialize = {
 	said: string,
 	/**  `None` when it leads nowhere yet. */
 	page: KnownPage | null,
@@ -2289,8 +2313,22 @@ export type FactName = {
 };
 
 /**  One of two that do not agree. */
-export type FactSide = {
-	seen: SeenFact,
+export type FactSide = FactSide_Serialize | FactSide_Deserialize;
+
+/**  One of two that do not agree. */
+export type FactSide_Deserialize = {
+	seen: SeenFact_Deserialize,
+	page: string,
+	/**  The exact words it comes from; none for what the user told Hyper. */
+	said?: string | null,
+	dates?: string | null,
+	told: boolean,
+	source?: FactSource | null,
+};
+
+/**  One of two that do not agree. */
+export type FactSide_Serialize = {
+	seen: SeenFact_Serialize,
 	page: string,
 	/**  The exact words it comes from; none for what the user told Hyper. */
 	said: string | null,
@@ -2599,11 +2637,25 @@ export type KeysView = {
 	cleanup: boolean,
 };
 
-export type KnowledgeView = {
+export type KnowledgeView = KnowledgeView_Serialize | KnowledgeView_Deserialize;
+
+export type KnowledgeView_Deserialize = {
+	closed?: string | null,
+	waiting: WaitingFact_Deserialize[],
+	disagree: ([FactSide_Deserialize, FactSide_Deserialize])[],
+	learned: LearnedFact_Deserialize[],
+	/**  There are more learned facts than these. */
+	more: boolean,
+	pages: KnownPage[],
+	unread: number,
+	missing: string[],
+};
+
+export type KnowledgeView_Serialize = {
 	closed: string | null,
-	waiting: WaitingFact[],
-	disagree: [FactSide, FactSide][],
-	learned: LearnedFact[],
+	waiting: WaitingFact_Serialize[],
+	disagree: ([FactSide_Serialize, FactSide_Serialize])[],
+	learned: LearnedFact_Serialize[],
 	/**  There are more learned facts than these. */
 	more: boolean,
 	pages: KnownPage[],
@@ -2634,8 +2686,26 @@ export type Learned = {
 	heard: string,
 };
 
-export type LearnedFact = {
-	seen: SeenFact,
+export type LearnedFact = LearnedFact_Serialize | LearnedFact_Deserialize;
+
+export type LearnedFact_Deserialize = {
+	seen: SeenFact_Deserialize,
+	at_ms: number,
+	page: string,
+	/**  `current`, `replaced` or `wrong`. */
+	state: string,
+	private: boolean,
+	stays_out: boolean,
+	said: string,
+	/**  `None` when the user told Hyper. */
+	source?: FactSource | null,
+	chat?: number | null,
+	names: FactName_Deserialize[],
+	replaced?: string | null,
+};
+
+export type LearnedFact_Serialize = {
+	seen: SeenFact_Serialize,
 	at_ms: number,
 	page: string,
 	/**  `current`, `replaced` or `wrong`. */
@@ -2646,7 +2716,7 @@ export type LearnedFact = {
 	/**  `None` when the user told Hyper. */
 	source: FactSource | null,
 	chat: number | null,
-	names: FactName[],
+	names: FactName_Serialize[],
 	replaced: string | null,
 };
 
@@ -3310,7 +3380,19 @@ export type Section = {
 };
 
 /**  What the user saw of a row when they clicked. */
-export type SeenFact = {
+export type SeenFact = SeenFact_Serialize | SeenFact_Deserialize;
+
+/**  What the user saw of a row when they clicked. */
+export type SeenFact_Deserialize = {
+	fact: string,
+	words: string,
+	page?: string | null,
+	ends?: string | null,
+	against?: string | null,
+};
+
+/**  What the user saw of a row when they clicked. */
+export type SeenFact_Serialize = {
 	fact: string,
 	words: string,
 	page: string | null,
@@ -3821,8 +3903,20 @@ export type UndoOutcome = "undone" |
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };
 
-export type WaitingFact = {
-	seen: SeenFact,
+export type WaitingFact = WaitingFact_Serialize | WaitingFact_Deserialize;
+
+export type WaitingFact_Deserialize = {
+	seen: SeenFact_Deserialize,
+	page?: string | null,
+	said: string,
+	source: FactSource,
+	asks: RowAsks,
+	private: boolean,
+	of_you: boolean,
+};
+
+export type WaitingFact_Serialize = {
+	seen: SeenFact_Serialize,
 	page: string | null,
 	said: string,
 	source: FactSource,

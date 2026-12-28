@@ -33,8 +33,11 @@
   };
 
   type Item = { key: string; row: WaitingFact; two?: undefined } | { key: string; two: [FactSide, FactSide]; row?: undefined };
-  /** What a click did; `item` and `at` when its row left the list and still shows here. */
-  type Note = { text: string; undo: number | null; item?: Item; at: number };
+  // Nothing was done: an earlier click on the same row can still be taken back.
+  const NOTHING: ClickDid['what'][] = ['owes_nothing', 'changed', 'no_history', 'off'];
+  /** What a click did. With `item` it was on a waiting row, and shows there, at `at`, after the row has
+   *  left the list; without, on a learned one. `late`: it goes once the fact is on its page. */
+  type Note = { text: string; undo: number | null; item?: Item; at: number; late?: boolean };
 
   let view = $state<KnowledgeView | null>(null);
   let query = $state('');
@@ -42,6 +45,8 @@
   let all = $state(false);
   let error = $state('');
   let kept = $state('');
+  // What a click did when its row is no longer there to say it.
+  let top = $state('');
   let busy = $state(false);
   let notes = $state<Record<string, Note>>({});
   let openId = $state<string | null>(null);
@@ -84,7 +89,12 @@
       error = '';
       // What was kept and is on its page now shows below, with its own Undo.
       for (const [key, note] of Object.entries(notes)) {
-        if (note.item && note.undo === null && read.learned.some((f) => f.seen.fact === key)) delete notes[key];
+        const there = read.learned.some((f) => f.seen.fact === key);
+        if (note.late && there) delete notes[key];
+        if (!note.item && !there && !query.trim()) {
+          top = note.text;
+          delete notes[key];
+        }
       }
       // The open fact went away: it was taken back, or its page changed.
       if (openId && !read.learned.some((f) => f.seen.fact === openId)) openId = null;
@@ -94,12 +104,13 @@
   }
 
   /** Runs a click, reads the list again and says on the row what was done. */
-  async function click(key: string, done: string, act: () => Promise<ClickDid>, more = done) {
+  async function click(key: string, waits: boolean, done: string, act: () => Promise<ClickDid>, more = done) {
     if (busy) return;
     busy = true;
-    kept = '';
+    kept = top = '';
     const at = items.findIndex((i) => i.key === key);
-    const item = notes[key]?.item ?? waiting.find((i) => i.key === key);
+    const item = waits ? items[at] : undefined;
+    const before = notes[key] && !notes[key].item === !waits ? notes[key].undo : null;
     try {
       const did = await act();
       const left = did.left.length ? `It may still stand on: ${did.left.join(', ')}` : '';
@@ -107,7 +118,7 @@
       const text = [said, left].filter(Boolean).join('. ');
       // What was simply done, and cannot be taken back here, shows below as learned.
       if (did.what === 'done' && did.undo === null && !left) delete notes[key];
-      else notes[key] = { text, undo: did.undo, item, at: Math.max(at, 0) };
+      else notes[key] = { text, undo: did.undo ?? (NOTHING.includes(did.what) ? before : null), item, at: Math.max(at, 0), late: did.what === 'not_yet' };
       picking = null;
       await load();
       changed();
@@ -126,15 +137,16 @@
   }
 
   const answer = (row: WaitingFact, done: string, say: RowAnswer, more?: string) =>
-    click(row.seen.fact, done, () => commands.knowledgeAnswer(row.seen, say), more);
-  const act = (fact: LearnedFact, done: string, what: FactAct) => click(fact.seen.fact, done, () => commands.knowledgeAct(fact.seen, what));
+    click(row.seen.fact, true, done, () => commands.knowledgeAnswer(row.seen, say), more);
+  const act = (fact: LearnedFact, done: string, what: FactAct) => click(fact.seen.fact, false, done, () => commands.knowledgeAct(fact.seen, what));
   const choose = (two: [FactSide, FactSide], right: 0 | 1, both: boolean) =>
-    click(twoKey(two), both ? 'Kept both' : `“${two[right].seen.words}” is right`, () => commands.knowledgeChoose(two[right].seen, two[right === 0 ? 1 : 0].seen, both));
+    click(twoKey(two), true, both ? 'Kept both' : `“${two[right].seen.words}” is right`, () => commands.knowledgeChoose(two[right].seen, two[right === 0 ? 1 : 0].seen, both));
 
   async function takeBack(key: string) {
     const note = notes[key];
     if (busy || !note || note.undo === null) return;
     busy = true;
+    top = '';
     try {
       const did = await commands.knowledgeTakeBack(note.undo);
       // Not taken back everywhere, or not now: it can be pressed again (R-111).
@@ -241,6 +253,7 @@
     </label>
   </header>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if top}<p class="lead line" role="status">{top}</p>{/if}
   {#if view}
     {#if view.closed}
       <p class="closed" id="knowledge-closed" role="alert"><span>{view.closed}</span><Button size="small" onclick={() => commands.knowledgeReveal().catch((e) => (error = String(e)))}>Show in Finder</Button></p>

@@ -4588,6 +4588,46 @@ test('knowledge-fact', async ({ page }) => {
   await expect(sheet).toHaveCount(0);
 });
 
+// R-111: a click that did not work, or not everywhere, is always said, whichever row it was on.
+test('knowledge-says-where', async ({ page }) => {
+  await mockKnowledge(page);
+  await open(page, 'home.html#knowledge', { width: 900, height: 600 });
+  const rows = page.locator('#knowledge-waiting .row.top');
+  const learned = (key) => page.locator(`.press[data-key="${key}"]`);
+  const says = (what) => page.evaluate((what) => (window.__knowledgeSays = what), what);
+  // Kept, and on its page: both rows of the fact are on screen.
+  await page.evaluate(() => {
+    const [w] = window.__knowledge.waiting.filter((w) => w.seen.fact === 'w2');
+    window.__knowledge.learned.unshift({ ...window.__knowledge.learned[0], seen: { ...w.seen, page: 'alex1' }, names: [] });
+  });
+  await rows.nth(1).getByRole('button', { name: 'Alex Example, Acme' }).click();
+  await expect(rows.nth(1)).toContainText('Kept, on the page of Alex Example');
+  await expect(learned('w2')).toBeVisible();
+  // Undo there, after its line was edited: said on that row, and it stays.
+  await says({ knowledge_act: { what: 'changed', undo: null, left: [] } });
+  await learned('w2').getByRole('button', { name: 'Undo' }).click();
+  await expect(learned('w2').getByRole('status')).toHaveText('It changed meanwhile');
+  // Taken back, but for a page that cannot be read: its row is gone, so the page says it.
+  await page.evaluate(() => {
+    window.__mockOverrides.knowledge_act = ({ seen }) => {
+      window.__knowledge.learned = window.__knowledge.learned.filter((f) => f.seen.fact !== seen.fact);
+      return { what: 'done', undo: null, left: ['Acme'] };
+    };
+  });
+  await learned('l1').getByRole('button', { name: 'Undo' }).click();
+  await expect(learned('l1')).toHaveCount(0);
+  await expect(page.locator('#page-knowledge > [role="status"]')).toHaveText('Taken back. It may still stand on: Acme');
+  // "Which Alex?" answered, then a Keep that did nothing: the answer can still be taken back.
+  const kept = page.locator('[data-key="w3"]');
+  await says({ knowledge_answer: { what: 'asks_more', undo: 7, left: [] } });
+  await kept.getByRole('button', { name: 'Keep as private' }).click();
+  await expect(kept.getByRole('button', { name: 'Undo' })).toBeVisible();
+  await says({ knowledge_answer: { what: 'no_history', undo: null, left: [] } });
+  await kept.getByRole('button', { name: 'Keep as private' }).click();
+  await expect(kept.getByRole('status')).toContainText('History cannot be read, so nothing was kept');
+  await expect(kept.getByRole('button', { name: 'Undo' })).toBeVisible();
+});
+
 // The smallest Home, with long words; and an error is said in the open fact, not behind it.
 test('knowledge-small', async ({ page }) => {
   await mockKnowledge(page);

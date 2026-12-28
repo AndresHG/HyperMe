@@ -31,7 +31,14 @@ pub struct SeenFact {
     against: Option<String>,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize, specta::Type)]
+/// No word of a fact is printed (R-79).
+impl std::fmt::Debug for SeenFact {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SeenFact").finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum PageKind {
     Person,
