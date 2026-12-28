@@ -288,7 +288,8 @@ live_recording() { meet_is '.recording and .state == "Recording"'; }
 # live_yes: "Start meeting", its card and a yes; live_yes_at is the moment just after the press.
 live_yes() {
   meet start > /dev/null && until_n 10 meet_card_up && meet_answer Transcribe && live_yes_at=$(live_now) && until_n 10 live_recording || return 1
-  task_db "SELECT started_ms FROM meeting" >> "$live_dir/started-ms"
+  # Only for say_unseen: a store that cannot be read now is no missing yes.
+  task_db "SELECT started_ms FROM meeting" >> "$live_dir/started-ms" || true
 }
 live_scenario() {
   echo "data_dir = \"$data_dir\"

@@ -1326,7 +1326,8 @@ say_unseen() {
       say "#   run $1: LOOK: the red sign could not be seen, and no recording's start is known"
     fi
   done < <(grep -F 'the red sign is not on the screen' "$2" 2> /dev/null)
-  if [ "$n" = 0 ]; then say "#   run $1: HyperMe never said that its red sign could not be seen"; fi
+  # With no recording, or no log, there is nothing to say.
+  if [ "$n" = 0 ] && [ -e "$2" ] && grep -q "[0-9]" "$3" 2> /dev/null; then say "#   run $1: HyperMe never said that its red sign could not be seen"; fi
 }
 # recording_sign_verdict <folder>: spec 1293 AC-5 (R-7, R-8), with Hyper hidden: before the yes no sign
 # (sign-none); then, over the fixture's window (window) and over it in full screen (full), the sign is on

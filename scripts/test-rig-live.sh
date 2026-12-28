@@ -2117,7 +2117,7 @@ expect 0 "#1630: the starts of the named checks are the scripts' own" only_wired
 only_by_name() { # <live.yml>
   [ "$(grep -c -- '--only "\$ONLY" ||' "$1")" -eq 1 ] \
     && grep -qF "if: github.event_name == 'workflow_dispatch' && inputs.only != ''" "$1" \
-    && [ "$(grep -c '&& !inputs.only' "$1")" -eq 3 ] && ! grep -q 'run:.*inputs.only' "$1"
+    && [ "$(grep -c '&& !inputs.only' "$1")" -eq 3 ] && [ "$(grep -F '${{ inputs.only' "$1")" = '          ONLY: ${{ inputs.only }}' ]
 }
 expect 0 "#1630: the workflow runs named checks by hand only, apart from the night" only_by_name "$wf"
 # R-7: when the sign could not be seen, by the times of HyperMe's own log.
@@ -2135,6 +2135,23 @@ expect 0 "1293 R-7: a sign not seen yet is told apart from one lost" unseen_said
 expect 0 "1293 R-7: a sign lost during a recording is named" unseen_said 5000 "1062 90000" "LOOK: the red sign could not be seen 3938 ms after"
 expect 0 "1293 R-7: one with no recording known is named" unseen_said 5000 "" "LOOK: the red sign could not be seen, and no"
 expect 0 "1293 R-7: a log without the line says so" unseen_said none "1062" "never said"
+expect 1 "1293 R-7: with no recording nothing is said" unseen_said none "" "never said"
+yes_without_store() (
+  live_dir="$scratch/yes"
+  mkdir -p "$live_dir"
+  # shellcheck disable=SC2329 # called by live_yes
+  meet() { :; }
+  # shellcheck disable=SC2329 # called by live_yes
+  meet_answer() { :; }
+  # shellcheck disable=SC2329 # called by live_yes
+  live_now() { echo 1; }
+  # shellcheck disable=SC2329 # called by live_yes
+  until_n() { :; }
+  # shellcheck disable=SC2329 # called by live_yes
+  task_db() { return 1; }
+  live_yes
+)
+expect 0 "#1630: a store that cannot be read does not undo a yes" yes_without_store
 # What the two runs of one check use of rig-live.sh is defined before they leave it.
 alone_defined() {
   local branch name line kind used late=""
