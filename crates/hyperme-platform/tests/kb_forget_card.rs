@@ -15,7 +15,7 @@ use hyperme_core::config::FromQuestions;
 use hyperme_core::samples::{SampleFacts, Samples};
 use hyperme_core::schedule::Zone;
 use hyperme_core::tasks::{NewTask, Source, TaskStore};
-use hyperme_core::traits::{Error, History};
+use hyperme_core::traits::{EditRecord, Error, History};
 use hyperme_platform::forgetting::card::{self, Card, End, Part};
 use hyperme_platform::forgetting::everywhere::{Item, Open, Places};
 use hyperme_platform::history::{CommandOutcome, NewCommand, SqliteHistory};
@@ -44,6 +44,8 @@ struct Desk {
     last: Mutex<Option<String>>,
     /// A command's card is on screen.
     command: AtomicBool,
+    /// A command that comes after the first time it is asked.
+    comes_late: AtomicBool,
     deep: AtomicBool,
     /// How often the other places were opened, and what was said to be gone.
     opened: AtomicU32,
@@ -103,8 +105,11 @@ impl Open for Desk {
 }
 
 impl card::App for Desk {
-    fn command_open(&self) -> bool {
-        self.command.load(Relaxed)
+    fn in_the_way(&self) -> Option<&'static str> {
+        let is = self.command.load(Relaxed);
+        self.command
+            .fetch_or(self.comes_late.load(Relaxed), Relaxed);
+        is.then_some("Close the card of your last command first")
     }
     fn deep_projects(&self) -> bool {
         self.deep.load(Relaxed)
@@ -127,6 +132,7 @@ fn desk() -> Desk {
         tasks: SqliteTaskStore::open(&root.join("hyperme.sqlite3")).unwrap(),
         last: Mutex::default(),
         command: AtomicBool::new(false),
+        comes_late: AtomicBool::new(false),
         deep: AtomicBool::new(false),
         opened: AtomicU32::new(0),
         took: Mutex::default(),
@@ -335,6 +341,33 @@ async fn names_every_place() {
     assert!(!whats(&card.stays).contains(&"The chat it came from"));
 }
 
+/// AC-91: of an edit by voice, "Show all" has the text before it and what was asked, which go too.
+#[tokio::test]
+async fn an_edit_is_shown_whole() {
+    let desk = desk();
+    let mut held = Held::default();
+    let (fact, _) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+    let result = format!("Ana {FACT}");
+    let edit = EditRecord {
+        result: &result,
+        transcript: "make it short",
+        language: Some("en"),
+        instruction: "make it short",
+        original: "Ana has been with us for long",
+    };
+    let mut history = desk.mac.0.history.lock().unwrap();
+    let id = history.begin(Some("Notes")).unwrap();
+    history.edited(id, &edit).unwrap();
+    drop(history);
+    let card = card::open(&desk, &mut held, &fact).unwrap();
+    let edit = &card.choices[number_of(&card, "The whole dictation, with its sound")];
+    let all = edit.all.as_deref().unwrap();
+    assert_eq!(
+        all,
+        format!("{result}\n\nmake it short\n\nAna has been with us for long")
+    );
+}
+
 /// AC-92 (R-124).
 #[tokio::test]
 async fn claude_code_threads() {
@@ -462,7 +495,15 @@ async fn no_way_back() {
     assert_eq!(desk.all(), before);
     assert_eq!(desk.last.lock().unwrap().as_deref(), Some(&*spoken));
 
+    // So it is when the command comes while the yes waits for its turn.
+    desk.command.store(false, Relaxed);
+    desk.comes_late.store(true, Relaxed);
+    let no = card::yes(&desk, &mut held, card.number, &[]).unwrap_err();
+    assert_eq!(no.why, "Close the card of your last command first");
+    assert_eq!(desk.all(), before);
+
     // The same card, once the other one is closed.
+    desk.comes_late.store(false, Relaxed);
     desk.command.store(false, Relaxed);
     let all: Vec<_> = (0..card.choices.len()).collect();
     let end = card::yes(&desk, &mut held, card.number, &all).unwrap();
@@ -551,6 +592,20 @@ async fn history_is_free() {
             "---\nid: p{n}\ntype: person\n---\n# Person {n}\n\n## Now\n\n- likes tea (2026-01-01) ^tea{n:0>7}\n"
         );
         std::fs::write(desk.path(&format!("people/Person {n}.md")), page).unwrap();
+    }
+    for n in 0..300 {
+        let facts = SampleFacts {
+            history_id: n,
+            dictated_ms: kb_mac::START + n,
+            ..SampleFacts::default()
+        };
+        let gold = format!("{n} {}", "some words of the day ".repeat(20));
+        let saved = desk
+            .samples
+            .lock()
+            .unwrap()
+            .save(&facts, &[7; 48_000], &gold);
+        saved.unwrap();
     }
     for n in 0..5000 {
         desk.dictated(&format!("{n} {}", "some words of the day ".repeat(20)), 0);

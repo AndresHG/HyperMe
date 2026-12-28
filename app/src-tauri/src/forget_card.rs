@@ -132,8 +132,11 @@ impl Open for Here {
 }
 
 impl App for Here {
-    fn command_open(&self) -> bool {
-        runtime::command_on_screen(&self.0) || crate::voice_commands::writes_a_row()
+    fn in_the_way(&self) -> Option<&'static str> {
+        if runtime::command_on_screen(&self.0) || crate::voice_commands::any_alive() {
+            return Some("Close the card of your last command first");
+        }
+        runtime::dictation_busy(&self.0).then_some("Wait until your dictation ends")
     }
 
     /// A settings file that cannot be read may have one.
@@ -151,6 +154,8 @@ impl App for Here {
         if let Err(why) = runtime::with_history_mut(app, |_| Ok(())) {
             tracing::warn!("the traces of what was forgotten: {why}");
         }
+        // An open History or panel, whatever went: its trace may have.
+        crate::home::emit_changed(app);
         let any = |is: fn(&Item) -> bool| all.iter().any(is);
         if any(|item| matches!(item, Item::Question(_))) {
             crate::mail_summary::prune(app);

@@ -547,6 +547,7 @@ mod app {
             retry_of: None,
             account: None,
             again: None,
+            alive: crate::voice_commands::Alive::default(),
         };
         let (step, card) = planned(app, choice(thread), said);
         crate::runtime::command_from_box(app, step, card);
@@ -1151,6 +1152,7 @@ mod tests {
             retry_of: None,
             account: None,
             again: None,
+            alive: crate::voice_commands::Alive::default(),
         }
     }
 

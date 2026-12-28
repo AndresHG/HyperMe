@@ -6119,14 +6119,12 @@ pub fn with_history<T>(
 pub fn menu_action(app: &AppHandle, id: &str) {
     match id {
         "paste-last" | "copy-last" => {
-            let text = {
-                let shared = lock(app);
-                let inner = shared
-                    .history
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                inner.last_text()
-            };
+            // The app's lock is let go of first: Forget may be holding History's (spec 12, R-131).
+            let history = lock(app).history.clone();
+            let text = history
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .last_text();
             let Some(text) = text else {
                 set_status(app, "No dictation yet");
                 return;

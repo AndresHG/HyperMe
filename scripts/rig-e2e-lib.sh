@@ -2006,17 +2006,26 @@ forget_open() {
   js home "[...document.querySelectorAll('#knowledge-fact button')].find(b => b.innerText.trim() === 'Forget…')?.click(); return true" > /dev/null
   until_n 10 page_has home "This cannot be undone"
 }
-# AC-96 and AC-97: with the card of "remember" on screen Forget is refused and the fact stays; then,
+# AC-96 and AC-97: with a card of "remember" on screen Forget is refused and the fact stays; then,
 # with all ticked, no file of the app has its word.
 forget_everywhere() {
   local why="" page="people/Alex Example.md" left
   remember_said "Hyper, remember that Alex Example $FORGET_FACT"
   if ! until_n 15 known_has "$page" "- $FORGET_FACT" || ! until_n 5 page_has pill "Remembered"; then
     why="it was not remembered: $(pill_text)"
-  elif ! open_home home || ! forget_open; then
+  elif [ -z "$(forget_kept)" ]; then
+    why="its word is in no file before Forget, so the files are not where this test looks"
+  fi
+  clear_pill
+  if [ -n "$why" ]; then
+    report forget_everywhere "$why"
+    return
+  fi
+  # The other command comes when Forget's card is open already: its own card stays about ten seconds.
+  if ! open_home home || ! forget_open; then
     why="no card of Forget: $(js home 'return document.body.innerText.slice(0, 300)')"
-  elif ! page_has pill "Remembered"; then
-    why="the card of remember went before Forget was pressed"
+  elif remember_said "Hyper, remember that Alex Example prefers a call"; ! until_n 15 page_has pill "Remembered"; then
+    why="no card of remember over Forget's: $(pill_text)"
   elif ! forget_press Forget || ! until_n 10 page_has home "Close the card of your last command first"; then
     why="Forget was not refused with the card of remember on screen: $(js home 'return document.querySelector("#forget")?.innerText')"
   elif ! known_has "$page" "$FORGET_FACT"; then

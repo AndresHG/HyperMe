@@ -85,6 +85,39 @@ pub struct Said {
     /// The command as said, with the selected text it left out, while a card offers to include
     /// it (#1567, [`offer_text`]): in memory only, gone with that card, never in a row or a trace.
     pub again: Option<Box<Command>>,
+    pub alive: Alive,
+}
+
+/// One for each [`Said`] there is: on a card, on its way from one to the next or being written to
+/// the log. While there is any, its words may still reach the log, so Forget waits (spec 12,
+/// `forget.md`, R-130).
+#[derive(Debug)]
+pub struct Alive(());
+
+static ALIVE: AtomicUsize = AtomicUsize::new(0);
+
+impl Default for Alive {
+    fn default() -> Self {
+        ALIVE.fetch_add(1, Ordering::SeqCst);
+        Self(())
+    }
+}
+
+impl Clone for Alive {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl Drop for Alive {
+    fn drop(&mut self) {
+        ALIVE.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The words of a command are held somewhere, and may still be written to its log.
+pub fn any_alive() -> bool {
+    ALIVE.load(Ordering::SeqCst) > 0
 }
 
 impl Said {
@@ -118,6 +151,7 @@ impl Said {
             retry_of: None,
             account: None,
             again: None,
+            alive: Alive::default(),
         }
     }
 
@@ -216,14 +250,6 @@ pub(crate) fn log_row(
     }
 }
 
-/// How many commands have ended and are not in the log yet.
-static ROWS: AtomicUsize = AtomicUsize::new(0);
-
-/// A command that ended is being written to the log, with its words.
-pub fn writes_a_row() -> bool {
-    ROWS.load(Ordering::SeqCst) > 0
-}
-
 /// The one point where a command ends, whatever ended it (#231, #284): one call writes its
 /// command log row and adds it to the usage totals (`SqliteHistory::log_command`), on a
 /// blocking thread, never on the engine's task. With history off the store keeps only the
@@ -231,7 +257,7 @@ pub fn writes_a_row() -> bool {
 pub fn ended(app: &AppHandle, end: End, said: &Said, undo: Option<Undo>) {
     let row = log_row(end, said, undo);
     let app = app.clone();
-    ROWS.fetch_add(1, Ordering::SeqCst);
+    let alive = said.alive.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // Only the write holds the history lock: no trace cleanup (nothing is deleted), as the
         // usage totals do (PR 343), so the next key-down waits at most for this one insert.
@@ -240,7 +266,7 @@ pub fn ended(app: &AppHandle, end: End, said: &Said, undo: Option<Undo>) {
             // The message only: it never holds the words.
             Err(why) => tracing::warn!("command log: {why}"),
         }
-        ROWS.fetch_sub(1, Ordering::SeqCst);
+        drop(alive);
     });
 }
 
@@ -3430,6 +3456,7 @@ pub(crate) mod tests {
             retry_of: None,
             account: None,
             again: None,
+            alive: Alive::default(),
         }
     }
 

@@ -15,7 +15,7 @@ use crate::sample_store::SampleStore;
 use crate::task_store::SqliteTaskStore;
 
 /// The other places that may hold the words.
-#[derive(Debug)]
+#[expect(missing_debug_implementations, reason = "`last` has the user's words")]
 pub struct Places<'a> {
     pub history: &'a mut SqliteHistory,
     pub samples: &'a mut SampleStore,
@@ -181,6 +181,10 @@ fn copy(row: &Row, words: Vec<String>, at: &str, item: fn(i64) -> Item) -> Optio
     if row.table == "dictations" {
         // What was heard is much the same as what was typed.
         all.truncate(1);
+        // Of an edit by voice, what was asked and the text before it go too.
+        let edit = ["instruction", "original"];
+        all.extend(edit.iter().filter_map(|name| row.text(name)));
+        all.retain(|text| !text.is_empty());
     }
     let sound = row
         .number("audio_bytes")

@@ -20,9 +20,9 @@ use crate::remembering::{Why, file};
 
 /// What the app gives.
 pub trait App: crate::questions::App + Open {
-    /// A command's card is on screen or its row is being written: a fact just told is written there
-    /// only when its card goes.
-    fn command_open(&self) -> bool;
+    /// What may still write the words down after the yes, as what the user has to do first: a command,
+    /// whose words reach the log only when its card goes, or a dictation that has not ended.
+    fn in_the_way(&self) -> Option<&'static str>;
     /// The settings have a project for deep tasks, with their switch on or off (R-124).
     fn deep_projects(&self) -> bool;
     /// A question is about to go: an answer that is being written is stopped.
@@ -207,13 +207,13 @@ fn make(app: &impl App, held: &mut Held, fact: &str, again: bool) -> Result<Card
 /// The user's yes to card `number`, with the choices they ticked.
 pub fn yes(app: &impl App, held: &mut Held, number: u32, ticked: &[usize]) -> Result<End, No> {
     // Read before any place is open: it is the app's own state (R-131).
-    if app.command_open() {
-        return Err(No::because("Close the card of your last command first"));
+    if let Some(why) = app.in_the_way() {
+        return Err(No::because(why));
     }
     let Some(card) = held.card.take_if(|card| card.number == number) else {
         return Err(No::because("This card is not open any more"));
     };
-    let OnScreen { shown, about, .. } = card;
+    let OnScreen { shown, about, .. } = &card;
     let ticked: BTreeSet<_> = ticked.iter().collect();
     let chosen: Option<Vec<_>> = ticked.iter().map(|n| shown.may_go.get(**n)).collect();
     let Some(chosen) = chosen else {
@@ -226,15 +226,26 @@ pub fn yes(app: &impl App, held: &mut Held, number: u32, ticked: &[usize]) -> Re
     let fact = &shown.plan.forgot.fact;
     let now = Now::of(app);
     let done = turn(app, |store, folder| {
-        let done = everywhere::forget(folder, store, app, &shown, &items, now.moment());
+        // Again: the turn may have been long in coming.
+        if let Some(why) = app.in_the_way() {
+            return Ok(Err(why));
+        }
+        let done = everywhere::forget(folder, store, app, shown, &items, now.moment());
         // Read again and not supposed.
         let learned = learned::list(folder).ok();
         let learned = learned.map(|rows| rows.iter().any(|row| row.fact == *fact));
         let pages = still_on(folder, fact);
-        Ok((done, learned, pages))
+        Ok(Ok((done, learned, pages)))
     });
     let done = done.and_then(|done| done.ok_or_else(not_there));
-    let (done, learned, pages) = done.map_err(|why| No::because(why.to_string()))?;
+    let done = done.map_err(|why| No::because(why.to_string()))?;
+    let (done, learned, pages) = match done {
+        Ok(done) => done,
+        Err(why) => {
+            held.card = Some(card);
+            return Err(No::because(why));
+        }
+    };
     let part = |found: &Found| one(app, found);
     let gone = match &done {
         Err(Stop::Changed) => return make(app, held, fact, true).map(End::Again),
@@ -286,8 +297,8 @@ pub fn yes(app: &impl App, held: &mut Held, number: u32, ticked: &[usize]) -> Re
     for page in &shown.plan.missing {
         add(format!("The page of {page}, if it comes back"), None);
     }
-    if let Some(source) = about.source {
-        add(source.what, source.day);
+    if let Some(source) = &about.source {
+        add(source.what.clone(), source.day.clone());
     }
     // What the folder says now, and what the erasing said of a page that cannot be read.
     for name in left {

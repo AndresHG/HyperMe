@@ -677,6 +677,7 @@ pub fn said(target: &Target) -> Said {
         retry_of: None,
         account: Some(target.account.clone()),
         again: None,
+        alive: crate::voice_commands::Alive::default(),
     }
 }
 

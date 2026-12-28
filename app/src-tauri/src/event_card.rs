@@ -741,6 +741,7 @@ mod tests {
             retry_of: None,
             account: None,
             again: None,
+            alive: crate::voice_commands::Alive::default(),
         }
     }
 
