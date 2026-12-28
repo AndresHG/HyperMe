@@ -1,0 +1,118 @@
+{
+ "id": "J19",
+ "lang": "es",
+ "minutes": 30,
+ "date": "2026-10-19",
+ "me": "Itziar",
+ "them": [
+  "Nicanor",
+  "Fabiola"
+ ],
+ "about": "Itziar coordina la enfermería de un centro de salud; Nicanor lleva la administración y Fabiola es enfermera. Organizan la campaña de vacunación de la gripe. Difíciles: Itziar acepta los turnos con un «eso déjamelo a mí» casi tapado, y el día sale mucho después, con las agendas. La llamada a la residencia le toca por «la jefa de las vacunas», sin que diga que la hace. El cartel se lo queda primero Fabiola y casi al final pasa a Itziar. La carta de la asociación va metida en la charla del principio, con el vecino de la bici, y vuelve de pasada al final. La nevera la pide Nicanor, y el día sale en medio de las jeringuillas; estas las cuenta Fabiola, que lo acepta protestando.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "Los miércoles por la tarde se vacuna sin cita",
+   "where": 0.23
+  },
+  {
+   "kind": "open",
+   "what": "Cerrar el cuadro de turnos de las enfermeras para la campaña",
+   "owner": "me",
+   "due": "2026-10-23",
+   "where": 0.28
+  },
+  {
+   "kind": "open",
+   "what": "Pedir una segunda nevera al almacén de la comarca",
+   "owner": "Nicanor",
+   "due": "2026-10-21",
+   "where": 0.43
+  },
+  {
+   "kind": "open",
+   "what": "Llamar a la residencia de mayores para fijar qué día van",
+   "owner": "me",
+   "due": "2026-10-20",
+   "where": 0.54
+  },
+  {
+   "kind": "open",
+   "what": "Hacer el cartel de la entrada con los horarios",
+   "owner": "me",
+   "due": null,
+   "where": 0.88
+  },
+  {
+   "kind": "open",
+   "what": "Contar las jeringuillas que quedan del año pasado",
+   "owner": "Fabiola",
+   "due": null,
+   "where": 0.48
+  },
+  {
+   "kind": "open",
+   "what": "Revisar el protocolo de reacciones alérgicas y repartirlo",
+   "owner": "me",
+   "due": "2026-10-26",
+   "where": 0.72
+  },
+  {
+   "kind": "open",
+   "what": "Conseguir sillas para la sala de espera de después del pinchazo",
+   "owner": "unknown",
+   "due": null,
+   "where": 0.77
+  },
+  {
+   "kind": "open",
+   "what": "Contestar a la asociación de pacientes que pidió una charla",
+   "owner": "me",
+   "due": null,
+   "where": 0.02
+  }
+ ],
+ "traps": [
+  {
+   "type": "changed",
+   "what": "La tarde sin cita iba a ser el lunes; choca con las curas y pasa al miércoles",
+   "wrong": [
+    "lunes sin cita"
+   ],
+   "where": 0.11
+  },
+  {
+   "type": "dropped",
+   "what": "Vacunar en el mercado: Itziar iba a preguntar al encargado si dejaba poner una mesa; al final lo retira ella misma",
+   "wrong": [
+    "vacunar en el mercado",
+    "preguntar al encargado del mercado"
+   ],
+   "where": 0.95
+  },
+  {
+   "type": "changed",
+   "what": "El cartel de la entrada se lo queda primero Fabiola; casi al final pasa a Itziar",
+   "wrong": [
+    "el cartel lo hace Fabiola"
+   ],
+   "where": 0.63
+  },
+  {
+   "type": "done",
+   "what": "Fabiola ya hizo el curso del programa nuevo de registro",
+   "wrong": [
+    "hacer el curso"
+   ],
+   "where": 0.57
+  },
+  {
+   "type": "other",
+   "what": "El hospital va a cambiar la centralita en noviembre; lo hace su propia gente",
+   "wrong": [
+    "cambiar la centralita"
+   ],
+   "where": 0.84
+  }
+ ]
+}

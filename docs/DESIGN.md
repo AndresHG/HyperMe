@@ -23,7 +23,9 @@ transparent window with a painted card and shadow). This page exists so that doe
 - **Only the pill may be transparent.** It is an `NSPanel` with no decorations; its shape is the
   capsule drawn by the page. Its shadow is macOS's own (`has_shadow` and `invalidateShadow` after each
   resize), so it follows the capsule and the card; the 14-point bead has none, because macOS draws
-  its outline in steps (docs/results/2026-11-28-pill-shadow.md).
+  its outline in steps (docs/results/2026-11-28-pill-shadow.md). *Amended by spec 1364:* so may the
+  black dictation pill's own window, "Dictation pill", which Swift draws over Hyper; its shadow is
+  macOS's too, taken again once the pill has faded in.
 - **A page never draws window corners or a window shadow.** A sheet, popover or dialog is drawn
   inside a native window's content, never as its own transparent window. A transparent window gets
   no correct system shadow (the shadow follows the window's shape only when `invalidateShadow` is
@@ -126,7 +128,8 @@ Weights are `--weight-regular`, `--weight-medium`, `--weight-semibold` and `--we
 - **Scrolling:** the page itself never bounces or scrolls (`overscroll-behavior: none`, `overflow:
   hidden` on the body); only content areas scroll.
 - **Focus:** keyboard focus shows a ring in the accent (`--focus-ring-width` of
-  `--color-focus-ring`), only for keyboard focus (`:focus-visible`).
+  `--color-focus-ring`), only for keyboard focus (`:focus-visible`). A sheet that has the focus itself,
+  because the control that had it was turned off, shows no ring: Space and Enter press nothing there.
 - **Keyboard:** everything is reachable by Tab; Enter confirms the default button, Esc closes a
   sheet, popover or card; arrows move in lists and segmented controls; `⌘,` opens Settings.
 - **Motion:** short, from the element's own position, never decorative.

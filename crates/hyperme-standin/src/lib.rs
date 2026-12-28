@@ -9,15 +9,9 @@
 //! keep a record of every request ([`StandIn::record`], R-5, R-6).
 
 #[cfg(all(unix, feature = "contract"))]
-pub mod contract;
-#[cfg(all(unix, feature = "contract"))]
 pub mod fake_agent;
 pub mod github;
 pub mod google;
-#[cfg(all(unix, feature = "contract"))]
-pub mod mcp_program;
-#[cfg(all(unix, feature = "contract"))]
-pub mod model;
 pub mod oauth;
 mod record;
 mod script;
@@ -44,6 +38,10 @@ use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, Stream
 use tokio::net::TcpListener;
 
 pub use google::Seed;
+/// The contract check is a crate of its own, which the app has too; the tests and examples here run
+/// it against the stand-in for Claude Code.
+#[cfg(all(unix, feature = "contract"))]
+pub use hyperme_deep_check::{contract, judged, mcp_program, model, running, trace};
 use record::{Marks, Record};
 pub use script::{Failure, Script};
 use script::{Scripts, Turn};
@@ -601,6 +599,21 @@ impl StandIn {
             .accounts
             .iter_mut()
             .map(|account| account.seed.add_reply(thread, at_ms))
+            .filter(|took| *took)
+            .count()
+    }
+
+    /// Google mode: the event `id` moved in every account's seed that holds it
+    /// ([`Seed::move_event`]); returns how many seeds took it.
+    pub fn move_event(&self, id: &str, start: &str, end: &str) -> usize {
+        let mut seen = self.seen.lock().unwrap();
+        let Some(google) = seen.google.as_mut() else {
+            return 0;
+        };
+        google
+            .accounts
+            .iter_mut()
+            .map(|account| account.seed.move_event(id, start, end))
             .filter(|took| *took)
             .count()
     }

@@ -6,7 +6,6 @@ use hyperme_core::deep::asks::{AskRequest, Asked};
 use hyperme_core::deep::run::{Effect, Guards, Resolve, Step};
 use serde_json::{Value, json};
 
-use super::checked::Checked;
 use super::*;
 
 /// A folder of its own for one test, removed after it.
@@ -453,7 +452,7 @@ async fn an_agent_that_ends_at_once_needs_no_note() {
 /// HyperMe has no right to read it.
 #[tokio::test]
 async fn a_run_works_with_a_servers_file_nobody_can_read() {
-    use hyperme_core::deep::claude::Claude;
+    use hyperme_core::deep::claude::{Claude, SignIn};
     use hyperme_core::deep::policy::RunPolicy;
     use hyperme_core::deep::result::ResultSchema;
     use hyperme_core::deep::run::{Account, Part, RunSpec};
@@ -478,31 +477,34 @@ async fn a_run_works_with_a_servers_file_nobody_can_read() {
     );
     let program = folder.file("claude", &script);
     std::fs::set_permissions(&program, PermissionsExt::from_mode(0o755)).unwrap();
-    let agent = Claude::new(RunSpec {
-        program,
-        version: "2.1.352".to_owned(),
-        account: Account {
-            home: folder.0.clone(),
-            user: "user".to_owned(),
-            language: "en_US.UTF-8".to_owned(),
-            temporary: folder.0.clone(),
+    let agent = Claude::new(
+        RunSpec {
+            program,
+            version: "2.1.352".to_owned(),
+            account: Account {
+                home: folder.0.clone(),
+                user: "user".to_owned(),
+                language: "en_US.UTF-8".to_owned(),
+                temporary: folder.0.clone(),
+            },
+            mcp_config: vec![servers.clone()],
+            project: Default::default(),
+            model: "sonnet".to_owned(),
+            max_usd: 1.0,
+            max_turns: 10,
+            keep_thread: false,
+            schema: ResultSchema::new(json!({
+                "type": "object",
+                "properties": {"body": {"type": "string"}},
+                "required": ["body"],
+                "additionalProperties": false,
+            }))
+            .unwrap(),
+            input: vec![Part::Task("Write a reply.".to_owned())],
+            policy: RunPolicy::new(vec![folder.0.clone()], Default::default(), &[]).unwrap(),
         },
-        mcp_config: vec![servers.clone()],
-        project: Default::default(),
-        model: "sonnet".to_owned(),
-        max_usd: 1.0,
-        max_turns: 10,
-        keep_thread: false,
-        schema: ResultSchema::new(json!({
-            "type": "object",
-            "properties": {"body": {"type": "string"}},
-            "required": ["body"],
-            "additionalProperties": false,
-        }))
-        .unwrap(),
-        input: vec![Part::Task("Write a reply.".to_owned())],
-        policy: RunPolicy::new(vec![folder.0.clone()], Default::default(), &[]).unwrap(),
-    })
+        SignIn::Key,
+    )
     .unwrap();
     let (_say, mut say) = mpsc::channel(1);
     let mut told = Vec::new();
@@ -791,61 +793,6 @@ fn a_downloaded_program_is_known_by_its_mark() {
         assert_eq!(macos_will_ask(&link).unwrap(), asks, "{mark:?}");
     }
     assert!(macos_will_ask(&folder.0.join("none")).is_err());
-}
-
-/// AC-9, R-12: a change to any file of the runner voids the record.
-#[test]
-fn the_record_is_for_every_file_of_the_runner() {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/agent");
-    let mut files = 0;
-    for file in std::fs::read_dir(folder).unwrap() {
-        let name = file.unwrap().file_name().into_string().unwrap();
-        if name != "tests.rs" {
-            let named = format!("include_bytes!(\"{name}\")");
-            assert!(include_str!("checked.rs").contains(&named), "{name}");
-            files += 1;
-        }
-    }
-    assert!(files > 2);
-}
-
-/// AC-9: a program that changed since the check, or a change of HyperMe's own side, is not
-/// checked.
-#[test]
-fn a_record_holds_for_one_program_and_one_policy() {
-    let folder = Folder::new();
-    let record = folder.0.join("checked.json");
-    // Written with one date, so each difference stands alone.
-    let write = |name: &str, text: &str, date: u64| {
-        let path = folder.file(name, text);
-        let file = std::fs::File::options().write(true).open(&path).unwrap();
-        file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(date))
-            .unwrap();
-        path
-    };
-    let first = write("versions/1", "one", 1000);
-    let link = folder.0.join("claude");
-    std::os::unix::fs::symlink(&first, &link).unwrap();
-    let version = |ours| Checked::version_of(&record, &link, ours);
-    assert_eq!(version(7), None, "never checked");
-    let checked = Checked::of(&link, "2.1.352", 7).unwrap();
-    checked.write(&record).unwrap();
-    assert_eq!(version(7).as_deref(), Some("2.1.352"));
-    assert_eq!(version(8), None, "another policy");
-    // An update puts another file behind the link.
-    let second = write("versions/2", "one", 1000);
-    std::fs::remove_file(&link).unwrap();
-    std::os::unix::fs::symlink(&second, &link).unwrap();
-    assert_eq!(version(7), None);
-    std::fs::remove_file(&link).unwrap();
-    std::os::unix::fs::symlink(&first, &link).unwrap();
-    assert_eq!(version(7).as_deref(), Some("2.1.352"));
-    write("versions/1", "two!", 1000);
-    assert_eq!(version(7), None, "another size");
-    write("versions/1", "two", 1001);
-    assert_eq!(version(7), None, "another date");
-    std::fs::write(&record, "{}").unwrap();
-    assert_eq!(version(7), None);
 }
 
 /// AC-50d: links are followed as the disk has them; what cannot be told has no place.

@@ -200,6 +200,11 @@ struct Harness {
 
 impl Harness {
     fn start(at: UtcDateTime, jobs: Vec<Job>) -> Harness {
+        Harness::start_paused(at, jobs, None)
+    }
+
+    /// A start with a pause that began before it.
+    fn start_paused(at: UtcDateTime, jobs: Vec<Job>, paused_until: Option<UtcDateTime>) -> Harness {
         let clock = FakeClock::new(at);
         let (events, events_rx) = mpsc::unbounded_channel();
         let (commands, commands_rx) = mpsc::unbounded_channel();
@@ -227,6 +232,7 @@ impl Harness {
             },
             store: saved.clone(),
             jobs,
+            paused_until,
             commands: commands_rx,
             signals: signals_tx,
         }));
@@ -603,6 +609,39 @@ async fn resuming_shows_the_held_card() {
     h.pass(SignedDuration::minutes(10)).await;
     h.command(Command::Resume).await;
     assert_eq!(h.runs(), vec![("morning".into(), local(FRI, 6, 10))]);
+}
+
+/// Spec 1291, AC-31 (R-61): a restart does not end the pause, and the card it holds is not written
+/// down as shown, so a restart does not lose it either.
+#[tokio::test(start_paused = true)]
+async fn a_pause_and_its_held_card_survive_a_restart() {
+    let until = Some(local(FRI, 7, 0));
+    let h = Harness::start_paused(local(FRI, 6, 10), morning_only(), until);
+    h.send(PresenceEvent::Launched).await;
+    h.send(PresenceEvent::Unlocked).await;
+    h.pass(SignedDuration::minutes(49)).await;
+    assert!(h.runs().is_empty());
+    assert!(h.saved.0.lock().unwrap().is_empty(), "nothing was shown");
+    h.pass(SignedDuration::minutes(2)).await;
+    assert_eq!(h.runs(), vec![("morning".into(), local(FRI, 7, 0))]);
+}
+
+/// Spec 1291, AC-31 (R-61): the morning card of a pause that ends with the Mac locked waits for the
+/// unlock, once.
+#[tokio::test(start_paused = true)]
+async fn a_pause_that_ends_locked_leaves_the_morning_card_for_the_unlock() {
+    let h = Harness::start(local(FRI, 6, 0), morning_only());
+    h.command(Command::Pause {
+        until: local(FRI, 7, 0),
+    })
+    .await;
+    h.send(PresenceEvent::Launched).await;
+    h.send(PresenceEvent::Locked).await;
+    h.pass(SignedDuration::minutes(90)).await;
+    assert!(h.runs().is_empty());
+    h.send(PresenceEvent::Unlocked).await;
+    h.pass(SignedDuration::hours(1)).await;
+    assert_eq!(h.runs(), vec![("morning".into(), local(FRI, 7, 30))]);
 }
 
 // --- Low power -----------------------------------------------------------------------------
@@ -1150,21 +1189,26 @@ async fn a_wake_a_clock_and_a_zone_change_plan_again() {
     assert_eq!(h.runs(), [("task:1".to_owned(), local(THU, 15, 0))]);
 }
 
-/// R-23: while HyperMe is paused, nudges are held and not shown, with no timer of their own; at
-/// its end those still wanted are asked for, and a new plan replaces the old.
+/// Spec 1291, AC-31 (R-61): a moment that comes while alerts are paused is asked for at its time, so
+/// the lists and the mark follow, and the alerts are planned again when the pause ends, so what
+/// waited is said. A new plan replaces the old.
 #[tokio::test(start_paused = true)]
-async fn nudges_are_held_while_paused_and_replaced_by_a_new_plan() {
+async fn the_end_of_a_pause_plans_again() {
     let h = Harness::start(local(THU, 9, 0), Vec::new());
     h.plan(vec![nudge("task:1", local(THU, 9, 30))]).await;
     h.command(Command::Pause {
         until: local(THU, 10, 0),
     })
     .await;
+    let plans = || h.alerts.plans.load(Ordering::SeqCst);
+    let before = plans();
     h.pass(SignedDuration::minutes(59)).await;
-    assert!(h.runs().is_empty(), "held during the pause");
-    assert_eq!(h.clock.wakeups.load(Ordering::SeqCst), 0);
+    assert_eq!(h.runs(), [("task:1".to_owned(), local(THU, 9, 30))]);
+    assert_eq!(plans(), before);
     h.pass(SignedDuration::minutes(2)).await;
-    assert_eq!(h.runs(), [("task:1".to_owned(), local(THU, 10, 0))]);
+    assert_eq!(plans(), before + 1, "at its end");
+    h.command(Command::Resume).await;
+    assert_eq!(plans(), before + 2, "Resume");
 
     h.plan(vec![nudge("task:2", local(THU, 11, 0))]).await;
     h.plan(vec![nudge("task:3", local(THU, 11, 5))]).await;

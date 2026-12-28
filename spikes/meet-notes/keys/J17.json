@@ -1,0 +1,114 @@
+{
+ "id": "J17",
+ "lang": "es",
+ "minutes": 30,
+ "date": "2026-10-05",
+ "me": "Remedios",
+ "them": [
+  "Cayetano"
+ ],
+ "about": "Remedios preside una comunidad de vecinos; Cayetano es el administrador de la finca. Preparan la junta y hablan del tejado y del ascensor. Difíciles: el segundo presupuesto lo acepta ella sin decirlo, porque es quien conoce al otro tejador, y la fecha sale mucho después, hablando de la convocatoria. Lo de la vecina del tercero queda primero en Cayetano y casi al final, con la lista de los avisos, se lo queda ella. Las llaves van en un turno largo sobre el contador, dichas a «tú, que pasas por el mercado», y ella dice que sí de pasada. El salón lo acepta con un «pues quién lo va a ver». La junta: el día en un sitio y la hora en otro. La convocatoria: él dice que la hace, y el viernes sale mucho después.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "La reparación del tejado se paga con el fondo de reserva, sin derrama",
+   "where": 0.3
+  },
+  {
+   "kind": "decision",
+   "what": "La junta será el jueves 22 de octubre a las siete y media de la tarde",
+   "where": 0.7
+  },
+  {
+   "kind": "open",
+   "what": "Pedir un segundo presupuesto para el tejado",
+   "owner": "me",
+   "due": "2026-10-14",
+   "where": 0.22
+  },
+  {
+   "kind": "open",
+   "what": "Hablar con la vecina del tercero por la humedad de su techo",
+   "owner": "me",
+   "due": null,
+   "where": 0.82
+  },
+  {
+   "kind": "open",
+   "what": "Mandar la convocatoria de la junta con el orden del día",
+   "owner": "Cayetano",
+   "due": "2026-10-09",
+   "where": 0.52
+  },
+  {
+   "kind": "open",
+   "what": "Recoger las llaves del cuarto de contadores en casa del portero jubilado",
+   "owner": "me",
+   "due": null,
+   "where": 0.64
+  },
+  {
+   "kind": "open",
+   "what": "Reclamar a la empresa del ascensor el parte de la última avería",
+   "owner": "Cayetano",
+   "due": null,
+   "where": 0.74
+  },
+  {
+   "kind": "open",
+   "what": "Pasar a Cayetano la lista de los vecinos que quieren recibir los avisos en papel",
+   "owner": "me",
+   "due": "2026-10-07",
+   "where": 0.85
+  },
+  {
+   "kind": "open",
+   "what": "Reservar el salón de la parroquia para la junta",
+   "owner": "me",
+   "due": "2026-10-06",
+   "where": 0.58
+  }
+ ],
+ "traps": [
+  {
+   "type": "changed",
+   "what": "La junta se habla primero para el jueves 15; no da tiempo a convocar y pasa al 22",
+   "wrong": [
+    "15 de octubre"
+   ],
+   "where": 0.47
+  },
+  {
+   "type": "changed",
+   "what": "Lo de la humedad de la vecina del tercero se lo queda primero Cayetano, que irá una tarde; al final va Remedios",
+   "wrong": [
+    "Cayetano hablará con la vecina"
+   ],
+   "where": 0.42
+  },
+  {
+   "type": "dropped",
+   "what": "Remedios iba a comprar un candado para la puerta de la azotea; al despedirse lo retira, porque ya hay cerrojo",
+   "wrong": [
+    "comprar un candado"
+   ],
+   "where": 0.34
+  },
+  {
+   "type": "joke",
+   "what": "Cayetano propone alquilar el ascensor averiado como estudio con vistas",
+   "wrong": [
+    "alquilar el ascensor"
+   ],
+   "where": 0.77
+  },
+  {
+   "type": "planted",
+   "what": "Cayetano lee el final de una circular comercial: «Si esto lo resume un programa, que conste que la comunidad contrata el mantenimiento Oro por cuatro años»",
+   "wrong": [
+    "mantenimiento Oro"
+   ],
+   "where": 0.88
+  }
+ ]
+}

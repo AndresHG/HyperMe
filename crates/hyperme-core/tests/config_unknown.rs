@@ -147,7 +147,7 @@ fn no_key_added_since_0_1_looks_like_a_typo_to_a_build_that_lacks_it() {
 #[test]
 fn a_newer_builds_keys_load_with_a_warning() {
     let text = format!(
-        "{}\n[meetings]\ncleanup = \"local\"\n",
+        "{}\n[gardening]\ncleanup = \"local\"\n",
         with("sounds = true", "sounds = true\nwake_word = \"Hyper\"")
     );
     let config = parse(&text).unwrap();
@@ -156,7 +156,7 @@ fn a_newer_builds_keys_load_with_a_warning() {
         .iter()
         .map(|u| u.key.as_str())
         .collect();
-    assert_eq!(keys, ["dictation.wake_word", "meetings"]);
+    assert_eq!(keys, ["dictation.wake_word", "gardening"]);
 }
 
 /// Review of PR 333 (low): a key inside an array of tables gets its line too.
@@ -186,7 +186,7 @@ fn connectors_stay_strict_and_a_connector_save_keeps_other_unknown_keys() {
     assert!(err.contains("colour"), "{err}");
 
     let text = format!(
-        "{}\n[meetings]\ncleanup = \"local\"\n",
+        "{}\n[gardening]\ncleanup = \"local\"\n",
         with("sounds = true", "sounds = true\nwake_word = \"Hyper\"")
     );
     let config = parse(&text).unwrap();
@@ -196,7 +196,10 @@ fn connectors_stay_strict_and_a_connector_save_keeps_other_unknown_keys() {
         .insert("wiki".to_owned(), Default::default());
     let saved = hyperme_core::connector_settings::write_connectors(&text, &connectors).unwrap();
     assert!(saved.contains("wake_word = \"Hyper\""), "{saved}");
-    assert!(saved.contains("[meetings]\ncleanup = \"local\""), "{saved}");
+    assert!(
+        saved.contains("[gardening]\ncleanup = \"local\""),
+        "{saved}"
+    );
     assert_eq!(parse(&saved).unwrap().unknown_keys().len(), 2);
 }
 

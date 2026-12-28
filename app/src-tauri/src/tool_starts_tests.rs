@@ -4,9 +4,10 @@
 use std::path::{Path, PathBuf};
 
 /// The sources that end up in the app, from the repository's root.
-const SOURCES: [&str; 6] = [
+const SOURCES: [&str; 7] = [
     "app/src-tauri/src",
     "crates/hyperme-core/src",
+    "crates/hyperme-deep-check/src",
     "crates/hyperme-devtrace/src",
     "crates/hyperme-platform/src",
     "crates/hyperme-platform/swift/HyperMeBubble/Sources",

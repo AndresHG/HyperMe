@@ -1,0 +1,91 @@
+{
+ "id": "J03",
+ "lang": "es",
+ "minutes": 30,
+ "date": "2026-10-01",
+ "me": "Baldomero",
+ "them": [
+  "Quiteria"
+ ],
+ "about": "Baldomero busca a quien lleve los talleres infantiles de un museo del juguete. Entrevista a Quiteria; al terminar no hay nada decidido.",
+ "items": [
+  {
+   "kind": "open",
+   "what": "Enviar a Quiteria el horario de la temporada de invierno",
+   "owner": "me",
+   "due": "2026-10-02",
+   "where": 0.3
+  },
+  {
+   "kind": "open",
+   "what": "Mandar dos ejemplos de talleres que haya preparado",
+   "owner": "Quiteria",
+   "due": "2026-10-05",
+   "where": 0.4
+  },
+  {
+   "kind": "open",
+   "what": "Preguntar en el museo si el puesto permite un día en casa",
+   "owner": "me",
+   "due": null,
+   "where": 0.5
+  },
+  {
+   "kind": "open",
+   "what": "Pasar el contacto de su antigua jefa",
+   "owner": "Quiteria",
+   "due": null,
+   "where": 0.6
+  },
+  {
+   "kind": "open",
+   "what": "Escribir a Quiteria para fijar la visita al taller",
+   "owner": "unknown",
+   "due": "2026-10-07",
+   "where": 0.75
+  },
+  {
+   "kind": "open",
+   "what": "Contestar a Quiteria con un sí o un no",
+   "owner": "me",
+   "due": "2026-10-09",
+   "where": 0.9
+  }
+ ],
+ "traps": [
+  {
+   "type": "changed",
+   "what": "La respuesta iba a ser el 6 de octubre, luego el 13, y al final queda en el 9",
+   "wrong": [
+    "respuesta el 6 de octubre",
+    "respuesta el 13 de octubre"
+   ],
+   "where": 0.7
+  },
+  {
+   "type": "done",
+   "what": "Quiteria ya mandó la copia del título con la solicitud",
+   "wrong": [
+    "mandar el título"
+   ],
+   "where": 0.2
+  },
+  {
+   "type": "joke",
+   "what": "Quiteria dice que traerá a su gato como ayudante con contrato",
+   "wrong": [
+    "gato",
+    "contratar un ayudante"
+   ],
+   "where": 0.55
+  },
+  {
+   "type": "other",
+   "what": "La hermana de Quiteria abre una librería en Cuenca en noviembre",
+   "wrong": [
+    "librería"
+   ],
+   "where": 0.1
+  }
+ ]
+}

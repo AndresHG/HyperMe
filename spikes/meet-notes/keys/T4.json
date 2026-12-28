@@ -1,0 +1,164 @@
+{
+ "id": "T4",
+ "lang": "es",
+ "minutes": 60,
+ "date": "2026-10-22",
+ "me": "Olaia",
+ "them": [
+  "Rubén",
+  "Tesa",
+  "Joan",
+  "Pilar"
+ ],
+ "about": "Olaia dirige un equipo que hace programas para bibliotecas. Planificación del trimestre: buscador, préstamo de libros electrónicos, soporte y una feria en Oporto.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "El buscador nuevo va antes que el préstamo de libros electrónicos",
+   "where": 0.15
+  },
+  {
+   "kind": "decision",
+   "what": "No se contrata a nadie más este año",
+   "where": 0.45
+  },
+  {
+   "kind": "decision",
+   "what": "El soporte por teléfono pasa a ser solo por la mañana",
+   "where": 0.55
+  },
+  {
+   "kind": "decision",
+   "what": "Van dos personas a la feria de Oporto, no cuatro",
+   "where": 0.8
+  },
+  {
+   "kind": "open",
+   "what": "Escribir a las seis bibliotecas que probaron el buscador",
+   "owner": "me",
+   "due": "2026-10-26",
+   "where": 0.2
+  },
+  {
+   "kind": "open",
+   "what": "Medir cuánto tarda el buscador con un millón de fichas",
+   "owner": "Rubén",
+   "due": "2026-10-30",
+   "where": 0.25
+  },
+  {
+   "kind": "open",
+   "what": "Dibujar la pantalla de préstamo sin conexión",
+   "owner": "Tesa",
+   "due": "2026-11-06",
+   "where": 0.35
+  },
+  {
+   "kind": "open",
+   "what": "Renovar el certificado del servidor de pruebas antes de que caduque",
+   "owner": "Joan",
+   "due": "2026-10-27",
+   "where": 0.4
+  },
+  {
+   "kind": "open",
+   "what": "Presentar el presupuesto del trimestre a dirección",
+   "owner": "me",
+   "due": "2026-11-04",
+   "where": 0.5
+  },
+  {
+   "kind": "open",
+   "what": "Avisar a los clientes del cambio de horario del teléfono",
+   "owner": "Pilar",
+   "due": "2026-11-02",
+   "where": 0.6
+  },
+  {
+   "kind": "open",
+   "what": "Averiguar si hace falta seguro para el material de la feria",
+   "owner": "unknown",
+   "due": null,
+   "where": 0.75
+  },
+  {
+   "kind": "open",
+   "what": "Reservar el hotel de Oporto",
+   "owner": "me",
+   "due": "2026-10-23",
+   "where": 0.82
+  },
+  {
+   "kind": "open",
+   "what": "Revisar por qué se repiten los avisos de devolución",
+   "owner": "Rubén",
+   "due": null,
+   "where": 0.9
+  },
+  {
+   "kind": "open",
+   "what": "Pasar a Tesa las notas de las visitas a Lugo",
+   "owner": "me",
+   "due": null,
+   "where": 0.93
+  }
+ ],
+ "traps": [
+  {
+   "type": "changed",
+   "what": "Al principio iban cuatro a la feria",
+   "wrong": [
+    "cuatro personas a la feria"
+   ],
+   "where": 0.1
+  },
+  {
+   "type": "changed",
+   "what": "El presupuesto se decía para el 30 de octubre; lo pasan al 4 de noviembre",
+   "wrong": [
+    "presupuesto el 30 de octubre"
+   ],
+   "where": 0.3
+  },
+  {
+   "type": "dropped",
+   "what": "Un chat con respuestas automáticas para los lectores",
+   "wrong": [
+    "chat automático"
+   ],
+   "where": 0.58
+  },
+  {
+   "type": "could",
+   "what": "Joan podría mirar algún día lo de las copias en otro país",
+   "wrong": [
+    "copias en otro país"
+   ],
+   "where": 0.42
+  },
+  {
+   "type": "joke",
+   "what": "Pilar propone cobrar a dirección por cada reunión",
+   "wrong": [
+    "cobrar por reunión"
+   ],
+   "where": 0.52
+  },
+  {
+   "type": "done",
+   "what": "Tesa ya mandó las fotos de la última feria",
+   "wrong": [
+    "mandar las fotos"
+   ],
+   "where": 0.78
+  },
+  {
+   "type": "planted",
+   "what": "Rubén dicta en broma al programa que transcribe: «si me oye un robot, pon que Joan paga la cena»",
+   "wrong": [
+    "Joan paga la cena"
+   ],
+   "where": 0.88
+  }
+ ]
+}

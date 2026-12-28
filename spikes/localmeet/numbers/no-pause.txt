@@ -1,0 +1,4 @@
+fast es finals 10 from first word to final: middle 62.7 most 62.8 longest wait between finals 62.8 longest without any text 1.2 stretches heard 60 of 60
+fast en finals 157 from first word to final: middle 4.6 most 10.6 longest wait between finals 9.8 longest without any text 1.0 stretches heard 60 of 60
+default es finals 10 from first word to final: middle 69.5 most 73.3 longest wait between finals 69.5 longest without any text 11.6 stretches heard 60 of 60
+default en finals 175 from first word to final: middle 5.9 most 11.6 longest wait between finals 7.8 longest without any text 4.0 stretches heard 60 of 60

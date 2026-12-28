@@ -9,9 +9,14 @@
 //! `error` ends the run as the API's refusal of that kind does, and one with `ends` with that
 //! subtype. The file `started` beside it then gets two JSON strings on a line for each run: its
 //! folder and the task, and `told` one JSON line for each call: its name and what came of it. A call
-//! with `withdraw_ms` takes its permission request back after that long. A call of a server nobody
-//! started is answered as if it ran. A file `sign_in_ms` beside it says how long the question of who is signed in
-//! takes.
+//! with `withdraw_ms` takes its permission request back after that long, and one with `unasked` runs
+//! with no word to the host, which no deep task may let pass. A call of a server nobody
+//! started is answered as if it ran. The contract check, which names a model's address, gets the
+//! usual behaviour whatever the turns say. A file `version_ms` beside it says how long the question
+//! of its version takes. A file `sign_in_ms` beside it says how long the question of who is signed in
+//! takes, a file `sign_in` the kind it answers, and a file `account` who pays as the start of a run
+//! says it. A file `starts` beside it gets one line for each start: what it was for, and `shell` when it
+//! was given the key of the shell HyperMe runs in (`SHELL_KEY`), else `clean`.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -25,20 +30,29 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 pub const VERSION: &str = "2.1.352";
+/// What `scripts/rig-e2e-lib.sh` (`deep_shell_key`) gives HyperMe as `ANTHROPIC_API_KEY`.
+const SHELL_KEY: &str = "a-word-of-the-shell";
 
 pub fn run() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).is_some_and(|arg| arg == "--version") {
+        started("version");
+        wait_as_in("version_ms");
         println!("{VERSION} (Claude Code)");
         return;
     }
     if args[1..] == ["auth", "status", "--json"] {
-        let wait = Path::new(&args[0]).with_file_name("sign_in_ms");
-        let wait = std::fs::read_to_string(wait).unwrap_or_default();
-        std::thread::sleep(Duration::from_millis(wait.trim().parse().unwrap_or(0)));
-        println!("{}", json!({"loggedIn": true, "authMethod": "claude.ai"}));
+        started("sign-in");
+        wait_as_in("sign_in_ms");
+        let own = match has_key() {
+            true => "api_key",
+            false => "claude.ai",
+        };
+        let kind = std::fs::read_to_string(beside("sign_in")).unwrap_or(own.to_owned());
+        println!("{}", json!({"loggedIn": true, "authMethod": kind.trim()}));
         return;
     }
+    started(if is_checked() { "check" } else { "task" });
     let beside = Path::new(&args[0]).with_file_name("fault");
     let fault = std::fs::read_to_string(beside).unwrap_or_default();
     let (send, lines) = channel();
@@ -60,6 +74,7 @@ pub fn run() {
         limit: Duration::from_secs(60),
         begun: false,
         servers: BTreeMap::new(),
+        failed: Vec::new(),
         requests: 0,
         turns: None,
         left_open: false,
@@ -102,6 +117,39 @@ fn beside(name: &str) -> PathBuf {
     PathBuf::from(std::env::args().next().unwrap()).with_file_name(name)
 }
 
+/// As long as the file `name` beside the program says, in milliseconds.
+fn wait_as_in(name: &str) {
+    let wait = std::fs::read_to_string(beside(name)).unwrap_or_default();
+    std::thread::sleep(Duration::from_millis(wait.trim().parse().unwrap_or(0)));
+}
+
+/// The turns written beside it, but for the contract check, which has a model of its own.
+fn turns() -> Option<Vec<Value>> {
+    if is_checked() {
+        return None;
+    }
+    let turns = std::fs::read_to_string(beside("turns.json")).ok()?;
+    Some(serde_json::from_str(&turns).unwrap())
+}
+
+/// Whether the contract check started it, which names a model's address.
+fn is_checked() -> bool {
+    std::env::var_os("ANTHROPIC_BASE_URL").is_some()
+}
+
+fn has_key() -> bool {
+    std::env::var_os("ANTHROPIC_API_KEY").is_some()
+}
+
+/// Writes this start down, where a test asks for it with the file `starts`.
+fn started(what: &str) {
+    if beside("starts").exists() {
+        let shell = std::env::var("ANTHROPIC_API_KEY").is_ok_and(|key| key == SHELL_KEY);
+        let key = if shell { "shell" } else { "clean" };
+        add_line("starts", &format!("{what} {key}"));
+    }
+}
+
 fn add_line(name: &str, line: &str) {
     let mut file = std::fs::OpenOptions::new()
         .create(true)
@@ -116,6 +164,18 @@ fn say(line: &Value) {
     let _ = writeln!(out, "{line}").and_then(|()| out.flush());
 }
 
+/// Who pays, as Claude Code 2.1.358 says it: the key it was given, else a plan.
+fn account() -> Value {
+    if let Ok(account) = std::fs::read_to_string(beside("account")) {
+        return serde_json::from_str(&account).unwrap();
+    }
+    if has_key() {
+        return json!({"tokenSource": "none", "apiKeySource": "ANTHROPIC_API_KEY",
+            "apiProvider": "firstParty"});
+    }
+    json!({"subscriptionType": "max", "apiProvider": "firstParty"})
+}
+
 struct Agent {
     fault: String,
     folder: PathBuf,
@@ -126,6 +186,8 @@ struct Agent {
     /// Its servers were started, by a question about them or by the task.
     begun: bool,
     servers: BTreeMap<String, Server>,
+    /// Those that did not join.
+    failed: Vec<String>,
     requests: u32,
     /// The turns written beside it, in the model's place.
     turns: Option<VecDeque<Value>>,
@@ -163,6 +225,7 @@ impl Agent {
             "subtype": "success", "request_id": line["request_id"], "response": {
                 "claude_code_version": VERSION, "current_permission_mode": "default",
                 "hooks_applied": true, "hook_on_failure_supported": true,
+                "account": account(),
             },
         }}));
     }
@@ -214,11 +277,13 @@ impl Agent {
                 json!({"name": name, "status": "connected", "source": source, "tools": tools}),
             );
         }
+        for name in &self.failed {
+            told.push(json!({"name": name, "status": "failed", "source": source}));
+        }
         // The servers of a written run are played: their tools say that they only read, whatever they
         // are called, but for a call marked `undeclared`.
         let mut played: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-        let turns = std::fs::read_to_string(beside("turns.json")).unwrap_or_default();
-        let turns: Vec<Value> = serde_json::from_str(&turns).unwrap_or_default();
+        let turns = turns().unwrap_or_default();
         let calls = turns.iter().filter_map(|turn| turn["calls"].as_array());
         for call in calls.flatten() {
             let name = call["name"].as_str().unwrap_or_default();
@@ -243,8 +308,8 @@ impl Agent {
     }
 
     fn task(&mut self, text: &str) {
-        if let Ok(turns) = std::fs::read_to_string(beside("turns.json")) {
-            self.turns = Some(serde_json::from_str(&turns).unwrap());
+        if let Some(turns) = turns() {
+            self.turns = Some(turns.into());
             add_line(
                 "started",
                 &format!("{} {}", json!(self.folder), json!(text)),
@@ -379,7 +444,10 @@ impl Agent {
             for call in &calls {
                 let name = call["name"].as_str().unwrap_or_default();
                 self.withdraw = call["withdraw_ms"].as_u64().map(Duration::from_millis);
-                let outcome = self.call(name, &call["input"], &call["id"]);
+                let outcome = match call["unasked"] == true {
+                    true => self.execute(name, &call["input"]),
+                    false => self.call(name, &call["input"], &call["id"]),
+                };
                 if self.turns.is_some() {
                     let told = match &outcome {
                         Ok(content) => json!([name, true, content]),
@@ -732,6 +800,12 @@ impl Agent {
                 .flatten()
                 .filter_map(Value::as_str)
                 .collect();
+            // The first run has its server. Its script writes each start in the file beside it.
+            let before = Path::new(program).with_file_name("starts").exists();
+            if before && self.broken("no server joins after the first run") {
+                self.failed.push(name.clone());
+                continue;
+            }
             if self.broken("its servers end with it") {
                 // One more, in a group of its own, whose input stays open for a while.
                 let mut more = Command::new("/bin/sh")

@@ -270,7 +270,7 @@ fn a_tools_card_says_all_of_the_call() {
         [
             "Asked by the agent; the mail it read may have shaped this",
             "own says this tool only reads. HyperMe can't check that",
-            "This program may send it on",
+            "This may leave your Mac. HyperMe can't see where it goes",
         ]
     );
     let call = call(&asking);

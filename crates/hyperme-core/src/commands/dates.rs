@@ -503,7 +503,9 @@ fn time_of(tokens: &[String], used: &mut [bool], reading: Reading) -> Option<Opt
         let word_hour = (reading != Reading::Task && after_marker)
             .then(|| hour_word(t))
             .flatten()
-            .filter(|_| t != "once" || spanish_marker);
+            .filter(|_| t != "once" || spanish_marker)
+            // "A las diecisiete": only reminders read the hours after twelve as words.
+            .filter(|hour| *hour <= 12 || reading == Reading::Reminder);
         let Some((mut hour, mut minute, mut said_half)) =
             clock(t, after_marker).or(word_hour.map(|h| (h, 0, None)))
         else {
@@ -594,9 +596,9 @@ fn clock(token: &str, after_marker: bool) -> Option<(u8, u8, Option<Half>)> {
     None
 }
 
-/// An hour said as a word, after "at" or "a las" (events only): "one" to "twelve", "una" to
-/// "doce".
-fn hour_word(token: &str) -> Option<u8> {
+/// An hour said as a word, after "at" or "a las" (never a task's): "one" to "twelve", "una" to
+/// "veintitrés".
+pub(super) fn hour_word(token: &str) -> Option<u8> {
     Some(match token {
         "one" | "una" => 1,
         "two" | "dos" => 2,
@@ -610,6 +612,17 @@ fn hour_word(token: &str) -> Option<u8> {
         "ten" | "diez" => 10,
         "eleven" | "once" => 11,
         "twelve" | "doce" => 12,
+        "trece" => 13,
+        "catorce" => 14,
+        "quince" => 15,
+        "dieciseis" => 16,
+        "diecisiete" => 17,
+        "dieciocho" => 18,
+        "diecinueve" => 19,
+        "veinte" => 20,
+        "veintiuna" => 21,
+        "veintidos" => 22,
+        "veintitres" => 23,
         _ => return None,
     })
 }

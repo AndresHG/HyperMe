@@ -5,4 +5,6 @@ import '../lib/ui/tokens.css';
 import '../lib/ui/components.css';
 import Gallery from './Gallery.svelte';
 
-mount(Gallery, { target: document.body });
+// Its own chunk: it brings Home's and Settings' styles, which the controls must not get.
+const page = new URLSearchParams(location.search).has('deep') ? (await import('./DeepTasksLook.svelte')).default : Gallery;
+mount(page, { target: document.body });

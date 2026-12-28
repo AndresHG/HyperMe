@@ -15,8 +15,8 @@ name: Live rig
 # It never runs on a pull request: macOS runners are scarce (issue 953), so its own scripts are
 # tested offline by live-tools.yml on Linux, and its guards by rig-build.yml.
 #
-# The night: the checks once (about 45 minutes with the soak). When that is red, once more without
-# the soak (about 10 minutes), and the night is judged on the two merged (scripts/rig-live-lib.sh,
+# The night: the checks once (about an hour with the soak). When that is red, once more without
+# the soak (about 32 minutes, runs 51804200372 and 51783205598), and the night is judged on the two merged (scripts/rig-live-lib.sh,
 # merge_reports): a check red first and ok on the retry makes the night "unreliable", which is a
 # green run that still lists the check in the tracking issue; a check red twice makes it red.
 #
@@ -32,10 +32,27 @@ on:
   workflow_dispatch:
     inputs:
       soak:
-        # Off: the checks of runs 1 and 2 in about 10 minutes, to try a change; a night always soaks.
+        # Off: every other check, in about 32 minutes, to try a change; a night always soaks.
         description: Run the soak, idle and the budget report (about 35 minutes more)
         type: boolean
         default: true
+      sense_starts:
+        # Spec 1291: 16 starts of the app and nothing else, so it has no place in a night. No verdict of
+        # the live job comes from such a run.
+        description: Only compare a dictation's start with and without the microphone sensor (about 20 minutes)
+        type: boolean
+        default: false
+      meeting_budgets:
+        # Issue 1630, spec 1293 AC-15: a meeting of 20 minutes, with dictations in it and without one. By
+        # hand, like sense_starts, and no verdict of the live job comes from such a run.
+        description: Only measure dictation, memory and processor with and without a meeting (about 35 minutes)
+        type: boolean
+        default: false
+      busy_starts:
+        # #1293: the same shape, beside three busy programs, for a dictation begun while live text catches up.
+        description: Only compare a dictation with and without a busy Mac beside it (about 25 minutes)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -57,8 +74,9 @@ jobs:
     # The image the probe read (docs/results/2026-12-09-rig-probe.md): a binary started from the
     # job's shell may post events, read focus, capture windows and record from the default input.
     runs-on: macos-26
-    # The first try with its soak, the retry, and the builds.
-    timeout-minutes: 120
+    # The first try with its soak, the retry, the lock, and the builds: 103 minutes were seen before the
+    # meetings with real streams (#1630), and a job cut short loses its verdict.
+    timeout-minutes: 150
     defaults:
       run:
         shell: bash
@@ -92,7 +110,10 @@ jobs:
       - name: The virtual input
         continue-on-error: true
         run: |
-          brew install --cask blackhole-2ch
+          # The 16ch is the microphone of the meetings with real streams (#1630).
+          brew install --cask blackhole-2ch blackhole-16ch
+          test "$(brew list --cask --versions blackhole-16ch)" = "blackhole-16ch 0.7.1" \
+            || echo "::warning::blackhole-16ch is not the version that was tried"
           brew install switchaudio-osx
           sudo killall coreaudiod || true
           for _ in $(seq 1 20); do grep -qx "BlackHole 2ch" <<< "$(SwitchAudioSource -a -t input)" && break; sleep 1; done
@@ -111,24 +132,61 @@ jobs:
           killall WindowManager || true
           echo "Click wallpaper to reveal desktop: $(defaults read com.apple.WindowManager EnableStandardClickToShowDesktop) (0 = only in Stage Manager)" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # The black pill's checks tap Fn twice quickly, and HyperMe only listens to that key: macOS
+      # still does its own Globe action, which could take the fixture's keyboard.
+      - name: Nothing of macOS's own on the Globe key
+        run: |
+          defaults write com.apple.HIToolbox AppleFnUsageType -int 0
+          echo "Globe key: $(defaults read com.apple.HIToolbox AppleFnUsageType) (0 = do nothing)" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Build the rig build with the driver, the fixture and the gesture helper
         run: |
           start=$(date +%s)
           TAURI_CONFIG="$(cat app/src-tauri/rig/tauri.rig.json)" \
             cargo build -p hyperme-app --features rig,custom-protocol --locked
-          # Spec 507 slice 7: the stand-in for Claude Code, and the check that lets the app run it.
-          cargo build -p hyperme-standin --features contract --bin fake_agent \
-            --example agent_contract --locked
+          # Spec 507 slice 7: the stand-in for Claude Code, which the app checks itself.
+          cargo build -p hyperme-standin --features contract --bin fake_agent --locked
           swiftc -O rig/fixture/Fixture.swift -o "$RUNNER_TEMP/fixture"
           swiftc -O rig/fixture/Gesture.swift -o "$RUNNER_TEMP/gesture"
           # HyperMe's key filter alone, for live::closing_keys_lose_no_click (#1559).
           cargo build -p hyperme-platform --example card_keys_hold --locked \
             || echo "card_keys_hold did not build: only its own check is red"
+          # The app's sensor of who uses the microphone, for live::call_is_noticed (spec 1291 AC-33).
+          cargo build -p hyperme-platform --example call_watch --locked \
+            || echo "call_watch did not build: only its own two checks are red"
           # The budget report (design 4.1), found by scripts/sample-lib.sh in target/debug.
           cargo build -p hyperme-quality --locked
           echo "Builds: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: A dictation's start beside the sensor (spec 1291), by hand only
+        if: github.event_name == 'workflow_dispatch' && inputs.sense_starts
+        run: |
+          status=0
+          bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
+            "$RUNNER_TEMP/live" --sense-starts || status=$?
+          { echo '```'; cat "$RUNNER_TEMP/live/live.tap"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Dictation and the Mac with a meeting open (spec 1293 AC-15), by hand only
+        if: github.event_name == 'workflow_dispatch' && inputs.meeting_budgets && !inputs.sense_starts
+        run: |
+          status=0
+          bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
+            "$RUNNER_TEMP/live" --meeting-budgets || status=$?
+          { echo '```'; cat "$RUNNER_TEMP/live/live.tap"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: A dictation on a busy Mac (#1293), by hand only
+        if: github.event_name == 'workflow_dispatch' && inputs.busy_starts && !inputs.sense_starts && !inputs.meeting_budgets
+        run: |
+          status=0
+          bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
+            "$RUNNER_TEMP/live" --busy-starts || status=$?
+          { echo '```'; cat "$RUNNER_TEMP/live/live.tap"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
       - name: The live checks (spec 671, AC-29 to AC-31, AC-8b-1)
+        if: ${{ !inputs.sense_starts && !inputs.meeting_budgets && !inputs.busy_starts }}
         env:
           # A hand start may leave the soak out; a scheduled night never does.
           NO_SOAK: ${{ github.event_name == 'workflow_dispatch' && !inputs.soak }}
@@ -164,6 +222,10 @@ jobs:
             bash -c "$lib; merge_reports $checks \"\$1\" \"\$2\" \"\$3\"" merge "$first" "$RUNNER_TEMP/live-retry/live.tap" "$NO_SOAK" > "$v/live.tap"
             bash -c "$lib; unreliable_checks \"\$1\" \"\$2\"" unreliable "$first" "$RUNNER_TEMP/live-retry/live.tap" > "$v/unreliable.txt"
           fi
+          # A real lock, last of all: nobody can unlock this Mac (#1630, spec 1293 AC-8). One line, always.
+          bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
+            "$RUNNER_TEMP/live-lock" --lock || true
+          bash -c "$lib; with_lock \"\$1\" \"\$2\"" lock "$RUNNER_TEMP/live-lock/live.tap" "$v/live.tap"
           cp "$v/live.tap" "$v/judge.tap"
           word=$(bash -c "$lib; night_word $checks \"\$1\" \"\$2\" \"\$3\"" night "$v/judge.tap" "$v/unreliable.txt" "$judged")
           [ ! -s "$v/broken.txt" ] || word=red
@@ -178,7 +240,7 @@ jobs:
       # For live-report.yml (AC-32): the night's word and the tracking issue's words, names and
       # numbers only.
       - name: Keep the night's verdict
-        if: always()
+        if: always() && !inputs.sense_starts && !inputs.meeting_budgets && !inputs.busy_starts
         uses: actions/upload-artifact@v4
         with:
           name: live-verdict
@@ -217,8 +279,25 @@ jobs:
             ${{ runner.temp }}/live/*.out
             ${{ runner.temp }}/live/logs
             ${{ runner.temp }}/live/run2/logs
+            # Each start of a dictation's start beside the sensor (spec 1291): why one was left out.
+            ${{ runner.temp }}/live/sense-*/logs
+            # The same of a dictation on a busy Mac (#1293).
+            ${{ runner.temp }}/live/busy-*/logs
+            ${{ runner.temp }}/live/busy-*.wav
             ${{ runner.temp }}/live/tab-click
             ${{ runner.temp }}/live/hover/*.jsonl
+            # The meetings with real streams (#1630): what the witness saw and which tones each file
+            # holds, in numbers. Never the data folder: it has the sound.
+            ${{ runner.temp }}/live/real-streams/*.json*
+            ${{ runner.temp }}/live/real-streams/*.txt
+            ${{ runner.temp }}/live-retry/real-streams/*.json*
+            ${{ runner.temp }}/live-retry/real-streams/*.txt
+            ${{ runner.temp }}/live/real-budgets/*.json*
+            ${{ runner.temp }}/live/real-budgets/*.txt
+            ${{ runner.temp }}/live-lock/live.tap
+            ${{ runner.temp }}/live-lock/*.out
+            ${{ runner.temp }}/live-lock/real-lock/*.json*
+            ${{ runner.temp }}/live-lock/real-lock/*.txt
             ${{ runner.temp }}/live/menu-keys
             # The ask box's run: the app's logs and the panel's trees (panel_ask_box_cursor,
             # panel_click_outside), on the retry too.
@@ -263,9 +342,23 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+      # The one meeting whose sound leaves the Mac, for a hole or a strange sound to be heard (#1630). It is
+      # invented: two tones that the rig plays, on a Mac with no microphone and no person. Nothing private
+      # can be in it. Three days, and these files only.
+      - name: Keep the invented sound of the meetings' check
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-invented-sound
+          path: |
+            ${{ runner.temp }}/live/real-streams/kept/*.wav
+            ${{ runner.temp }}/live-retry/real-streams/kept/*.wav
+          retention-days: 3
+          if-no-files-found: ignore
+
       # Also on a red run: the ledger reads a failed check as failed, never as missing.
       - name: Keep the report for the ledger
-        if: always()
+        if: always() && !inputs.sense_starts && !inputs.meeting_budgets && !inputs.busy_starts
         uses: actions/upload-artifact@v4
         with:
           name: rig-reports-live

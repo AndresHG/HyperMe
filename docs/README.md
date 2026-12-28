@@ -134,12 +134,14 @@ Numbers from measurements are in `docs/results/`.
 - `docs/research/2026-12-23-hyper-animations.md`: Hyper's animations: what there is, what other companions do, and what keeps movement from tiring
 - `docs/research/2026-12-24-hyper-agent.md`: Hyper as an agent (0.5): the loop, safety, the model and its run, and handing over to Claude Code or Codex, 24 December 2026
 - `docs/research/2026-12-24-mac-capacity.md`: more Mac capacity for the checks: Apple's licence, what a Windows or Linux computer would and would not save, and every way to get another Mac (research only), 24 December 2026
+- `docs/research/2026-12-24-black-dictation-pill.md`: Hyper as the old black pill while dictating: the look, how it would be drawn, what to measure (the look decided as a try, not built), 24 December 2026
 - `docs/research/2026-12-23-mobile.md`: HyperMe on a phone: the moments, what the phone allows, the shapes compared and how it would be built (research only, nothing decided, shelved), 23 December 2026
 - `specs/1037-commands-model/spec.md`: Commands on their own model: a measured split per model, and an automatic default
 - `specs/1049-quick-panel-native/spec.md`: The quick panel in native Swift, moving with Hyper
 - `specs/1192-pill-motion/spec.md`: The pill moves in and out, in one step, from Hyper's side (issue 1192)
 - `specs/1276-hyper-moves/spec.md`: Hyper's moves and its speech bubble (issue 1276)
 - `specs/1291-alerts/spec.md`: Alerts and "Remind me later" (issue 1291)
+- `specs/1364-black-pill/spec.md`: Hyper as the old black pill while dictating (issue 1364, draft)
 - `specs/1293-meetings/spec.md`: Meetings: transcribe a call on the Mac, with notes, decisions and to-dos (issue 1293)
 - `specs/567-choices/spec.md`: Choices: pick one of a fixed set, with a confidence score, first for routing voice commands
 - `specs/577-draft-in-sheet/spec.md`: Mail Draft in the quick-sheet panel beside Hyper

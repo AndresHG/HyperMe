@@ -161,6 +161,7 @@ fn open_weight_model() -> ModelEntry {
         reasoning_off: None,
         measured: None,
         tools: false,
+        json_schema: false,
         commands: Vec::new(),
     }
 }
@@ -343,6 +344,7 @@ fn kind_word(kind: ErrorKind) -> &'static str {
         ErrorKind::Network => "network",
         ErrorKind::Busy => "busy",
         ErrorKind::Limited => "limited",
+        ErrorKind::TooLong => "too long",
         ErrorKind::Device => "device",
         ErrorKind::CutOff => "cut off",
         ErrorKind::Other => "other",

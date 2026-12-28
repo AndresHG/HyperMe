@@ -53,6 +53,25 @@ rig="$rig"'|tauri_plugin_wdio'
 # release has rmcp as a client only.
 rig="$rig"'|hyperme_standin|4rmcp(7handler|7service)6server|4rmcp9transport22streamable_http_server'
 rig="$rig"'|rmcp\.\.(handler|service)\.\.server\.\.|rmcp\.\.transport\.\.streamable_http_server'
+# The scenario key with which a rig build opens macOS's own microphone and system sound (#1630), and
+# what holds those streams: the key by its name in the binary's own bytes too, whatever its symbols.
+rig="$rig"'|real_streams|10OnlyHosted'
+# The route that holds the meeting's loop (#1630): what does it, and what it says when it refuses.
+rig="$rig"'|8LoopHold'
+if [ "$1" != "-" ]; then
+  named=0
+  grep -aq 'real_streams' "$1" || named=$?
+  if [ "$named" -ne 1 ]; then
+    echo "The release binary holds the rig's key real_streams, which opens the real microphone, or cannot be read." >&2
+    exit 1
+  fi
+  named=0
+  grep -aEq 'loop/holds|loop is held once in a run' "$1" || named=$?
+  if [ "$named" -ne 1 ]; then
+    echo "The release binary holds the rig's route loop/holds, which stops a meeting's loop, or cannot be read." >&2
+    exit 1
+  fi
+fi
 found=$(grep -Ec "$rig" "$symbols" || true)
 if [ "$found" -ne 0 ]; then
   echo "The release binary holds $found symbols of the replay microphone or the rig, for example:" >&2

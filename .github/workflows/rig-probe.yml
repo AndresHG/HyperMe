@@ -8,14 +8,15 @@ name: Rig probe
 # and by the machine (user `runner`, ImageOS macos*; rig/probe/guard.sh), so none of this can run
 # on a person's Mac. Answers go to docs/results/<date>-rig-probe.md.
 
+# `meetings` (spec 1293, slice 0) is its own question and runs alone.
 on:
   workflow_dispatch:
     inputs:
-      only:
-        description: "Which probe: all of slice 5's, or let-go.yml's check and a downloaded program (issue 507)"
+      part:
+        description: "Which probe to run: slice 5's, the meetings', let-go.yml's check and a downloaded program, or the real Claude Code against the contract check (both issue 507)"
         type: choice
-        options: [slice-5, let-go]
-        default: slice-5
+        options: [app, meetings, let-go, claude-code]
+        default: app
 
 permissions:
   contents: read
@@ -32,10 +33,39 @@ env:
   DRIVER_BRANCH: rig/756-wdio-plugins
 
 jobs:
+  meetings:
+    name: Probe meetings (macos-26)
+    if: inputs.part == 'meetings'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: System sound, two devices, who uses the microphone, Apple's recognizer
+        run: bash rig/probe/meet/run-meet.sh "$RUNNER_TEMP/meet"
+      - name: The permission after an update
+        if: always()
+        run: bash rig/probe/meet/run-updates.sh "$RUNNER_TEMP/meet"
+      - name: Safari, Chrome and Firefox in a call
+        if: always()
+        run: bash rig/probe/meet/run-browsers.sh "$RUNNER_TEMP/meet"
+      - name: Recordings that break
+        if: always()
+        run: bash rig/probe/meet/run-breaks.sh "$RUNNER_TEMP/meet"
+      - if: always()
+        run: cat "$RUNNER_TEMP/meet/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rig-probe-meetings
+          path: |
+            ${{ runner.temp }}/meet
+            !${{ runner.temp }}/meet/bin
+          retention-days: 7
+
   # Issue 507: the nightly check of let-go.yml, and what macOS asks about a downloaded program.
   let-go:
     name: Probe let go and a downloaded program (macos-26)
-    if: inputs.only == 'let-go'
+    if: inputs.part == 'let-go'
     runs-on: macos-26
     timeout-minutes: 40
     steps:
@@ -54,9 +84,72 @@ jobs:
             !${{ runner.temp }}/let-go/bin
           retention-days: 7
 
+  # Issue 507 (Check it, slice 0): the newest Claude Code against the contract check, with invented
+  # logins and a stand-in model. No secret, no account, nothing spent.
+  claude-code:
+    name: Probe the real Claude Code (macos-26)
+    if: inputs.part == 'claude-code'
+    runs-on: macos-26
+    timeout-minutes: 45
+    # Reads this repository and nothing else. No step here restores or saves a cache, so that no
+    # later build takes anything from this Mac.
+    permissions:
+      contents: read
+    # Of a run that did not pass, all but the rules, their results and the verdict goes up encrypted,
+    # for whoever holds the other half of this certificate, which was made for one run.
+    env:
+      RECORDS_FOR: |
+        -----BEGIN CERTIFICATE-----
+        MIID5DCCAkygAwIBAgIUbxbf2TtrB6qgnjzXUPQ11aOsZaEwDQYJKoZIhvcNAQEL
+        BQAwEjEQMA4GA1UEAwwHb25lLXJ1bjAeFw0yNjEyMjcyMjIxMTBaFw0yNzAzMjcy
+        MjIxMTBaMBIxEDAOBgNVBAMMB29uZS1ydW4wggGiMA0GCSqGSIb3DQEBAQUAA4IB
+        jwAwggGKAoIBgQCTNEIXcKP59gdPw9BrFXUn4k4qaGQPyDAPQI+auoJ0fOsW4qel
+        gy7lt4u7RyflwoNCGRZPNzjwzKGxM0F0DgXzU+P0z4HmwLqVaPysNdLAs0SGOc+g
+        fES5UjlTbJPD5pOK7qtxXmDKFlsMgFQQ4GoUCHvQSISUNQhreb8Sgd8lgz1h6hvy
+        jpfbvLfrSjLyL9Cv7bEnfIRvTpXsymFqrJqw4ne/B7hssqZiXqePKGtgFvQkCwoF
+        zzHosfurp7rrkiIaNA4xwBgqlji+for0SnK0YyJY58DLy0mTbY41+ExNQt/eJuI1
+        Bfg7YboBASWGYcS+ApEWpIPYs1LyjM5FKzQ5C/BUuJ9HYJ7Tix6VRdLtQ59D50hV
+        KAW0u6gGn7+mFO9S0iumr5rqw+rQMAg8zXt0suFVUA3rfgyhGEnrEhfKUbf9uw4s
+        aBOvgZuSRsV3tyWDugLSHn0Ooiu0u/IwaFVxOKsYwSHUc90PqEWb6tiw+PuuIS/d
+        jH6sR44GVGR5ZPkCAwEAAaMyMDAwHQYDVR0OBBYEFIMdxH7GYPJePEteiSfj6tZS
+        ycq9MA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggGBACoawiQ+IPNV
+        54LulYwhPFtfS+6CzA8J39B1yDyRP+HMbyflOwK6KXxYAOWWveGFlDPjElYVOvfP
+        34GnYmyZ71CRb2amhBi9rmvAKLbaT2nEIkHfAIVRNXHbFSYgamz14StNmDUXG/TV
+        k0IHXQAxOHrLTh9S6T2XP3UX6UaH8o/FGiBJRFsPeesAcLWHGRXHAcH97goDgplu
+        aqajiUUO/3Nc4y2DYiCmIrzHFULYKICWbQb3fD7ZYukyQDr3MsjoW9tCDxMxz1LP
+        ApewTmx5uF5DHR2NtdeXbMwDffuabbftgj9wc70V8nqi0VKqoZTrhw7ATGcKZFVc
+        AgGTaqG0vmo/Cg854XypiC/2iBFnNnAkhOYlKE3FyKMSzCKWxbNg19A85aJBEALB
+        23FrhovwUXFFP9SQYv4hO84+Wv8uoDni5KRWdfR8WJVQwyqmUAWe4vRgsKcv5J7l
+        ow+r+5XPOflzl1b8WThLz0FNA3B5leclcxRscojnNessLil8QK7o4w==
+        -----END CERTIFICATE-----
+    steps:
+      # The job's token does not stay on the disk of a Mac where another maker's program runs.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # llvm-tools: swift-rs needs its llvm-objcopy (as in ci.yml).
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools
+      # Tried before the run, which would be for nothing if its records could not be read.
+      - run: bash -c '. rig/probe/claude-code-verdict.sh && encrypted "$1" "$2"' tried rig/probe/guard.sh "$RUNNER_TEMP/tried"
+      - run: bash rig/probe/run-claude-code.sh "$RUNNER_TEMP/claude-code"
+      # An upload cannot be taken back: only what this step has looked at and copied goes up. It ends
+      # red when it leaves a file out for what it holds, and copies nothing when it cannot look.
+      - name: What may be made public
+        if: always()
+        run: bash -c '. rig/probe/claude-code-verdict.sh && made_public "$1"' made_public "$RUNNER_TEMP/claude-code"
+      # Never the program itself, nor the homes and folders it ran in.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rig-probe-claude-code
+          path: ${{ runner.temp }}/claude-code/public/
+          retention-days: 7
+
   permissions:
     name: Probe permissions (macos-26)
-    if: inputs.only != 'let-go'
+    if: inputs.part == 'app'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -75,7 +168,7 @@ jobs:
 
   driver:
     name: Probe driver and footprint (macos-26)
-    if: inputs.only != 'let-go'
+    if: inputs.part == 'app'
     runs-on: macos-26
     timeout-minutes: 75
     steps:
@@ -118,7 +211,7 @@ jobs:
 
   licences:
     name: Driver's plugins under cargo deny
-    if: inputs.only != 'let-go'
+    if: inputs.part == 'app'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

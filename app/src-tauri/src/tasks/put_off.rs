@@ -43,7 +43,7 @@ pub enum When {
     Choice(u8),
     /// The words typed in the field (R-21).
     Words(String),
-    /// A day of the calendar, at 9:00 (R-22).
+    /// A day of the calendar, at the hour of a day with none (R-22).
     Day(Date),
     /// "Bring back now" (R-31).
     Now,
@@ -105,7 +105,7 @@ pub async fn put_off(
                 NoReminder::NotRead | NoReminder::Open => NOT_A_TIME,
             },
         )?),
-        When::Day(day) => Some(Reminder::on(day, None, zone)),
+        When::Day(day) => Some(Reminder::on(day, rules.no_hour, zone)),
     };
     let mut before = Vec::new();
     let mut steps = Vec::new();

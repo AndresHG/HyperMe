@@ -8,6 +8,7 @@
   import TaskRow from '../lib/pieces/TaskRow.svelte';
   import { rowAct, saysWhy, toPutBack } from '../lib/remind';
   import Button from '../lib/ui/Button.svelte';
+  import FromMeetings from './FromMeetings.svelte';
 
   /** The rows shown below the line while it is folded (R-32). */
   const LATER_ROWS = 3;
@@ -181,6 +182,7 @@
             <button onclick={() => act(line.id, 'drop')}>Drop</button>
           </div>
         {/each}
+        <FromMeetings />
         {#if later.length}
           <div class="later" id="later" role="group" aria-label="Not for now">
             <div class="tasks">

@@ -18,7 +18,7 @@ set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=rig/probe/guard.sh
-. "$here/guard.sh"
+. "$here/guard.sh" || exit 2
 rig_hosted_guard run-children.sh
 # shellcheck source=rig/probe/children-verdict.sh
 . "$here/children-verdict.sh"

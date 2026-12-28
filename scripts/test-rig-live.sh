@@ -51,6 +51,8 @@ setup() {
   . "$root/scripts/rig-live-lib.sh"
   # shellcheck source=scripts/sample-lib.sh
   . "$root/scripts/sample-lib.sh"
+  # shellcheck source=scripts/rig-live-meetings.sh
+  . "$root/scripts/rig-live-meetings.sh"
 }
 setup
 
@@ -813,6 +815,309 @@ expect 1 "#1559: an Escape the next filter did not take is red" key_filter_round
 expect 1 "#1559: too few rounds is red, never green" key_filter_rounds 39 0 9 8
 expect 1 "#1559: Escape checked too few times is red" key_filter_rounds 48 0 0 5
 expect 1 "#1559: rounds never made are red" key_filter_verdict "$scratch/no-key-filter.tsv"
+# Spec 1291 AC-33: the call app opens the microphone from 9000 to 9500 and lets go from 45000 to 45100.
+call_noticed() { # <the sensor's lines, as "ms who says since">...
+  local l
+  printf 'opening\t9000\nopened\t9500\nclosing\t45000\nclosed\t45100\n' > "$scratch/call-app.tsv"
+  for l in "$@"; do printf '%s\n' "$l" | tr ' ' '\t'; done > "$scratch/call-watch.tsv"
+  call_noticed_verdict "$scratch/call-app.tsv" "$scratch/call-watch.tsv"
+}
+none="4000 - no -"
+expect 0 "AC-33: a call seen, called one at 30 s and seen to stop is green" \
+  call_noticed "3000 unreadable no" "$none" "9400 P soon 9380" "20000 P soon 9380" "39380 P call 9380" "45050 - no"
+expect 1 "AC-33: a call never seen is red" call_noticed "$none" "20000 - no"
+expect 1 "AC-33: a call seen late is red" call_noticed "$none" "12000 P soon 11980" "41980 P call 11980" "45050 - no"
+expect 1 "AC-33: a microphone in use that never becomes a call is red" call_noticed "$none" "9400 P soon 9380" "45050 - no"
+expect 1 "AC-33: a call at once is red" call_noticed "$none" "9400 P call 9380" "45050 - no"
+expect 0 "AC-33: 30 s count from the start, however late the line that sees it" \
+  call_noticed "$none" "9900 P soon 9380" "39380 P call 9380" "45050 - no"
+expect 1 "AC-33: a call 1 ms early is red" call_noticed "$none" "9400 P soon 9380" "39379 P call 9380" "45050 - no"
+expect 1 "AC-33: a call 1.6 s late is red" call_noticed "$none" "9400 P soon 9380" "40981 P call 9380" "45050 - no"
+expect 1 "AC-33: a call with no moment for its start is red" call_noticed "$none" "9400 P soon 9380" "39380 P call -" "45050 - no"
+expect 1 "AC-33: a call that never ends is red" call_noticed "$none" "9400 P soon 9380" "39380 P call 9380"
+expect 1 "AC-33: an end seen late is red" call_noticed "$none" "9400 P soon 9380" "39380 P call 9380" "48000 - no"
+expect 1 "AC-33: a call lost half way is red" call_noticed "$none" "9400 P soon 9380" "39380 P call 9380" "41000 - no"
+expect 1 "AC-33: a call that ends unreadable is red" call_noticed "$none" "9400 P soon 9380" "39380 P call 9380" "45050 unreadable no"
+expect 1 "AC-33: another app with the microphone before is red" \
+  call_noticed "4000 Q soon 3980" "9400 P soon 9380" "39380 P call 9380" "45050 - no"
+expect 1 "AC-33: a sensor that cannot read is red" call_noticed "4000 unreadable no"
+expect 1 "AC-33: a call never made is red" call_noticed_verdict "$scratch/no-call.tsv" "$scratch/call-watch.tsv"
+expect 1 "AC-33: a sensor that never ran is red" call_noticed_verdict "$scratch/call-app.tsv" "$scratch/no-call.tsv"
+expect 0 "AC-33: a sensor that costs nothing is green" call_rest_verdict 0.00 1.20 300 "9000 9900 11048"
+expect 1 "AC-33: a sensor that works at rest is red" call_rest_verdict 0.90 1.20 300 "9000 9900 9900"
+expect 0 "AC-33: what sounds cost is said, not judged" call_rest_verdict 0.00 9.00 300 "9000 9900 9900"
+expect 1 "AC-33: a sensor that adds over 2 MB at rest is red" call_rest_verdict 0.00 1.20 300 "9000 11049 9900"
+expect 1 "AC-33: a sensor that sound makes grow over 2 MB is red" call_rest_verdict 0.00 1.20 300 "9000 9900 11049"
+call_rest_not_measured() { local got=0; call_rest_verdict "$@" || got=$?; [ "$got" -eq 3 ]; }
+expect 0 "AC-33: sounds it never heard are not measured" call_rest_not_measured 0.00 0.00 2 "9000 9900 9900"
+expect 0 "AC-33: a sensor that left is not measured" call_rest_not_measured 0.00 "" 300 "9000 9900 9900"
+expect 0 "AC-33: a footprint that was not read is not measured" call_rest_not_measured 0.00 1.20 300 "9000 9900"
+# Spec 1291: when the sensor read, from its thread's running time. Key-down at 10000, recording 40 ms later.
+sense_read() { # <when the thread was found> <the ms it ran at>...: "<reads before the recording> <after>"
+  local at
+  { printf 'thread\t%s\n' "$1"; shift; for at in "$@"; do printf '%s\t900\n' "$at"; done; } > "$scratch/thread.tsv"
+  printf '40000\t10000\n' > "$scratch/start.tsv"
+  sense_reads "$scratch/thread.tsv" "$scratch/start.tsv" | cut -f2,3 | tr '\t' ' '
+}
+sense_read_is() { local want=$1; shift; [ "$(sense_read "$@")" = "$want" ]; }
+expect 0 "spec 1291: growths close together are one reading" sense_read_is "1 0" 5000 10005 10010 10015
+expect 0 "spec 1291: two readings, one after the recording was there" sense_read_is "1 1" 5000 10005 10200
+expect 0 "spec 1291: a reading long before or after the dictation is not its own" sense_read_is "0 0" 5000 9900 12500
+expect 0 "spec 1291: a thread found too late says nothing of the start" sense_read_is "- -" 10010 10015
+sense_no_thread() { : > "$scratch/thread.tsv"; [ "$(sense_reads "$scratch/thread.tsv" "$scratch/start.tsv")" = "$(printf '40000\t-\t-')" ]; }
+expect 0 "spec 1291: with no such thread the reads are not known" sense_no_thread
+sense_main_thread() { printf 'main\t5000\n10005\t900\n' > "$scratch/thread.tsv"; [ "$(sense_reads "$scratch/thread.tsv" "$scratch/start.tsv")" = "$(printf '40000\t-\t-')" ]; }
+expect 0 "spec 1291: the work of the main thread is no reading" sense_main_thread
+# A dictation's start without and with the sensor. <launches> <listed> <starts of each launch the sensor
+# read at, of 6> <first, later and slowest later in ms, without> <the same, with>
+sense_starts() {
+  local i k
+  for ((i = 1; i <= $1; i++)); do
+    printf 'without\t%d\tfirst\t%d000\t-\t-\nwith\t%d\tfirst\t%d000\t%d\t0\n' "$i" "$4" "$i" "$7" $(($3 > 0))
+    for k in 1 2 3 4; do
+      printf 'without\t%d\tlater\t%d000\t-\t-\nwith\t%d\tlater\t%d000\t%d\t1\n' "$i" "$5" "$i" "$8" $(($3 > k))
+    done
+    printf 'without\t%d\tlater\t%d000\t-\t-\nwith\t%d\tlater\t%d000\t%d\t0\n' "$i" "$6" "$i" "$9" $(($3 > 5))
+  done > "$scratch/sense.tsv"
+  sense_starts_verdict "$scratch/sense.tsv" "$2"
+}
+sense_not_measured() { local got=0; sense_starts "$@" || got=$?; [ "$got" -eq 3 ]; }
+expect 0 "spec 1291: a dictation that starts as fast beside the sensor is green" sense_starts 8 30 6 60 40 50 62 41 52
+expect 0 "spec 1291: exactly at each limit is green" sense_starts 8 30 6 60 40 50 70 45 60
+expect 1 "spec 1291: a median 6 ms longer is red" sense_starts 8 30 6 60 40 50 60 46 50
+expect 1 "spec 1291: a tail 11 ms longer is red" sense_starts 8 30 6 60 40 50 60 40 61
+expect 1 "spec 1291: a first dictation 11 ms longer is red" sense_starts 8 30 6 60 40 50 71 40 50
+sense_half_slow() { # 4 of 8 firsts 30 ms longer: the upper middle value is one of them
+  sense_starts 8 30 6 60 40 50 60 40 50 > /dev/null
+  awk -F'\t' -v OFS='\t' '$1 == "with" && $3 == "first" && $2 > 4 { $4 = 90000 } { print }' "$scratch/sense.tsv" > "$scratch/sense-half.tsv"
+  sense_starts_verdict "$scratch/sense-half.tsv" 30
+}
+expect 1 "spec 1291: half of the first dictations longer is red" sense_half_slow
+expect 0 "spec 1291: 7 launches are not measured" sense_not_measured 7 30 6 60 40 50 60 40 50
+expect 0 "spec 1291: too few sound processes are not measured" sense_not_measured 8 6 6 60 40 50 60 40 50
+expect 0 "spec 1291: a sensor that read at no start is not measured" sense_not_measured 8 30 0 60 40 50 60 40 50
+expect 0 "spec 1291: a sensor that read at fewer than half of the starts is not measured" sense_not_measured 8 30 2 60 40 50 60 40 50
+sense_firsts_read() { # <of the 8 firsts, how many the sensor read at>; it read at every later start
+  sense_starts 8 30 6 60 40 50 60 40 50 > /dev/null
+  awk -F'\t' -v OFS='\t' -v read="$1" '$1 == "with" && $3 == "first" { $5 = ($2 <= read) } { print }' "$scratch/sense.tsv" > "$scratch/sense-firsts.tsv"
+  sense_starts_verdict "$scratch/sense-firsts.tsv" 30
+}
+expect 0 "spec 1291: a sensor that read at half of the first dictations is measured" sense_firsts_read 4
+sense_firsts_unread() { local got=0 said; said=$(sense_firsts_read 3) || got=$?; [ "$got" -eq 3 ] && grep -qF "at 3 of 8 of the first after a launch" <<< "$said"; }
+expect 0 "spec 1291: a sensor that read at 3 of the 8 first dictations is not measured" sense_firsts_unread
+expect 1 "spec 1291: a delay is red even when no reading was seen" sense_starts 8 30 0 60 40 50 60 46 50
+sense_says() { sense_starts 8 30 0 60 40 50 60 40 51 | grep -qF "$1"; }
+expect 0 "spec 1291: the verdict says in words that the sensor did not read" sense_says "the sensor read at 0 of 48 starts"
+expect 0 "spec 1291: the verdict prints every value" sense_says "with the sensor: first after a launch 60.0 60.0 60.0 60.0 60.0 60.0 60.0 60.0; later 40.0"
+expect 0 "spec 1291: 8 firsts and 8 slowest of 48 are over 50 ms" sense_says "16 of 48 over 50 ms"
+# It runs by hand only: on no night's list, and its run gives the live job no verdict.
+sense_by_hand() {
+  ! grep -q '^live::call_sense_delays_no_dictation$' "$here/rig/live-checks.txt" \
+    && [ "$(grep -c '^  report_check call_sense_delays_no_dictation sense_starts_verdict ' "$here/scripts/rig-live.sh")" -eq 1 ] \
+    && grep -qx "        if: github.event_name == 'workflow_dispatch' && inputs.sense_starts" "$wf" \
+    && [ "$(grep -c '^        if: .*!inputs.sense_starts' "$wf")" -eq 5 ]
+}
+expect 0 "spec 1291: the comparison of a dictation's start runs by hand only" sense_by_hand
+# shellcheck disable=SC2016 # a workflow's expression, written as is
+expect 0 "spec 1291: the app's logs of each start of the comparison are kept" \
+  grep -qxF '            ${{ runner.temp }}/live/sense-*/logs' "$wf"
+# #1293: a recording of the steady tone, whole or not.
+tone_of() { # <what happens to it>: the line rig-tone.py reads from two seconds of it
+  python3 "$here/scripts/rig-tone.py" make "$scratch/tone.wav" 1 && python3 - "$scratch" "$1" << 'PY' && python3 "$here/scripts/rig-tone.py" read "$scratch/cut.wav" | tr '\t' ' '
+import sys, wave
+folder, what = sys.argv[1:]
+with wave.open(folder + "/tone.wav") as w:
+    pcm = w.readframes(48000 + 24000)[2 * 777:]
+ms = 48  # bytes
+two = pcm[: 2000 * ms]
+def without(at, long): return pcm[: at * ms] + pcm[(at + long) * ms : (2000 + long) * ms]
+cut = {
+    "whole": two,
+    "one piece": without(900, 20),
+    "five pieces": without(900, 100),
+    "eight pieces": without(900, 160),
+    "five buffers": two[: 900 * ms] + pcm[900 * ms + 2560 : 2000 * ms + 2560],
+    "two places": without(400, 20)[: 1200 * ms] + without(400, 20)[1220 * ms :],
+    "silent start": bytes(300 * ms) + two[300 * ms :],
+    "silent middle": two[: 900 * ms] + bytes(50 * ms) + two[950 * ms :],
+    "one buffer silent": two[: 903 * ms] + bytes(512) + two[903 * ms + 512 :],
+    "one buffer silent in step": two[: 901 * ms] + bytes(512) + two[901 * ms + 512 :],
+    "silence": bytes(2000 * ms),
+}[what]
+with wave.open(folder + "/cut.wav", "wb") as w:
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000)
+    w.writeframes(cut)
+PY
+}
+tone_is() { local want=$1; [ "$(tone_of "$2")" = "$want" ]; }
+expect 0 "#1293: a whole recording has no hole" tone_is "2000 1 0 0 0" whole
+expect 0 "#1293: 20 ms left out are a hole" tone_is "2000 1 0 1 0" "one piece"
+expect 0 "#1293: 100 ms left out are a hole" tone_is "2000 1 0 1 0" "five pieces"
+expect 0 "#1293: 160 ms left out are a hole" tone_is "2000 1 0 1 0" "eight pieces"
+expect 0 "#1293: five buffers of the sound system left out are a hole" tone_is "2000 1 0 1 0" "five buffers"
+expect 0 "#1293: pieces left out in two places are two holes" tone_is "1980 1 0 2 0" "two places"
+tone_starts_silent() { local ms tone start holes rest; read -r ms tone start holes rest <<< "$(tone_of "silent start")"; [ "$ms $tone $holes" = "2000 1 0" ] && [ "$start" -ge 290 ] && [ "$start" -le 305 ]; }
+expect 0 "#1293: silence at the start is told from a hole" tone_starts_silent
+tone_middle_silent() { local ms tone start holes silent; read -r ms tone start holes silent <<< "$(tone_of "silent middle")"; [ "$tone $start $holes" = "1 0 1" ] && [ "$silent" -ge 30 ] && [ "$silent" -le 55 ]; }
+expect 0 "#1293: silence in the middle is one hole" tone_middle_silent
+expect 0 "#1293: one buffer of silence is a hole wherever it falls" tone_is "2000 1 0 1 0" "one buffer silent"
+expect 0 "#1293: and with nothing moved after it" tone_is "2000 1 0 1 0" "one buffer silent in step"
+expect 0 "#1293: a recording with no tone says so" tone_is "2000 0 0 0 0" silence
+# A dictation's start without and with the busy programs. <launches> <hundredths of a core they used> <first,
+# later and slowest later in ms, without> <the same, with> [one recording beside them: <ms> <tone> <silent start> <holes>]
+busy_starts() {
+  local i k kind ms cores first later slow one
+  for ((i = 1; i <= $1; i++)); do
+    for kind in without with; do
+      if [ "$kind" = with ]; then cores=$2 first=$6 later=$7 slow=$8; else cores=0 first=$3 later=$4 slow=$5; fi
+      for k in 1 2 3 4 5 6; do
+        ms=$later
+        [ "$k" = 1 ] && ms=$first
+        [ "$k" = 6 ] && ms=$slow
+        one="1960 1 0 0"
+        if [ "$i$kind$k" = "${busy_where:-3with4}" ]; then one=${9:-$one}; fi
+        # shellcheck disable=SC2086 # four columns
+        printf '%s\t%d\t%s\t%d000\t2000\t%s\t%s\t%s\t%s\t0\t%s\t%d\n' "$kind" "$i" "$([ "$k" = 1 ] && echo first || echo later)" "$ms" $one "${busy_whose:-unknown}" "$cores"
+      done
+    done
+  done > "$scratch/busy.tsv"
+  busy_starts_verdict "$scratch/busy.tsv"
+}
+busy_not_measured() { local got=0; busy_starts "$@" || got=$?; [ "$got" -eq 3 ]; }
+# One start's own database, through the script's own query and join to the verdict's columns.
+busy_history() { # <what is wrong with the third dictation>
+  local i wait sound state data_dir="$scratch/busy-data"
+  rm -rf "$data_dir" && mkdir -p "$data_dir/history"
+  {
+    echo "CREATE TABLE dictations (id INTEGER PRIMARY KEY, started_ms INTEGER, state TEXT);
+      CREATE TABLE trace (id INTEGER PRIMARY KEY, history_id INTEGER, kind TEXT, started_ms INTEGER);
+      CREATE TABLE span (trace_id INTEGER, name TEXT, duration_us INTEGER, fields TEXT);"
+    for i in 1 2 3 4 5 6; do
+      wait='{"press_wait_us":1500}' sound='{}' state='done'
+      if [ "$i" = 3 ]; then
+        case "$1" in no-wait) wait='{}' ;; no-sound) sound='{"no_audio":true}' ;; failed) state=failed ;; late) wait='{"press_wait_us":151500}' ;; esac
+      fi
+      echo "INSERT INTO dictations VALUES ($i, $i, '$state'); INSERT INTO trace VALUES (10$i, $i, 'dictation', $i);
+        INSERT INTO span VALUES (10$i, 'dictation', 9000000, '$wait'), (10$i, 'mic_start', 45678, '$sound'), (10$i, 'capture', 2001234, '{}');"
+    done
+  } | sqlite3 "$data_dir/history/history.sqlite3"
+  busy_rows | while read -r _ start held; do printf '%s\t%s\t1960\t1\t0\t0\t0\t-\n' "$start" "$held"; done | busy_join with 3 290 6
+}
+busy_history_is() { [ "$(busy_history "$1" | sed -n "$2p")" = "$(printf %b "$3")" ]; }
+expect 0 "#1293: a start's rows have the press's wait in both times" busy_history_is good 3 'with\t3\tlater\t47178\t2002\t1960\t1\t0\t0\t0\t-\t290'
+expect 0 "#1293: a start's own first dictation is its first" busy_history_is good 1 'with\t3\tfirst\t47178\t2002\t1960\t1\t0\t0\t0\t-\t290'
+expect 0 "#1293: and its second is not" busy_history_is good 2 'with\t3\tlater\t47178\t2002\t1960\t1\t0\t0\t0\t-\t290'
+expect 0 "#1293: a press the engine took 150 ms late is a late start" busy_history_is late 3 'with\t3\tlater\t197178\t2152\t1960\t1\t0\t0\t0\t-\t290'
+expect 0 "#1293: a dictation with no sound is lost, not left out" busy_history_is no-sound 1 'with\t3\tlost\t1'
+expect 0 "#1293: a dictation that failed is lost, not left out" busy_history_is failed 1 'with\t3\tlost\t1'
+expect 0 "#1293: a dictation without its press's wait is not counted as good" busy_history_is no-wait 1 'with\t3\tlost\t1'
+busy_with_row() { # <status> <row added to a good run>
+  local got=0
+  busy_starts 8 290 60 40 50 60 40 50 > /dev/null
+  printf %b "$2" >> "$scratch/busy.tsv"
+  busy_starts_verdict "$scratch/busy.tsv" || got=$?
+  [ "$got" -eq "$1" ]
+}
+expect 0 "#1293: one dictation lost beside 8 good launches is red" busy_with_row 1 'with\t17\tlost\t1\n'
+expect 0 "#1293: one dictation lost without the busy programs is not measured" busy_with_row 3 'without\t17\tlost\t1\n'
+busy_ends() { printf %b "$1" > "$scratch/over.tsv"; busy_over "$scratch/over.tsv"; }
+expect 0 "#1293: a lost dictation ends the run" busy_ends 'with\t2\tlost\t1\n'
+expect 0 "#1293: a recording without the tone ends the run" busy_ends 'with\t2\tfirst\t47178\t2002\t1960\t0\t0\t0\t0\t-\t290\n'
+expect 1 "#1293: a good start does not end the run" busy_ends 'with\t2\tfirst\t47178\t2002\t1960\t1\t0\t0\t0\t-\t290\n'
+expect 0 "#1293: a dictation as good on a busy Mac is green" busy_starts 8 290 60 40 50 62 45 60
+expect 0 "#1293: exactly at each limit is green" busy_starts 8 200 60 40 50 110 60 100 "1860 1 0 0"
+expect 1 "#1293: a median 21 ms longer is red" busy_starts 8 290 60 40 50 60 61 70
+expect 1 "#1293: a tail 51 ms longer is red" busy_starts 8 290 60 40 50 60 40 101
+expect 1 "#1293: a first dictation 51 ms longer is red" busy_starts 8 290 60 40 50 111 40 50
+busy_red() { local got=0; busy_starts "$@" > "$scratch/busy-said" || got=$?; [ "$got" -eq 1 ]; }
+expect 0 "#1293: one recording with a hole is red" busy_red 8 290 60 40 50 60 40 50 "1960 1 0 1"
+expect 0 "#1293: one recording 101 ms shorter is red" busy_red 8 290 60 40 50 60 40 50 "1859 1 0 0"
+expect 0 "#1293: one recording that begins with 101 ms of silence is red" busy_red 8 290 60 40 50 60 40 50 "1960 1 101 0"
+expect 0 "#1293: a hole is red even when the busy programs hardly ran" busy_red 8 10 60 40 50 60 40 50 "1960 1 0 1"
+expect 0 "#1293: busy programs that did not run are not measured" busy_not_measured 8 0 60 40 50 60 40 50
+expect 0 "#1293: busy programs that used under two cores are not measured" busy_not_measured 8 199 60 40 50 60 40 50
+expect 0 "#1293: a recording without the tone is not measured" busy_not_measured 8 290 60 40 50 60 40 50 "1960 0 0 0"
+expect 0 "#1293: 7 launches are not measured" busy_not_measured 7 290 60 40 50 60 40 50
+busy_no_rows() { local got=0; busy_starts_verdict "$scratch/nothing.tsv" || got=$?; [ "$got" -eq 3 ]; }
+expect 0 "#1293: no rows are not measured" busy_no_rows
+busy_rig_holes() { local busy_where=3without4; busy_not_measured 8 290 60 40 50 60 40 50 "1960 1 0 1"; }
+expect 0 "#1293: holes without the busy programs that nobody else heard for are not measured" busy_rig_holes
+busy_tone_hole() { local busy_whose=test; busy_starts 8 290 60 40 50 60 40 50 "1960 1 0 1" > /dev/null; }
+expect 0 "#1293: a hole the other program heard too is the tone's" busy_tone_hole
+busy_tone_hole_short() { local busy_whose=test; busy_red 8 290 60 40 50 60 40 50 "1859 1 0 1"; }
+expect 0 "#1293: the tone's own hole excuses no lost beginning" busy_tone_hole_short
+busy_app_hole() { local busy_whose=app busy_where=$1; busy_red 8 290 60 40 50 60 40 50 "1960 1 0 1"; }
+expect 0 "#1293: a hole only HyperMe has is red" busy_app_hole 3with4
+expect 0 "#1293: a hole only HyperMe has is red without the busy programs too" busy_app_hole 3without4
+# Two recordings of the same tone at two rates, as HyperMe and the other program make them, through the
+# script's own reading of the app's database and the other's log. <what the tone did> <what HyperMe did>: places in
+# ms from the recording's start, `<ms>:<long>` for silence and `<ms>x<long>` for a piece left out. HyperMe hears
+# the tone with its holes, and its own come on top.
+heard_twice() {
+  local work="$scratch/heard" root="$here" data_dir="$scratch/heard/data"
+  rm -rf "$work" && mkdir -p "$data_dir/history/audio"
+  # The first sample came 40 ms after the press: `mic_start` ended 60 ms after it, when the sample was 20 ms old.
+  sqlite3 "$data_dir/history/history.sqlite3" "CREATE TABLE trace (id INTEGER, history_id INTEGER, kind TEXT, started_ms INTEGER);
+    CREATE TABLE span (trace_id INTEGER, name TEXT, duration_us INTEGER, fields TEXT);
+    INSERT INTO trace VALUES (70, 7, 'dictation', $((1798406000960 + ${heard_late:-0})));
+    INSERT INTO span VALUES (70, 'mic_start', 60000, '{\"first_sample_ago_us\":20000}');"
+  printf 'hearing 48000 1798406000000\t123\n%b' "${heard_log:-}" > "$work/heard-3.tsv"
+  python3 - "$work" "$1" "$2" "${heard_ms:-4000}" << 'PY' && busy_whose 3 7
+import math, re, struct, sys, wave
+work, tone_did, app_did, heard_ms = sys.argv[1:]
+def cut(pcm, rate, what, begins):
+    for at, kind, long in re.findall(r"(\d+)([:x])(\d+)", what):
+        a, n = (begins + int(at)) * rate // 1000, int(long) * rate // 1000
+        pcm = pcm[:a] + ([0] * n + pcm[a + n :] if kind == ":" else pcm[a + n :])
+    return pcm
+# The player stops: silence, and the wave goes on from where it was. Both hear the same.
+def source(rate):
+    pcm = [int(8000 * math.sin(2 * math.pi * 409.1 * i / rate)) for i in range(rate * 5)]
+    for at, _, long in re.findall(r"(\d+)([:])(\d+)", tone_did):
+        a, n = (1000 + int(at)) * rate // 1000, int(long) * rate // 1000
+        pcm = pcm[:a] + [0] * n + pcm[a:]
+    return pcm
+app = cut(source(24000)[24000:], 24000, app_did, 0)[:48000]
+with wave.open(work + "/data/history/audio/7.wav", "wb") as w:
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000)
+    w.writeframes(struct.pack(f"<{len(app)}h", *app))
+heard = source(48000)[: 48 * int(heard_ms)]
+open(work + "/heard-3.tsv.pcm", "wb").write(struct.pack(f"<{len(heard)}h", *heard))
+PY
+}
+heard_is() { local want=$1; shift; [ "$(heard_twice "$@")" = "$want" ]; }
+expect 0 "#1293: a hole that both have, alike, is the tone's" heard_is test 900:11 ""
+expect 0 "#1293: two holes that both have are the tone's" heard_is test "400:11 1500:11" ""
+heard_late_is() { local heard_late=$1; shift; heard_is "$@"; }
+expect 0 "#1293: a hole that both have with the clocks 80 ms apart is the tone's" heard_late_is 80 test 900:11 ""
+expect 0 "#1293: and with the clocks 80 ms apart the other way" heard_late_is -80 test 900:11 ""
+expect 1 "#1293: with the clocks 130 ms apart nothing is the tone's" heard_late_is 130 test 900:11 ""
+expect 0 "#1293: silence only HyperMe has is HyperMe's" heard_is app "" 900:11
+expect 0 "#1293: a piece only HyperMe left out is HyperMe's" heard_is app "" 900x20
+expect 0 "#1293: HyperMe's hole far from the tone's is HyperMe's" heard_is app 900:11 1200:11
+expect 0 "#1293: HyperMe's hole 130 ms from the tone's is HyperMe's" heard_is app 900:11 1041:11
+expect 0 "#1293: HyperMe's silence 60 ms after the tone's is HyperMe's" heard_is app 900:11 960:11
+expect 0 "#1293: a piece HyperMe left out 80 ms after the tone's hole is HyperMe's" heard_is app 900:11 980x20
+expect 1 "#1293: a longer silence at the tone's hole is not the tone's" heard_is test 900:11 900:100
+expect 1 "#1293: a piece left out at the tone's hole is not the tone's" heard_is test 900:11 895x40
+expect 1 "#1293: one more silent buffer just after the tone's hole is not the tone's" heard_is test 900:11 916:11
+heard_not_ours() { [ "$(heard_twice "$1" "")" != app ]; }
+expect 0 "#1293: a tone that stops twice in a row is not called HyperMe's" heard_not_ours "900:11 914:11"
+heard_sample() { heard_twice 900:11 "" > /dev/null && grep -q 'begins 1000 ms into' "$scratch/heard/busy-tone.txt"; }
+expect 0 "#1293: a recording begins with its first sample, not when the engine heard of it" heard_sample
+heard_short() { local heard_ms=2500; heard_is unknown 900:11 ""; }
+expect 0 "#1293: a recording the other program did not hear to the end is unknown" heard_short
+heard_lost() { local heard_log='lost 512\t124\n'; heard_is unknown 900:11 ""; }
+expect 0 "#1293: a program that lost a piece itself says nothing" heard_lost
+heard_kept() { heard_twice 900:11 "" > /dev/null && [ -s "$scratch/heard/busy-3-7-heard.wav" ] && grep -q 'here \[(9' "$scratch/heard/busy-tone.txt"; }
+expect 0 "#1293: what the other program heard, and where the holes are, are kept" heard_kept
+busy_by_hand() {
+  ! grep -q '^live::busy_mac_loses_no_dictation$' "$here/rig/live-checks.txt" \
+    && [ "$(grep -c '^  report_check busy_mac_loses_no_dictation busy_starts_verdict ' "$here/scripts/rig-live.sh")" -eq 1 ] \
+    && grep -qx "        if: github.event_name == 'workflow_dispatch' && inputs.busy_starts && !inputs.sense_starts && !inputs.meeting_budgets" "$wf" \
+    && [ "$(grep -c '^        if: .*!inputs.busy_starts' "$wf")" -eq 3 ]
+}
+expect 0 "#1293: the comparison on a busy Mac runs by hand only" busy_by_hand
 expect 0 "#1224: two real presses with their waits are green" press_wait_verdict "0 43400"
 expect 1 "#1224: a real press with no press time is red" press_wait_verdict "1700 none"
 expect 1 "#1224: a wait from another clock is red" press_wait_verdict "1700 2295438063920"
@@ -1018,6 +1323,22 @@ letter_before_outside() { # <rig-live.sh>
   sed -n '/d="\$ask_box\/outside"$/,/click_outside "\$d"/p' "$1" | grep -qx '    "$gesture" key a hid'
 }
 expect 0 "#1493: the click outside is made in a field that holds a letter" letter_before_outside "$root/scripts/rig-live.sh"
+# 1293 AC-4: on a workday from 06:00 the morning card is up after a start, and its ↵ opens Home (run
+# 52231362934): each start of run 2l puts it away right after the wait, before any click or key.
+starts_with_no_card() { # <rig-live.sh>
+  [ "$(sed -n '/^if .*start_app meeting-card /,/^report_check recording_sign/p' "$1" \
+    | awk 'waited && $0 == "  no_start_card" { n++ } { waited = ($1 == "sleep" && $2 == "\"$SETTLED_S\"") } END { print n + 0 }')" = 2 ] \
+    && sed -n '/^no_start_card() {$/,/^}$/p' "$1" | grep -qx '  clear_pill'
+}
+expect 0 "1293 AC-4: run 2l puts the morning card away before its first gesture" starts_with_no_card "$root/scripts/rig-live.sh"
+for n in 1 2; do
+  awk -v n="$n" '$0 == "  no_start_card" && ++seen == n { next } { print }' "$root/scripts/rig-live.sh" > "$scratch/card-up.sh"
+  expect 1 "1293 AC-4: a start of run 2l that leaves the card up is caught ($n)" starts_with_no_card "$scratch/card-up.sh"
+  awk -v n="$n" '$0 == "  no_start_card" && ++seen == n { print "  front" } { print }' "$root/scripts/rig-live.sh" > "$scratch/card-late.sh"
+  expect 1 "1293 AC-4: a click before the card is put away is caught ($n)" starts_with_no_card "$scratch/card-late.sh"
+done
+sed '/^no_start_card() {$/,/^}$/s/^  clear_pill$/  :/' "$root/scripts/rig-live.sh" > "$scratch/card-kept.sh"
+expect 1 "1293 AC-4: a card that is not put away is caught" starts_with_no_card "$scratch/card-kept.sh"
 expect 0 "#1221: a settled app is one up for 20 s" grep -qx 'SETTLED_S=20' "$root/scripts/rig-live.sh"
 # <reads> is what the button reads, one a time, the last one for good; `-` cannot be read.
 click_ended() { # <reads> <want word> <want status> <want in the reason>
@@ -1304,12 +1625,77 @@ expect 0 "AC-8: no tree after a click on Hyper is not measured (the panel's keys
 # thing in a fresh copy.
 s5_state() { printf 'state t active=%s key=%s front=1 responder=text sel=%s text=%s secure=0\n' "$1" "$2" "$3" "$4"; }
 s5_secure() { printf 'state t active=1 key=1 front=1 responder=secure sel=none text=0 secure=%s secureinput=%s\n' "$1" "${2:-1}"; }
+# live_side <440 by the second> <880 by the second>: what tones.py says of a file of 33 s.
+live_side() { echo "{\"seconds\":33.0,\"with\":{\"880\":\"$2\",\"440\":\"$1\",\"1320\":\"000000000000000000000000000000000\",\"660\":\"000000000000000000000000000000000\"},\"other\":\"000000000000000000000000000000000\"}"; }
+live_ten() { for _ in 1 2 3 4 5 6 7 8 9 10; do echo "$1"; done; } # <ms>: ten dictations of it
+# live_folder <folder>: a run that had its permissions to the end.
+live_folder() { echo yes > "$1/bundle.txt"; printf 'ready none\nstarted none\nend none\n' > "$1/looks.txt"; }
 good_folder() {
   local d=$2 n
   rm -rf "$d"
   mkdir -p "$d"
   printf '{"id":"tab:todo","value":1,"frame":[0,0,60,20]}\n{"id":"ask","role":"AXTextField","value":"","frame":[0,300,300,30]}\n' > "$d/opened.jsonl"
   case "$1" in
+    meetcard)
+      echo yes > "$d/started"
+      for n in typed dictated returned; do
+        echo '{"state":"Asked","card":"Transcribe","recording":false,"open":false,"asked":4}' | tee "$d/$n-before.json" > "$d/$n-after.json"
+        echo 1 > "$d/$n-sent"
+        echo 'keydown code=36' > "$d/$n-keys.txt"
+      done
+      echo 2 > "$d/typed-sent"
+      printf 'keydown code=36\nkeydown code=36\n' > "$d/typed-keys.txt"
+      echo pasted > "$d/outcome.txt"
+      echo '{"state":"Recording","card":null,"recording":true,"open":true,"asked":6}' > "$d/yes-after.json"
+      : > "$d/yes-keys.txt"
+      echo '{"state":"Closing","card":"CallEnded","recording":true,"open":true,"asked":6}' | tee "$d/ended-before.json" > "$d/ended-after.json"
+      printf 'keydown code=36\nkeydown code=53\n' > "$d/ended-keys.txt"
+      echo '{"state":"Idle","card":null,"recording":false,"open":false,"meeting":null}' > "$d/ended-closed.json" ;;
+    streams)
+      live_folder "$d"; echo yes > "$d/started"
+      : > "$d/own-sound"; : > "$d/ended-card"; : > "$d/started-again"
+      for n in alone closed; do : > "$d/$n-card"; : > "$d/$n-gone"; echo "0 0" > "$d/$n-kept"; done
+      for n in alone closed after-32 killed-after held-after; do echo '{"open": 0.0, "others": ["com.brave.Browser"]}' > "$d/$n.json"; done
+      for n in recording killed-before held-before; do echo '{"open": 31.2, "others": ["com.brave.Browser"]}' > "$d/$n.json"; done
+      echo '{"open": 4.9, "others": ["com.brave.Browser"]}' > "$d/held-closing.json"
+      echo 33.4 > "$d/yes-to-end"
+      live_side 000000000000000000000000000000000 011111111111000000111111111111110 > "$d/me.json"
+      live_side 001111111111111111111111111111110 000000000000000000000000000000000 > "$d/them.json"
+      printf 'false\ntrue\ntrue\nfalse\n' > "$d/mute-without.txt"
+      for n in 1 2 3 4 5 6; do echo false; done > "$d/mute-inside.txt"
+      echo pasted > "$d/dictated.txt"
+      echo '{"recording":false,"meeting":null}' > "$d/ended.json"
+      echo '{"recording":true,"meeting":"1"}' > "$d/held.json"; : > "$d/held-asked"
+      echo "me.wav them.wav" > "$d/files"
+      echo 2 > "$d/late-tones"
+      ;;
+    reallock)
+      live_folder "$d"; echo yes > "$d/started"; echo yes > "$d/locked"; echo 1 > "$d/rows"
+      echo '{"open": 11.2, "others": ["com.brave.Browser"]}' > "$d/recording.json"
+      echo '{"open": 1.0, "others": ["com.brave.Browser"]}' > "$d/lock-before.json"
+      echo '{"open": 0.0, "others": ["com.brave.Browser"]}' > "$d/after-lock.json"
+      echo '{"recording":false,"meeting":null}' > "$d/ended.json"
+      ;;
+    realbudgets)
+      live_folder "$d"; echo yes > "$d/started"; echo yes > "$d/whole"
+      echo '{"open": 1199.0, "others": ["com.brave.Browser"]}' > "$d/recording.json"
+      for n in before inside after; do live_ten 40 > "$d/$n-key.txt"; live_ten 300 > "$d/$n-text.txt"; done
+      printf 'idle 90000\nminute-5 100000\nminute-20 104000\nafter 92000\n' > "$d/memory.txt"
+      printf 'idle 0.10\ninside 5.10\nafter 0.10\n' > "$d/cpu.txt"
+      ;;
+    meetsign)
+      echo yes | tee "$d/started" "$d/sign-none" "$d/sign-gone" "$d/icon-gone" > "$d/window-over"
+      echo hidden > "$d/hyper"
+      echo fullscreen > "$d/fullscreen.txt"
+      for n in window full; do
+        echo '{"state":"Recording","recording":true,"open":true}' | tee "$d/$n.json" > "$d/$n-after.json"
+        echo yes | tee "$d/$n-over" > "$d/$n-opened"
+        echo 400 > "$d/$n-reds"
+        echo red > "$d/$n-icon"
+        echo 'keydown code=53' > "$d/$n-keys.txt"
+        s5_state 1 1 4,0 4 | tee "$d/$n.state" > "$d/$n-clicked.state"
+      done
+      echo '{"state":"Idle","recording":false,"open":false}' > "$d/end.json" ;;
     asks)
       : > "$d/asked"
       echo yes > "$d/clicked-1"
@@ -1328,6 +1714,11 @@ good_folder() {
       : > "$d/ran"
       echo > "$d/why.txt"
       printf 'keydown code=9\nkeydown code=53\n' > "$d/keys.txt"
+      ;;
+    page)
+      : > "$d/ran"
+      echo > "$d/why.txt"
+      printf '%s\n' 31 90 48 40 62 > "$d/key.txt"
       ;;
     focus)
       for n in before open keys after; do s5_state 1 1 4,0 4 > "$d/$n.state"; done
@@ -1464,6 +1855,506 @@ s5_case 1 "AC-9: an Esc that reached the fixture is red" focus panel_focus_stays
 s5_case 1 "AC-9: no log of the fixture's keys is red" focus panel_focus_stays_verdict 'rm keys.txt'
 s5_case 1 "AC-9: no state line before is red" focus panel_focus_stays_verdict ': > before.state'
 
+s5_case 0 "1293 AC-4: each stray ↵ reached the fixture and the card's own did not" meetcard meeting_return_verdict
+s5_case 3 "1293 AC-4: an app that did not start is not measured" meetcard meeting_return_verdict 'rm started'
+for n in typed dictated returned; do
+  s5_case 1 "1293 AC-4: a ↵ that the card kept is red ($n)" meetcard meeting_return_verdict ": > $n-keys.txt"
+  s5_case 1 "1293 AC-4: a ↵ that began a meeting is red ($n)" meetcard meeting_return_verdict "cp yes-after.json $n-after.json"
+  s5_case 1 "1293 AC-4: a stream asked for and let go is red ($n)" meetcard meeting_return_verdict "sed -i.b s/:4}/:6}/ $n-after.json"
+  s5_case 1 "1293 AC-4: a ↵ with no card up is red ($n)" meetcard meeting_return_verdict "cp ended-closed.json $n-before.json"
+  s5_case 1 "1293 AC-4: no ↵ sent is red ($n)" meetcard meeting_return_verdict "echo 0 > $n-sent; : > $n-keys.txt"
+  s5_case 1 "1293 AC-4: nothing read is red ($n)" meetcard meeting_return_verdict "rm $n-before.json $n-after.json"
+done
+s5_case 1 "1293 AC-4: a dictation that was not pasted is red" meetcard meeting_return_verdict 'echo copied > outcome.txt'
+s5_case 1 "1293 AC-4: a card that takes no ↵ at all is red, since the rest then proves nothing" meetcard meeting_return_verdict 'cp typed-after.json yes-after.json'
+s5_case 1 "1293 AC-4: the card's own ↵ in the fixture too is red" meetcard meeting_return_verdict 'cp typed-keys.txt yes-keys.txt'
+s5_case 1 "1293 AC-4: Call ended kept its ↵ is red" meetcard meeting_return_verdict "echo 'keydown code=53' > ended-keys.txt"
+s5_case 1 "1293 AC-4: Call ended kept its Esc is red" meetcard meeting_return_verdict "echo 'keydown code=36' > ended-keys.txt"
+s5_case 1 "1293 AC-4: a ↵ that kept the recording going is red" meetcard meeting_return_verdict 'cp yes-after.json ended-after.json'
+s5_case 1 "1293 AC-4: no Call ended is red" meetcard meeting_return_verdict 'cp yes-after.json ended-before.json'
+s5_case 1 "1293 AC-4: a meeting that never closed is red" meetcard meeting_return_verdict 'cp yes-after.json ended-closed.json'
+
+# #1630: the meetings with real streams, on the files of a run that went well, and with each fault.
+# Each check without its permissions, or with macOS asking on the screen: not measured.
+while read -r folder verdict; do
+  s5_case 3 "#1630: no bundle is not measured ($verdict)" "$folder" "$verdict" 'rm bundle.txt'
+  s5_case 3 "#1630: a bundle that did not hear is not measured ($verdict)" "$folder" "$verdict" 'echo "440 Hz was not heard" > bundle.txt'
+  s5_case 3 "#1630: a question on the screen is not measured ($verdict)" "$folder" "$verdict" 'printf "started macOS asks for a permission: 1 questions, 0 warnings\nend none\n" > looks.txt'
+  s5_case 3 "#1630: a screen that could not be read is not measured ($verdict)" "$folder" "$verdict" "printf \"started none\nend could not be read: '' and ''\n\" > looks.txt"
+  s5_case 3 "#1630: nobody looked at the end is not measured ($verdict)" "$folder" "$verdict" 'echo "started none" > looks.txt'
+  s5_case 3 "#1630: nobody looked at all is not measured ($verdict)" "$folder" "$verdict" 'rm looks.txt'
+done << 'LIST'
+streams nothing_before_yes_verdict
+streams own_file_verdict
+streams dictation_inside_verdict
+streams after_hang_up_verdict
+streams killed_recording_verdict
+reallock lock_ends_verdict
+realbudgets meeting_budgets_verdict
+LIST
+s5_case 0 "1293 AC-3: nothing before the yes" streams nothing_before_yes_verdict
+s5_case 3 "1293 AC-3: an app that did not start is not measured" streams nothing_before_yes_verdict 'rm started'
+s5_case 1 "1293 AC-3: a recording the witness did not see is red" streams nothing_before_yes_verdict 'echo "{\"open\": 0.0, \"others\": [\"com.brave.Browser\"]}" > recording.json'
+for n in alone closed; do
+  s5_case 1 "1293 AC-3: a stream before the yes is red ($n)" streams nothing_before_yes_verdict "echo '{\"open\": 0.2, \"others\": [\"com.brave.Browser\"]}' > $n.json"
+  s5_case 1 "1293 AC-3: a witness that saw nobody is red ($n)" streams nothing_before_yes_verdict "echo '{\"open\": 0.0, \"others\": []}' > $n.json"
+  s5_case 1 "1293 AC-3: no answer of the witness is red ($n)" streams nothing_before_yes_verdict ": > $n.json"
+  s5_case 1 "1293 AC-3: a file before the yes is red ($n)" streams nothing_before_yes_verdict "echo '1 0' > $n-kept"
+  s5_case 1 "1293 AC-3: a row before the yes is red ($n)" streams nothing_before_yes_verdict "echo '0 1' > $n-kept"
+  s5_case 1 "1293 AC-3: files that could not be counted are red ($n)" streams nothing_before_yes_verdict "echo ' 0' > $n-kept"
+  s5_case 1 "1293 AC-3: no card is red ($n)" streams nothing_before_yes_verdict "rm $n-card"
+  s5_case 1 "1293 AC-3: a card that stays is red ($n)" streams nothing_before_yes_verdict "rm $n-gone"
+done
+s5_case 1 "1293 AC-3: sound from before the yes in the file is red" streams nothing_before_yes_verdict 'echo 20 > yes-to-end'
+s5_case 1 "1293 AC-3: a file that cannot be read is red" streams nothing_before_yes_verdict ': > them.json'
+s5_case 0 "1293 AC-35: each tone in its own file" streams own_file_verdict
+s5_case 3 "1293 AC-35: no sound of HyperMe's own is not measured" streams own_file_verdict 'rm own-sound'
+s5_case 1 "1293 AC-35: the call's tone in the user's file is red" streams own_file_verdict 'live_side 000111111111000000111111111111110 000000000000111111000000000000000 > me.json'
+s5_case 1 "1293 AC-35: the user's tone in the call's file is red" streams own_file_verdict 'live_side 000001111111111111111111111111110 011111111111111111111111111111110 > them.json'
+s5_case 1 "1293 AC-35: a silent file is red" streams own_file_verdict 'live_side 000000000000000000000000000000000 000000000000000000000000000000000 > them.json'
+s5_case 1 "1293 AC-35: a sound that is neither tone is red" streams own_file_verdict 'sed -i.b "s/\"other\":\"0*\"/\"other\":\"000000000000110000000000000000000\"/" them.json'
+s5_case 1 "1293 AC-35: a file that cannot be read is red" streams own_file_verdict ': > me.json'
+s5_case 0 "1293 AC-14: a dictation in the middle" streams dictation_inside_verdict
+s5_case 3 "1293 AC-14: a Mac that is never muted is not measured" streams dictation_inside_verdict 'sed -i.b s/true/false/ mute-without.txt'
+s5_case 1 "1293 AC-14: a dictation that was not pasted is red" streams dictation_inside_verdict 'echo copied > dictated.txt'
+s5_case 1 "1293 AC-14: the call muted once is red" streams dictation_inside_verdict 'echo true >> mute-inside.txt'
+s5_case 1 "1293 AC-14: a mute that was not looked at is red" streams dictation_inside_verdict ': > mute-inside.txt'
+s5_case 1 "1293 AC-14: a mute that could not be read is red" streams dictation_inside_verdict 'echo missing value >> mute-inside.txt'
+s5_case 1 "1293 AC-14: the dictated words in the user's file are red" streams dictation_inside_verdict 'live_side 000000000000000000000000000000000 011111111111111111111111111111110 > me.json'
+s5_case 1 "1293 AC-14: a user's side that does not come back is red" streams dictation_inside_verdict 'live_side 000000000000000000000000000000000 011111111111000000000000000000000 > me.json'
+s5_case 1 "1293 AC-14: a call's side that stops meanwhile is red" streams dictation_inside_verdict 'live_side 011111111111000000111111111111110 000000000000000000000000000000000 > them.json'
+s5_case 0 "1293 AC-6: closed after the hang-up" streams after_hang_up_verdict
+s5_case 1 "1293 AC-6: no Call ended is red" streams after_hang_up_verdict 'rm ended-card'
+s5_case 1 "1293 AC-6: a stream 32 s later is red" streams after_hang_up_verdict 'echo "{\"open\": 3.0, \"others\": [\"com.brave.Browser\"]}" > after-32.json'
+s5_case 1 "1293 AC-6: a witness that saw nobody is red" streams after_hang_up_verdict 'echo "{\"open\": 0.0, \"others\": []}" > after-32.json'
+s5_case 1 "1293 AC-6: a meeting still open is red" streams after_hang_up_verdict 'echo "{\"recording\":true,\"meeting\":\"1\"}" > ended.json'
+s5_case 1 "1293 AC-6: the held sound left behind is red" streams after_hang_up_verdict 'echo "held-me.wav me.wav them.wav" > files'
+s5_case 1 "1293 AC-6: words of after the hang-up in the file are red" streams after_hang_up_verdict 'sed -i.b "s/\"1320\":\"0*\"/\"1320\":\"000000000000000000000000000000011\"/" me.json'
+s5_case 1 "1293 AC-6: tones of after the hang-up that were not played are red" streams after_hang_up_verdict 'echo 1 > late-tones'
+s5_case 0 "1293 AC-9: killed, and its loop held" streams killed_recording_verdict
+s5_case 1 "1293 AC-9: a meeting that ended by itself proves no deadline" streams killed_recording_verdict 'cp ended.json held.json'
+s5_case 1 "1293 AC-9: streams closed half a second before the kill are red" streams killed_recording_verdict 'echo "{\"open\": 0.5, \"others\": [\"com.brave.Browser\"]}" > killed-before.json'
+s5_case 1 "1293 AC-9: streams lost before the hold prove no deadline" streams killed_recording_verdict 'echo "{\"open\": 0.5, \"others\": [\"com.brave.Browser\"]}" > held-closing.json'
+s5_case 1 "1293 AC-9: another program than the call app does not vouch for the witness" streams killed_recording_verdict 'echo "{\"open\": 0.0, \"others\": [\"\"]}" > held-after.json'
+s5_case 0 "1293 AC-6: after the hang-up any other program does" streams after_hang_up_verdict 'echo "{\"open\": 0.0, \"others\": [\"\"]}" > after-32.json'
+s5_case 3 "1293 AC-9: a second start that never came is not measured" streams killed_recording_verdict 'rm started-again killed-before.json killed-after.json'
+s5_case 1 "1293 AC-9: nor does it hide a stream left by the loop held" streams killed_recording_verdict 'rm started-again killed-before.json killed-after.json; echo "{\"open\": 1.0, \"others\": [\"com.brave.Browser\"]}" > held-after.json'
+s5_case 1 "1293 AC-9: a loop that was not held is red" streams killed_recording_verdict 'rm held-asked'
+s5_case 1 "1293 AC-9: an app that did not answer while held is red" streams killed_recording_verdict ': > held.json'
+for n in killed held; do
+  s5_case 1 "1293 AC-9: a stream left is red ($n)" streams killed_recording_verdict "echo '{\"open\": 1.0, \"others\": [\"com.brave.Browser\"]}' > $n-after.json"
+  s5_case 1 "1293 AC-9: a witness that saw nobody is red ($n)" streams killed_recording_verdict "echo '{\"open\": 0.0, \"others\": []}' > $n-after.json"
+  s5_case 1 "1293 AC-9: not recording before is red ($n)" streams killed_recording_verdict "rm $n-before.json"
+done
+s5_case 0 "1293 AC-8: a real lock closes it" reallock lock_ends_verdict
+s5_case 3 "1293 AC-8: a screen that was not locked is not measured" reallock lock_ends_verdict 'echo "macOS does not say so" > locked'
+s5_case 1 "1293 AC-8: a meeting that had ended before the lock is red" reallock lock_ends_verdict 'cp after-lock.json lock-before.json'
+s5_case 1 "1293 AC-8: a stream after the lock is red" reallock lock_ends_verdict 'echo "{\"open\": 9.0, \"others\": [\"com.brave.Browser\"]}" > after-lock.json'
+s5_case 1 "1293 AC-8: a witness that saw nobody is red" reallock lock_ends_verdict 'echo "{\"open\": 0.0, \"others\": []}" > after-lock.json'
+s5_case 1 "1293 AC-8: a meeting still open is red" reallock lock_ends_verdict 'echo "{\"recording\":true,\"meeting\":\"1\"}" > ended.json'
+s5_case 1 "1293 AC-8: another that starts by itself is red" reallock lock_ends_verdict 'echo 2 > rows'
+s5_case 1 "1293 AC-8: a meeting that was not recorded is red" reallock lock_ends_verdict 'rm recording.json'
+s5_case 0 "1293 AC-15: within its budgets" realbudgets meeting_budgets_verdict
+s5_case 3 "1293 AC-15: a meeting that ended early is not measured" realbudgets meeting_budgets_verdict 'echo no > whole'
+for n in before-key inside-key after-text; do
+  s5_case 3 "1293 AC-15: too few times are not measured ($n)" realbudgets meeting_budgets_verdict "echo 40 > $n.txt"
+done
+s5_case 3 "1293 AC-15: a memory not read is not measured" realbudgets meeting_budgets_verdict 'sed -i.b "s/minute-20.*/minute-20 /" memory.txt'
+s5_case 3 "1293 AC-15: a processor not read is not measured" realbudgets meeting_budgets_verdict 'sed -i.b "/inside/d" cpu.txt'
+s5_case 1 "1293 AC-15: a dictation 6 ms later is red" realbudgets meeting_budgets_verdict 'live_ten 46 > inside-key.txt'
+s5_case 0 "1293 AC-15: a dictation 5 ms later is green" realbudgets meeting_budgets_verdict 'live_ten 45 > inside-key.txt'
+s5_case 1 "1293 AC-15: a text after 801 ms is red" realbudgets meeting_budgets_verdict 'live_ten 801 > inside-text.txt'
+s5_case 1 "1293 AC-15: over 400 MB is red" realbudgets meeting_budgets_verdict 'printf "idle 90000\nminute-5 409000\nminute-20 409601\nafter 90000\n" > memory.txt'
+s5_case 1 "1293 AC-15: memory that grows is red" realbudgets meeting_budgets_verdict 'printf "idle 90000\nminute-5 100000\nminute-20 110241\nafter 90000\n" > memory.txt'
+s5_case 1 "1293 AC-15: memory that stays after it is red" realbudgets meeting_budgets_verdict 'printf "idle 90000\nminute-5 100000\nminute-20 100000\nafter 95121\n" > memory.txt'
+s5_case 1 "1293 AC-15: over 15% of a core is red" realbudgets meeting_budgets_verdict 'printf "idle 0.10\ninside 15.10\nafter 0.10\n" > cpu.txt'
+s5_case 1 "1293 AC-15: a processor that stays busy after it is red" realbudgets meeting_budgets_verdict 'printf "idle 0.10\ninside 5.10\nafter 2.10\n" > cpu.txt'
+# The lock's line in the night's report: red, not measured or missing, the night is not green.
+lock_night() { # <the lock's line> <word>
+  printf '# live\nok one\nok two\n# exit 0\n' > "$scratch/lock-night.tap"
+  printf '# live\n%s\n' "$1" > "$scratch/lock.tap"
+  : > "$scratch/lock-none.txt"
+  with_lock "$scratch/lock.tap" "$scratch/lock-night.tap" \
+    && [ "$(tail -1 "$scratch/lock-night.tap")" = "# exit 0" ] \
+    && [ "$(night_word "$scratch/checks.txt" "$scratch/lock-night.tap" "$scratch/lock-none.txt" "")" = "$2" ]
+}
+expect 0 "1293 AC-8: a lock that closed the meeting leaves the night green" lock_night "ok sleep_ends_a_meeting" green
+expect 0 "1293 AC-8: a red lock makes the night red" lock_night "not ok sleep_ends_a_meeting" red
+expect 0 "1293 AC-8: a lock not measured is not green" lock_night "ok sleep_ends_a_meeting # SKIP not measured" red
+expect 0 "1293 AC-8: a lock that said nothing makes the night red" lock_night "#   nothing" red
+# `|| true` in live.yml hides how the lock's run ended, so a run that died leaves no report at all.
+lock_night_without_report() {
+  printf '# live\nok one\nok two\n# exit 0\n' > "$scratch/lock-night.tap"
+  : > "$scratch/lock-none.txt"
+  with_lock "$scratch/no-such-lock.tap" "$scratch/lock-night.tap" \
+    && grep -qx "not ok sleep_ends_a_meeting" "$scratch/lock-night.tap" \
+    && [ "$(night_word "$scratch/checks.txt" "$scratch/lock-night.tap" "$scratch/lock-none.txt" "")" = red ]
+}
+expect 0 "1293 AC-8: a lock's run that died without a report makes the night red" lock_night_without_report
+# By hand, or after everything else: on no list, and each reported once.
+alone_checks() {
+  ! grep -qE '^live::(sleep_ends_a_meeting|meeting_budgets)$' "$here/rig/live-checks.txt" \
+    && [ "$(grep -cE '^    report_check (sleep_ends_a_meeting lock_ends|meeting_budgets meeting_budgets)_verdict ' "$here/scripts/rig-live.sh")" -eq 2 ] \
+    && [ "$(grep -c -- '--lock ||' "$wf")" -eq 1 ] && [ "$(grep -c -- '--meeting-budgets ||' "$wf")" -eq 1 ] \
+    && [ "$(grep -n -- '--lock ||' "$wf" | cut -d: -f1)" -gt "$(grep -n -- '--no-soak ||' "$wf" | cut -d: -f1)" ]
+}
+expect 0 "#1630: the lock comes after the retry, and the 20 minutes by hand only" alone_checks
+# The script takes the arguments the workflow gives it, and no others.
+live_takes() {
+  bash -c "$(sed -n '/^case "\$# /,/^esac/p' "$here/scripts/rig-live.sh"); exit 0" rig-live "$@" 2> /dev/null
+}
+for n in --no-soak --sense-starts --lock --meeting-budgets; do expect 0 "#1630: rig-live.sh takes $n" live_takes a b c d "$n"; done
+expect 0 "#1630: rig-live.sh takes four arguments" live_takes a b c d
+expect 1 "#1630: rig-live.sh refuses another flag" live_takes a b c d --look
+expect 1 "#1630: rig-live.sh refuses three arguments" live_takes a b c
+expect 1 "#1630: rig-live.sh refuses six arguments" live_takes a b c d --lock x
+# What the two runs of one check use of rig-live.sh is defined before they leave it.
+alone_defined() {
+  local branch name line kind used late=""
+  # shellcheck disable=SC2016 # the script's own text
+  branch=$(grep -n '^if \[ -n "\$meeting_only" \]' "$here/scripts/rig-live.sh" | cut -d: -f1)
+  is_count "$branch" || return 1
+  while IFS=: read -r line name kind; do
+    # A function by its word outside comments, a variable by its $.
+    if [ "$kind" = "=" ]; then used="\\\$\\{?$name([^A-Za-z0-9_]|\$)"; else used="(^|[^A-Za-z0-9_\$])$name([^A-Za-z0-9_=]|\$)"; fi
+    if [ "$line" -gt "$branch" ] && sed 's/^ *#.*//; s/ # .*//' "$here/scripts/rig-live-meetings.sh" | grep -qE -- "$used" \
+      && ! head -n "$branch" "$here/scripts/rig-live.sh" | grep -qE "^ *$name(=|\(\))" \
+      && ! grep -qE "^ *$name(=|\(\))|^ *local .*$name" "$here/scripts/rig-live-meetings.sh"; then late="$late $name"; fi
+  done < <(grep -nE '^[A-Za-z_][A-Za-z0-9_]*(=|\(\))' "$here/scripts/rig-live.sh" | sed -E 's/^([0-9]+):([A-Za-z0-9_]+)(=|\().*/\1:\2:\3/')
+  [ -z "$late" ] || { echo "defined too late:$late"; return 1; }
+}
+expect 0 "#1630: what the lock and the 20 minutes use is there when they run" alone_defined
+# The permissions of the bundle (#1630). The costly mistake: writing them on a person's Mac. Nothing real can run:
+# `sudo` here only notes what it was asked, the path is made up, and PATH has no program at all.
+allow_as() ( # <user> <model> <databases> [VAR=value…]
+  local user=$1 model=$2 databases=$3
+  shift 3
+  unset GITHUB_ACTIONS RUNNER_ENVIRONMENT ImageOS
+  # shellcheck disable=SC2163 # each is VAR=value
+  [ $# -eq 0 ] || export "$@"
+  : > "$scratch/sudo-asked"
+  # shellcheck disable=SC2123 # on purpose
+  # shellcheck disable=SC2030,SC2031 # each test sets its own, in a shell of its own
+  PATH=/nonexistent
+  id() { echo "$user"; }
+  sysctl() { echo "$model"; }
+  sudo() { echo "$*" >> "$scratch/sudo-asked"; }
+  live_signed() { signed_as "$1"; }
+  # shellcheck disable=SC2086 # one argument per database
+  live_allow "${allow_app:-$scratch/signed/HyperMe Rig.app}" $databases
+)
+# The two bundles, with no program in them; signed_as says what codesign would.
+mkdir -p "$scratch/signed/HyperMe Rig.app" "$scratch/signed/HyperMe Rig Ear.app"
+signed_as() {
+  case "$1" in
+    *"/HyperMe Rig.app") echo "org.hyperme.rig.meetings aaa" ;;
+    *"/HyperMe Rig Ear.app") echo "${ear_signed-org.hyperme.rig.ear bbb}"; [ -n "${ear_signed-x}" ] ;;
+    *) return 1 ;;
+  esac
+}
+hosted_env="GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=macos26"
+refuses_to_allow() { # as allow_as: refused, said so, nothing asked of sudo and nothing at the path
+  local said status=0
+  said=$(allow_as "$1" "$2" "$scratch/made-up/TCC.db" "${@:3}") || status=$?
+  [ "$status" = 2 ] && [[ "$said" == REFUSED:* ]] && [ ! -s "$scratch/sudo-asked" ] && [ ! -e "$scratch/made-up" ]
+}
+# shellcheck disable=SC2086 # one argument per variable
+{
+  expect 0 "#1630: no permission is written with no variables" refuses_to_allow runner VirtualMac2,1
+  expect 0 "#1630: nor for another user" refuses_to_allow owner VirtualMac2,1 $hosted_env
+  expect 0 "#1630: nor on a real Mac that has the variables and the user" refuses_to_allow runner Mac16,1 $hosted_env
+  expect 0 "#1630: nor when the machine does not say what it is" refuses_to_allow runner "" $hosted_env
+  expect 0 "#1630: nor on a self-hosted runner" refuses_to_allow runner VirtualMac2,1 GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=self-hosted ImageOS=macos26
+  expect 0 "#1630: nor on another image" refuses_to_allow runner VirtualMac2,1 GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=ubuntu24
+}
+# On a hosted Mac: these five, for this identifier alone, in each database.
+allows_five() {
+  local service db
+  # shellcheck disable=SC2086
+  allow_as runner VirtualMac2,1 "$scratch/made-up/a.db $scratch/made-up/b.db" $hosted_env || return 1
+  [ "$(grep -c . "$scratch/sudo-asked")" = 10 ] && [ "$(grep -cF "', 'org.hyperme.rig.meetings', 0, 2, " "$scratch/sudo-asked")" = 10 ] || return 1
+  for db in a b; do
+    for service in Microphone AudioCapture Accessibility PostEvent ListenEvent; do
+      [ "$(grep -F "made-up/$db.db" "$scratch/sudo-asked" | grep -cF "values ('kTCCService$service', ")" = 1 ] || return 1
+    done
+  done
+  [ ! -e "$scratch/made-up" ]
+}
+expect 0 "#1630: a hosted Mac gets the five, for the bundle's identifier alone" allows_five
+# The program that listens first: two, under its own identifier.
+allows_two() {
+  local service allow_app="$scratch/signed/HyperMe Rig Ear.app"
+  # shellcheck disable=SC2086
+  allow_as runner VirtualMac2,1 "$scratch/made-up/a.db" $hosted_env || return 1
+  [ "$(grep -c . "$scratch/sudo-asked")" = 2 ] || return 1
+  for service in Microphone AudioCapture; do
+    grep -qF "values ('kTCCService$service', 'org.hyperme.rig.ear', 0, 2, " "$scratch/sudo-asked" || return 1
+  done
+}
+expect 0 "#1630: the program that listens gets two, under its own identifier" allows_two
+# What macOS asked about in run 52289144631: one identifier with two signatures. Neither program gets any.
+refuses_signed() { # <what codesign says of the program that listens> <the words>
+  local ear_signed=$1 allow_app said status
+  for allow_app in "$scratch/signed/HyperMe Rig.app" "$scratch/signed/HyperMe Rig Ear.app"; do
+    status=0
+    # shellcheck disable=SC2086
+    said=$(allow_as runner VirtualMac2,1 "$scratch/made-up/a.db" $hosted_env) || status=$?
+    [ "$status" = 2 ] && [[ "$said" == REFUSED:*"$2"* ]] && [ ! -s "$scratch/sudo-asked" ] || { echo "$status: $said"; return 1; }
+  done
+}
+expect 0 "#1630: two signatures under one identifier get no permission" refuses_signed "org.hyperme.rig.meetings bbb" "different signatures"
+expect 0 "#1630: nor does a program whose signature cannot be read" refuses_signed "" "no signature could be read"
+same_twice() { local ear_signed="org.hyperme.rig.meetings aaa"; live_signed() { signed_as "$1"; }; live_apart "$scratch/signed"; }
+expect 0 "#1630: one program in two bundles is one signature" same_twice
+no_other_program() {
+  local ear_signed="org.example.other bbb" allow_app="$scratch/signed/HyperMe Rig Ear.app" said
+  # shellcheck disable=SC2086
+  said=$(allow_as runner VirtualMac2,1 "$scratch/made-up/a.db" $hosted_env) && return 1
+  [[ "$said" == *"'org.example.other' gets no permission"* ]] && [ ! -s "$scratch/sudo-asked" ]
+}
+expect 0 "#1630: no other program gets any" no_other_program
+# What codesign prints, read.
+reads_signature() (
+  codesign() { printf 'Executable=/x\nIdentifier=org.hyperme.rig.ear\nCandidateCDHashFull sha256=zz\nCDHash=abc\nSignature=adhoc\n'; }
+  [ "$(live_signed /x)" = "org.hyperme.rig.ear abc" ] || return 1
+  codesign() { echo "/x: code object is not signed at all"; }
+  ! live_signed /x
+)
+expect 0 "#1630: a signature is its identifier and its hash" reads_signature
+# Asked before each write, not once: a guard that says no from the fourth on (the first is asked before any) leaves two.
+allow_asks_each_time() (
+  asked=0
+  : > "$scratch/sudo-asked"
+  live_hosted() { asked=$((asked + 1)); [ "$asked" -le 3 ]; }
+  sudo() { echo "$*" >> "$scratch/sudo-asked"; }
+  live_signed() { signed_as "$1"; }
+  ! live_allow "$scratch/signed/HyperMe Rig.app" "$scratch/made-up/TCC.db" && [ "$(grep -c . "$scratch/sudo-asked")" = 2 ]
+)
+expect 0 "#1630: the guard is asked before each write" allow_asks_each_time
+# live_allowed: one that is missing, refused or cannot be read is a missing permission.
+allowed_with() ( # <what the record of system sound says>
+  answer=$1
+  live_hosted() { return 0; }
+  sudo() { case "$*" in *kTCCServiceAudioCapture*) echo "$answer" ;; *) echo 2 ;; esac; }
+  live_allowed "${2:-org.hyperme.rig.meetings}" "$scratch/made-up/TCC.db"
+)
+expect 0 "#1630: the five are there" allowed_with 2
+expect 0 "#1630: the two are there" allowed_with 2 org.hyperme.rig.ear
+expect 1 "#1630: another program's are not looked for" allowed_with 2 org.example.other
+expect 1 "#1630: one that is not there is missing" allowed_with ""
+expect 1 "#1630: one refused is missing" allowed_with 0
+expect 1 "#1630: records that cannot be read are missing" allowed_with "Error: unable to open database file"
+# What the bundle heard before the app starts.
+ear_log() { # <times the call's tone> <its dB> <times the user's> <its dB>
+  local n
+  for n in $(seq 1 "$1"); do echo "{\"ev\":\"tones\",\"side\":\"system\",\"db\":{\"440\":$2,\"880\":-160}}"; done
+  for n in $(seq 1 "$3"); do echo "{\"ev\":\"tones\",\"side\":\"mic\",\"db\":{\"440\":-160,\"880\":$4}}"; done
+  echo '{"ev":"end"}'
+}
+heard_with() { ear_log "$@" > "$scratch/ear.jsonl"; live_heard "$scratch/ear.jsonl"; }
+expect 0 "#1630: both sides heard" heard_with 5 -32 5 -38
+expect 1 "#1630: the probe's answer, no system sound at all, is not heard" heard_with 0 0 26 -32
+expect 1 "#1630: a refusal's zeros are not heard" heard_with 5 -160 5 -38
+expect 1 "#1630: two seconds are too few" heard_with 2 -32 5 -38
+expect 1 "#1630: a microphone that hears nothing" heard_with 5 -32 5 -90
+expect 1 "#1630: no log of what it heard" live_heard "$scratch/no-such-ear.jsonl"
+# What macOS shows.
+asking_is() { [ "$(live_asking "$1" "$2")" = "$3" ]; }
+expect 0 "#1630: nothing on the screen" asking_is 0 0 none
+expect 1 "#1630: a question is told" asking_is 1 0 none
+expect 1 "#1630: a warning is told" asking_is 0 1 none
+expect 1 "#1630: an error of System Events is not none" asking_is "execution error: not allowed (-1743)" 0 none
+expect 1 "#1630: no answer of System Events is not none" asking_is "" 0 none
+expect 1 "#1630: no window list is not none" asking_is 0 "" none
+warnings_are() { [ "$(printf '%b' "$1" | live_warnings)" = "$2" ]; }
+expect 0 "#1630: a window of macOS's question counts" warnings_are '9\t4\tUserNotificationCenter\t8\t1\t380\t118\t260\t208\t\n8\t5\tFinder\t0\t1\t0\t0\t9\t9\t\n' 1
+expect 0 "#1630: so does its Accessibility window (#855)" warnings_are '9\t4\tuniversalAccessAuthWarn\t8\t1\t380\t118\t260\t208\tKeystroke Receiving\n' 1
+expect 0 "#1630: one that is off the screen does not" warnings_are '9\t4\tUserNotificationCenter\t8\t0\t380\t118\t260\t208\t\n' 0
+expect 0 "#1630: no window list gives no number" warnings_are '' ''
+# live_launch: what `open` is told, with nothing started.
+# shellcheck disable=SC2329 # called by live_launch
+opened_with() (
+  work="$scratch" port=4444 binary=/x/target/debug/hyperme live_app="$scratch/made-up/HyperMe Rig.app"
+  # shellcheck disable=SC2030,SC2031 # each test sets its own, in a shell of its own
+  export GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=macos26
+  live_gone() { return 0; }
+  start_find_pid() { [ "$1" = "$live_app/Contents/MacOS/hyperme" ] && echo 77; }
+  open() { printf '%s\n' "$@" > "$scratch/opened"; }
+  live_launch real-streams && [ "$pid" = 77 ] && [ "$(tail -1 "$scratch/opened")" = "$live_app" ] || return 1
+  for n in HYPERME_REQUIRE_TEST_COPY=1 "HYPERME_RIG=$scratch/real-streams.toml" TAURI_WEBDRIVER_PORT=4444 GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=macos26; do
+    grep -A1 -xF -- --env "$scratch/opened" | grep -qxF -- "$n" || return 1
+  done
+)
+expect 0 "#1630: the bundle gets the scenario, the port and GitHub's variables" opened_with
+# shellcheck disable=SC2329 # called by live_launch
+not_opened() (
+  RIG_E2E_TICK=0 tick=0 work="$scratch" binary=/x/hyperme live_app="$scratch/made-up/HyperMe Rig.app"
+  rm -f "$scratch/opened"
+  live_gone() { return 1; }
+  open() { : > "$scratch/opened"; }
+  ! live_launch again && [ ! -e "$scratch/opened" ] && [ "$(live_not_started)" = "the app before it had not ended after 10 s" ]
+)
+expect 0 "#1630: no second start while the first has not ended" not_opened
+# Why it did not start is what failed, and the driver only when the app was there.
+# shellcheck disable=SC2329 # called by live_launch
+says_why() ( # <status of open> <the pid found> <the words>
+  tick=0 work="$scratch" port=1 binary=/x/hyperme live_app="$scratch/made-up/HyperMe Rig.app" status=$1 found=$2
+  # shellcheck disable=SC2030,SC2031 # each test sets its own, in a shell of its own
+  export GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=macos26
+  live_why="of an earlier start"
+  live_gone() { return 0; }
+  open() { return "$status"; }
+  start_find_pid() { echo "$found"; }
+  live_launch x
+  live_not_started | grep -qF "$3"
+)
+expect 0 "#1630: a bundle that macOS did not open is told" says_why 1 "" "macOS did not open the bundle"
+expect 0 "#1630: an app that never came up is told" says_why 0 "" "no process of the bundle"
+expect 0 "#1630: with the app there, it is the driver" says_why 0 77 "the driver of the rig build did not answer"
+# One that came up too late is ended by its full path, and no other program is. The processes are made up.
+# shellcheck disable=SC2329 # called by live_end_app
+late_app_ends() ( # <what the app does when asked to end: ends or stays>
+  tick=0 binary=/x/hyperme live_app="$scratch/made-up/HyperMe Rig.app" how=$1
+  printf '%s\n' "  71 $live_app/Contents/MacOS/hyperme" "  72 /Applications/HyperMe.app/Contents/MacOS/hyperme" "  73 $scratch/made-up/other/hyperme" > "$scratch/processes"
+  : > "$scratch/killed"
+  ps() { cat "$scratch/processes"; }
+  # shellcheck disable=SC2032 # never through sudo
+  kill() {
+    echo "$*" >> "$scratch/killed"
+    if [ "$how" = ends ] || [ "$1" = -9 ]; then sed -i.b '/^  71 /d' "$scratch/processes"; fi
+  }
+  live_end_app
+  if [ "$how" = ends ]; then want="71"; else want="71 -9 71"; fi
+  [ "$(tr '\n' ' ' < "$scratch/killed")" = "$want " ] && [ "$(grep -c . "$scratch/processes")" = 2 ] || return 1
+  : > "$scratch/killed"
+  live_app=""
+  live_end_app && [ ! -s "$scratch/killed" ]
+)
+expect 0 "#1630: an app that came up late is ended, and no other" late_app_ends ends
+expect 0 "#1630: one that does not end when asked is killed, and no other" late_app_ends stays
+# The files are read into one shell: a name defined twice would quietly be another function.
+names_once() {
+  local twice
+  twice=$(sed -nE 's/^([a-z_]+)\(\).*/\1/p' "$here"/scripts/rig-{e2e-lib,live-lib,live,live-meetings,live-bundle}.sh "$here/rig/probe/start-lib.sh" | sort | uniq -d | grep -E '^(live|start)_')
+  [ -z "$twice" ] || { echo "defined twice: $twice"; return 1; }
+}
+expect 0 "#1630: no function of the meetings' runs is defined twice" names_once
+# The bundle is for the meetings alone, and the writing for the one place behind the guard.
+bundle_alone() {
+  [ "$(grep -c 'live_app' "$here/scripts/rig-live.sh")" = 1 ] \
+    && [ "$(grep -rlE 'live_(allow|ready) ' "$here/scripts" "$here/rig" "$here/.github" | grep -v test-rig-live.sh | sed 's|.*/||' | sort | tr '\n' ' ')" = "rig-live-bundle.sh rig-live-meetings.sh " ] \
+    && [ "$(grep -c '^ *live_begin ' "$here/scripts/rig-live-meetings.sh")" = 3 ] && ! grep -q 'live_begin' "$here/scripts/rig-live.sh"
+}
+expect 0 "#1630: only the three runs of meetings use the bundle" bundle_alone
+# No sound among the evidence: neither the data folder nor a .wav of any run. The one exception, by its whole
+# line, is the busy Mac's comparison (#1293): run by hand, with no meeting, and its files hold only the test's tone.
+# shellcheck disable=SC2016 # the workflow's own line
+no_sound_kept() { ! sed -n "/Keep the run's evidence/,/retention-days/p" "$wf" | grep -E '^ *\$' | grep -vxF '            ${{ runner.temp }}/live/busy-*.wav' | grep -E 'wav|/data|/real-(streams|lock|budgets)(/\*)?$'; }
+expect 0 "#1630: no sound goes out with the evidence" no_sound_kept
+# The invented sound of one meeting goes out on its own, for three days: its folder and no other, and in that
+# folder the two files of the meeting with tones and what the other program heard beside it.
+# shellcheck disable=SC2016 # the workflow's own lines and the script's
+invented_sound_only() {
+  local step
+  step=$(sed -n "/Keep the invented sound/,/if-no-files-found/p" "$wf")
+  [ "$(grep '^ *\$' <<< "$step" | tr -d ' ' | sort | tr '\n' ' ')" = '${{runner.temp}}/live-retry/real-streams/kept/*.wav ${{runner.temp}}/live/real-streams/kept/*.wav ' ] \
+    && grep -qx ' *retention-days: 3' <<< "$step" \
+    && [ "$(grep -c '/kept' "$here/scripts/rig-live-meetings.sh")" = 3 ] \
+    && [ "$(cat "$here"/scripts/rig-live*.sh | grep -c 'live_dir/kept/')" = 2 ]
+}
+expect 0 "#1630: the sound that goes out is of the meeting with tones, for three days" invented_sound_only
+# A stand-in's voice is a program's sound: its opposite takes it out of the Mac's, and the microphone keeps it.
+# best_of <what the program that listens hears at each try: the microphone's dB, the Mac's>
+best_of() {
+  local tries=0 live_mirror=x live_dir="$scratch/best" all=("$@") status
+  rm -rf "$scratch/best"
+  mkdir -p "$live_dir"
+  echo "ready ${asks-none}" > "$live_dir/looks.txt"
+  live_listen() {
+    local i me system
+    read -r me system <<< "${all[$tries]}"
+    tries=$((tries + 1))
+    for i in 1 2 3 4 5 6; do
+      echo "{\"ev\":\"tones\",\"side\":\"mic\",\"db\":{\"440\":-160,\"880\":$me}}"
+      echo "{\"ev\":\"tones\",\"side\":\"system\",\"db\":{\"440\":-14,\"880\":$([ "$i" = 1 ] && echo -30 || echo "$system")}}"
+    done > "$live_dir/ear.jsonl"
+    live_heard "$live_dir/ear.jsonl" > /dev/null
+  }
+  live_listen_best > "$live_dir/said"
+  status=$?
+  echo "$status $tries '$live_mirror' $(grep -c 'THE VOICE IS IN' "$live_dir/said")"
+}
+best_is() { local want=$1 got; shift; got=$(best_of "$@"); [ "$got" = "$want" ] || { echo "$got"; return 1; }; }
+expect 0 "#1630: an opposite that takes the voice out is kept" best_is "0 1 '--mirror-by 0.125' 0" "-38 -90"
+expect 0 "#1630: one that leaves it louder is not" best_is "0 2 '--mirror-by 0.125 --loose' 0" "-38 -21" "-38 -60"
+expect 0 "#1630: the last level is tried too, also after one that the microphone does not hear" best_is "0 3 '--mirror-by 1' 0" "-160 -160" "-38 -51" "-38 -57"
+expect 0 "#1630: with none of them the voice stays, and that is said" best_is "0 4 '' 1" "-38 -21" "-38 -49" "-38 -30" "-38 -38"
+expect 0 "#1630: a voice never heard is no run" best_is "1 4 '' 0" "-160 -160" "-160 -160" "-160 -160" "-160 -160"
+asked_once() { local asks="macOS asks for a permission: 1 questions, 0 warnings"; best_is "1 1 '--mirror-by 0.125' 0" "-160 -160" "-38 -90"; }
+expect 0 "#1630: with a question of macOS on the screen nothing is started again" asked_once
+asked_and_heard() { local asks="macOS asks for a permission: 1 questions, 0 warnings"; best_is "1 1 '--mirror-by 0.125' 0" "-38 $1" "-38 -90"; }
+expect 0 "#1630: nor when both sides were heard" asked_and_heard -21
+expect 0 "#1630: nor is a run begun with it, however good the sound" asked_and_heard -90
+speaks_with() { # <live_mirror>: how the voice is played
+  local live_mirror=$1 live_voice="" live_dir="$scratch/speaks"
+  mkdir -p "$live_dir"
+  printf '#!/bin/bash\nprintf "%%s|" "$@"\n' > "$live_dir/meet" && chmod +x "$live_dir/meet"
+  : > "$live_dir/voice.jsonl"
+  live_speak 880; wait "$live_voice"
+  cat "$live_dir/voice.jsonl"
+}
+speaks_is() { [ "$(speaks_with "$1")" = "call|--tone|880|--device|BlackHole 16ch|--channel|3|$2--secs|2400|" ]; }
+expect 0 "#1630: the voice with its opposite" speaks_is "--mirror-by 0.125 --loose" "--mirror|BlackHole 2ch|--mirror-by|0.125|--loose|"
+expect 0 "#1630: the voice alone" speaks_is "" ""
+beside_no_microphone() { local said; said=$(live_dir="$scratch/beside-ear" pid=77 work=/w GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted ImageOS=macos26; open() { echo "$*"; }; live_beside 45); [[ "$said" == *"/w/bundle/HyperMe Rig Ear.app --args record --secs 45 --tap --skip 77 "* && "$said" != *--mic* ]]; }
+expect 0 "#1630: beside HyperMe it opens no microphone and leaves HyperMe's sounds out" beside_no_microphone
+# The two tools: a stream by another program, one that began before the stretch, and a tone in a file.
+streams_tool() (
+  d="$scratch/streams-tool"
+  mkdir -p "$d"
+  printf '%s\n' '{"ev":"begin","t":1.0}' '{"ev":"poll","pid":9,"app":"call","mic":true,"t":2}' \
+    '{"ev":"poll","pid":7,"app":"hyperme","mic":true,"t":5}' '{"ev":"gone","pid":7,"app":"hyperme","t":9}' > "$d/w"
+  t() { python3 -I "$root/rig/live/streams.py" "$d/w" "$@"; }
+  t 7 2 4 | jq -e '.open == 0 and .others == ["call"]' > /dev/null && t 7 6 20 | jq -e '.open == 3' > /dev/null \
+    && t 7 9 20 | jq -e '.open == 0' > /dev/null && ! t 7 0 4 2> /dev/null
+)
+expect 0 "#1630: the witness's lines give the seconds with a stream open" streams_tool
+tones_tool() (
+  d="$scratch/tones-tool"
+  mkdir -p "$d"
+  python3 -I - "$d/a.wav" << 'PY'
+import array, math, sys, wave
+def at(t):
+    hz = 440 if t < 3 else 880 if t < 5 else 0
+    return .1 * math.sin(2 * math.pi * hz * t) + (.1 * math.sin(2 * math.pi * 1000 * t) if t >= 6 else 0)
+with wave.open(sys.argv[1], "wb") as w:
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+    w.writeframes(array.array("h", (int(32767 * at(i / 16000)) for i in range(16000 * 7))).tobytes())
+PY
+  [ "$(python3 -I "$root/rig/live/tones.py" "$d/a.wav" 440 880 | jq -c '[.with["440"],.with["880"],.other]')" = '["1110000","0001100","0000001"]' ] \
+    && : > "$d/bad.wav" && ! python3 -I "$root/rig/live/tones.py" "$d/bad.wav" 440 2> /dev/null
+)
+expect 0 "#1630: a file's tones, by the second, and what is none of them" tones_tool
+s5_case 0 "1293 AC-5: the sign and the icon are red over the fixture and in full screen" meetsign recording_sign_verdict
+s5_case 3 "1293 AC-5: an app that did not start is not measured" meetsign recording_sign_verdict 'rm started'
+s5_case 1 "1293 AC-5: a Hyper that shows is red" meetsign recording_sign_verdict 'rm hyper'
+s5_case 1 "1293 AC-5: a sign before the yes is red" meetsign recording_sign_verdict 'rm sign-none'
+s5_case 1 "1293 AC-5: no full screen is red" meetsign recording_sign_verdict 'rm fullscreen.txt'
+for n in window full; do
+  s5_case 1 "1293 AC-5: nothing recorded is red ($n)" meetsign recording_sign_verdict "cp end.json $n.json"
+  s5_case 1 "1293 AC-5: a sign that is not over the fixture is red ($n)" meetsign recording_sign_verdict "rm $n-over"
+  s5_case 1 "1293 AC-5: a sign with no red is red ($n)" meetsign recording_sign_verdict "echo 3 > $n-reds"
+  s5_case 1 "1293 AC-5: no picture of the sign is red ($n)" meetsign recording_sign_verdict "rm $n-reds"
+  s5_case 1 "1293 AC-5: an icon that is not red is red ($n)" meetsign recording_sign_verdict "rm $n-icon"
+  s5_case 1 "1293 AC-5: a sign that a click does not open is red ($n)" meetsign recording_sign_verdict "rm $n-opened"
+  s5_case 1 "1293 AC-5: an Esc kept from the fixture is red ($n)" meetsign recording_sign_verdict ": > $n-keys.txt"
+  s5_case 1 "1293 AC-5: an Esc that stops it is red ($n)" meetsign recording_sign_verdict "cp end.json $n-after.json"
+  s5_case 1 "1293 AC-5: a focus lost to the sign is red ($n)" meetsign recording_sign_verdict "s5_state 0 1 4,0 4 > $n.state"
+  s5_case 1 "1293 AC-5: a focus lost to the click is red ($n)" meetsign recording_sign_verdict "s5_state 1 0 4,0 4 > $n-clicked.state"
+done
+s5_case 1 "1293 AC-5: a sign that stays after the end is red" meetsign recording_sign_verdict 'rm sign-gone'
+s5_case 1 "1293 AC-5: an icon red after the end is red" meetsign recording_sign_verdict 'rm icon-gone'
+
 s5_case 0 "507 AC-75: the card's keys answer only after a click, and the letters reach the fixture" asks ask_keys_verdict
 s5_case 3 "507 AC-75: no question card is not measured" asks ask_keys_verdict 'rm asked'
 s5_case 1 "507 AC-34: keys typed into the fixture that answered are red" asks ask_keys_verdict 'cp told-answered.txt told-unclicked.txt'
@@ -1485,6 +2376,13 @@ s5_case 1 "507 AC-46: an Esc the card should have taken is red" esc real_esc_ver
 s5_case 1 "507 R-45: no log of the fixture's keys is red" esc real_esc_verdict 'rm keys.txt'
 s5_case 1 "507 AC-46: what the check said is red" esc real_esc_verdict 'echo "Esc stopped the run" > why.txt'
 s5_case 1 "507 AC-46: a check that did not run is red" esc real_esc_verdict 'rm ran'
+s5_case 0 "507-check-it AC-12a: a check that ran and says nothing is ok" page deep_live_verdict
+s5_case 1 "507-check-it AC-12a: what the check said is red" page deep_live_verdict 'echo "the folder is not in the config" > why.txt'
+s5_case 1 "507-check-it AC-12a: a check that did not run is red" page deep_live_verdict 'rm ran'
+s5_case 0 "507-check-it AC-17a: five key-downs, the middle one 48 ms, are ok" page deep_dictation_verdict
+s5_case 1 "507-check-it AC-17a: a middle one of 51 ms is red" page deep_dictation_verdict "printf '%s\\n' 31 90 51 40 62 > key.txt"
+s5_case 1 "507-check-it AC-17a: four key-downs are red" page deep_dictation_verdict "sed -i.bak 1d key.txt"
+s5_case 1 "507-check-it AC-17a: a dictation that is not whole is red" page deep_dictation_verdict 'echo "dictation 2: it is not whole" > why.txt'
 esc_set_up_failed() { # the reason is a folder up, and the check's own folder was never made
   mkdir -p "$scratch/esc-none" && echo "the driver did not answer" > "$scratch/esc-none/why.txt"
   real_esc_verdict "$scratch/esc-none/deep_draft_esc_key_stops" | grep -q "the driver did not answer"
@@ -2014,6 +2912,7 @@ expect 0 "#1191: a calendar recording not kept is not measured" cal_missing
 # run as run 2f runs it, with the system's awk (/usr/bin/awk, the runner's) and sqlite3.
 seeded() { # <sql query>: its answer on a store seeded by history_seed_sql
   rm -f seed.sqlite3
+  # shellcheck disable=SC2030,SC2031 # each test sets its own, in a shell of its own
   (PATH="/usr/bin:$PATH" history_seed_sql 1766400000000) | sqlite3 seed.sqlite3 > /dev/null 2>&1
   sqlite3 seed.sqlite3 "$1" 2> /dev/null
 }
@@ -2052,6 +2951,7 @@ verdict_for() {
     panel_draft_follows_hyper) echo draft_follows_verdict ;;
     panel_open_ms) echo panel_open_verdict ;;
     bubble_countdown) echo bubble_countdown_verdict ;;
+    black_pill_*) echo "black_pill_verdict ${1#black_pill_}" ;;
     soak) echo soak_verdict ;;
     idle) echo idle_verdict ;;
     budgets) echo budgets_verdict ;;
@@ -2073,9 +2973,18 @@ verdict_for() {
     a_real_key_press_is_timed) echo press_wait_verdict ;;
     shift_return_includes_the_selected_text) echo include_key_verdict ;;
     closing_keys_lose_no_click) echo key_filter_verdict ;;
+    call_is_noticed) echo call_noticed_verdict ;;
+    call_sense_at_rest) echo call_rest_verdict ;;
     panel_focus_stays) echo panel_focus_stays_verdict ;;
     panel_keys_release) echo panel_keys_release_verdict ;;
     first_key_goes_to_the_app) echo first_key_verdict ;;
+    meeting_card_takes_no_stray_return) echo meeting_return_verdict ;;
+    nothing_recorded_before_yes) echo nothing_before_yes_verdict ;;
+    each_side_in_its_own_file) echo own_file_verdict ;;
+    dictation_inside_a_meeting) echo dictation_inside_verdict ;;
+    stops_after_hang_up) echo after_hang_up_verdict ;;
+    killed_while_recording) echo killed_recording_verdict ;;
+    recording_sign_is_always_there) echo recording_sign_verdict ;;
     enter_after_a_dictation_goes_to_the_app) echo enter_after_dictation_verdict ;;
     digits_reach_the_app) echo later_digits_verdict ;;
     click_on_a_choice_puts_off) echo later_pick_verdict ;;
@@ -2097,6 +3006,8 @@ verdict_for() {
     quitting_puts_the_clipboard_back) echo quit_restores_clipboard_verdict ;;
     ask_card_keys) echo ask_keys_verdict ;;
     deep_draft_esc_* | deep_ask_esc_* | deep_ask_during_a_dictation_leaves_its_esc) echo real_esc_verdict ;;
+    deep_folder_panel) echo deep_live_verdict ;;
+    dictation_during_a_check) echo deep_dictation_verdict ;;
     ending_pastes_nothing) echo ending_pastes_nothing_verdict ;;
     history_flick_keeps_place) echo flick_verdict ;;
     history_flick_reaches_top) echo flick_top_verdict ;;
@@ -2142,7 +3053,7 @@ count_is() {
     [ "$r" = wide ] && { width=99; r=""; }
     printf '%s\t%s\t96\t%s\n' "$t" "$width" "$r" >> "$scratch/count.tsv"
   done
-  bubble_countdown_verdict "$scratch/count.tsv"
+  bubble_countdown_verdict "$scratch/count.tsv" glass
 }
 expect 0 "#1233: four falling seconds in one window, then none, are green" count_is 96 - 0:10 0:10 0:07 0:03 "X 0:01" - -
 expect 1 "#1233: three seconds read are red" count_is 96 0:10 0:07 0:03 - -
@@ -2151,6 +3062,221 @@ expect 1 "#1233: a window that changes size is red" count_is 96 0:10 0:07 0:05 0
 expect 1 "#1233: a countdown there to the end is red" count_is 96 0:10 0:07 0:03 0:01
 expect 1 "#1233: a second that stays, then goes, is red" count_is 96 0:10 0:07 0:03 0:01 0:01 0:01 0:01 0:01 - -
 status_is 3 "#1233: no capture at all is not measured" count_is 96
+# Spec 1364 AC-4: the black pill's window, 120 by 32, is there only while it records: `-` is a moment
+# without it.
+black_count() { # <look> <reading…>
+  local t=0 look=$1 r
+  shift
+  : > "$scratch/count.tsv"
+  for r in "$@"; do
+    t=$((t + 1000))
+    if [ "$r" = - ]; then printf '%s\t-\t-\t\n' "$t"; else printf '%s\t120\t32\t%s\n' "$t" "$r"; fi >> "$scratch/count.tsv"
+  done
+  bubble_countdown_verdict "$scratch/count.tsv" "$look"
+}
+status_is 0 "1364 AC-4: the pill counts down and its window goes" black_count black - - "" 0:10 0:07 0:03 0:01 - -
+status_is 1 "1364 AC-4: a pill that keeps its digits to the end is red" black_count black - 0:10 0:07 0:03 0:01
+status_is 1 "1364 AC-4: the black pill's window with the glass look is red" black_count glass "" 0:10 0:07 0:03 0:01 "" ""
+status_is 3 "1364 AC-4: a pill never there is not measured" black_count black - - -
+status_is 3 "1364 AC-4: no look said is not measured" black_count "" 0:10 0:07 0:03 0:01 - -
+glass_as_black() { count_is 96 - 0:10 0:07 0:03 0:01 - - > /dev/null; bubble_countdown_verdict "$scratch/count.tsv" black; }
+status_is 1 "1364 AC-4: Hyper's own window with the black look is red" glass_as_black
+
+# --- Spec 1364: the black dictation pill --------------------------------------------------------
+quick='60\t77\thyperme\t25\t1\t488\t100\t420\t520\tQuick panel'
+# One window list: Hyper at 464,569 (cell 96), over the fixture; before him the pill, when asked.
+bp="$scratch/bp"
+pill_list() { # <file> <pill's x or -> <its width> [more rows, in front]
+  mkdir -p "$(dirname "$bp/$1")"
+  {
+    case "${4:-}" in "") ;; quick) printf '%b\n' "$quick" ;; *) printf '%b\n' "$4" ;; esac
+    [ "$2" = - ] || printf '51\t77\thyperme\t25\t1\t%s\t601\t%s\t32\tDictation pill\n' "$2" "$3"
+    printf '41\t77\thyperme\t25\t1\t%s\t569\t96\t96\t\n' "${hyper_x:-464}"
+    printf '9\t99\tfixture\t0\t1\t%s\tRig live fixture\n' "${fixture_at:-212\t480\t600\t228}" | sed 's/\\t/	/g'
+  } > "$bp/$1"
+}
+pill_state() { mkdir -p "$(dirname "$bp/$1")"; echo "state x active=${3:-1} key=1 front=99 responder=text sel=$2 text=${4:-40} secure=0" > "$bp/$1.state"; }
+put() { mkdir -p "$(dirname "$bp/$1")"; printf '%s' "$2" > "$bp/$1"; }
+black() { local step=$1; shift; black_pill_verdict "$step" black 77 "$bp" "$@"; }
+changed() { # <maker of a good folder> <change, in that folder> <verdict...>
+  rm -rf "$bp"
+  "$1"
+  (cd "$bp" && eval "$2")
+  shift 2
+  "$@"
+}
+look_said() { printf 'x\nHyperMe: dictation look: %s\n' "$1" > "$scratch/app.out"; [ "$(dictation_look "$scratch/app.out")" = "$2" ]; }
+expect 0 "1364: the look the app says is read" look_said black black
+expect 0 "1364: the glass look too" look_said glass glass
+expect 1 "1364: a word that is no look is not one" look_said blue blue
+rm -rf "$bp"
+window_of() { [ "$("$1" "$bp/$2" 77)" = "$3" ]; }
+pill_list one.tsv 452 120
+expect 0 "1364: the pill's window is found by its name" window_of dictation_window one.tsv 51
+expect 1 "1364: another app's is not" dictation_window "$bp/one.tsv" 99
+expect 1 "1364, AC-31: the pill is never the panel to capture" panel_window "$bp/one.tsv" 77
+pill_list both.tsv 452 120 '39\t77\thyperme\t25\t1\t332\t400\t360\t106\tTauri App'
+expect 0 "1364, AC-31: with the pill there the pill's panel is still found" window_of panel_window both.tsv 39
+at_is() { [ "$(pill_point "$bp/one.tsv" 77 "$1")" = "$2" ]; }
+expect 0 "1364: the held pill's outer point is outside the cell" at_is outer "458 617"
+expect 1 "1364: a held pill has no ✕" pill_point "$bp/one.tsv" 77 cancel
+pill_list one.tsv 442 140
+expect 0 "1364: ✕'s point" at_is cancel "454 617"
+expect 0 "1364: ✓'s point" at_is finish "570 617"
+expect 0 "1364: the middle" at_is middle "512 617"
+hyper_x=484 pill_list one.tsv 442 140
+expect 1 "1364: a ✓ inside the cell is no point" pill_point "$bp/one.tsv" 77 finish
+
+good_held() {
+  pill_list before.tsv - 0
+  pill_list held.tsv 452 120
+  pill_list after.tsv - 0
+  put hyper-held.txt 1
+  put hyper-after.txt 90
+}
+status_is 0 "1364 AC-2: one pill over Hyper, then Hyper alone" changed good_held : black held
+status_is 1 "1364 AC-2: no pill is red" changed good_held 'pill_list held.tsv - 0' black held
+status_is 1 "1364 AC-2: a pill of another width is red" changed good_held 'pill_list held.tsv 442 140' black held
+status_is 1 "1364 AC-2: a pill off Hyper's middle is red" changed good_held 'pill_list held.tsv 440 120' black held
+status_is 1 "1364 AC-2: a pill behind Hyper is red" changed good_held 'sort -n held.tsv > s; mv s held.tsv' black held
+status_is 1 "1364 AC-2: a words pill with it is red" changed good_held 'pill_list held.tsv 452 120 "39\t77\thyperme\t25\t1\t452\t640\t120\t32\tTauri App"' black held
+status_is 1 "1364 AC-2: a pill that stays is red" changed good_held 'cp held.tsv after.tsv' black held
+status_is 1 "1364 AC-2: Hyper drawn under the pill is red" changed good_held 'put hyper-held.txt 90' black held
+status_is 1 "1364 AC-2: Hyper not back is red" changed good_held 'put hyper-after.txt 1' black held
+status_is 3 "1364 AC-2: Hyper not captured is not measured" changed good_held 'rm hyper-held.txt' black held
+status_is 3 "1364: no list is not measured" changed good_held 'rm ./*.tsv' black held
+status_is 3 "1364: no look said is not measured" changed good_held : black_pill_verdict held "" 77 "$bp"
+status_is 1 "1364 AC-14: a pill's window with the glass look is red" changed good_held : black_pill_verdict held glass 77 "$bp"
+status_is 0 "1364 AC-14: none with the glass look is green" changed good_held 'rm held.tsv' black_pill_verdict held glass 77 "$bp"
+
+good_buttons() {
+  local s
+  for s in finish cancel; do
+    pill_list "$s/free.tsv" 442 140
+    pill_list "$s/middle.tsv" 442 140
+    pill_list "$s/after.tsv" - 0
+    put "$s/clicked" yes
+    put "$s/presses.txt" ""
+  done
+  put finish/value.txt "The words."
+  put cancel/value.txt ""
+  put finish/done.txt 1
+  put cancel/done.txt 0
+}
+buttons() { changed good_buttons "$1" black buttons "The words."; }
+status_is 0 "1364 AC-3: ✓ pastes once and ✕ nothing" buttons :
+status_is 1 "1364 AC-3: a hands-free pill of 120 pt is red" buttons 'pill_list finish/free.tsv 452 120'
+status_is 1 "1364 AC-3: a click between the buttons that ends it is red" buttons 'pill_list cancel/middle.tsv - 0'
+status_is 1 "1364 AC-3: one that opens the panel is red" buttons 'pill_list finish/middle.tsv 442 140 "60\t77\thyperme\t25\t1\t302\t60\t420\t500\tQuick panel"'
+status_is 1 "1364 AC-3: words pasted twice are red" buttons 'put finish/value.txt "The words.The words."'
+status_is 1 "1364 AC-3: words pasted by ✕ are red" buttons 'put cancel/value.txt "The words."'
+status_is 1 "1364 AC-3: a dictation done by ✕ is red" buttons 'put cancel/done.txt 1'
+status_is 1 "1364 AC-3: a field never read is red" buttons 'rm cancel/value.txt'
+status_is 1 "1364 AC-3: a button not clicked is red" buttons 'rm finish/clicked'
+status_is 1 "1364 AC-3: a press that came through is red" buttons 'put finish/presses.txt "mousedown at=570,617"'
+
+good_second() {
+  local m s
+  for m in full reduced; do
+    put "$m/motion.txt" "$m"
+    for s in finish cancel; do
+      pill_list "$m/$s/free.tsv" 442 140
+      put "$m/$s/gap.txt" 251
+      put "$m/$s/presses.txt" ""
+      printf 'mousedown at=570,617\n' > "$bp/$m/$s/later.txt"
+      pill_state "$m/$s/before" 3,2
+      pill_state "$m/$s/after" 3,2
+    done
+    pill_state "$m/finish/after" 40,0
+  done
+}
+second() { changed good_second "$1" black second_click; }
+status_is 0 "1364 AC-5: a second click is dropped, a later one lands" second :
+status_is 1 "1364 AC-5: a second click that comes through is red" second 'cp full/cancel/later.txt full/cancel/presses.txt'
+status_is 1 "1364 AC-5: the same with Reduce motion on" second 'cp full/cancel/later.txt reduced/finish/presses.txt'
+status_is 1 "1364 AC-5: a selection that changed after ✕ is red" second 'pill_state full/cancel/after 9,0'
+status_is 1 "1364 AC-5: a caret away from the pasted words is red" second 'pill_state full/finish/after 9,0'
+status_is 1 "1364 AC-5: a later click that never lands is red" second 'put reduced/cancel/later.txt ""'
+status_is 1 "1364 AC-5: a log of presses not kept is red" second 'rm full/finish/presses.txt'
+status_is 3 "1364 AC-5: clicks too far apart are not measured" second 'put full/finish/gap.txt 420'
+status_is 3 "1364 AC-5: Reduce motion not on is not measured" second 'put reduced/motion.txt full'
+status_is 3 "1364 AC-5: no second click is not measured" second 'rm full/cancel/gap.txt'
+
+good_beside() {
+  local hyper_x=916
+  pill_list box/before.tsv - 0 quick
+  pill_list box/held.tsv 916 96 quick
+  pill_list click/clicked.tsv 916 96
+  put box/said.txt "The words."
+  put box/value.txt ""
+  put click/said.txt ""
+  put click/value.txt ""
+  put click/clip.txt "The words."
+}
+beside() { changed good_beside "$1" black beside_panel "The words."; }
+status_is 0 "1364 AC-8: the pill beside the panel, and a click that closes it" beside :
+status_is 1 "1364 AC-8: a pill over the panel is red" beside 'hyper_x=868 pill_list box/held.tsv 868 96 quick'
+status_is 1 "1364 AC-8: a pill wider than the cell is red" beside 'hyper_x=916 pill_list box/held.tsv 904 120 quick'
+status_is 1 "1364 AC-8: a panel that moved is red" beside 'hyper_x=916 pill_list box/held.tsv 916 96 "60\t77\thyperme\t25\t1\t480\t100\t420\t520\tQuick panel"'
+status_is 1 "1364 AC-8: words that miss the box are red" beside 'put box/said.txt ""'
+status_is 1 "1364 AC-8: words in the fixture are red" beside 'put box/value.txt "The words."'
+status_is 1 "1364 AC-8: a click that ends the dictation is red" beside 'hyper_x=916 pill_list click/clicked.tsv - 0'
+status_is 1 "1364 AC-8: a panel left open is red" beside 'hyper_x=916 pill_list click/clicked.tsv 916 96 quick'
+status_is 1 "1364 AC-8: words not on the clipboard are red" beside 'put click/clip.txt "before"'
+status_is 1 "1364 AC-8: words in the closed box are red" beside 'put click/said.txt "The words."'
+status_is 3 "1364 AC-8: a box never reached is not measured" beside 'rm box/before.tsv'
+
+# frames of a drag: Hyper goes <step> pt a sample; the pill comes at the 5th, <slip> pt off at the 9th.
+drag_frames() { # <step> <slip> <first sample with the pill>
+  rm -rf "$bp"
+  mkdir -p "$bp"
+  pill_list during.tsv 452 120
+  awk -v step="$1" -v slip="$2" -v from="$3" 'BEGIN {
+    print "# usable 0 25 1024 677"
+    for (i = 1; i <= 20; i++) {
+      x = 464 - step * i
+      printf "%d\t%.1f\t569.0\t96.0\t96.0\t", i * 16, x
+      if (i < from) print "-\t-\t-\t-"; else printf "%.1f\t601.0\t120.0\t32.0\n", x - 12 + (i == 9 ? slip : 0)
+    }
+  }' > "$bp/frames.tsv"
+  black dragged
+}
+status_is 0 "1364 AC-9: a pill that keeps its offset is green" drag_frames 10 0.9 5
+status_is 1 "1364 AC-9: one that slips 1.5 pt is red" drag_frames 10 1.5 5
+status_is 1 "1364 AC-9: a drag with no pill is red" drag_frames 10 0 99
+status_is 3 "1364 AC-9: a pill there before the drag is not measured" drag_frames 10 0 1
+status_is 3 "1364 AC-9: a Hyper that did not move is not measured" drag_frames 0 0 5
+
+good_focus() {
+  pill_list held.tsv 452 120
+  pill_list clicked.tsv 452 120
+  pill_list free.tsv 442 140
+  put clicked yes
+  put presses.txt ""
+  local s
+  for s in before held clicked; do pill_state "$s" 3,2; done
+  for s in rest free; do pill_state "$s" 5,1; done
+}
+focus_kept() { changed good_focus "$1" black keeps_focus; }
+status_is 0 "1364 AC-11: the fixture keeps the keyboard and its selection" focus_kept :
+status_is 1 "1364 AC-11: a selection that changed while held is red" focus_kept 'pill_state clicked 9,0'
+status_is 1 "1364 AC-11: and hands-free" focus_kept 'pill_state free 9,0'
+status_is 1 "1364 AC-11: a keyboard lost is red" focus_kept 'pill_state held 3,2 0'
+status_is 1 "1364 AC-11: a press that came through is red" focus_kept 'put presses.txt "mousedown at=458,617"'
+status_is 1 "1364 AC-11: a click that ends the dictation is red" focus_kept 'pill_list clicked.tsv - 0'
+status_is 1 "1364 AC-11: a pill not clicked is red" focus_kept 'rm clicked'
+
+good_full() {
+  fixture_at='0\t0\t1024\t768' pill_list full.tsv 452 120
+  pill_list space.tsv 452 120
+}
+full() { changed good_full "$1" black full_screen 1024; }
+status_is 0 "1364 AC-15: the pill over a full-screen window and after a change of Space" full :
+status_is 1 "1364 AC-15: no pill over the full screen is red" full 'fixture_at="0\t0\t1024\t768" pill_list full.tsv - 0'
+status_is 1 "1364 AC-15: a pill behind the window is red" full 'sort -n full.tsv > s; mv s full.tsv'
+status_is 1 "1364 AC-15: a pill lost with the Space is red" full 'pill_list space.tsv - 0'
+status_is 3 "1364 AC-15: a fixture that never filled the screen is not measured" full 'pill_list full.tsv 452 120'
+status_is 3 "1364 AC-15: one that never left it is not measured" full 'cp full.tsv space.tsv'
 
 # --- R-10: a quarantined check still runs and is reported, and does not turn the run red -------
 printf 'live::one\nlive::two\n' > "$scratch/checks-q.txt"
@@ -2314,6 +3440,7 @@ mkdir -p "$scratch/fpbin"
 # shellcheck disable=SC2016 # a script, written as is
 printf '#!/bin/sh\ncase "$*" in *"-f bytes"*) echo "x [1]: 64-bit    Footprint: 2048000 B (16384 bytes per page)" ;; *) echo "x [1]: 64-bit    Footprint: 2 MB (16384 bytes per page)" ;; esac\n' > "$scratch/fpbin/footprint"
 chmod +x "$scratch/fpbin/footprint"
+# shellcheck disable=SC2030,SC2031 # each test sets its own, in a shell of its own
 asks_bytes() { [ "$(PATH="$scratch/fpbin:$PATH" hm_footprint_exact_kib 1)" = 2000 ]; }
 expect 0 "AC-8b-1: the soak's reading asks footprint for bytes" asks_bytes
 expect 0 "AC-8b-1: a footprint in MB still reads" exact_is "hyperme [1]: 64-bit    Footprint: 24 MB (16384 bytes per page)" 24576

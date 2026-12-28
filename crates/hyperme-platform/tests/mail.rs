@@ -148,6 +148,7 @@ fn an_old_sender_column_migrates_into_address_and_name() {
             to_answer   INTEGER NOT NULL,
             PRIMARY KEY (account, id)
          ) WITHOUT ROWID;
+         ALTER TABLE meeting DROP COLUMN asked_delete;
          PRAGMA user_version = 9;",
     )
     .unwrap();

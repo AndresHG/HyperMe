@@ -89,11 +89,18 @@ public func hmBubbleSetAwake(_ on: Bool) {
     MainActor.assumeIsolated { sharedController?.apply(.awake(on)) }
 }
 
-/// 0 idle, 1 listening, 2 working, 3 done, 4 error, 5 hands-free; anything else is ignored.
+/// 0 idle, 1 listening, 2 working, 3 done, 4 error, 5 hands-free; anything else is ignored. While it
+/// records, the black pill's rectangle from the cell's bottom-left corner (spec 1364); no width is no
+/// pill.
 @_cdecl("hm_bubble_set_activity")
-public func hmBubbleSetActivity(_ activity: UInt8) {
+public func hmBubbleSetActivity(
+    _ activity: UInt8, _ x: Double, _ y: Double, _ width: Double, _ height: Double
+) {
     guard let activity = BubbleActivity(rawValue: activity) else { return }
-    MainActor.assumeIsolated { sharedController?.apply(.activity(activity)) }
+    MainActor.assumeIsolated { 
+        let pill = width > 0 ? NSRect(x: x, y: y, width: width, height: height) : nil
+        sharedController?.apply(.activity(activity, pill: pill))
+    }
 }
 
 /// The gate's drag probe (developer builds that ask for it); null turns it off.
@@ -122,3 +129,7 @@ public func hmBubbleFocus() -> UInt8 {
         return bits
     }
 }
+
+/// Whether the black pill draws a dictation (spec 1364, R-19); false is the glass one.
+@_cdecl("hm_bubble_black_pill")
+public func hmBubbleBlackPill() -> Bool { dictationLook == .black }

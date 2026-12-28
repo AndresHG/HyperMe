@@ -32,11 +32,16 @@ on:
       label: { type: string, required: true }
       seconds: { type: string, default: "600" }
       rounds: { type: string, default: "3" }
+      # Seconds between a copy's start and its count.
+      settle: { type: string, default: "30" }
       typing: { type: string, default: "0" }
       keys: { type: boolean, default: false }
       red_fails: { type: boolean, default: false }
       whole: { type: boolean, default: false }
       home: { type: boolean, default: false }
+      # To-dos with a time put in the store, from tomorrow on. A base from before the point's
+      # schema leaves its to-dos off, so what they cost is all on the point's side.
+      todos: { type: string, default: "0" }
 
 permissions:
   contents: read
@@ -47,7 +52,9 @@ env:
   BASE: ${{ inputs.base }}
   SECONDS_PER_ROUND: ${{ inputs.seconds }}
   ROUNDS: ${{ inputs.rounds }}
+  SETTLE: ${{ inputs.settle }}
   TYPING: ${{ inputs.typing }}
+  TODOS: ${{ inputs.todos }}
   RED_FAILS: ${{ inputs.red_fails }}
 
 jobs:
@@ -126,6 +133,28 @@ jobs:
           swiftc -O tools/scripts/responsible-pid.swift -o "$RUNNER_TEMP/responsible-pid"
           swiftc -O tools/rig/fixture/Gesture.swift -o "$RUNNER_TEMP/gesture"
 
+      # The point makes the store, so it has the point's schema; its next start plans the alerts.
+      - name: To-dos in the store
+        if: inputs.todos != '0'
+        run: |
+          store="$HOME/Library/Application Support/HyperMe Dev/hyperme.sqlite3"
+          visit() { # starts the point's copy, waits, and stops it
+            HYPERME_NO_WALKTHROUGH=1 "$RUNNER_TEMP/apps/point/HyperMe Dev.app/Contents/MacOS/hyperme" > /dev/null 2>&1 &
+            pid=$!
+            sleep 40
+            kill "$pid"
+            wait "$pid" || true
+          }
+          visit
+          sqlite3 -cmd ".timeout 5000" "$store" "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < $TODOS)
+            INSERT INTO task (title, due_date, due_time, created_at, arrived_day)
+            SELECT 'To-do ' || i, date('now', 'localtime', '+' || (1 + i % 9) || ' days'), printf('%02d:%02d', 9 + i % 9, i % 60),
+              unixepoch() * 1000, date('now', 'localtime') FROM n;"
+          visit
+          planned=$(sqlite3 "$store" "SELECT count(*) FROM alert WHERE key LIKE 'task:%' AND at > (unixepoch() + 14400) * 1000")
+          echo "To-dos: $TODOS, all from tomorrow on; $planned alerts planned" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$planned" -ge "$TODOS" ]
+
       - name: Compare at idle, in turns
         env:
           POINT: ${{ inputs.point }}
@@ -164,7 +193,7 @@ jobs:
           fi
           set +e
           # shellcheck disable=SC2086 # one word per option
-          sh tools/scripts/idle-compare.sh --runner $extra --seconds "$SECONDS_PER_ROUND" --rounds "$ROUNDS" \
+          sh tools/scripts/idle-compare.sh --runner $extra --seconds "$SECONDS_PER_ROUND" --rounds "$ROUNDS" --settle "$SETTLE" \
             --stacks "$RUNNER_TEMP/evidence/stacks" --out "$RUNNER_TEMP/evidence/report.md" \
             "$RUNNER_TEMP/apps/base/HyperMe Dev.app" "$RUNNER_TEMP/apps/point/HyperMe Dev.app"
           code=$?

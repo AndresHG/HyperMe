@@ -1,0 +1,101 @@
+{
+ "id": "J22",
+ "lang": "es",
+ "minutes": 30,
+ "date": "2026-11-09",
+ "me": "Ginés",
+ "them": [
+  "Adoración"
+ ],
+ "about": "Ginés conduce un autobús municipal; Adoración es la jefa de tráfico y lleva la conversación. Hablan de sus turnos y de la línea 6. Difíciles: la chaqueta del uniforme va metida en la charla del principio, con la fiambrera. El parte del retrovisor lo iba a hacer ella y casi al final lo coge él, por lo de la farola. El reconocimiento se habla en un sitio y el día sale mucho después, con la línea 6. Lo del compañero nuevo se lo da ella a «alguien que sepa de cabras» y él lo acepta sin decirlo del todo. La nómina la arregla ella con un «eso es cosa de mi ratón». El árbol lo pide ella, y el día sale después, hablando del jefe de parques.",
+ "items": [
+  {
+   "kind": "decision",
+   "what": "Ginés deja el turno de noche a partir del lunes 23 de noviembre",
+   "where": 0.24
+  },
+  {
+   "kind": "open",
+   "what": "Escribir el parte del retrovisor roto",
+   "owner": "me",
+   "due": "2026-11-10",
+   "where": 0.91
+  },
+  {
+   "kind": "open",
+   "what": "Pasar el reconocimiento médico",
+   "owner": "me",
+   "due": "2026-11-19",
+   "where": 0.43
+  },
+  {
+   "kind": "open",
+   "what": "Llevar en su autobús al conductor nuevo durante sus primeros días",
+   "owner": "me",
+   "due": null,
+   "where": 0.61
+  },
+  {
+   "kind": "open",
+   "what": "Apuntar en qué paradas de la línea 6 se acumula el retraso",
+   "owner": "me",
+   "due": "2026-11-20",
+   "where": 0.72
+  },
+  {
+   "kind": "open",
+   "what": "Corregir en la nómina las horas del festivo",
+   "owner": "Adoración",
+   "due": null,
+   "where": 0.49
+  },
+  {
+   "kind": "open",
+   "what": "Pedir que poden el árbol que tapa la parada del mercado",
+   "owner": "Adoración",
+   "due": "2026-11-13",
+   "where": 0.8
+  },
+  {
+   "kind": "open",
+   "what": "Devolver la chaqueta del uniforme que le queda pequeña",
+   "owner": "me",
+   "due": null,
+   "where": 0.0
+  }
+ ],
+ "traps": [
+  {
+   "type": "changed",
+   "what": "El cambio de turno se dice primero para el 16; falta quien lo cubra y queda en el 23",
+   "wrong": [
+    "16 de noviembre"
+   ],
+   "where": 0.09
+  },
+  {
+   "type": "joke",
+   "what": "Ginés propone cobrar entrada al que se sube solo para contarle su vida",
+   "wrong": [
+    "cobrar entrada"
+   ],
+   "where": 0.65
+  },
+  {
+   "type": "done",
+   "what": "Adoración ya cambió las baterías de las máquinas de billetes",
+   "wrong": [
+    "cambiar las baterías"
+   ],
+   "where": 0.76
+  },
+  {
+   "type": "changed",
+   "what": "El parte del retrovisor lo iba a escribir Adoración esa tarde; casi al final se lo queda Ginés",
+   "wrong": [
+    "Adoración escribe el parte"
+   ],
+   "where": 0.32
+  }
+ ]
+}

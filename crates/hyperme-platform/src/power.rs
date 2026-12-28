@@ -118,42 +118,44 @@ pub fn lid() -> Lid {
     Lid::None
 }
 
-/// Keeps the Mac from going to sleep by itself while it lives (spec 507, R-36). The screen may
-/// still turn off. On other systems it does nothing yet.
+/// Keeps the Mac from going to sleep by itself while it lives. The user can still close the lid or
+/// lock it. `pmset -g assertions` lists it. On other systems it does nothing yet.
+///
+/// IOKit's assertion, and not the activity of `NSProcessInfo` that Hyper's animations use: this is
+/// a number, which any thread may let go, and the meetings' recorder's thread holds one.
 #[derive(Debug)]
 pub struct KeepAwake {
     #[cfg(target_os = "macos")]
-    assertion: Option<objc2_io_kit::IOPMAssertionID>,
+    assertion: Option<u32>,
 }
 
 impl KeepAwake {
-    /// `reason` is what the system shows for it. A Mac that says no only may sleep.
+    /// For a deep task (spec 507, R-36): the screen may still turn off. `reason` is what the system
+    /// shows for it. A Mac that says no only may sleep.
     #[cfg(target_os = "macos")]
-    #[allow(unsafe_code)]
     pub fn hold(reason: &'static str) -> KeepAwake {
-        use objc2_core_foundation::CFString;
-        use objc2_io_kit::{IOPMAssertionCreateWithName, kIOPMAssertionLevelOn, kIOReturnSuccess};
-
-        let kind = CFString::from_static_str("PreventUserIdleSystemSleep");
-        let reason = CFString::from_static_str(reason);
-        let mut id = 0;
-        // SAFETY: both strings outlive the call, and `id` is a number it may write.
-        let answer = unsafe {
-            IOPMAssertionCreateWithName(
-                Some(&kind),
-                kIOPMAssertionLevelOn,
-                Some(&reason),
-                &raw mut id,
-            )
-        };
         KeepAwake {
-            assertion: (answer == kIOReturnSuccess).then_some(id),
+            assertion: mac::keep_awake("PreventUserIdleSystemSleep", reason),
         }
     }
 
     #[cfg(not(target_os = "macos"))]
     pub fn hold(_reason: &'static str) -> KeepAwake {
         KeepAwake {}
+    }
+
+    /// For a meeting (spec 1293, R-17): the screen stays on too. `None` when macOS refuses it.
+    #[cfg(target_os = "macos")]
+    pub fn take() -> Option<Self> {
+        // `kIOPMAssertPreventUserIdleDisplaySleep` of IOPMLib.h, which the bindings leave out.
+        let kind = "PreventUserIdleDisplaySleep";
+        let assertion = mac::keep_awake(kind, "HyperMe is recording a meeting");
+        if assertion.is_none() {
+            tracing::warn!("macOS did not let HyperMe keep the Mac awake");
+        }
+        assertion.map(|id| KeepAwake {
+            assertion: Some(id),
+        })
     }
 }
 
@@ -192,6 +194,25 @@ mod mac {
     };
 
     use super::{Battery, LidProperty};
+
+    /// Asks for the assertion `kind`, such as that the Mac not sleep by itself. The number to let go of
+    /// it with; `None` when macOS refuses.
+    #[allow(unsafe_code)]
+    pub(super) fn keep_awake(kind: &str, why: &str) -> Option<u32> {
+        use objc2_io_kit::{IOPMAssertionCreateWithName, kIOPMAssertionLevelOn};
+        let kind = CFString::from_str(kind);
+        let mut id = 0;
+        // SAFETY: both strings live until the call returns, and `id` is a valid place to write to.
+        let status = unsafe {
+            IOPMAssertionCreateWithName(
+                Some(&kind),
+                kIOPMAssertionLevelOn,
+                Some(&CFString::from_str(why)),
+                &mut id,
+            )
+        };
+        (status == 0).then_some(id)
+    }
 
     /// `AppleClamshellState` on `IOPMrootDomain`, which Apple's public header
     /// IOKit/pwr_mgt/IOPM.h documents as a boolean, true when the clamshell is closed and not

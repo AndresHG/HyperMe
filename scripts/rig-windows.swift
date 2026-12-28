@@ -22,10 +22,14 @@
 //       WxH` when the two differ in size; `no-capture` or `no-approved` when one cannot be read.
 //       With the window's WIDTH in points, the rectangles after it (points from its top left) are
 //       left out of both images and of the total.
+//   swift scripts/rig-windows.swift reds FILE.png
+//       The number of its pixels that are plainly red (spec 1293: the sign and the icon of a meeting).
 //   swift scripts/rig-windows.swift words FILE.png…
 //       The words macOS's own text recogniser reads in each image, one line an image (#1233: the countdown in
 //       Hyper's pill). The image is read four times larger: the digits are 13 points tall.
-//   rig-windows frames PID SECONDS OUT.tsv
+//   rig-windows motion
+//       `reduced` or `full`: whether macOS asks apps to reduce motion.
+//   rig-windows frames PID SECONDS OUT.tsv [NAME]
 //       Spec 1049, slice 1: the frame sampler of live::panel_follows_drag (AC-6). For SECONDS, at
 //       60 a second (the runner display's rate), Hyper's window (the app's square window of 64 to
 //       128 points above normal ones, the rule of scripts/rig-live-lib.sh's bubble_centre) and the
@@ -40,7 +44,8 @@
 //       x y w h, `-` for a window not on screen. Last, its own cost, which the record states:
 //       `# cost samples=N seconds=S cpu_ms=C per_second_ms=P` (processor time of this process
 //       per second sampled), also printed. scripts/rig-live-lib.sh's drag_verdict reads OUT.
-//       Compile it (`swiftc -O`) for this: run as a script, its first samples wait on the compiler.
+//       NAME samples that window of the app in the quick panel's place (spec 1364 AC-9: "Dictation
+//       pill"). Compile it (`swiftc -O`) for this: run as a script, its first samples wait on the compiler.
 import AppKit
 import CoreGraphics
 import Foundation
@@ -141,6 +146,18 @@ func colours(_ path: String, skipTop: Int) {
     print(seen.count)
 }
 
+func reds(_ path: String) {
+    guard let (pixels, _, _) = rgba(path) else {
+        FileHandle.standardError.write("cannot read \(path)\n".data(using: .utf8)!)
+        exit(1)
+    }
+    // #FF4D4F, whatever the display's colours make of it.
+    print(stride(from: 0, to: pixels.count, by: 4).filter { i in
+        let (red, green, blue) = (Int(pixels[i]), Int(pixels[i + 1]), Int(pixels[i + 2]))
+        return red > 180 && red - max(green, blue) > 80
+    }.count)
+}
+
 func words(_ path: String) {
     guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
           let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
@@ -184,8 +201,9 @@ func bounds(_ ids: [CGWindowID]) -> [CGWindowID: CGRect] {
     return out
 }
 
-/// Hyper's and the panel's window numbers, from the full list; nil for one not on screen.
-func find(_ pid: Int) -> (hyper: CGWindowID?, panel: CGWindowID?) {
+/// Hyper's window number and that of the app's window named `name`, from the full list; nil for one
+/// not on screen.
+func find(_ pid: Int, _ name: String) -> (hyper: CGWindowID?, panel: CGWindowID?) {
     let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
     var hyper: CGWindowID?, panel: CGWindowID?
     for w in all where (w[kCGWindowOwnerPID as String] as? Int) == pid {
@@ -193,7 +211,7 @@ func find(_ pid: Int) -> (hyper: CGWindowID?, panel: CGWindowID?) {
               let b = w[kCGWindowBounds as String] as? [String: Any],
               let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { continue }
         let layer = w[kCGWindowLayer as String] as? Int ?? 0
-        if (w[kCGWindowName as String] as? String) == "Quick panel" {
+        if (w[kCGWindowName as String] as? String) == name {
             panel = CGWindowID(n)
         } else if layer > 0, r.width == r.height, r.width >= 64, r.width <= 128 {
             hyper = CGWindowID(n)
@@ -209,7 +227,7 @@ func cpuMs() -> Double {
     return ms(usage.ru_utime) + ms(usage.ru_stime)
 }
 
-func frames(pid: Int, seconds: Double, out: String) {
+func frames(pid: Int, seconds: Double, out: String, name: String) {
     FileManager.default.createFile(atPath: out, contents: nil)
     guard let file = FileHandle(forWritingAtPath: out) else {
         FileHandle.standardError.write("cannot write \(out)\n".data(using: .utf8)!)
@@ -229,7 +247,7 @@ func frames(pid: Int, seconds: Double, out: String) {
     let start = DispatchTime.now().uptimeNanoseconds
     put("# clock \(Int64(Date().timeIntervalSince1970 * 1000))")
     let cpuStart = cpuMs()
-    var ids = find(pid)
+    var ids = find(pid, name)
     // The full list is slow (tens of ms on the runner): a missing window is looked for at most
     // every 100 ms, so it does not stall the samples while the panel is not open.
     let lookEvery: UInt64 = 100_000_000
@@ -241,7 +259,7 @@ func frames(pid: Int, seconds: Double, out: String) {
         if now < next { usleep(UInt32((next - now) / 1000)) }
         if ids.hyper == nil || ids.panel == nil,
            DispatchTime.now().uptimeNanoseconds - looked >= lookEvery {
-            ids = find(pid)
+            ids = find(pid, name)
             looked = DispatchTime.now().uptimeNanoseconds
         }
         let known = [ids.hyper, ids.panel].compactMap { $0 }
@@ -274,14 +292,16 @@ case "screens":
         print("\(Int(f.minX)),\(Int(main - f.maxY)),\(Int(f.width))x\(Int(f.height))")
     }
 case "pointer": pointer()
-case "frames" where arguments.count == 5:
+case "motion": print(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? "reduced" : "full")
+case "frames" where (5...6).contains(arguments.count):
     guard let pid = Int(arguments[2]), let seconds = Double(arguments[3]), seconds > 0 else {
         FileHandle.standardError.write("frames needs a pid and a number of seconds\n".data(using: .utf8)!)
         exit(2)
     }
-    frames(pid: pid, seconds: seconds, out: arguments[4])
+    frames(pid: pid, seconds: seconds, out: arguments[4], name: arguments.count == 6 ? arguments[5] : "Quick panel")
 case "colours" where arguments.count == 3: colours(arguments[2], skipTop: 0)
 case "colours" where arguments.count == 4: colours(arguments[2], skipTop: Int(arguments[3]) ?? 0)
+case "reds" where arguments.count == 3: reds(arguments[2])
 case "words" where arguments.count >= 3: arguments.dropFirst(2).forEach(words)
 case "compare" where arguments.count == 4: compare(arguments[2], arguments[3])
 case "compare" where arguments.count > 5:
@@ -289,6 +309,6 @@ case "compare" where arguments.count > 5:
     guard let width = Double(arguments[4]), width > 0, rects.allSatisfy({ $0.count == 4 }) else { exit(2) }
     compare(arguments[2], arguments[3], width: width, ignored: rects.map { CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) })
 default:
-    FileHandle.standardError.write("usage: rig-windows.swift list | screens | pointer | words FILE.png… | colours FILE.png [SKIP_TOP] | compare CAPTURE.png APPROVED.png [WIDTH X,Y,W,H ...] | frames PID SECONDS OUT.tsv\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: rig-windows.swift list | screens | pointer | motion | reds FILE.png | words FILE.png… | colours FILE.png [SKIP_TOP] | compare CAPTURE.png APPROVED.png [WIDTH X,Y,W,H ...] | frames PID SECONDS OUT.tsv [NAME]\n".data(using: .utf8)!)
     exit(2)
 }

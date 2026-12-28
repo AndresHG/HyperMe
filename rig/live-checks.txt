@@ -22,8 +22,9 @@ live::secure_field_is_silent
 # AC-31: window captures of the bubble, the pill and the answer card match their approved images
 # in rig/look/.
 live::native_look
-# #1233 AC-3: a dictation held to its limit counts its last seconds down in Hyper's own pill, read
-# from captures of its window, which keeps its size.
+# #1233 AC-3, spec 1364 AC-4: a dictation held to its limit counts its last seconds down in the pill
+# that draws it (Hyper's own, or the black one, by the look the app says), read from captures of that
+# window, which keeps its size.
 live::bubble_countdown
 # #1028: a real click on the app's Dock tile, a real ⌘Tab and a real click on Home keep Home's open
 # correction; a Dock click brings a minimised Home
@@ -163,6 +164,13 @@ live::panel_closes_and_opens_again
 # 12 times each; Escape taken by the filter never reaches another app, one 5 ms later does, and a
 # filter made at once behind another takes its own.
 live::closing_keys_lose_no_click
+# Spec 1291 AC-33: the app's own sensor of who uses the microphone, by itself (the rig build's is
+# scripted), sees another program take it, says it is a call at 30 s, and sees it let go.
+live::call_is_noticed
+# AC-33: that sensor's processor time over 30 s with nothing going on but the job's tone, and over 30 s
+# with a program that starts and stops sound five times a second, said and not judged; and the memory it
+# adds, 2 MB at most.
+live::call_sense_at_rest
 # #1251: a Draft picked while Hyper glides home, before the panel followed, opens beside Hyper.
 live::panel_draft_follows_hyper
 # Spec 1049 AC-12: the open panel and a grown mail row match their approved images in rig/look/.
@@ -203,11 +211,63 @@ live::deep_draft_esc_after_another_card_leaves_the_run
 live::deep_ask_esc_key_answers_only_the_ask
 # R-20, R-31a: Esc while the user dictates cancels the dictation, not the question that waits.
 live::deep_ask_during_a_dictation_leaves_its_esc
+# Spec 507-check-it AC-12a: Add folder… opens macOS's own panel, and the folder typed there with real keys
+# is on the page and in the config.
+live::deep_folder_panel
+# Spec 507-check-it AC-17a: five dictations, each begun while Claude Code is checked, are whole, and the
+# middle one's key-down to recording is within 50 ms.
+live::dictation_during_a_check
+# Spec 1293 AC-4 (R-3, R-52): a real ↵ pressed again and again as Transcribe? rises, right after a
+# dictation, and by who comes back to the Mac reaches the fixture and records nothing, while another card
+# takes a real ↵ as its yes; with "Call ended" up ↵ and Esc reach the fixture and change nothing.
+live::meeting_card_takes_no_stray_return
+# Spec 1293 AC-5 (R-7, R-8): with Hyper hidden, the red sign and the red icon show on the screen over the
+# fixture's window and over it in full screen, from the yes to the end; a real click opens the sign and the
+# fixture keeps the focus; a real Esc is the fixture's and does not stop the recording.
+live::recording_sign_is_always_there
+# The next five record from macOS's own microphone and system sound, a tone for each side (#1630).
+# Spec 1293 AC-3 (R-2): with a call on, its card left alone, and a card closed, the outside witness sees no
+# stream, and there is no file and no row; the meeting that begins has no sound from before its yes.
+live::nothing_recorded_before_yes
+# Spec 1293 AC-35 (R-1): the call app's tone and the microphone's are each in their own file only, and
+# HyperMe's own start sound in neither.
+live::each_side_in_its_own_file
+# Spec 1293 AC-14 (R-22, R-23): a dictation in the middle is pasted, the call's sound is not muted, and the
+# user's file leaves out that stretch alone while the other side goes on.
+live::dictation_inside_a_meeting
+# Spec 1293 AC-6 (R-12, R-13): the call app hangs up and nobody answers: no stream 32 s later, and what was
+# said after the hang-up is in no file.
+live::stops_after_hang_up
+# Spec 1293 AC-9 (R-16): killed while it records, no stream after 2 s; with its loop held, none after 7 s.
+live::killed_while_recording
 # #1498 AC-3, AC-4: a dictation still being written when HyperMe ends is neither pasted nor copied,
 # and the next start has it in History as failed.
 live::ending_pastes_nothing
 # #1567: a card that left the selected text out: a real ⇧↵ sends the text, and not before.
 live::shift_return_includes_the_selected_text
+# Spec 1364, the black dictation pill. Each reads the look the app says at start ("dictation look:
+# black|glass") and asserts that one: with glass, that no pill's window shows during its dictations.
+# AC-2: a real held dictation shows one "Dictation pill" window, 120 by 32, over Hyper, who is not
+# drawn under it, and no words pill; after it the window is gone and Hyper is back.
+live::black_pill_held
+# AC-3: hands-free the pill is 140 pt; a real click between its buttons does nothing, one on ✓
+# pastes once, one on ✕ pastes nothing, each at a point outside Hyper's cell.
+live::black_pill_buttons
+# AC-5: two real clicks 250 ms apart on ✓ and on ✕: none reaches the fixture's field under the pill,
+# a click a second later does; the same with Reduce motion on.
+live::black_pill_second_click
+# AC-8: Hyper at the right edge with the panel open: a click on the pill closes the panel and the
+# words go to the clipboard only; a second dictation lands in the ask box, the pill clear of the
+# panel, which does not move.
+live::black_pill_beside_panel
+# AC-9: a dictation that starts while Hyper is really being dragged: the pill keeps its place on him
+# within 1 pt.
+live::black_pill_dragged
+# AC-11: a real click on the held pill, outside Hyper's cell, changes nothing; the fixture keeps the
+# keyboard and its selection, held and hands-free.
+live::black_pill_keeps_focus
+# AC-15: the pill in front of Hyper and of a full-screen window, and after a change of Space.
+live::black_pill_full_screen
 # Design 9: idle after the soak under wide limits on a shared runner (130 MB, 2% of one core).
 live::idle
 # Design 4.1: the budget report on the soak's own traces measures key-down (--require key_down).

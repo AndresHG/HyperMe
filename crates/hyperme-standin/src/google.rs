@@ -74,6 +74,8 @@ pub(crate) fn tools_at(path: &str) -> Vec<&'static str> {
 pub struct Seed {
     pub threads: Vec<Thread>,
     pub drafts: Vec<Draft>,
+    /// The calendar's own reminders, on each page beside its events; with none the key is left out.
+    pub default_reminders: Vec<Reminder>,
     pub events: Vec<Event>,
 }
 
@@ -130,6 +132,21 @@ pub struct Event {
     /// `later_today`), so a seed whose dates are moved to the past still has an event to come
     /// today (spec 1049 AC-7); `start` and `end` then give only its length.
     pub later_today: bool,
+    /// `useDefaultReminders`. The committed live shape has no reminders yet (specs/1291-alerts,
+    /// AC-29), so an event says something of them only when its seed does.
+    pub uses_default_reminders: Option<bool>,
+    /// `overrideReminders`: the event's own.
+    pub reminders: Vec<Reminder>,
+}
+
+/// One reminder, as `list_events` documents it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Reminder {
+    /// `popup` or `email`.
+    pub method: String,
+    /// Minutes before the start.
+    pub minutes: u32,
 }
 
 impl Seed {
@@ -159,6 +176,17 @@ impl Seed {
             internal_date: Some(at_ms),
             labels: vec!["INBOX".to_owned(), "UNREAD".to_owned()],
         });
+        true
+    }
+
+    /// The event `id` moved to these RFC 3339 times, as someone moves it in Google Calendar while
+    /// the app runs (specs/1291-alerts, AC-27); `false` when the seed has no such event.
+    pub fn move_event(&mut self, id: &str, start: &str, end: &str) -> bool {
+        let Some(event) = self.events.iter_mut().find(|e| e.id == id) else {
+            return false;
+        };
+        event.start = start.to_owned();
+        event.end = end.to_owned();
         true
     }
 
@@ -220,6 +248,7 @@ impl Seed {
                 subject: "Notes".to_owned(),
                 body: "An invented draft.".to_owned(),
             }],
+            default_reminders: Vec::new(),
             events: vec![
                 Event {
                     id: "event-standup".to_owned(),
@@ -229,7 +258,7 @@ impl Seed {
                     status: "confirmed".to_owned(),
                     html_link: Some("https://calendar.example/event-standup".to_owned()),
                     organizer: Some("rig@example.org".to_owned()),
-                    later_today: false,
+                    ..Event::default()
                 },
                 Event {
                     id: "event-review".to_owned(),
@@ -239,7 +268,7 @@ impl Seed {
                     status: "confirmed".to_owned(),
                     html_link: None,
                     organizer: None,
-                    later_today: false,
+                    ..Event::default()
                 },
             ],
         }
@@ -314,7 +343,7 @@ pub(crate) fn call(
             seed.drafts.push(draft);
             Ok(answer)
         }
-        "list_events" => Ok(events(&seed.events)),
+        "list_events" => Ok(events(&seed.events, &seed.default_reminders)),
         "get_event" => {
             let id = text("eventId");
             seed.events
@@ -332,7 +361,7 @@ pub(crate) fn call(
                 status: "confirmed".to_owned(),
                 html_link: Some("https://calendar.example/event".to_owned()),
                 organizer: Some("fixtures-test@example.org".to_owned()),
-                later_today: false,
+                ..Event::default()
             };
             let answer = created_event(&event);
             seed.events.push(event);
@@ -484,12 +513,30 @@ fn listed_event(e: &Event) -> Value {
             json!({"email": email, "self": true}),
         );
     }
+    if let Some(uses) = e.uses_default_reminders {
+        out.insert("useDefaultReminders".to_owned(), json!(uses));
+    }
+    if !e.reminders.is_empty() {
+        out.insert("overrideReminders".to_owned(), reminders(&e.reminders));
+    }
     Value::Object(out)
 }
 
-/// `list_events`' answer for these events.
-fn events(events: &[Event]) -> Value {
-    json!({ "events": events.iter().map(listed_event).collect::<Vec<_>>() })
+fn reminders(all: &[Reminder]) -> Value {
+    all.iter()
+        .map(|r| json!({"method": r.method, "minutes": r.minutes}))
+        .collect()
+}
+
+/// `list_events`' answer for these events of a calendar with these reminders of its own.
+fn events(events: &[Event], defaults: &[Reminder]) -> Value {
+    let mut out = Map::new();
+    if !defaults.is_empty() {
+        out.insert("defaultReminders".to_owned(), reminders(defaults));
+    }
+    let listed = events.iter().map(listed_event).collect();
+    out.insert("events".to_owned(), listed);
+    Value::Object(out)
 }
 
 /// What `create_event` answers for `e`.
@@ -551,7 +598,7 @@ pub fn list_events(more: &[(&str, &str)]) -> Value {
         status: "confirmed".to_owned(),
         html_link: Some("https://calendar.example/event-fake-0".to_owned()),
         organizer: Some("fixtures-test@example.org".to_owned()),
-        later_today: false,
+        ..Event::default()
     }];
     for (id, summary) in more {
         all.push(Event {
@@ -562,10 +609,10 @@ pub fn list_events(more: &[(&str, &str)]) -> Value {
             status: "confirmed".to_owned(),
             html_link: None,
             organizer: None,
-            later_today: false,
+            ..Event::default()
         });
     }
-    events(&all)
+    events(&all, &[])
 }
 
 /// A draft `create_draft` made, with the id `id`.
@@ -588,6 +635,45 @@ pub fn create_event(id: &str, summary: &str) -> Value {
         status: "confirmed".to_owned(),
         html_link: None,
         organizer: None,
-        later_today: false,
+        ..Event::default()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Spec 1291 AC-27: reminders are where Google documents them, the calendar's beside the
+    /// events and an event's own on it, and an event moved is listed at its new time.
+    #[test]
+    fn reminders_are_listed_as_documented() {
+        let reminder = |method: &str, minutes| Reminder {
+            method: method.to_owned(),
+            minutes,
+        };
+        let mut seed = Seed {
+            default_reminders: vec![reminder("email", 30)],
+            events: vec![Event {
+                id: "own".to_owned(),
+                uses_default_reminders: Some(false),
+                reminders: vec![reminder("popup", 5)],
+                ..Event::default()
+            }],
+            ..Seed::default()
+        };
+        assert!(!seed.move_event("none", "", ""));
+        assert!(seed.move_event("own", "2026-12-11T09:00:00Z", "2026-12-11T09:30:00Z"));
+        let listed = call(&mut seed, "list_events", &json!({}), 1).unwrap();
+        assert_eq!(
+            listed["defaultReminders"],
+            json!([{"method": "email", "minutes": 30}])
+        );
+        let event = &listed["events"][0];
+        assert_eq!(event["useDefaultReminders"], json!(false));
+        assert_eq!(
+            event["overrideReminders"],
+            json!([{"method": "popup", "minutes": 5}])
+        );
+        assert_eq!(event["start"]["dateTime"], json!("2026-12-11T09:00:00Z"));
+    }
 }

@@ -64,13 +64,31 @@
     Audio and text go only to the providers listed here, under your keys. Connected accounts follow the rules at the bottom of this page. There is no
     telemetry. A dictation's audio stays on this Mac so a dropped connection never loses it.
   </p>
-  <div data-words="providers speech cleanup fallback where audio text goes privacy">
+  <div data-words="providers speech cleanup fallback where audio text goes privacy meetings notes deep tasks claude code">
     {#each s.view?.destinations ?? [] as d (d.role + d.name + d.fallback_for)}
       <div class="row">
         <div class="what">{d.name}{d.fallback_for ? ' (fallback)' : ''}<small>{when(d)} · {d.model}</small></div>
         <span class="faint">{what(d)}</span>
       </div>
     {/each}
+    <!-- By the rule a new meeting follows (#1578; spec 1293, R-27). With the notes off, Make notes still
+         sends the text, so the line stays and says to whom. -->
+    {#if s.meetings && !s.meetings.too_old}
+      <div class="row" id="privacy-meetings">
+        <div class="what">{s.meetings.notes_go_to || 'Meeting notes'}{#if s.meetings.notes_go_to}<small>Meeting notes</small>{/if}</div>
+        <span class="faint">{s.meetings.who_reads} If a service writes a meeting's notes, it gets the meeting's text, never its sound.</span>
+      </div>
+    {/if}
+    <!-- Only while the switch is on (specs/507-check-it, R-11). -->
+    {#if s.deep?.on}
+      <div class="row" id="privacy-deep-tasks">
+        <div class="what">Claude Code<small>Deep tasks</small></div>
+        <span class="faint"
+          >Up to the last three messages of the email thread, your name, your words, and what a deep task reads, go to your Claude Code and through it to
+          Anthropic, under your own account. Its web searches, the addresses it opens and what it asks your tool servers can leave this Mac too.</span
+        >
+      </div>
+    {/if}
   </div>
   <div class="row" data-words="history dictation audio keep">
     <div class="what">Dictation history<small>Keeps each dictation's audio and text on this Mac.</small></div>
