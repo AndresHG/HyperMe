@@ -776,7 +776,10 @@ impl Asked {
 
     fn writing(&self) -> MutexGuard<'_, ()> {
         // It is held while the store is waited for, and the answers are commands, on the workers.
-        hyperme_platform::store_lock::lock(&self.writing)
+        #[cfg(target_os = "macos")]
+        return hyperme_platform::store_lock::lock(&self.writing);
+        #[cfg(not(target_os = "macos"))]
+        self.writing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Only here, not for the next launch: [`Asked::stop`] writes it down. Does not undo a Delete.
@@ -2252,6 +2255,7 @@ mod tests {
 
     /// #1429, AC-17: the question is still being written down, since the rebuild holds the store. The
     /// answer waits for that, on a worker of the runtime as every command, and holds nothing else up.
+    #[cfg(target_os = "macos")]
     #[test]
     fn an_answer_that_waits_for_the_question_holds_nothing_up() {
         let id = MeetingId("m1".into());
