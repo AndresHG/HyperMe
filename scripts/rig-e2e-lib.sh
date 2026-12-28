@@ -11544,6 +11544,8 @@ MEET_AFTER="Nobody told the lighthouse keeper"
 MEET_AFTER_ME="Now I can say it was a dull call"
 MEET_ME_LATER="The kettle belongs to my neighbour"
 MEET_BEFORE="The harbour cat is asleep"
+# Said in live_text_is_not_stored alone, as MEET_ME_LATER is: MEET_LIVE_PARTS has them.
+MEET_LIVE="The pigeon sleeps upstairs"
 # What the recognizer knows from the start (rig-e2e.sh, `meeting_phrases`), so also after a crash.
 MEET_KEPT="The ferry sails before breakfast"
 MEET_HELD="The baker keeps a parrot upstairs"
@@ -12139,10 +12141,43 @@ words_after_hang_up_are_gone_fault() {
   done
 }
 
+# The words that only live_text_is_not_stored says, looked for without the mark, and cut short: two of them that
+# are left at either end are found.
+MEET_LIVE_PARTS="the pigeon
+pigeon sleeps
+sleeps upstairs
+the kettle
+kettle belongs
+my neighbour"
+# meet_live_kept [grep options]: where any of it is, in a file or a request; nothing when it is nowhere.
+meet_live_kept() {
+  local part
+  while read -r part; do
+    if [ -n "$(meet_in_files "$part" "$@")" ]; then echo "'$part' is in $(meet_in_files "$part" "$@" | tr '\n' ' ')"; return; fi
+    # What is read after the call may be sent, where the user chose that.
+    if [ $# = 0 ] && [ "$(meet_sent "$part")" != 0 ]; then echo "'$part' was sent"; return; fi
+  done <<< "$MEET_LIVE_PARTS"
+}
+# meet_live_elsewhere: the same once the text is there: in a file that is not the store, or in a table of it
+# that is not of the meetings.
+meet_live_elsewhere() {
+  local tables table part why
+  why=$(meet_live_kept --exclude='hyperme.sqlite3*')
+  if [ -n "$why" ]; then echo "$why"; return; fi
+  tables=$(task_db "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'meeting*'")
+  if ! grep -qx task <<< "$tables"; then echo "the other tables cannot be looked at: $(tr '\n' ' ' <<< "$tables")"; return; fi
+  while read -r part; do
+    for table in $tables; do
+      if meet_in_rows "$table" "$part"; then echo "'$part' is in the table $table"; return; fi
+    done
+  done <<< "$MEET_LIVE_PARTS"
+}
+
 # AC-30 (6.2b): opened late, live text has what was said before the click, then what is said after,
 # within 2 s of its end, on the page and on the open sign, each under who said it, and the sign's Stop
 # stays where it is. Nothing said after the hang-up shows. The live words differ from the final ones
-# (fake_reader.rs), so any that was kept would be found: in no file, row, trace or request.
+# (fake_reader.rs), so any that was kept would be found: in no file, row, trace or request; nor are those
+# of MEET_LIVE_PARTS, which need no mark.
 live_text_is_not_stored() {
   local why
   why=$(live_text_is_not_stored_fault)
@@ -12151,7 +12186,7 @@ live_text_is_not_stored() {
   meet_report live_text_is_not_stored "$why"
 }
 live_text_is_not_stored_fault() {
-  local id both stop words form
+  local id both stop words form why
   id=$(meet_begin)
   if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
   meet_says them "$MEET_THEM"
@@ -12164,13 +12199,13 @@ Me: live: $MEET_ME"
   until_n 10 meet_live_is "$both" || { echo "what was said before the click shows as: '$(meet_live)'"; return; }
 
   # Its words take a second to be said.
-  meet say/them "$MEET_BEFORE" > /dev/null
-  until_n 3 meet_live_has "$MEET_BEFORE" || { echo "the page does not have what was just said: '$(meet_live)'"; return; }
+  meet say/them "$MEET_LIVE" > /dev/null
+  until_n 3 meet_live_has "$MEET_LIVE" || { echo "the page does not have what was just said: '$(meet_live)'"; return; }
   until_n 5 meet_live_is "$both
-Others: live: $MEET_BEFORE" || { echo "said and settled, the page has: '$(meet_live)'"; return; }
+Others: live: $MEET_LIVE" || { echo "said and settled, the page has: '$(meet_live)'"; return; }
 
   meet_sign_open Stop || { echo "the sign does not open ($(gesture_why)): $(head -c 300 "$work/panel/sign.jsonl")"; return; }
-  until_n 5 meet_sign_says "Others: live: $MEET_BEFORE" || { echo "the open sign does not have the last words: $(head -c 600 "$work/panel/sign.jsonl")"; return; }
+  until_n 5 meet_sign_says "Others: live: $MEET_LIVE" || { echo "the open sign does not have the last words: $(head -c 600 "$work/panel/sign.jsonl")"; return; }
   stop=$(cat "$work/panel/sign-button.txt")
   meet say/me "$MEET_ME_LATER" > /dev/null
   until_n 3 meet_sign_says "$MEET_ME_LATER" || { echo "the open sign does not have what was just said: $(head -c 600 "$work/panel/sign.jsonl")"; return; }
@@ -12188,17 +12223,24 @@ Others: live: $MEET_BEFORE" || { echo "said and settled, the page has: '$(meet_l
   if meet_live_has "$MEET_AFTER" || meet_sign_says "$MEET_AFTER"; then echo "what was said after the hang-up shows"; return; fi
   meet_live_has "$MEET_THEM" || { echo "the hang-up took away what was said before it: '$(meet_live)'"; return; }
 
+  # Nothing has read the call yet, so its words may be nowhere, with the mark or without.
+  why=$(meet_live_kept)
+  if [ -n "$why" ]; then echo "before the end, $why"; return; fi
+
   if ! { until_n 10 meet_press '#recording' Stop && until_n 10 meet_closed; }; then echo "Stop did not end it: $(rig_get /rig/meeting)"; return; fi
   # shellcheck disable=SC2016 # eval expands it at each look
   until_n 15 eval 'meet_text | grep -qxF -e "Others: $MEET_THEM"' || { echo "the page shows as said: '$(meet_text)'"; return; }
   if [ -n "$(meet_live)" ]; then echo "live text still shows after the end"; return; fi
   if [ -z "$(meet_in_files "$MEET_THEM")" ]; then echo "the words that stay are found in no file, so nothing can be looked for"; return; fi
-  for words in "$MEET_THEM" "$MEET_ME" "$MEET_BEFORE" "$MEET_ME_LATER"; do
+  for words in "$MEET_THEM" "$MEET_ME" "$MEET_LIVE" "$MEET_ME_LATER"; do
     for form in live hearing; do
       if [ -n "$(meet_in_files "$form: $words")" ]; then echo "'$form: $words' is in $(meet_in_files "$form: $words")"; return; fi
       if [ "$(meet_sent "$form: $words")" != 0 ]; then echo "'$form: $words' was sent"; return; fi
     done
   done
+  # And now only in what the store has of the meetings.
+  why=$(meet_live_elsewhere)
+  if [ -n "$why" ]; then echo "after the end, $why"; fi
 }
 
 # #1588 (R-14): he hangs up, joins again and answers nothing. The recording ends, and as the call

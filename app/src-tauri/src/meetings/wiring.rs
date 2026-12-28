@@ -492,6 +492,65 @@ mod tests {
         (app, runs)
     }
 
+    /// L-9 (6.2b): the meeting is over and a reading of live text goes on. Its steps, which read the
+    /// sound, begin when that reading is gone. Only the rig has a recognizer that is not Apple's.
+    #[cfg(feature = "rig")]
+    #[test]
+    fn the_steps_wait_until_live_text_is_gone() {
+        use hyperme_core::meeting::{Side, State};
+        use hyperme_core::meeting_recorder::{Hears, MeetingFiles, Recorded, Shown};
+        use hyperme_platform::fake_reader::FakeReader;
+        use tokio::time::{sleep, timeout};
+
+        let dir = folder("live-gone");
+        let sound = dir.join("meetings");
+        let (app, runs) = noted(&dir);
+        let store = app.state::<Meetings>().store.clone();
+        let id = begun(&store, &sound, 1_000);
+        store.end(&id, 2_000, &[]).unwrap();
+        // The files of a recording, which are read for as long as somebody looks.
+        let mut files = SoundFiles::after_the_last_run(sound.clone(), &*store).unwrap();
+        files.begin(&id, &[Side::Me]).unwrap();
+        let reader = LiveReader::Scripted(FakeReader::default().live());
+        let live = Arc::new(Live::new(reader, sound, |_| Some("en-US".into())));
+        app.manage(live.clone());
+        live.recorded(Some(&Shown {
+            state: State::Recording,
+            recording: true,
+            meeting: Some(Recorded {
+                id: id.clone(),
+                since: Duration::ZERO,
+                sides: vec![(Side::Me, Hears::Sound)],
+            }),
+            card: None,
+            call: None,
+        }));
+        live.sign(true);
+        let running = live.clone();
+        tauri::async_runtime::spawn(async move { running.run().await });
+        let step = Duration::from_millis(50);
+        let reads = async {
+            while timeout(step, live.gone()).await.is_ok() {
+                sleep(step).await;
+            }
+        };
+        let minute = Duration::from_secs(60);
+        tauri::async_runtime::block_on(async { timeout(minute, reads).await })
+            .expect("live text reads");
+
+        run_after(app.handle(), id.clone());
+        let early = runs.recv_timeout(Duration::from_secs(1));
+        assert_eq!(
+            early,
+            Err(mpsc::RecvTimeoutError::Timeout),
+            "it still reads"
+        );
+        // The recorder has let go of the meeting, which ends the reading.
+        live.recorded(None);
+        assert_eq!(runs.recv_timeout(minute), Ok(id));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// One of now whose notes make themselves, closed by Stop and delete with its question open.
     fn asked_about(meetings: &Meetings, sound: &Path) -> MeetingId {
         // Of today, so that its sound is not due.

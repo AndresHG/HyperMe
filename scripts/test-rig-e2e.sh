@@ -2250,6 +2250,31 @@ meet_says_of 1 "a sign after a no is seen" : meet_nothing_since "0 0 0"
 meet_says_of 1 "sound kept after a no is seen" 'on=0; echo x > "$(meet_folder)/x"' meet_nothing_since "0 0 0"
 meet_says_of 1 "a stream asked for after a no is seen" 'on=0; state=${state/\"asked\":0/\"asked\":2}' meet_nothing_since "0 0 0"
 meet_says_of 1 "counts that could not be read prove nothing" 'on=0' meet_nothing_since "0 0"
+# #1631: live words that were kept, without the recognizer's mark or cut short.
+eval "$(grep -E '^MEET_(THEM|LIVE|ME_LATER)=' "$root/scripts/rig-e2e-lib.sh")"
+live_store='task_db() { case $1 in *sqlite_master*) printf "task\\nnotice\\n" ;; *task*) echo "$task_row" ;; *) echo "$notice_row" ;; esac; }; task_row="1|Buy bread"; notice_row="2|Hello"'
+kept_as() { # <file under the run's folder> <words>
+  mkdir -p "$(dirname "$work/$1")"
+  echo "$2" > "$work/$1"
+  meet_live_kept
+}
+meet_says_of 0 "live words that are nowhere are not found" : meet_live_kept
+for where in data/live.json data/history/history.sqlite3-wal data/hyperme.sqlite3 logs/warnings.log app.out; do
+  meet_says_of 1 "live words with no mark are found in $where" : kept_as "$where" '{"words":"The pigeon sleeps upstairs"}'
+done
+for words in "$MEET_LIVE" "$MEET_ME_LATER"; do
+  # Two words left at either end, in any case.
+  meet_says_of 1 "the start of '$words' is found" : kept_as data/live.txt "$(cut -d' ' -f1,2 <<< "$words")"
+  meet_says_of 1 "the end of '$words' is found" : kept_as data/live.txt "$(awk '{ print toupper($(NF - 1) " " $NF) }' <<< "$words")"
+done
+meet_says_of 0 "words that nobody said live are not taken for them" : kept_as data/live.txt "$MEET_THEM"
+meet_says_of 1 "live words that were sent are seen" 'said="{\"1\":[\"{the kettle belongs\"]}"' meet_live_kept
+meet_says_of 1 "requests that cannot be read are no proof about live words" 'said=""' meet_live_kept
+elsewhere() { kept_as data/hyperme.sqlite3 "$MEET_LIVE" > /dev/null; meet_live_elsewhere; }
+meet_says_of 0 "once read, the words are in the store" "$live_store" elsewhere
+meet_says_of 1 "in a file beside the store they are seen" "$live_store; echo '$MEET_LIVE' > \"\$work/data/live.txt\"" elsewhere
+meet_says_of 1 "in another table of it they are seen" "$live_store; notice_row='2|the pigeon'" elsewhere
+meet_says_of 1 "tables that cannot be read are no proof about live words" 'task_db() { :; }' elsewhere
 meet_says_of 0 "a deleted meeting left nothing" : meet_left m1 4 "$left"
 meet_says_of 1 "a row left of a deleted meeting is seen" 'rows="1 1"' meet_left m1 4 "$left"
 meet_says_of 1 "its folder left is seen" 'mkdir -p "$(meet_folder m1)"' meet_left m1 4 "$left"
