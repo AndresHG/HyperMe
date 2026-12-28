@@ -4628,6 +4628,73 @@ test('knowledge-says-where', async ({ page }) => {
   await expect(kept.getByRole('button', { name: 'Undo' })).toBeVisible();
 });
 
+// R-111, R-120: during a search too, for a fact far down the list, and for one that reaches its page late.
+test('knowledge-says-in-a-search', async ({ page }) => {
+  await mockKnowledge(page);
+  await page.addInitScript(() => {
+    const { learned } = window.__knowledge;
+    const last = learned.at(-1);
+    for (let n = 0; n < 60; n++) learned.push({ ...last, state: 'current', at_ms: last.at_ms - (n + 1) * 60000, seen: { ...last.seen, fact: `old${n}`, words: `Old fact ${n}` } });
+  });
+  await open(page, 'home.html#knowledge', { width: 900, height: 600 });
+  const learned = (key) => page.locator(`.press[data-key="${key}"]`);
+  const waits = (key) => page.locator(`#knowledge-waiting [data-key="${key}"]`);
+  const top = page.locator('#page-knowledge > [role="status"]');
+  const search = page.getByRole('searchbox', { name: 'Search knowledge' });
+  const says = (what) => page.evaluate((what) => (window.__knowledgeSays = what), what);
+
+  // Crossed out far down, then a search made and cleared: its Undo is still there.
+  await button(page, 'Show more').click();
+  await learned('old55').click();
+  await page.locator('#knowledge-fact').getByRole('button', { name: 'Wrong' }).click();
+  await expect(learned('old55')).toContainText('Crossed out');
+  await search.fill('calls to mail');
+  await expect(learned('l1')).toBeVisible();
+  await expect(learned('l2')).toHaveCount(0);
+  await search.fill('');
+  await expect(learned('l2')).toBeVisible();
+  await expect(top).toHaveCount(0);
+  await button(page, 'Show more').click();
+  await expect(learned('old55').getByRole('status').getByRole('button', { name: 'Undo' })).toBeVisible();
+
+  // Kept, not on its page yet: when it gets there its Undo stays, and one that fails says so.
+  await says({ knowledge_answer: { what: 'not_yet', undo: 9, left: [] } });
+  await waits('w2').getByRole('button', { name: 'Alex Example, Acme' }).click();
+  await expect(waits('w2')).toContainText('Kept, not on its page yet');
+  await page.evaluate(() => {
+    const state = window.__knowledge;
+    const w = state.waiting.find((w) => w.seen.fact === 'w2');
+    state.waiting = state.waiting.filter((x) => x !== w);
+    state.learned.unshift({ ...state.learned[0], seen: { ...w.seen, page: 'alex1' }, names: [] });
+  });
+  await search.fill('contract');
+  await expect(learned('w2')).toBeVisible();
+  await search.fill('');
+  await expect(learned('l1')).toBeVisible();
+  await says({ knowledge_take_back: { what: 'done', undo: null, left: ['Acme'] } });
+  await waits('w2').getByRole('button', { name: 'Undo' }).click();
+  await expect(waits('w2')).toContainText('Not taken back everywhere. It may still stand on: Acme');
+
+  // In a search: a waiting row that goes away with a no says it, and so does a learned one.
+  await page.evaluate(() => {
+    window.__knowledgeSays = {};
+    window.__mockOverrides.knowledge_answer = ({ seen }) => {
+      window.__knowledge.waiting = window.__knowledge.waiting.filter((w) => w.seen.fact !== seen.fact);
+      return { what: 'wrong', undo: null, left: [] };
+    };
+    window.__mockOverrides.knowledge_act = ({ seen }) => {
+      window.__knowledge.learned = window.__knowledge.learned.filter((f) => f.seen.fact !== seen.fact);
+      return { what: 'done', undo: null, left: ['Acme'] };
+    };
+  });
+  await search.fill('sam');
+  await expect(learned('l1')).toHaveCount(0);
+  await waits('w3').getByRole('button', { name: 'Keep as private' }).click();
+  await expect(waits('w3')).toContainText('You called this wrong before, so it was not kept');
+  await learned('l4').getByRole('button', { name: 'Undo' }).click();
+  await expect(top).toHaveText('Taken back. It may still stand on: Acme');
+});
+
 // The smallest Home, with long words; and an error is said in the open fact, not behind it.
 test('knowledge-small', async ({ page }) => {
   await mockKnowledge(page);

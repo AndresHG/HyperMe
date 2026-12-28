@@ -1,7 +1,7 @@
 //! The Knowledge page's commands (spec 12, `learned.md`, R-105 to R-122): the turn on the folder, the
 //! clock and the places. What a row asks and what a click does are `hyperme_platform::knowledge_page`'s.
 //! The words cross to the page and are kept here only to take a click back; none reaches a log, so no
-//! type here has a `Debug`.
+//! type here prints them.
 
 use std::sync::{LazyLock, Mutex};
 

@@ -36,8 +36,9 @@
   // Nothing was done: an earlier click on the same row can still be taken back.
   const NOTHING: ClickDid['what'][] = ['owes_nothing', 'changed', 'no_history', 'off'];
   /** What a click did. With `item` it was on a waiting row, and shows there, at `at`, after the row has
-   *  left the list; without, on a learned one. `late`: it goes once the fact is on its page. */
-  type Note = { text: string; undo: number | null; item?: Item; at: number; late?: boolean };
+   *  left the list; without, on a learned one. `late`: kept, and not on its page yet. `query`: the
+   *  search it was made in. */
+  type Note = { text: string; undo: number | null; item?: Item; at: number; late?: boolean; query: string };
 
   let view = $state<KnowledgeView | null>(null);
   let query = $state('');
@@ -59,11 +60,12 @@
     ...(view?.waiting ?? []).map((row) => ({ key: row.seen.fact, row })),
     ...(view?.disagree ?? []).map((two) => ({ key: twoKey(two), two })),
   ]);
-  // With the rows that a click took away, where they were. A search shows only what it finds.
+  // With the rows that a click took away, where they were. A search shows what it finds, and those
+  // that were answered in it.
   const items = $derived.by(() => {
     const list = [...waiting];
-    if (query.trim()) return list;
-    const gone = Object.values(notes).filter((n) => n.item && !waiting.some((i) => i.key === n.item?.key));
+    const now = query.trim();
+    const gone = Object.values(notes).filter((n) => n.item && (!now || n.query === now) && !waiting.some((i) => i.key === n.item?.key));
     for (const note of gone.sort((a, b) => a.at - b.at)) list.splice(note.at, 0, note.item!);
     return list;
   });
@@ -90,9 +92,14 @@
       // What was kept and is on its page now shows below, with its own Undo.
       for (const [key, note] of Object.entries(notes)) {
         const there = read.learned.some((f) => f.seen.fact === key);
-        if (note.late && there) delete notes[key];
-        if (!note.item && !there && !query.trim()) {
-          top = note.text;
+        if (note.late && there) {
+          if (note.undo === null) delete notes[key];
+          else notes[key] = { ...note, text: 'Kept', late: false };
+        }
+        // One that can still be taken back waits for its row: it may only be further down, or not
+        // in this search.
+        if (!note.item && !there && note.undo === null) {
+          top = [top, note.text].filter(Boolean).join('. ');
           delete notes[key];
         }
       }
@@ -118,7 +125,7 @@
       const text = [said, left].filter(Boolean).join('. ');
       // What was simply done, and cannot be taken back here, shows below as learned.
       if (did.what === 'done' && did.undo === null && !left) delete notes[key];
-      else notes[key] = { text, undo: did.undo ?? (NOTHING.includes(did.what) ? before : null), item, at: Math.max(at, 0), late: did.what === 'not_yet' };
+      else notes[key] = { text, undo: did.undo ?? (NOTHING.includes(did.what) ? before : null), item, at: Math.max(at, 0), late: did.what === 'not_yet', query: query.trim() };
       picking = null;
       await load();
       changed();
@@ -150,10 +157,10 @@
     try {
       const did = await commands.knowledgeTakeBack(note.undo);
       // Not taken back everywhere, or not now: it can be pressed again (R-111).
-      if (did.left.length) notes[key] = { ...note, text: `Not taken back everywhere. It may still stand on: ${did.left.join(', ')}` };
+      if (did.left.length) notes[key] = { ...note, late: false, text: `Not taken back everywhere. It may still stand on: ${did.left.join(', ')}` };
       else if (did.what === 'done') delete notes[key];
-      else if (did.what === 'no_history') notes[key] = { ...note, text: 'History cannot be read, so it was not taken back' };
-      else notes[key] = { ...note, undo: null, text: ENDS[did.what] || note.text };
+      else if (did.what === 'no_history') notes[key] = { ...note, late: false, text: 'History cannot be read, so it was not taken back' };
+      else notes[key] = { ...note, late: false, undo: null, text: ENDS[did.what] || note.text };
       await load();
       changed();
     } catch (e) {
