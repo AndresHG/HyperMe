@@ -346,7 +346,7 @@ impl Agent {
             let _ = std::fs::remove_file(&kept);
             std::fs::write(&kept, text).unwrap();
             if closed {
-                let nobody = std::os::unix::fs::PermissionsExt::from_mode(0);
+                let nobody = std::os::unix::fs::PermissionsExt::from_mode(0o000);
                 std::fs::set_permissions(kept, nobody).unwrap();
             }
         }
