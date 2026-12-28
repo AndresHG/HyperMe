@@ -2647,8 +2647,13 @@ meet_keys() {
 }
 # shellcheck disable=SC2329 # called through until_n
 meet_no_card() { meet_is '.card == null'; }
-# The morning card is up from a workday's start after 06:00, and takes the first ↵ (run 52231362934).
-no_start_card() { clear_pill; until_n 5 card_gone || say "#   run 2l: a card of the start is still shown 5 s after it was dismissed"; }
+# On a workday from 06:00 the morning card is up after a start, and its ↵ opens Home, which takes the
+# keyboard (run 52231362934).
+no_start_card() {
+  if page_has pill "Good morning"; then say "#   run 2l: the morning card was up, and is put away"; fi
+  clear_pill
+  until_n 5 card_gone || say "#   run 2l: a card of the start is still shown 5 s after it was dismissed"
+}
 meet_scenario() { # <name> [more]
   echo "data_dir = \"$meet_dir/$1/data\"
 logs_dir = \"$meet_dir/$1/logs\"

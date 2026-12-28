@@ -1323,17 +1323,22 @@ letter_before_outside() { # <rig-live.sh>
   sed -n '/d="\$ask_box\/outside"$/,/click_outside "\$d"/p' "$1" | grep -qx '    "$gesture" key a hid'
 }
 expect 0 "#1493: the click outside is made in a field that holds a letter" letter_before_outside "$root/scripts/rig-live.sh"
-# 1293 AC-4: on a workday from 06:00 the morning card is up at a start, and it takes the first ↵ (run
-# 52231362934): each start of run 2l puts it away before its first gesture.
+# 1293 AC-4: on a workday from 06:00 the morning card is up after a start, and its ↵ opens Home (run
+# 52231362934): each start of run 2l puts it away right after the wait, before any click or key.
 starts_with_no_card() { # <rig-live.sh>
   [ "$(sed -n '/^if .*start_app meeting-card /,/^report_check recording_sign/p' "$1" \
-    | awk '/start_app meeting-/ { on = 1 } on && $1 == "no_start_card" { n++; on = 0 } on && $1 == "\"$gesture\"" { on = 0 } END { print n + 0 }')" = 2 ]
+    | awk 'waited && $0 == "  no_start_card" { n++ } { waited = ($1 == "sleep" && $2 == "\"$SETTLED_S\"") } END { print n + 0 }')" = 2 ] \
+    && sed -n '/^no_start_card() {$/,/^}$/p' "$1" | grep -qx '  clear_pill'
 }
 expect 0 "1293 AC-4: run 2l puts the morning card away before its first gesture" starts_with_no_card "$root/scripts/rig-live.sh"
 for n in 1 2; do
   awk -v n="$n" '$0 == "  no_start_card" && ++seen == n { next } { print }' "$root/scripts/rig-live.sh" > "$scratch/card-up.sh"
   expect 1 "1293 AC-4: a start of run 2l that leaves the card up is caught ($n)" starts_with_no_card "$scratch/card-up.sh"
+  awk -v n="$n" '$0 == "  no_start_card" && ++seen == n { print "  front" } { print }' "$root/scripts/rig-live.sh" > "$scratch/card-late.sh"
+  expect 1 "1293 AC-4: a click before the card is put away is caught ($n)" starts_with_no_card "$scratch/card-late.sh"
 done
+sed '/^no_start_card() {$/,/^}$/s/^  clear_pill$/  :/' "$root/scripts/rig-live.sh" > "$scratch/card-kept.sh"
+expect 1 "1293 AC-4: a card that is not put away is caught" starts_with_no_card "$scratch/card-kept.sh"
 expect 0 "#1221: a settled app is one up for 20 s" grep -qx 'SETTLED_S=20' "$root/scripts/rig-live.sh"
 # <reads> is what the button reads, one a time, the last one for good; `-` cannot be read.
 click_ended() { # <reads> <want word> <want status> <want in the reason>
