@@ -2019,8 +2019,10 @@ s5_case 1 "#1630: AC-35: a strange sound far from the break is still red" stream
 s5_case 1 "#1630: AC-35: a user's file with nothing in it is still red" streams own_file_verdict 'live_mac_loses; live_side 000000000000000000000000000000000 000000000000000000000000000000000 > me.json'
 # Lost beside a break of all sound, and HyperMe had it back.
 says_other_openings() { # <verdict> <folder kind>
-  s5_case 0 "#1630: an opening again outside the recording is told ($1)" "$2" "$1" 'sed -i.b "s/^{/{\"elsewhere\": [-60.0], /" lost.json'
-  grep -q '1 opening(s) again outside this recording, at -60' "$scratch/s5.out" || fail "#1630: it is not told ($1)"
+  s5_case 0 "#1630: an opening again after the recording is told ($1)" "$2" "$1" 'sed -i.b "s/^{/{\"elsewhere\": [60.0], /" lost.json'
+  grep -q '1 opening(s) again outside this recording, at 60' "$scratch/s5.out" || fail "#1630: it is not told ($1)"
+  s5_case 3 "#1630: one from before it is a wrong clock, not measured ($1)" "$2" "$1" 'sed -i.b "s/^{/{\"elsewhere\": [60.0, -60.0], /" lost.json'
+  s5_case 1 "#1630: and a red wins over it ($1)" "$2" "$1" 'sed -i.b "s/^{/{\"elsewhere\": [-60.0], /; s/\"wrong\": \[\]/\"wrong\": [\"x\"]/" lost.json'
 }
 says_other_openings own_file_verdict streams
 says_other_openings dictation_inside_verdict streams
@@ -2699,7 +2701,9 @@ done
 expect 0 "#1630: with no log of HyperMe's nothing was opened again" call_tool "[false,0,true]" "0.1-6 6.8-16" "0.1-6" "6:270" "6:270:6.7" "rm app.log"
 expect 0 "#1630: a line of HyperMe's in other words is red, also with nothing lost" call_tool "[false,0,true]" "0.1-16" "0.1-20" "" "6:270:6.7" "sed -i.b 's/opening it again at/again at/' app.log"
 # made_up_breaks <folder> <breaks> [death] [alone]: a call of 26 s with a dictation, on a Mac that drops all sound for
-# each `<at>:<ms>`, as HyperMe writes it: later sound follows on, until over 50 ms are missing and it fills them in.
+# each `<at>:<ms>`, as HyperMe writes it. It looks each 0.1 s, and joins what came if no more than 50 ms are missing
+# in it; when over 50 ms are missing in the file, the next piece has them filled in first. The dictation is muted in
+# place, from 8.2 to 14.4 s.
 # death: `<at>:<opened again>`, from when the other's recording has only zeros. alone: a break of HyperMe's own.
 made_up_breaks() {
   made_up_call "$1" "" "" "" "${5:-}" || return 1
@@ -2713,14 +2717,23 @@ def write(name, rate, samples):
 def tone(rate, hz, a, b): return [int(3000 * math.cos(2 * math.pi * hz * (a + i / rate))) for i in range(round((b - a) * rate))]
 breaks, death = pairs(breaks), pairs(death)
 gone = [(at, at + ms / 1000) for at, ms in breaks]
-def mine(hz, gone, silent=None):
-    made, at = [], .1
-    made += [0] * 1600
+def mine(hz, gone):
+    made, at, came = [0] * 1600, .1, []
     for a, b in [*sorted(gone), (26, 26)]:
-        if a > at:
-            if at * 16000 > len(made) + 800: made += [0] * (round(at * 16000) - len(made))
-            made += tone(16000, hz, at, a)
+        while at < a:
+            look = math.floor((at - .037) * 10 + 1e-6)
+            to = min(a, .037 + (look + 1) / 10)
+            first = round(at * 16000)
+            came.append((look, first, tone(16000, hz, first / 16000, round(to * 16000) / 16000)))
+            at = to
         at = max(at, b)
+    pieces = []
+    for look, place, sound in came:
+        if pieces and pieces[-1][0] == look and place - pieces[-1][1] - len(pieces[-1][2]) <= 800: pieces[-1][2].extend(sound)
+        else: pieces.append((look, place, sound))
+    for _, place, sound in pieces:
+        if place > len(made) + 800: made += [0] * (place - len(made))
+        made += sound
     return made
 own = [(at, at + ms / 1000) for at, ms in pairs(alone)]
 write("them", 16000, mine(440, gone + own + death))
@@ -2759,6 +2772,10 @@ small_case 0 "a call with no break" ""
 says="1 time(s), 14.8 ms in all" small_case 0 "a break of 14.8 ms that kills nothing" "5.3:14.8"
 says="1 time(s), 69.7 ms in all" small_case 0 "one of 69.7 ms, which HyperMe fills in" "5:69.7"
 says="3 time(s), 56.4 ms in all" small_case 0 "three of 18.2, 18.3 and 19.9 ms, filled in together" "5:18.2 5.05:18.3 5.1:19.9"
+says="3 time(s), 56.4 ms in all" small_case 0 "the same three seconds apart, on both sides of the dictation" "4:18.2 6.2:18.3 16:19.9"
+says="2 time(s), 59.8 ms in all" small_case 0 "45 and 14.8 ms" "4:45 6.2:14.8"
+says="2 time(s), 57" small_case 0 "30 ms before the dictation and 27 after it" "7:30 16:27"
+says="2 time(s), 55" small_case 0 "30 and 25, a whole number of waves, whose cut nobody can see" "7:30 16:25"
 says="HyperMe had it back" small_case 0 "small ones right before a repaired death" "15.834:13.2 15.879:14 16:26.5 16.080:14.9" "16:16.75" "" "16:26.5:16.55"
 says="2 time(s), 27.2 ms in all" small_case 0 "of them only the two before it count" "15.834:13.2 15.879:14 16:26.5 16.080:14.9" "16:16.75" "" "16:26.5:16.55"
 says="1 time(s), 100" small_case 0 "one of 100 ms passes" "5:100"
@@ -2777,6 +2794,27 @@ small_case 1 "HyperMe misses 30 ms more there than was told" "5:69.7" "" "5.0697
 small_case 0 "8 ms more are the two clocks'" "5:69.7" "" "5.0697:8"
 small_case 1 "two holes for one break" "5:69.7" "" "5.3:69.7"
 small_case 1 "a break filled in before excuses nothing later" "5:69.7 6.3:14.8" "" "6.3148:45"
+mine_change() { # <file> <python on its samples `s`>
+  python3 -I - "$1.wav" "$2" << 'PY'
+import array, math, sys, wave
+with wave.open(sys.argv[1]) as w: s = array.array("h", w.readframes(w.getnframes()))
+exec(sys.argv[2])
+with wave.open(sys.argv[1], "wb") as w:
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(s.tobytes())
+PY
+}
+# HyperMe fills in after the cut, and no more than was missing.
+small_case 1 "a filling with 20 ms more than was missing" "4:45 6.2:14.8" "" "6.2148:20"
+small_case 1 "one that comes 0.2 s later than it can" "4:45 6.2:30" "" "" "" 'mine_change them "i = next(i for i in range(98000, 104000) if not any(s[i:i + 1200])); s[i:i + 4400] = s[i + 1200:i + 4400] + s[i:i + 1200]"'
+small_case 1 "zeros of 40 ms after a cut, which it never fills in" "4:20 5.3:20" "" "" "" 'mine_change them "for i in range(86400, 87040): s[i] = 0"'
+only_verdict=own_file_verdict small_case 1 "what was filled in during the dictation excuses nothing after it" "8.5:45 9.5:45 16:20" "" "" "" 'mine_change me "for i in range(257600, 258960): s[i] = 0"'
+# On a whole second, where tones.py sees no cut.
+small_case 1 "a cut of HyperMe's own on a whole second is red" "" "" "5:14.8"
+small_case 1 "and in the call's file alone" "" "" "" "" 'mine_change them "del s[80000:80237]"'
+small_case 1 "also with no readable log" "" "" "5:14.8" "" 'rm heard.jsonl'
+only_verdict=own_file_verdict small_case 1 "and in the user's file alone" "" "" "" "" 'mine_change me "del s[80000:80237]"'
+says="HyperMe had it back" small_case 0 "but not that of the break before a repaired death" "16:26.5" "16:16.75" "" "16:26.5:16.55"
+small_case 0 "nor that of a stream that has just begun" "" "" "" "" 'mine_change them "s[:16000] = array.array(chr(104), [0] * 16000); del s[16100:16120]"'
 heard_change() { # <python on `s`, the other's samples, at its break's frame `f`>
   python3 -I - "$1" << 'PY'
 import array, json, math, sys, wave
@@ -2790,15 +2828,6 @@ PY
 small_case 1 "the other program had zeros right after it" "5:69.7" "" "" "" 'heard_change "for i in range(f + 480, f + 960): s[i] = 0"'
 small_case 1 "or right before it" "5:69.7" "" "" "" 'heard_change "for i in range(f - 960, f - 480): s[i] = 0"'
 small_case 1 "or another tone there" "5:69.7" "" "" "" 'heard_change "for i in range(f, f + 2400): s[i] = int(3000 * math.cos(2 * math.pi * 1000 * i / 48000))"'
-mine_change() { # <file> <python on its samples `s`>
-  python3 -I - "$1.wav" "$2" << 'PY'
-import array, math, sys, wave
-with wave.open(sys.argv[1]) as w: s = array.array("h", w.readframes(w.getnframes()))
-exec(sys.argv[2])
-with wave.open(sys.argv[1], "wb") as w:
-    w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(s.tobytes())
-PY
-}
 only_verdict=own_file_verdict small_case 1 "a strange sound in the cut itself is red" "5.3:14.8" "" "" "" 'mine_change them "for i in range(84800, 85440): s[i] = int(3000 * math.cos(2 * math.pi * 1000 * i / 16000))"'
 small_case 1 "and one in the same second" "5.3:14.8" "" "" "" 'mine_change them "for i in range(88000, 89600): s[i] = int(3000 * math.cos(2 * math.pi * 1000 * i / 16000))"'
 small_case 1 "and a cut of HyperMe's own in the same second" "5.3:14.8" "" "5.7:14.8"

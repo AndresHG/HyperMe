@@ -14,7 +14,8 @@
 # permissions, or with a question of macOS on the screen (scripts/rig-live-bundle.sh). And so is what needs the
 # call's sound when the Mac itself lost it for good with no break of all sound before (live_mac_lost_it). Beside
 # such a break HyperMe has to have it back (rig/live/lost.py): that passes, and says how often. A break of up to
-# 100 ms that loses no recording passes too, when the other program told it; over 1 % of the call in them is not
+# 100 ms that loses no recording passes too, when the other program told it (a cut without zeros does not show how
+# much is missing there, only that it is under 50 ms); over 1 % of the call in them is not
 # measured, and the hole of a repaired death does not count for that. A red anywhere wins over not measured.
 # shellcheck source=scripts/rig-live-bundle.sh
 . "$root/scripts/rig-live-bundle.sh"
@@ -73,6 +74,11 @@ live_too_much() {
   jq -e '.much == true' "$1/lost.json" > /dev/null 2>&1 || return 1
   echo "not measured: the Mac dropped more than 1 % of the call"
 }
+# An opening again from before the recording: only a wrong clock can say so, and nothing read by it is proven.
+live_wrong_clock() {
+  jq -e '.elsewhere // [] | any(. < 0)' "$1/lost.json" > /dev/null 2>&1 || return 1
+  echo "not measured: HyperMe's log has an opening again from before the recording, so its clock was not read right"
+}
 live_say_lost() { echo "not measured: this Mac stopped giving the call's sound to every recording at once, so nothing after it is proven: $(tr -d '\n' < "$1/lost.json")"; }
 # live_recorded <folder>: whether the recording itself worked, without which nothing is proven by an absence.
 # Every verdict asks it first.
@@ -122,7 +128,7 @@ own_file_verdict() {
   if why=$(own_file_faults "$d"); then
     live_say_repaired "$d"
     live_say_small "$d"
-    if live_too_much "$d"; then return 3; fi
+    if live_too_much "$d" || live_wrong_clock "$d"; then return 3; fi
     return 0
   fi
   # Everything it says must come from that one moment; then nothing is proven, and nothing is red.
@@ -189,7 +195,7 @@ dictation_inside_verdict() {
   if [ "$bad" = 0 ]; then
     live_say_repaired "$d"
     live_say_small "$d"
-    if live_too_much "$d"; then return 3; fi
+    if live_too_much "$d" || live_wrong_clock "$d"; then return 3; fi
   fi
   return "$bad"
 }
@@ -217,6 +223,7 @@ lost_sound_verdict() {
   if grep -q 'macOS asks' "$d/asked.txt" 2> /dev/null; then echo "after it, $(cat "$d/asked.txt")"; bad=1; fi
   jq -e '.recording == true and .meeting != null' "$d/after.json" > /dev/null 2>&1 || { echo "it does not record any more: '$(head -c 200 "$d/after.json" 2> /dev/null)'"; bad=1; }
   if [ "$bad" = 0 ]; then
+    if live_wrong_clock "$d"; then return 3; fi
     if ! grep -qx 'after none' "$d/asked.txt" 2> /dev/null; then echo "not measured: nobody could see whether macOS asked something after it: '$(cat "$d/asked.txt" 2> /dev/null)'"; return 3; fi
     if ! jq -e .bit <<< "$got" > /dev/null; then echo "not measured: the Mac's sound was held, and no recording was lost by it: ${got:0:300}"; return 3; fi
     jq -r '"the call\u0027s sound was away \(.back) s; HyperMe opened its recording again \(.swaps) time(s)"' <<< "$got"
