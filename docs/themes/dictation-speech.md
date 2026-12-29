@@ -145,10 +145,10 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   failed session stop the microphone as soon as the loop runs and end the recording only when nothing
   waits. The
   level meter gets a copy from the engine and never stands between the microphone and the queue.
-- A tap is judged by when the key went up, not by when the engine's loop reads it (spec 25, R-5):
-  the listener sends the release as `KeyUpAt`, with the time it read it. That time can only be late,
-  which keeps a dictation. macOS's own stamp is not used for it: no check has seen a physical key's,
-  and on another clock every dictation would be a tap. The press's stamp only makes a hold longer.
+- A tap is judged by when the key went up, not by when the engine's loop reads it (spec 25, R-5),
+  and the double-tap window counts from there. The release comes as `KeyUpAt`, with macOS's stamp on
+  it, as the press's `PressedAt`. A stamp 5 s old or more is on another clock and is not believed: the
+  press then counts from the engine's start, and the release from when the listener read it.
 - The choice of microphone is one pure function, `hyperme_core::microphones::choose` (next to
   `pick`); the platform answers its questions through the `Inputs` trait. A start decides from
   the cached kind of each input and never asks the system for one (spec 671); kinds are learnt at

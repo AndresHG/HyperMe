@@ -181,7 +181,7 @@ async fn a_session_that_fails_meanwhile_keeps_the_sound_that_waits() {
 }
 
 /// Spec 25, R-5: a tap let go in time is a tap however late the held loop reads its release:
-/// nothing of it is sent, pasted or kept.
+/// it is never transcribed, pasted or kept.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_tap_read_late_is_still_a_tap() {
     let log = Log::new();
@@ -211,7 +211,7 @@ async fn a_second_press_that_waits_still_locks() {
     let (mut h, history) = frozen(&log, FakeSpeech::new(&log, WORDS), settings);
     h.send(Event::KeyDown).await;
     h.until(&Status::Recording).await;
-    h.send(Event::KeyUp).await;
+    h.send(Event::KeyUpAt(std::time::Instant::now())).await;
     h.frames(0, 8).await;
     h.send(Event::KeyDown).await;
     h.until(&Status::Locked).await;

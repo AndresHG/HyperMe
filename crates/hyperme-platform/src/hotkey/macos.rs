@@ -296,7 +296,7 @@ unsafe extern "C" {
 
 /// When the system says `event` happened: its own stamp, in nanoseconds on `uptime_ns`'s clock,
 /// which on macOS is `Instant`'s too.
-fn press_time(event: &CGEvent) -> Option<Instant> {
+fn key_time(event: &CGEvent) -> Option<Instant> {
     // SAFETY: the event is alive for the call, which only reads its stamp.
     #[allow(unsafe_code)]
     let stamp = unsafe { CGEventGetTimestamp(event.as_ptr()) };
@@ -371,7 +371,7 @@ fn run(
                     if matches!(event_out, Event::KeyDown) {
                         crate::perf_marks::mark("tap");
                     }
-                    super::deliver(event_out, || press_time(event), &send);
+                    super::deliver(event_out, || key_time(event), &send);
                 }
                 CallbackResult::Keep
             },
@@ -457,13 +457,13 @@ mod tests {
         let age = Duration::from_millis(43);
         let before = Instant::now();
         stamp(crate::perf_marks::uptime_ns() - 43_000_000);
-        let at = press_time(&event).unwrap();
+        let at = key_time(&event).unwrap();
         // However long the calls take: no later than 43 ms before now, no earlier than 43 ms
         // before the stamp (a millisecond for the two clocks' rounding).
         assert!(at <= Instant::now() - age);
         assert!(at + age + Duration::from_millis(1) >= before);
 
         stamp(0);
-        assert_eq!(press_time(&event), None);
+        assert_eq!(key_time(&event), None);
     }
 }

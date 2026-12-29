@@ -88,9 +88,9 @@ const SHORTEST_COUNTED: Duration = Duration::from_secs(30);
 /// microphone hands its sound over a little after it was said, and not evenly.
 const TAP_SLACK: Duration = Duration::from_millis(200);
 
-/// A press stamped longer than this before the engine took it is on another clock: with it no hold
-/// would ever be a tap.
-const OLDEST_PRESS: Duration = Duration::from_secs(5);
+/// A key event's stamp this old when it is read is taken to be on another clock: no time rather
+/// than a wrong one. Another clock is off by the Mac's uptime or its sleep, so by far more.
+pub const OLDEST_STAMP: Duration = Duration::from_secs(5);
 
 /// How long the audio that waits may take to go out: after the release, on top of the length
 /// recorded (#1481), where it covers opening the session too, up to 35 s and as much for the
@@ -146,8 +146,8 @@ pub enum Event {
     KeyDown,
     /// The dictation hotkey went up, at a time nobody took (the ask box's microphone): now.
     KeyUp,
-    /// The dictation hotkey went up, and when the listener read that (R-5). Never the system's own
-    /// stamp: a time that is late only keeps a tap, one that is early would cancel a dictation.
+    /// The dictation hotkey went up, and when (R-5): by the system's own stamp, or when the listener
+    /// read it if it has none to believe. That can only be late, which keeps a dictation.
     KeyUpAt(std::time::Instant),
     /// The optional command key went down (spec 27, R-1, R-26): a dictation like `KeyDown`'s,
     /// routed as a command without the name. Its key-up is the dictation key's.
@@ -841,7 +841,7 @@ where
         let mut samples: u64 = 0;
         let mut hold = Hold::Held;
         // When the key went down: earlier than `start` on a Mac out of breath.
-        let mut pressed = start.into_std();
+        let mut pressed = start;
         // #1485: the microphone is stopped, and the sound and keys that waited are being taken.
         let mut over = false;
         // Why the speech session failed, told once that sound is kept.
@@ -913,19 +913,26 @@ where
                     }
                     // R-5: a tap waits for a second key-down that locks recording (#167
                     // AC-1); without one it is cancelled when the window ends (AC-2).
-                    // Measured to when the key went up, not to now: this loop may read it late.
-                    Some(up @ (Event::KeyUp | Event::KeyUpAt(_))) => match hold {
-                        Hold::Held if held_for(&up, pressed, start) < settings.min_hold => {
-                            let sound = (settings.double_tap + TAP_SLACK).as_millis() as u64
-                                * u64::from(CAPTURE_RATE)
-                                / 1000;
-                            hold =
-                                Hold::Tapped(Instant::now() + settings.double_tap, samples + sound);
+                    // Both count from when the key went up, not from now: this loop may read it late.
+                    Some(event @ (Event::KeyUp | Event::KeyUpAt(_))) => {
+                        let up = match event {
+                            Event::KeyUpAt(at) => Instant::from_std(at),
+                            _ => Instant::now(),
+                        };
+                        match hold {
+                            Hold::Held
+                                if up.saturating_duration_since(pressed) < settings.min_hold =>
+                            {
+                                let sound = (settings.double_tap + TAP_SLACK).as_millis() as u64
+                                    * u64::from(CAPTURE_RATE)
+                                    / 1000;
+                                hold = Hold::Tapped(up + settings.double_tap, samples + sound);
+                            }
+                            Hold::Held => break,
+                            // AC-3: the key is not held in hands-free.
+                            Hold::Tapped(..) | Hold::Locked => {}
                         }
-                        Hold::Held => break,
-                        // AC-3: the key is not held in hands-free.
-                        Hold::Tapped(..) | Hold::Locked => {}
-                    },
+                    }
                     Some(Event::KeyDown | Event::CommandKeyDown) => match hold {
                         Hold::Tapped(..) => {
                             hold = Hold::Locked;
@@ -939,8 +946,8 @@ where
                     Some(Event::PressedAt(at)) => {
                         if let Some(wait) = start.into_std().checked_duration_since(at) {
                             trace.press_wait(wait);
-                            if wait < OLDEST_PRESS {
-                                pressed = at;
+                            if wait < OLDEST_STAMP {
+                                pressed = Instant::from_std(at);
                             }
                         }
                     }
@@ -1909,15 +1916,6 @@ fn joined_via(speech: Option<String>, cleanup: Option<String>) -> Option<String>
     match (speech, cleanup) {
         (Some(s), Some(c)) if s != c => Some(format!("{s} and {c}")),
         (s, c) => s.or(c),
-    }
-}
-
-/// How long the key that `up` lets go was held (R-5), `pressed` being when it went down. One let go
-/// before the engine's `start`, with no press time, counts as not held: nothing was recorded.
-fn held_for(up: &Event, pressed: std::time::Instant, start: Instant) -> Duration {
-    match up {
-        Event::KeyUpAt(at) => at.saturating_duration_since(pressed),
-        _ => start.elapsed(),
     }
 }
 

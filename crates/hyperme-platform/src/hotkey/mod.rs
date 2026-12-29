@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use hyperme_core::config::{Hotkey, Modifier};
-use hyperme_core::dictation::Event;
+use hyperme_core::dictation::{Event, OLDEST_STAMP};
 use hyperme_core::traits::{Error, ErrorKind};
 
 /// Proof that this process may listen to keys pressed in other apps (T-1 AC-3 of the test-system
@@ -350,22 +350,27 @@ impl Presses {
     }
 }
 
-/// Sends `event`, and after a key-down, when its key was pressed (#1224 AC-10). The press time is
-/// read only once the key-down is on its way, so it adds nothing before the microphone starts. A
-/// key-up goes with the time it is read here (spec 25, R-5), in the same event, so that neither can
-/// be lost without the other.
+/// Sends `event`, and after a key-down, when its key was pressed (#1224 AC-10): `stamped`, the
+/// event's own time, read only once the key-down is on its way, so it adds nothing before the
+/// microphone starts. A key-up goes with its own time (spec 25, R-5), or now without one to believe,
+/// in the same event, so that neither can be lost without the other.
 pub fn deliver(
     event: Event,
-    pressed: impl FnOnce() -> Option<Instant>,
+    stamped: impl FnOnce() -> Option<Instant>,
     mut send: impl FnMut(Event),
 ) {
-    let down = event == Event::KeyDown;
-    send(match event {
-        Event::KeyUp => Event::KeyUpAt(Instant::now()),
-        other => other,
-    });
-    if down && let Some(at) = pressed() {
-        send(Event::PressedAt(at));
+    match event {
+        Event::KeyDown => {
+            send(event);
+            if let Some(at) = stamped() {
+                send(Event::PressedAt(at));
+            }
+        }
+        Event::KeyUp => {
+            let at = stamped().filter(|at| at.elapsed() < OLDEST_STAMP);
+            send(Event::KeyUpAt(at.unwrap_or_else(Instant::now)));
+        }
+        other => send(other),
     }
 }
 
@@ -386,7 +391,7 @@ mod tests {
     use super::*;
 
     /// #1224 AC-10: the key-down is sent before the press time is even read; a press
-    /// with no stamp sends nothing more, and a key-up carries when it was read (spec 25, R-5).
+    /// with no stamp sends nothing more.
     #[test]
     fn the_key_down_never_waits_for_its_press_time() {
         let at = Instant::now();
@@ -400,18 +405,28 @@ mod tests {
 
         sent.borrow_mut().clear();
         deliver(Event::KeyDown, || None, |e| sent.borrow_mut().push(e));
-        let before = Instant::now();
-        deliver(
-            Event::KeyUp,
-            || panic!("a key-up has no press time"),
-            |e| sent.borrow_mut().push(e),
-        );
-        let after = Instant::now();
-        assert!(
-            matches!(sent.borrow()[..], [Event::KeyDown, Event::KeyUpAt(up)]
-                if (before..=after).contains(&up)),
-            "{sent:?}"
-        );
+        assert_eq!(*sent.borrow(), [Event::KeyDown]);
+    }
+
+    /// Spec 25, R-5: a key-up carries its own stamp, however late it is read; one with no stamp, or
+    /// with one on another clock, carries when it was read, which can only make the hold longer.
+    #[test]
+    fn a_key_up_carries_when_the_key_went_up() {
+        let read = Instant::now();
+        let ago = |ms| read.checked_sub(Duration::from_millis(ms)).unwrap();
+        for (stamp, believed) in [
+            (Some(ago(400)), true),
+            (Some(ago(6_000)), false),
+            (None, false),
+        ] {
+            let mut sent = Vec::new();
+            deliver(Event::KeyUp, || stamp, |e| sent.push(e));
+            let [Event::KeyUpAt(up)] = sent[..] else {
+                panic!("{sent:?}");
+            };
+            assert_eq!(Some(up) == stamp, believed, "{stamp:?}");
+            assert!(believed || up >= read, "{stamp:?}");
+        }
     }
 
     /// #1224 AC-10: a stamp 43 ms old is 43 ms before now; no stamp or a later one is no time.
