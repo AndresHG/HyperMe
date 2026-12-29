@@ -62,6 +62,16 @@ const OFF: f64 = 0.05;
 const IN_A_ROW: u32 = 3;
 /// After so many right [`PACE`]s, a minute, the wrong rates of before are forgotten.
 const RIGHT: u32 = 30;
+/// A longer hole between two blocks of the call's side is a break, after which macOS may give only
+/// zeros for good. This and the next two are from the logs of one virtual Mac, replayed
+/// (29 December 2026): the shortest break that killed a stream there was of 12 ms.
+const BREAK: Duration = Duration::from_millis(5);
+/// Zeros that begin this long after a break, at most, and last as long, are of a dead stream.
+const DEAD: Duration = Duration::from_millis(500);
+/// How often a dead stream may be opened again.
+const REOPEN: Duration = Duration::from_secs(2);
+/// With so many earlier streams of the call that have not closed, no other is opened.
+const MOST_LEFT: usize = 2;
 
 /// Whether a stream has begun to give sound, and whether it gives no more. For any thread.
 #[derive(Debug, Clone, Default)]
@@ -333,6 +343,95 @@ impl Pace {
     }
 }
 
+/// Finds out that the stream of the call has died (6.5). macOS does not say it: after a break the
+/// blocks go on and hold only zeros. Neither a break nor zeros alone mean it.
+#[derive(Default)]
+struct Watch {
+    /// The latest end of a block so far.
+    end: Option<At>,
+    /// The last block followed on from the one before. When none does it is the rate that is wrong.
+    follows: bool,
+    /// When the zeros began, while they run.
+    silent: Option<At>,
+    doubt: Option<Doubt>,
+}
+
+/// A break after which the stream may have died.
+struct Doubt {
+    /// When the sound broke off, and when it went on.
+    broke: (At, At),
+    /// Once zeros are kept: since when nothing is heard, and how long they are.
+    zeros: Option<(At, Duration)>,
+    /// It is dead and waits for [`REOPEN`], and the log says so.
+    waits: bool,
+}
+
+impl Watch {
+    /// Takes the block that began at `from`. True when it is to be kept back: zeros that may be of
+    /// a dead stream.
+    fn take(&mut self, from: At, ear: &Ear) -> bool {
+        let long = lasting(ear.block.len(), ear.rate);
+        let is_silent = ear.block.iter().all(|sample| *sample == 0.0);
+        let silent = is_silent.then(|| self.silent.unwrap_or(from));
+        self.silent = silent;
+        let Some(end) = self.end else {
+            self.end = Some(ear.came);
+            return false;
+        };
+        let apart = ear.timed && from > end + BREAK;
+        self.end = Some(if ear.timed {
+            end.max(ear.came)
+        } else {
+            end + long
+        });
+        let followed = std::mem::replace(&mut self.follows, !apart);
+        let runs = self.doubt.as_ref().is_some_and(|d| d.zeros.is_some());
+        if apart && followed && !runs {
+            self.doubt = Some(Doubt {
+                broke: (end, from),
+                zeros: None,
+                waits: false,
+            });
+        }
+        let Some(silent) = silent else {
+            // Zeros may still begin after this sound, but not go on.
+            self.doubt.take_if(|doubt| doubt.zeros.is_some());
+            return false;
+        };
+        let Some(doubt) = &mut self.doubt else {
+            return false;
+        };
+        if doubt.zeros.is_none() && from > doubt.broke.1 + DEAD {
+            return false;
+        }
+        let since = silent.min(doubt.broke.0);
+        doubt.zeros.get_or_insert((since, Duration::ZERO)).1 += long;
+        true
+    }
+
+    /// The break that the stream died after, if it is dead.
+    fn died(&mut self) -> Option<&mut Doubt> {
+        let doubt = self.doubt.as_mut();
+        doubt.filter(|d| d.zeros.is_some_and(|(_, long)| long >= DEAD))
+    }
+}
+
+impl Doubt {
+    /// What the log says when a dead stream is opened again. The live checks look for these words.
+    fn line(&self, now: At) -> String {
+        let (from, to) = self.broke;
+        let since = self.zeros.map_or(from, |(since, _)| since);
+        format!(
+            "meeting: the others' recording went silent after a break of {} ms at {}, opening it \
+             again at {}, {} ms not heard so far",
+            to.saturating_sub(from).as_millis(),
+            from.as_millis(),
+            now.as_millis(),
+            now.saturating_sub(since).as_millis()
+        )
+    }
+}
+
 /// Sound with no holes.
 struct Piece {
     from: At,
@@ -349,10 +448,14 @@ struct Listening {
     pace: Pace,
     /// The rate it really has, once it is known not to be the one it says.
     off: Option<f64>,
+    /// Only the call's stream dies without a word.
+    watch: Option<Watch>,
+    /// The zeros that the watch keeps back.
+    kept: Vec<Piece>,
 }
 
 impl Listening {
-    fn new(ear: Ear, flow: Flow) -> Self {
+    fn new(ear: Ear, flow: Flow, side: Side) -> Self {
         let resampler = Resampler::new(ear.rate, RATE);
         Listening {
             ear,
@@ -360,10 +463,13 @@ impl Listening {
             resampler,
             pace: Pace::default(),
             off: None,
+            watch: (side == Side::Them).then(Watch::default),
+            kept: Vec::new(),
         }
     }
 
-    /// What came by `until`, or all of it, in as few pieces as it has no holes.
+    /// What came by `until`, or all of it, in as few pieces as it has no holes. Zeros that may be of
+    /// a dead stream are left in `kept`, and given with the sound that shows that they are not.
     fn pieces(&mut self, until: Option<At>) -> Vec<Piece> {
         let mut pieces: Vec<Piece> = Vec::new();
         while let Some(from) = self.ear.next(until) {
@@ -373,6 +479,13 @@ impl Listening {
                 break;
             }
             let timed = ear.timed;
+            let keep = self.watch.as_mut().is_some_and(|w| w.take(from, ear));
+            let pieces = if keep {
+                &mut self.kept
+            } else {
+                pieces.append(&mut self.kept);
+                &mut pieces
+            };
             let joins = pieces.last().is_some_and(|piece| {
                 let end = piece.from + length_of(piece.pcm.len() as u64);
                 piece.timed == timed && from.abs_diff(end) <= SLACK
@@ -388,6 +501,14 @@ impl Listening {
         pieces.retain(|piece| !piece.pcm.is_empty());
         pieces
     }
+}
+
+/// A start that has its number, for the thread that will own its stream.
+struct New {
+    meeting: MeetingNo,
+    side: Side,
+    number: u64,
+    flow: Flow,
 }
 
 /// The last start of a side.
@@ -413,6 +534,8 @@ struct Call {
     lease: Lease,
     sides: BTreeMap<Side, Start>,
     wrong: BTreeMap<Side, Wrong>,
+    /// When the call's side was last opened again because its stream had died.
+    reopened: Option<At>,
 }
 
 impl Call {
@@ -445,6 +568,49 @@ impl State {
     fn is_running(&self) -> bool {
         self.streams.values().any(|s| s.flow.has_begun())
     }
+
+    /// Gives a side a new start. The stream that was there is no longer wanted.
+    fn begin(&mut self, meeting: MeetingNo, side: Side, on_trial: bool) -> New {
+        self.last += 1;
+        let number = self.last;
+        let start = Start {
+            number,
+            listening: None,
+            on_trial,
+        };
+        let call = self.calls.entry(meeting).or_default();
+        call.sides.insert(side, start);
+        let flow = Flow::default();
+        if side != Side::Them {
+            flow.begin();
+        }
+        let stream = Stream {
+            meeting,
+            side,
+            flow: flow.clone(),
+            seen: false,
+        };
+        self.streams.insert(number, stream);
+        New {
+            meeting,
+            side,
+            number,
+            flow,
+        }
+    }
+}
+
+/// How many streams of a side, other than that of its start `last`, have not closed.
+fn left_open(
+    streams: &BTreeMap<u64, Stream>,
+    meeting: MeetingNo,
+    side: Side,
+    last: Option<u64>,
+) -> usize {
+    let of_side = streams
+        .iter()
+        .filter(|(_, stream)| stream.meeting == meeting && stream.side == side);
+    of_side.filter(|(number, _)| Some(**number) != last).count()
 }
 
 struct Shared<D> {
@@ -481,9 +647,11 @@ impl<D: Devices> Shared<D> {
         self.changed.notify_all();
     }
 
-    /// One look of the keeper's. False when nothing is open or may still open.
-    fn look(&self, state: &mut State) -> bool {
+    /// One look of the keeper's. The starts that it made need their owners, once the lock is let
+    /// go. `None` when nothing is open or may still open.
+    fn look(&self, state: &mut State) -> Option<Vec<New>> {
         let now = self.devices.now();
+        let mut dead = Vec::new();
         for (&meeting, call) in &mut state.calls {
             if call.sides.is_empty() {
                 continue;
@@ -500,7 +668,10 @@ impl<D: Devices> Shared<D> {
                 let mut ended = listening.flow.has_ended();
                 let own = side != Side::Them;
                 let until = (own && !ended).then(|| now.saturating_sub(LEAD));
-                let pieces = listening.pieces(until);
+                let mut pieces = listening.pieces(until);
+                if ended || listening.off.is_some() {
+                    pieces.append(&mut listening.kept);
+                }
                 if start.on_trial && listening.pace.right > 0 {
                     start.on_trial = false;
                     call.wrong.remove(&side);
@@ -533,6 +704,21 @@ impl<D: Devices> Shared<D> {
                     );
                 } else if ended {
                     tracing::warn!("meeting: the stream of {side:?} ended, or its queue was full");
+                } else if !start.on_trial
+                    && let Some(doubt) = listening.watch.as_mut().and_then(Watch::died)
+                {
+                    if call.reopened.is_some_and(|at| now < at + REOPEN) {
+                        if !std::mem::replace(&mut doubt.waits, true) {
+                            tracing::warn!("meeting: the stream of {side:?} died again, and waits");
+                        }
+                    } else if left_open(&state.streams, meeting, side, Some(start.number)) > 0 {
+                        tracing::warn!("meeting: the stream of {side:?} died, one is still open");
+                        ended = true;
+                    } else {
+                        call.reopened = Some(now);
+                        tracing::warn!("{}", doubt.line(now));
+                        dead.push((meeting, side));
+                    }
                 }
                 if ended {
                     self.tell(meeting, side, What::Lost);
@@ -551,8 +737,14 @@ impl<D: Devices> Shared<D> {
                 }
             }
         }
-        state.calls.values().any(|call| !call.sides.is_empty())
-            || state.streams.values().any(|stream| !stream.seen)
+        // Last, so that no start is left without an owner if telling fails.
+        let new: Vec<New> = dead
+            .into_iter()
+            .map(|(meeting, side)| state.begin(meeting, side, false))
+            .collect();
+        let goes_on = state.calls.values().any(|call| !call.sides.is_empty())
+            || state.streams.values().any(|stream| !stream.seen);
+        goes_on.then_some(new)
     }
 }
 
@@ -565,7 +757,17 @@ struct Keeper<D: Devices> {
 impl<D: Devices> Keeper<D> {
     fn run(mut self) {
         let mut state = self.shared.state();
-        while self.shared.look(&mut state) {
+        while let Some(new) = self.shared.look(&mut state) {
+            if !new.is_empty() {
+                // Never with the lock held: a thread that cannot start drops its owner, which
+                // takes it, and the keeper would wait for ever.
+                drop(state);
+                self.shared.changed.notify_all();
+                for start in new {
+                    own(&self.shared, start);
+                }
+                state = self.shared.state();
+            }
             state = self
                 .shared
                 .changed
@@ -657,7 +859,7 @@ impl<D: Devices> Owner<D> {
             .and_then(|call| call.sides.get_mut(&self.side))
             .filter(|start| start.number == self.number && may_be_heard);
         if let Some(start) = mine {
-            start.listening = Some(Listening::new(ear, self.flow.clone()));
+            start.listening = Some(Listening::new(ear, self.flow.clone(), self.side));
             while self.is_wanted(&state) {
                 state = shared
                     .changed
@@ -805,6 +1007,10 @@ impl<D: Devices> MeetingCapture for Capture<D> {
         if call.sides.get(&side).is_some_and(|s| s.listening.is_none()) {
             return;
         }
+        let last = call.sides.get(&side).map(|s| s.number);
+        if side == Side::Them && left_open(&state.streams, meeting, side, last) >= MOST_LEFT {
+            return;
+        }
         let mut on_trial = false;
         if let Some(wrong) = call.wrong.get_mut(&side).filter(|w| w.times >= TO_TRY) {
             if now < wrong.again {
@@ -813,25 +1019,7 @@ impl<D: Devices> MeetingCapture for Capture<D> {
             wrong.again = now + AGAIN;
             on_trial = true;
         }
-        state.last += 1;
-        let number = state.last;
-        let start = Start {
-            number,
-            listening: None,
-            on_trial,
-        };
-        call.sides.insert(side, start);
-        let flow = Flow::default();
-        if side != Side::Them {
-            flow.begin();
-        }
-        let stream = Stream {
-            meeting,
-            side,
-            flow: flow.clone(),
-            seen: false,
-        };
-        state.streams.insert(number, stream);
+        let new = state.begin(meeting, side, on_trial);
         let keeper = !std::mem::replace(&mut state.keeper, true);
         drop(guard);
         // The stream that was there is let go.
@@ -840,14 +1028,7 @@ impl<D: Devices> MeetingCapture for Capture<D> {
         if keeper {
             keep(shared);
         }
-        let owner = Owner {
-            shared: Arc::clone(shared),
-            meeting,
-            side,
-            number,
-            flow,
-        };
-        spawn("hyperme-meeting-stream", move || owner.run());
+        own(shared, new);
     }
 
     fn close(&mut self, session: Session) {
@@ -907,6 +1088,18 @@ fn keep<D: Devices>(shared: &Arc<Shared<D>>) {
         done: false,
     };
     spawn("hyperme-meeting-keeper", move || keeper.run());
+}
+
+/// Not with the lock held: if the thread cannot start, the owner is dropped here and takes it.
+fn own<D: Devices>(shared: &Arc<Shared<D>>, new: New) {
+    let owner = Owner {
+        shared: Arc::clone(shared),
+        meeting: new.meeting,
+        side: new.side,
+        number: new.number,
+        flow: new.flow,
+    };
+    spawn("hyperme-meeting-stream", move || owner.run());
 }
 
 fn spawn(name: &str, run: impl FnOnce() + Send + 'static) {
