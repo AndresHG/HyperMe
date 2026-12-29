@@ -250,8 +250,8 @@ live::shift_return_includes_the_selected_text
 # AC-2: a real held dictation shows one "Dictation pill" window, 120 by 32, over Hyper, who is not
 # drawn under it, and no words pill; after it the window is gone and Hyper is back.
 live::black_pill_held
-# #1435 AC-3: three quick taps, each shorter than the change or about as long: the pill came up, and
-# after them its window is gone and Hyper is drawn.
+# #1435 AC-3: Escape as soon as the pill is up, three times: at least once before it had opened, or it
+# is not measured; after them its window is gone and Hyper is drawn.
 live::black_pill_cut_short
 # AC-3: hands-free the pill is 140 pt; a real click between its buttons does nothing, one on ✓
 # pastes once, one on ✕ pastes nothing, each at a point outside Hyper's cell.

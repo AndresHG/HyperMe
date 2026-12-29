@@ -290,6 +290,7 @@ final class DictationPillTests: XCTestCase {
         controller.view.reduceMotion = { true }
         let pill = try XCTUnwrap(controller.pill)
         controller.apply(.activity(.listening, pill: held))
+        controller.apply(.countdown(3))
         for layer in [pill.view.look, controller.view.drawing] {
             XCTAssertEqual(layer.animationKeys(), [PillLook.fadeKey])
             let fade = try XCTUnwrap(layer.animation(forKey: PillLook.fadeKey) as? CABasicAnimation)
@@ -300,6 +301,7 @@ final class DictationPillTests: XCTestCase {
         XCTAssertTrue(layerTree(pill.view.look).dropFirst().allSatisfy { ($0.animationKeys() ?? []).isEmpty })
         controller.apply(.activity(.idle))
         XCTAssertTrue(layerTree(pill.view.look).dropFirst().allSatisfy { ($0.animationKeys() ?? []).isEmpty })
+        XCTAssertTrue(pill.view.look.bars.allSatisfy(\.isHidden), "the digits fade alone")
         controller.apply(.activity(.listening, pill: held))
         controller.apply(.activity(.idle))
         XCTAssertEqual(try XCTUnwrap(pill.goes).fireDate.timeIntervalSinceNow, 0.12, accuracy: 0.05)
@@ -320,6 +322,9 @@ final class DictationPillTests: XCTestCase {
         XCTAssertEqual(try first(look.capsule, "visorFree.bounds.size").sizeValue, NSSize(width: -20, height: 0))
         let body = try XCTUnwrap(look.capsule.superlayer)
         XCTAssertEqual(try first(body, "visorFree.position").pointValue, NSPoint(x: 10, y: 0), "its right end stays")
+        // The dot keeps its place from the left end, so it never stands outside the capsule.
+        let dot = try XCTUnwrap(look.sublayers?.first { $0.animation(forKey: "visorFree.opacity") != nil })
+        XCTAssertEqual(try first(dot, "visorFree.position").pointValue, NSPoint(x: 20, y: 0))
         controller.apply(.activity(.idle))
         controller.pill?.due()
         let narrow = NSRect(x: 0, y: 32, width: 96, height: 32)
@@ -362,7 +367,9 @@ final class DictationPillTests: XCTestCase {
         XCTAssertTrue(look.bars.allSatisfy(\.isHidden))
         controller.apply(.activity(.working))
         XCTAssertEqual(look.bars.indices.filter { !look.bars[$0].isHidden }, [4, 6])
-        XCTAssertNotNil(look.bars[4].animation(forKey: "visor.opacity"))
+        let eye = try XCTUnwrap(look.bars[4].animation(forKey: "visor.opacity") as? CAKeyframeAnimation)
+        XCTAssertEqual(eye.values as? [CGFloat], eye.values.flatMap { ($0 as? [CGFloat])?.sorted() }, "they come in")
+        XCTAssertEqual((eye.values as? [CGFloat])?.last, 1)
         controller.apply(.activity(.listening, pill: held))
         XCTAssertTrue(look.bars.allSatisfy { !$0.isHidden }, "a new recording has its bars")
     }
@@ -420,6 +427,18 @@ final class DictationPillTests: XCTestCase {
         // The same place again: only a fade that ends could take it.
         controller.apply(.activity(.listening, pill: held))
         controller.apply(.activity(.idle))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
+        XCTAssertEqual(pill.shadowsTaken, placed + 1)
+    }
+
+    /// #1435: hands-free opens over 180 ms, so its shadow is taken again once it is open.
+    func testTheShadowIsTakenOnceHandsFreeIsOpen() throws {
+        let controller = makeController()
+        let pill = try XCTUnwrap(controller.pill)
+        controller.apply(.activity(.listening, pill: held))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
+        controller.apply(.activity(.handsFree, pill: free))
+        let placed = pill.shadowsTaken
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
         XCTAssertEqual(pill.shadowsTaken, placed + 1)
     }

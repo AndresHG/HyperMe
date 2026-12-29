@@ -220,3 +220,7 @@ pill-visor-back-35-light.png
 pill-visor-back-35-dark.png
 pill-visor-back-70-light.png
 pill-visor-back-70-dark.png
+pill-visor-free-10-light.png
+pill-visor-free-10-dark.png
+pill-visor-free-60-light.png
+pill-visor-free-60-dark.png

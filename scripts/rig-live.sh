@@ -3267,7 +3267,7 @@ report_check panel_idle_waits_for_the_pointer idle_pointer_verdict "$panel6/idle
 # reads in a folder under look/black-pill, which the workflow keeps on both tries, with a picture of
 # the pill (pill.png). The app says its look at start and each verdict asserts that one (section 8):
 #   held/      AC-2     one held dictation, and Hyper's own window during it and after
-#   short/     #1435    three quick taps, whose changes are cut short
+#   short/     #1435    Escape as soon as the pill is up, three times
 #   buttons/   AC-3     hands-free twice: a click between the buttons, then ✓ (finish) or ✕ (cancel)
 #   second/    AC-5     full/ and reduced/: two quick clicks on ✓ and on ✕, and one a second later
 #   beside/    AC-8     Hyper at the right edge, the panel open, the cursor in its box: a dictation
@@ -3403,14 +3403,17 @@ if HYPERME_NO_WALKTHROUGH=1 start_app black-pill "$pill_scenario" && until_n 30 
   sleep 1
   hyper_colours "$d" after
 
-  # #1435 AC-3: cut short. 0.8 s apart, so no two are a double press.
+  # #1435 AC-3: cut short by Escape: a short tap keeps recording for the double press, so it cuts
+  # nothing.
   d="$pills/short"
   cp "$pills/held/held.tsv" "$d/held.tsv" 2> /dev/null
-  rw frames "$pid" 6 "$d/frames.tsv" "Dictation pill" > "$d/sampler.txt" 2>&1 &
+  rw frames "$pid" 8 "$d/frames.tsv" "Dictation pill" > "$d/sampler.txt" 2>&1 &
   sampler=$!
   sleep 1
-  for ms in 90 130 200; do
-    speak "$ms"
+  for _ in 1 2 3; do
+    speak 900
+    for _ in $(seq 40); do pill_on "$work/windows.tsv" && break; done
+    "$gesture" key escape hid
     wait "$holding"
     sleep 0.8
   done

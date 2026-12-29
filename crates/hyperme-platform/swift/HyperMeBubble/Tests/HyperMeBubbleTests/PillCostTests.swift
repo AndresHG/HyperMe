@@ -22,7 +22,7 @@ final class PillCostTests: XCTestCase {
         }
         let (black, glass) = (listening(.black), listening(.glass))
         let pill = try XCTUnwrap(black.pill).view.look
-        let parts: [(String, (Float) -> Void)] = [
+        let parts: [(String, @MainActor (Float) -> Void)] = [
             ("the timer alone", { _ in }),
             ("the glass pill's bars", { glass.view.hyper.setLevel(CGFloat($0)) }),
             ("the glass pill, whole way", { glass.apply(.level($0)) }),

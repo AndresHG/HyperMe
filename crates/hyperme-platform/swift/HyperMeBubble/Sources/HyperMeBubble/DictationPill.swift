@@ -65,9 +65,13 @@ final class DictationPill {
         // A held one opens to hands-free from where its middle was.
         let opens = !starts && handsFree && !view.look.handsFree && !controller.view.reduceMotion()
         let slide = opens ? self.offset.midX - offset.midX : nil
-        view.look.draw(size: offset.size, handsFree: handsFree, slide: slide)
         self.offset = offset
+        // One commit, so no frame shows it open before it opens; its shadow again once it has.
+        CATransaction.begin()
+        if opens { CATransaction.setCompletionBlock(shadowOnceIn) }
+        view.look.draw(size: offset.size, handsFree: handsFree, slide: slide)
         place(at: offset)
+        CATransaction.commit()
         view.refreshAids()
         guard starts else { return }
         panel.hasShadow = true
@@ -76,9 +80,7 @@ final class DictationPill {
         if panel.parent !== parent { parent.addChildWindow(panel, ordered: .above) }
         // The window's shadow is taken from what it shows: again once the pill is all there.
         CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak self] in
-            MainActor.assumeIsolated { self?.fadedIn() }
-        }
+        CATransaction.setCompletionBlock(shadowOnceIn)
         view.look.change(open: true, spot: visor)
         CATransaction.commit()
         // For scripts/gate-391.sh: when the dictation is on screen (AC-13).
@@ -97,6 +99,10 @@ final class DictationPill {
     /// The change ended, or was cut short: then the window has no shadow, or a newer fade is on.
     private func fadedIn() {
         if recording { takeShadow() }
+    }
+
+    private var shadowOnceIn: @Sendable () -> Void {
+        { [weak self] in MainActor.assumeIsolated { self?.fadedIn() } }
     }
 
     private func takeShadow() {

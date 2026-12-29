@@ -25,9 +25,9 @@ struct VisorSpot: Equatable {
         // Hyper leans on his feet, at (60, 102).
         let (x, up) = (p.turn * 5, 59 - p.pitch * 3 - 102)
         tilt = p.tilt * .pi / 180
-        centre = CGPoint(
-            x: (60 + x * cos(tilt) - up * sin(tilt)) * k,
-            y: (102 + x * sin(tilt) + up * cos(tilt) + p.dy) * k)
+        let (s, c) = (sin(tilt), cos(tilt))
+        let (across, down) = (60 + x * c - up * s, 102 + x * s + up * c + p.dy)
+        centre = CGPoint(x: across * k, y: down * k)
         eyes = [CGFloat(-9), 9].map { side in
             CGPoint(x: (side + p.turn * 2.5 + p.lx) * k, y: (p.ly - 1 - p.pitch * 1.2) * k)
         }
@@ -47,7 +47,9 @@ struct VisorChange {
         let e = Tokens.Motion.easing.map { CGFloat($0) }
         let t = CGFloat(step) / 16
         func at(_ a: CGFloat, _ b: CGFloat) -> CGFloat {
-            3 * a * t * (1 - t) * (1 - t) + 3 * b * t * t * (1 - t) + t * t * t
+            let left = 1 - t
+            let (first, second) = (3 * a * t * left * left, 3 * b * t * t * left)
+            return first + second + t * t * t
         }
         return (at(e[0], e[2]), at(e[1], e[3]))
     }
@@ -59,6 +61,8 @@ struct VisorChange {
         animation.keyTimes = Self.curve.map { $0.time as NSNumber }
         animation.duration = Self.duration
         animation.isAdditive = move.additive
+        // Between its end and its removal it still shows where it ended, for a change that starts then.
+        animation.fillMode = .forwards
         return animation
     }
 }

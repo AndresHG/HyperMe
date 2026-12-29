@@ -85,6 +85,8 @@ final class PillLayer: CALayer {
     private var open: CGFloat = 0
     /// Where the last change set out from.
     private var began: CGFloat = 0
+    /// Going back to Hyper as the visor: his eyes show even from the digits.
+    private var eyesBack = false
     /// The last levels, the newest first: each bar takes the level one after its neighbour nearer
     /// the middle, so the voice runs outwards with no timer.
     private var levels = [CGFloat](repeating: 0, count: PillLook.mostBars / 2 + 1)
@@ -188,6 +190,7 @@ final class PillLayer: CALayer {
         CATransaction.begin()
         defer { CATransaction.commit() }
         (began, open) = (change.from, change.to)
+        eyesBack = !next && spot != nil
         // The digits go before the eyes come back, so their two bars stand in for them.
         atOnce { showBars() }
         guard let spot else {
@@ -206,6 +209,7 @@ final class PillLayer: CALayer {
     @MainActor
     func close() {
         open = 0
+        eyesBack = false
         stop(Self.visorKey)
         stop(Self.freeKey)
         PillLook.set(self, to: 0)
@@ -273,6 +277,11 @@ final class PillLayer: CALayer {
             VisorMove(layer: body, keyPath: "position", additive: true) { CGPoint(x: slide * (1 - $0), y: 0) },
             VisorMove(layer: capsule, keyPath: "bounds.size", additive: true) { CGSize(width: more * (1 - $0), height: 0) },
             VisorMove(layer: heldParts, keyPath: "opacity") { 1 - part($0, 0, 0.5) },
+            // The dot goes with the capsule's left end, and the digits with its middle.
+            VisorMove(layer: heldParts, keyPath: "position", additive: true) {
+                CGPoint(x: (slide - more / 2) * (1 - $0), y: 0)
+            },
+            VisorMove(layer: digits, keyPath: "position", additive: true) { CGPoint(x: slide * (1 - $0), y: 0) },
             VisorMove(layer: freeParts, keyPath: "opacity") { part($0, 0.4, 1) },
             VisorMove(layer: cancel, keyPath: "transform.scale") { 0.5 + 0.5 * $0 },
             VisorMove(layer: finish, keyPath: "transform.scale") { 0.5 + 0.5 * $0 },
@@ -350,7 +359,7 @@ final class PillLayer: CALayer {
         let shown = CGFloat(PillLook.bars(width: bounds.width, handsFree: handsFree) / 2)
         for (i, bar) in bars.enumerated() {
             let out = abs(Self.out(i))
-            bar.isHidden = countdown > 0 ? !(open == 0 && out == 1) : out > shown
+            bar.isHidden = countdown > 0 ? !(eyesBack && out == 1) : out > shown
         }
         layoutBars()
     }

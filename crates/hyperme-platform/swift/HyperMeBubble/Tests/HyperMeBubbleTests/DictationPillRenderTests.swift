@@ -80,6 +80,34 @@ final class DictationPillRenderTests: XCTestCase {
         }
     }
 
+    /// #1435 AC-4: hands-free on its way, against the right edge of the screen, where the left end
+    /// travels furthest: the dot stays inside the capsule.
+    func testTheHandsFreeFrames() throws {
+        for open in [CGFloat(0.1), 0.6] {
+            for backdrop in Backdrop.allCases {
+                let name = "pill-visor-free-\(Int(open * 100))-\(backdrop.rawValue).png"
+                let pill = PillLayer()
+                pill.draw(size: CGSize(width: 140, height: 32), handsFree: true)
+                [0.3, 0.5, 0.8, 0.6, 0.9, 0.7].forEach(pill.setLevel)
+                for move in pill.freeMoves(before: 120, slide: 10) { put(move, at: open) }
+                pill.opacity = 1
+                layerTree(pill).forEach { $0.contentsScale = OffscreenRender.scale }
+                pill.position = CGPoint(x: 80, y: 80)
+                let square = CALayer()
+                square.addSublayer(pill)
+                let image = try OffscreenRender.render(square, size: 160, on: backdrop)
+                try OffscreenRender.writeOut(image, name)
+                if OffscreenRender.record {
+                    try OffscreenRender.write(image, reference: name)
+                    continue
+                }
+                let off = OffscreenRender.difference(image, try OffscreenRender.reference(name))
+                OffscreenRender.compared(name, with: name, difference: off)
+                XCTAssertLessThanOrEqual(off, OffscreenRender.pixelTolerance, "\(name): \(off * 100)% of pixels differ")
+            }
+        }
+    }
+
     private func visor(_ open: CGFloat, _ pose: HyperPose, _ mode: HyperMode, on backdrop: Backdrop) throws -> CGImage {
         let hyper = HyperLayer(size: 96)
         hyper.reduceMotion = { true }
