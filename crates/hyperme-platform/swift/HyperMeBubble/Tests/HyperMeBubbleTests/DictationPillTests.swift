@@ -431,16 +431,20 @@ final class DictationPillTests: XCTestCase {
         XCTAssertEqual(pill.shadowsTaken, placed + 1)
     }
 
-    /// #1435: hands-free opens over 180 ms, so its shadow is taken again once it is open.
+    /// #1435: hands-free opens over 180 ms, so its shadow is taken again once it is open; with Reduce
+    /// motion once its drawing is there.
     func testTheShadowIsTakenOnceHandsFreeIsOpen() throws {
-        let controller = makeController()
-        let pill = try XCTUnwrap(controller.pill)
-        controller.apply(.activity(.listening, pill: held))
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
-        controller.apply(.activity(.handsFree, pill: free))
-        let placed = pill.shadowsTaken
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
-        XCTAssertEqual(pill.shadowsTaken, placed + 1)
+        for reduced in [false, true] {
+            let controller = makeController()
+            controller.view.reduceMotion = { reduced }
+            let pill = try XCTUnwrap(controller.pill)
+            controller.apply(.activity(.listening, pill: held))
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
+            let before = pill.shadowsTaken
+            controller.apply(.activity(.handsFree, pill: free))
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
+            XCTAssertEqual(pill.shadowsTaken, before + 2, "at its new place, and once open; reduced: \(reduced)")
+        }
     }
 
     /// AC-10: under the pill Hyper has no animation, no timer and no buttons, and hears neither the

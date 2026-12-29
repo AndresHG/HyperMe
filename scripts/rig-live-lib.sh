@@ -2467,12 +2467,12 @@ pill_held_verdict() {
 
 # #1435 AC-3: frames.tsv (`rig-windows frames`) has the pill each time Escape ended it; after.tsv has
 # Hyper alone, and hyper-after.txt counts his colours: he is drawn. The way back takes 180 ms, so a
-# pill that had opened first is up 360 ms at least, and the sampler sees it up to 120 ms late: seen
-# for less than 230 ms, it was cut short.
+# pill that had opened first is up 360 ms at least, and the sampler, which looks for a missing window
+# every 100 ms with a slow list, can miss up to 200 ms of it: seen for less than 160 ms, it was cut short.
 pill_cut_short_verdict() {
   local pid=$1 d=$2 bad=0 n
   n=$(awk -F'\t' '
-    function ends() { if (up && last - first < 230) cut++; up = 0 }
+    function ends() { if (up && last - first < 160) cut++; up = 0 }
     /^#/ || NF < 9 { next }
     $6 == "-" { ends(); next }
     { if (!up) first = $1; up = 1; last = $1 }

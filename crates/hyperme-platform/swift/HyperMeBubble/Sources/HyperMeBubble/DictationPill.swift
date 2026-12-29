@@ -63,12 +63,13 @@ final class DictationPill {
             if view.look.openShown == 0 { view.look.hush() }
         }
         // A held one opens to hands-free from where its middle was.
-        let opens = !starts && handsFree && !view.look.handsFree && !controller.view.reduceMotion()
+        let locks = !starts && handsFree && !view.look.handsFree
+        let opens = locks && !controller.view.reduceMotion()
         let slide = opens ? self.offset.midX - offset.midX : nil
         self.offset = offset
         // One commit, so no frame shows it open before it opens; its shadow again once it has.
         CATransaction.begin()
-        if opens { CATransaction.setCompletionBlock(shadowOnceIn) }
+        if locks { CATransaction.setCompletionBlock(shadowOnceIn) }
         view.look.draw(size: offset.size, handsFree: handsFree, slide: slide)
         place(at: offset)
         CATransaction.commit()
