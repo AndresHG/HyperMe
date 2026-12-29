@@ -23,10 +23,14 @@ Today that he sees and changes.
   English, an infinitive in Spanish, a day between them or not), only the to-do tools shall be offered to the model. It
   cannot become a fact.
   With no network it is saved as a to-do to check, as "remind me" is.
-- R-133. Otherwise both tools are offered, in the same one call, and their descriptions carry the rule above.
+- R-133. Otherwise, when the words after the name start with one of those asks, both tools are offered, in the same one call, and
+  their descriptions carry the rule above. **To any other command `remember` is not offered.** Offered to every command that no
+  keyword decides, as at first, the model also made facts of plain sentences (the check of 29 December 2026).
 - R-134. When the model answers `remember` with a commitment about the user, or with a day from today on about the user,
   code shall make it a to-do: its title is the user's own words after "remember that", not the model's sentence, and that day its
-  day. So shall it be when the model answers `add_tasks` to "remember that …": one to-do with all the words. What R-132 finds
+  day. The day may be either of the two a fact has: when it is due, or since when it is true, where a model may put it; today counts
+  there only when it was said, and not of something plainly past. **What the user or "we" owe by the words they start with**
+  ("I have to", "tengo que", "le debo") is a to-do whatever the model answers. So shall it be when the model answers `add_tasks` to "remember that …": one to-do with all the words. What R-132 finds
   keeps the to-dos the model made, which may be two ("remember to call Ana and buy bread").
 - R-135. "Recuerda" and "remember" with something to do shall set a reminder as "recuérdame" and "remind me" do: with a
   day or an hour, it comes back then. Without either it is in Today and does not alert, as now.
@@ -42,14 +46,15 @@ Today that he sees and changes.
   - A fact made a to-do: the user's own words, the same as its title above, and its day.
   - A to-do made a fact: the words after "remember that". It goes to the page of the one known name in them; with none
     or two the card asks whose it is (R-25). Nobody has judged whether it is sensitive, so it is private (R-26).
-- R-137. "Remind me" and "recuérdame" stay to-dos, whatever follows. With the knowledge base off nothing here applies.
+- R-137. "Remind me" and "recuérdame" stay to-dos, whatever follows.
 
 **One sentence with both** ("remember that Ana is away and to call Luis") becomes one to-do with all its words. Two results from one
 sentence are not built.
 
 ## Checks
 
-- AC-100. Each form of R-132 offers no `remember`, in both languages; "remember that" offers both. [unit]
+- AC-100. Each form of R-132 offers no `remember`, in both languages; "remember that" offers both; a command that does not start
+  with the ask offers no `remember`. [unit]
 - AC-101. A `remember` answer that is the user's commitment, or the user's with a day ahead, becomes a to-do with that day; one of
   somebody else, or past, stays a fact. [unit]
 - AC-102. "Hyper, recuerda llamar a Ana el jueves" is in the to-dos with a reminder on Thursday, and nothing is in the
@@ -64,12 +69,13 @@ command card's numbered choices and Undo. New: one small function for R-132, one
 
 ## How it is judged
 
-Tuning, middle weight ([HOW_WE_DECIDE](../../docs/HOW_WE_DECIDE.md)). **Written before any run; none has been made.** Changed on
+Tuning, middle weight ([HOW_WE_DECIDE](../../docs/HOW_WE_DECIDE.md)). **The rules below were written before any run.** Changed on
 28 December 2026, still before any run: two arms are paid for and not three (B is read from C's calls), and rules 3 and 4 say how they are counted.
 
-- **Set:** [remember.json](../../spikes/flowbench/remember.json), 68 invented sentences, half in each language: 28 to-dos, 20 facts, 8
-  "remind me", 12 that only mention the word. Half are for writing the descriptions, half only to judge. Beside it, the
-  480 cases that already score the commands.
+- **Set:** [remember.json](../../spikes/flowbench/remember.json), 102 invented sentences, half in each language: 42 to-dos, 30 facts, 12
+  "remind me", 18 that only mention the word. 34 are only to judge (14, 10, 4 and 6); the other 68 are for writing the descriptions.
+  They were the whole set of the first run, on 29 December 2026, which took neither arm; the new judging half was written by
+  somebody who had not seen the change. Beside it, the 480 cases that already score the commands.
 - **Arms:** A, today's commands, with no `remember`; C, the rule as built (R-132 to R-134); B, C without R-134, which is the tool the
   model itself chose in C's calls, so it costs nothing. Every case three times, A and C taking turns to go first, on the model
   Commands uses.
@@ -87,5 +93,5 @@ Tuning, middle weight ([HOW_WE_DECIDE](../../docs/HOW_WE_DECIDE.md)). **Written 
 card says which it is.
 
 **The run, for the owner to start:** Claude on Anthropic's own API, his key for our tests. The commands are in the
-[bench's README](../../spikes/flowbench/README.md), section 9d. 548 cases, three times, in two arms: 3,288 calls. At the 0.00038 USD a command
-cost on 19 December ([numbers](../../docs/results/command-split-real-path.md)) that is about 1.25 USD, with a hard stop at 3 USD.
+[bench's README](../../spikes/flowbench/README.md), section 9d. 582 cases, three times, in two arms: 3,492 calls,
+about 1.60 USD, with a hard stop at 3 USD.
