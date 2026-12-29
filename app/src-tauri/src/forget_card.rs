@@ -157,7 +157,13 @@ impl App for Here {
 
     fn erased(&self, all: &[Item], has: &dyn Fn(&str) -> bool) {
         let app = &self.0;
-        // First, so that no Retry is left to press.
+        let any = |is: fn(&Item) -> bool| all.iter().any(is);
+        let todo = any(|item| matches!(item, Item::Todo(_)));
+        // Before its alert closes: closing one asks at once what to say next.
+        if todo {
+            crate::tasks::plan_alerts_now(app);
+        }
+        // Before the rest, so that no Retry is left to press.
         runtime::close_cards_saying(app, has);
         crate::quick_panel::mac::forget(app, has);
         crate::mail_summary::forget_drafts(has);
@@ -167,7 +173,6 @@ impl App for Here {
         }
         // An open History or panel, whatever went: its trace may have.
         crate::home::emit_changed(app);
-        let any = |is: fn(&Item) -> bool| all.iter().any(is);
         if any(|item| matches!(item, Item::Question(_))) {
             crate::mail_summary::prune(app);
             crate::learn_questions::deleted(app);
@@ -175,8 +180,9 @@ impl App for Here {
         if any(|item| matches!(item, Item::Command(_))) {
             crate::home::refresh(app, "commands");
         }
-        if any(|item| matches!(item, Item::Todo(_))) {
+        if todo {
             crate::tasks::today_moved(app);
+            crate::tasks::plan_nudges(app);
         }
     }
 }

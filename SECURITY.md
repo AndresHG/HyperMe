@@ -12,7 +12,7 @@ You will get an answer within a week. This is a spare-time project, so there is 
 
 ## What HyperMe promises
 
-This is what HyperMe 0.4 does. Settings > Privacy names each service that yours uses.
+This is what HyperMe 0.5 does. Settings > Privacy names each service that yours uses.
 
 - **Keys.** Provider keys and sign-ins are kept in the macOS keychain, never in files, logs or
   commits.
@@ -24,7 +24,9 @@ This is what HyperMe 0.4 does. Settings > Privacy names each service that yours 
   hours, so you can retry it. What is past its time is deleted the next time you dictate, ask Hyper
   something or start HyperMe. Dictations you correct and keep as ground truth stay until you delete
   them. HyperMe also keeps your to-dos, and copies of calendar events and of who writes to you, the
-  subject and the first words of a mail.
+  subject and the first words of a mail. What you tell Hyper to remember, and what it learns if you
+  turn that on, is kept in files in the folder `HyperMe` of your home folder until you forget it; what
+  waits for your yes is in HyperMe's own files.
 - **Meetings** are recorded only after your yes. The sound never leaves your Mac and is deleted after
   30 days by default. Sound that could not be turned into text stays until you delete the meeting,
   and so do its text and notes.

@@ -6,6 +6,16 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- "Hyper, remember that …" keeps a fact about a person, a company or a project in files on your Mac, in
+  the folder `HyperMe` of your home folder. Something to do becomes a to-do, and one key on the card
+  makes it the other.
+- Knowledge, a page of Home: what Hyper knows, with Undo, Wrong and Forget. Forget shows first all that
+  goes and what stays, then erases it from HyperMe's files on your Mac.
+- Learning from Chat, off until you turn it on in Settings → Knowledge: what your questions say about
+  people, companies and projects that Hyper knows goes to the provider you chose for it.
+
 ### Fixed
 
 - What you delete from History now leaves all of HyperMe's files, usually about a second later; until

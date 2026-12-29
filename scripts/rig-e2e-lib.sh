@@ -105,6 +105,8 @@ tests="$tests learning_settings"
 tests="$tests knowledge_page"
 # Spec 12 AC-96 and AC-97: Forget, on a fact of its own that was told, asked about and dictated.
 tests="$tests forget_everywhere"
+# Spec 12 AC-96: the alert of a to-do that is forgotten does not come back; last, since it moves the clock.
+tests="$tests forget_a_to_do_that_speaks"
 # #1146: a key saved on the Language model page keeps its Works line, in a start of its own
 # (`keysave`, Automatic's config as `auto`'s) whose scored stand-in has no key until the test
 # saves it: no other start's test then sees that key.
@@ -2270,6 +2272,36 @@ forget_everywhere() {
   fi
   clear_pill
   report forget_everywhere "$why"
+}
+# AC-96: a to-do with the fact's words comes due while Forget's card is open. After the yes its alert goes
+# and is not said again from the plan that the app keeps in memory.
+forget_a_to_do_that_speaks() {
+  local why="" page="people/Alex Example.md" title="Hear Alex play the $FORGET_WORD" due left
+  alert_begin
+  remember_said "Hyper, remember that Alex Example $FORGET_FACT"
+  if ! until_n 15 known_has "$page" "- $FORGET_FACT"; then why="it was not remembered: $(pill_text)"; fi
+  clear_pill
+  due=$(alert_due 20)
+  [ -n "$why" ] || why=$(alert_task "$title" "$due")
+  if [ -n "$why" ]; then
+    :
+  elif ! open_home home || ! forget_open || ! page_has home "$title"; then
+    why="no card of Forget with the to-do: $(js home 'return document.body.innerText.slice(0, 300)')"
+  elif ! alert_go "$due" || ! until_n 10 alert_up "$title"; then
+    why="its alert did not come: $(alerts_of "$title")"
+  elif ! forget_press Forget all || ! until_n 20 forget_said; then
+    why="it did not say Forgotten: $(js home 'return document.querySelector("#forget")?.innerText')"
+  elif ! until_n 5 alert_down "$title"; then
+    why="its alert is still up"
+  elif until_n 5 alert_up "$title"; then
+    why="its alert came back after Forgotten"
+  else
+    left=$(forget_kept)
+    if [ -n "$left" ]; then why="its word is still in: $(echo "$left" | tr '\n' ' ')"; fi
+  fi
+  if home_is_open; then gone_home; fi
+  clear_pill
+  report forget_a_to_do_that_speaks "$why"
 }
 forget_said() { [ "$(js home 'return document.querySelector("#forget h2")?.innerText')" = '"Forgotten"' ]; }
 
@@ -13607,7 +13639,8 @@ start_of() {
     a_saved_key_keeps_its_works_line) echo keysave ;;
     remember_not_in_their_folder | remember_unknown_name | remember_a_fact | remember_something_private | \
       remember_something_to_do | remember_the_other_way) echo knowledge ;;
-    learning_is_off | learn_from_a_question | learning_settings | knowledge_page | forget_everywhere) echo knowledge ;;
+    learning_is_off | learn_from_a_question | learning_settings | knowledge_page | forget_everywhere | \
+      forget_a_to_do_that_speaks) echo knowledge ;;
     privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
     a_spoken_command_reaches_only_the_commands_host | the_commands_model_is_set_under_advanced) echo auto ;;
     the_selected_text_goes_only_when_the_words_refer_to_it) echo selected ;;

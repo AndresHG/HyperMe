@@ -82,9 +82,12 @@ pub(crate) fn some(
     from: Option<i64>,
 ) -> Result<(Vec<Row>, Option<i64>)> {
     const SOME: i64 = 100;
-    let numbered = format!("SELECT rowid AS n FROM \"{table}\"");
-    if db.prepare(&numbered).is_err() {
-        // `WITHOUT ROWID`: all at once, since a sync may take some away meanwhile. They are few.
+    // Only a key that is an integer keeps its row's number: `VACUUM` gives the others new ones.
+    let numbered = "SELECT count(*) = 1 AND max(upper(type)) = 'INTEGER' FROM pragma_table_info(?1)
+                    WHERE pk > 0";
+    let numbered: Option<bool> = db.query_row(numbered, [table], |row| row.get(0))?;
+    if numbered != Some(true) {
+        // All at once, since some may go meanwhile. They are few.
         let rows = match from {
             None => read(db, table, "", [], |_| true)?,
             Some(_) => Vec::new(),
@@ -95,7 +98,7 @@ pub(crate) fn some(
     let after = "WHERE rowid > ?1 ORDER BY rowid LIMIT ?2";
     let from = (from.unwrap_or(i64::MIN), SOME);
     let rows = read(db, table, after, from, |_| true)?;
-    let last = format!("SELECT max(n) FROM ({numbered} {after})");
+    let last = format!("SELECT max(n) FROM (SELECT rowid AS n FROM \"{table}\" {after})");
     Ok((rows, db.query_row(&last, from, |row| row.get(0))?))
 }
 
@@ -128,13 +131,13 @@ mod tests {
     use super::*;
 
     /// Spec 12 AC-99: a few at a time gives every row of any kind of table, also of one that loses some
-    /// meanwhile.
+    /// meanwhile, and when the file is built again in between.
     #[test]
     fn some_and_some_are_all() {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(
             "CREATE TABLE numbered (id INTEGER PRIMARY KEY, words TEXT);
-             CREATE TABLE plain (words TEXT);
+             CREATE TABLE plain (words TEXT PRIMARY KEY);
              CREATE TABLE named (words TEXT PRIMARY KEY) WITHOUT ROWID;",
         )
         .unwrap();
@@ -149,11 +152,12 @@ mod tests {
                 if rows.is_empty() {
                     break;
                 }
-                assert!(rows.len() <= 100 || table == "named");
+                assert!(rows.len() <= 100 || table != "numbered");
                 all.extend(rows.iter().map(|row| row.text("words").unwrap().to_owned()));
-                if from.is_none() && table != "named" {
+                if from.is_none() {
                     let first = format!("DELETE FROM {table} WHERE words < 'words 050'");
                     db.execute(&first, []).unwrap();
+                    db.execute_batch("VACUUM").unwrap();
                 }
                 from = next;
             }
