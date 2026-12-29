@@ -5198,7 +5198,9 @@ test('knowledge-forget', async ({ page }) => {
   await expect(press('Choose all')).toHaveCount(0);
   await expect(press('Cancel')).toBeFocused();
   await expect(page).toHaveScreenshot('home-forget.png');
-  expect(await layoutProblems(page, '.sheet:has(#forget)')).toEqual([]);
+  // The rest scrolls under the buttons, so each is looked at by itself.
+  expect(await layoutProblems(page, '#forget > :not(.foot), #forget > :not(.foot)')).toEqual([]);
+  expect(await layoutProblems(page, '#forget > .foot')).toEqual([]);
   await sheet.getByRole('button', { name: 'Show all: The whole question and its answer' }).click();
   await expect(sheet).toContainText('Two weeks before.');
 
