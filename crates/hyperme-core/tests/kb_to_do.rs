@@ -17,7 +17,7 @@ enum Is {
 use Is::{FactAs, ToDo, ToDoAs};
 
 /// Said on Thursday 24 December 2026.
-const EXAMPLES: [(&str, Is); 46] = [
+const EXAMPLES: [(&str, Is); 62] = [
     // Something to do.
     ("recuerda llamar a Ana", ToDo),
     ("Recuerda: enviar la factura el jueves.", ToDo),
@@ -72,6 +72,41 @@ const EXAMPLES: [(&str, Is); 46] = [
     (
         "remember that we renew the lease in December",
         ToDoAs("we", "commitment", "in December=2026-12"),
+    ),
+    // Owed by its words, whatever a model makes of it.
+    (
+        "remember that I owe Kim an answer",
+        ToDoAs("Kim", "status", ""),
+    ),
+    (
+        "recuerda que mañana tenemos que cerrar el pedido de Acme",
+        ToDoAs("Acme", "event", ""),
+    ),
+    (
+        "remember that I'll send Kim the slides",
+        ToDoAs("Kim", "commitment", ""),
+    ),
+    (
+        "remember that I promised Kim an answer",
+        ToDoAs("Kim", "event", ""),
+    ),
+    (
+        "recuerda que antes del viernes tengo que mandar el contrato a Luis",
+        ToDoAs("Luis", "commitment", ""),
+    ),
+    ("recuerda antes del viernes llamar a Luis", ToDo),
+    // The day of it given as the one it is true from.
+    (
+        "recuerda que el lunes abro yo la tienda",
+        ToDoAs("me", "event", "since el lunes=2026-12-28"),
+    ),
+    (
+        "recuerda que hoy abro yo la tienda",
+        ToDoAs("me", "event", "since hoy=2026-12-24"),
+    ),
+    (
+        "recuerda que debo decirle a Ana que no voy",
+        ToDoAs("Ana", "event", ""),
     ),
     // The rest is a fact: how somebody is, what somebody else will do, what is past.
     (
@@ -130,6 +165,34 @@ const EXAMPLES: [(&str, Is); 46] = [
         "don't forget that Beta closed its Lisbon office",
         FactAs("Beta", "event", ""),
     ),
+    (
+        "recuerda que vivo en Lugo desde marzo",
+        FactAs("me", "status", "since desde marzo=2026-03"),
+    ),
+    (
+        "remember that I must have left the badge at Acme",
+        FactAs("me", "event", ""),
+    ),
+    (
+        "remember that I must've left the badge at Acme",
+        FactAs("me", "event", ""),
+    ),
+    (
+        "recuerda que debo haberme dejado la llave en Acme",
+        FactAs("me", "event", ""),
+    ),
+    (
+        "recuerda que debo de tener la llave en casa de Ana",
+        FactAs("me", "status", ""),
+    ),
+    (
+        "remember that Kim owes me an answer",
+        FactAs("Kim", "commitment", ""),
+    ),
+    (
+        "remember that I don't have to renew the lease",
+        FactAs("me", "status", ""),
+    ),
     // Not to remember at all: this rule says nothing of them.
     ("recuérdame llamar a Ana", FactAs("me", "commitment", "")),
     ("remind me to call Alex", FactAs("me", "commitment", "")),
@@ -148,7 +211,7 @@ const EXAMPLES: [(&str, Is); 46] = [
     ),
 ];
 
-/// The model's answer for an example.
+/// The model's answer for an example. "since …": it gave the day as the one it is true from.
 fn answer(said: &str, about: &str, kind: &str, day: &str) -> Value {
     let mut answer =
         json!({"sentence": own_words(said).unwrap_or(said), "kind": kind, "sensitive": false});
@@ -156,8 +219,12 @@ fn answer(said: &str, about: &str, kind: &str, day: &str) -> Value {
         answer["about"] = json!({"said": about});
     }
     if let Some((words, iso)) = day.split_once('=') {
-        answer["due"] = json!(words);
-        answer["due_iso"] = json!(iso);
+        let (key, words) = match words.strip_prefix("since ") {
+            Some(words) => ("date", words),
+            None => ("due", words),
+        };
+        answer[key] = json!(words);
+        answer[format!("{key}_iso")] = json!(iso);
     }
     answer
 }
@@ -231,6 +298,11 @@ fn one_to_do_with_all_the_words() {
     let fact = answer(month, "we", "commitment", "in January=2027-01");
     let task = json!({"tasks": [{"title": "we renew the lease in January", "day": "in January"}]});
     assert_eq!(instead(month, today, NAME, &fact), Some(task));
+
+    let since = "recuerda que el lunes abro yo la tienda";
+    let fact = answer(since, "me", "event", "since el lunes=2026-12-28");
+    let task = json!({"tasks": [{"title": "el lunes abro yo la tienda", "day": "el lunes", "day_iso": "2026-12-28"}]});
+    assert_eq!(instead(since, today, NAME, &fact), Some(task));
 
     let two = json!({"tasks": [{"title": "Call Ana"}, {"title": "Buy bread"}]});
     for kept in [

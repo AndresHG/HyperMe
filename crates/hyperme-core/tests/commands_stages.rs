@@ -2105,3 +2105,48 @@ async fn remember_is_a_task_or_a_fact() {
         }
     }
 }
+
+/// Spec 12, R-24: a sentence that only holds the word is a dictation without "Hyper" or the command
+/// key, so no model sees it. Said to Hyper, `remember` is not offered for it: the request is the one
+/// there is with no knowledge base, byte for byte.
+#[tokio::test]
+async fn only_remember_can_become_a_fact() {
+    use hyperme_core::commands::route::{Route, route};
+    use hyperme_core::knowledge::remember::keywords;
+    let mut on = world();
+    on.registry = on.registry.with_remember();
+    let mut rows = Config::default().commands.keywords;
+    rows.push(keywords());
+    on.table = KeywordTable::new(&rows);
+    let off = world();
+    for said in [
+        "Ana no recuerda la reunión del martes",
+        "gracias por recordarme lo del informe",
+        "dile a Luis que recuerde traer el contrato",
+        "Alex doesn't remember the meeting on Tuesday",
+        "thanks for reminding me about the report",
+        "the call with Beta moved to eleven",
+    ] {
+        assert_eq!(route(said, false, false), Route::Dictation, "{said}");
+        let to_hyper = Route::Command {
+            text: said.to_owned(),
+        };
+        assert_eq!(route(&format!("Hyper, {said}"), false, false), to_hyper);
+        assert_eq!(route(said, true, false), to_hyper);
+        let mut asked = Vec::new();
+        for world in [&off, &on] {
+            let classifier = Fake::default();
+            let fields = Fake::answering(vec![call("just_dictation", json!({}))]);
+            joined(world, &classifier, &fields, None)
+                .understand(said, &context())
+                .await;
+            let request = &fields.asked()[0];
+            asked.push((
+                request.system.clone(),
+                request.user.clone(),
+                request.tools.clone(),
+            ));
+        }
+        assert_eq!(asked[0], asked[1], "{said}");
+    }
+}

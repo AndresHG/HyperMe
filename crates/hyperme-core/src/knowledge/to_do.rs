@@ -29,14 +29,67 @@ const WITH_VERB: [&str; 11] = [
     "me", "te", "se", "nos", "os", "lo", "la", "los", "las", "le", "les",
 ];
 
+/// What the user or "we" owe, by the words it starts with. A model may read these as something else than
+/// a commitment, or as one of whoever else is named.
+const OWED: [&str; 32] = [
+    "i have to",
+    "we have to",
+    "i need to",
+    "we need to",
+    "i ve got to",
+    "we ve got to",
+    "i must",
+    "we must",
+    "i owe",
+    "we owe",
+    "tengo que",
+    "tenemos que",
+    "hay que",
+    "debo",
+    "debemos",
+    "le debo",
+    "les debo",
+    "te debo",
+    "le debemos",
+    "les debemos",
+    "te debemos",
+    "me toca",
+    "nos toca",
+    "i ll",
+    "we ll",
+    "i will",
+    "we will",
+    "i promised",
+    "we promised",
+    "he prometido",
+    "hemos prometido",
+    "prometi",
+];
+
+/// Guesses that start as [`OWED`] does: "I must have left the badge", "debo haberme equivocado". How the
+/// words start, so "debo decirle" is none.
+const GUESSED: [&str; 8] = [
+    "i must have",
+    "we must have",
+    "i must ve",
+    "we must ve",
+    "debo haber",
+    "debemos haber",
+    "debo de ",
+    "debemos de ",
+];
+
+/// Said before a day that is a deadline: "antes del viernes tengo que mandarlo".
+const BEFORE: [&str; 6] = ["antes", "de", "del", "para", "before", "by"];
+
 pub(super) fn openers() -> Vec<String> {
     OPENERS.map(|(words, _)| words.to_owned()).to_vec()
 }
 
 /// Whether `said`, a command with the name stripped, is surely a to-do. Something to do is one by
 /// its form alone, before any model is asked: `told` is `None` then, and `false` leaves it to the
-/// model. `told` is a model's reading of it as a fact: what the user or "we" owe is a to-do too, and
-/// so is what they have on a day from `today` on. All the rest is a fact.
+/// model. `told` is a model's reading of it as a fact: what the user or "we" owe is a to-do too, by its
+/// words or by that reading, and so is what they have on a day from `today` on. All the rest is a fact.
 pub fn is_to_do(said: &str, today: Date, told: Option<&Told>) -> bool {
     let Some((rest, spanish)) = after_opener(said) else {
         return false;
@@ -44,6 +97,7 @@ pub fn is_to_do(said: &str, today: Date, told: Option<&Told>) -> bool {
     if says_what_to_do(rest, spanish, today) {
         return true;
     }
+    let own = own_words(said).unwrap_or(rest);
     told.is_some_and(|told| {
         let user = told.about.as_ref().map(|name| is_user(&name.said));
         // A month alone ("2026-12") is ahead while it lasts.
@@ -52,30 +106,55 @@ pub fn is_to_do(said: &str, today: Date, told: Option<&Told>) -> bool {
             due.as_str() >= today.get(..due.len()).unwrap_or(&today)
         });
         // "Hay que mandar las actas": owed, and nobody is named.
-        (told.fact.is_owed() && user != Some(false) && ahead != Some(false))
-            || (user == Some(true) && ahead == Some(true))
+        owes(own, today)
+            || (told.fact.is_owed() && user != Some(false) && ahead != Some(false))
+            || (user == Some(true) && ahead.unwrap_or_else(|| starts_ahead(told, own, today)))
+    })
+}
+
+/// Whether the day the model gave as the one it is true from is from today on. A fact with no day has
+/// today's, so today counts only when it was said.
+fn starts_ahead(told: &Told, own: &str, today: Date) -> bool {
+    let today = today.to_string();
+    let from = told.fact.dates.as_deref().unwrap_or_default();
+    let says_today = || words(own).iter().any(|w| w == "hoy" || w == "today");
+    from > today.as_str() || (from == today && says_today())
+}
+
+/// "I have to renew the insurance", "mañana me toca abrir".
+fn owes(own: &str, today: Date) -> bool {
+    after_a_day(own, today).any(|rest| {
+        let said = words(&rest.join(" ")).join(" ") + " ";
+        OWED.iter().any(|w| said.starts_with(&format!("{w} ")))
+            && !GUESSED.iter().any(|w| said.starts_with(w))
     })
 }
 
 /// "to send the invoice", "llamar a Ana", "mañana reservar la sala".
 fn says_what_to_do(rest: &str, spanish: bool, today: Date) -> bool {
+    after_a_day(rest, today).any(|rest| match (spanish, &rest[..]) {
+        // "Acuérdate de llamar".
+        (true, ["de", verb, ..] | [verb, ..]) => is_infinitive(verb),
+        (false, [to, _, ..]) => to.eq_ignore_ascii_case("to"),
+        _ => false,
+    })
+}
+
+/// The words of `text`, and those left after each day or deadline it may start with.
+fn after_a_day(text: &str, today: Date) -> impl Iterator<Item = Vec<&str>> {
     let now = PrimitiveDateTime::new(today, Time::MIDNIGHT);
-    let all: Vec<&str> = rest
+    let all: Vec<&str> = text
         .split_whitespace()
         .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
         .filter(|w| !w.is_empty())
         .collect();
-    (0..all.len().min(DAY + 1)).any(|n| {
-        let day = all[..n].join(" ");
-        if n > 0 && resolve_as(&day, now, Reading::Reminder).is_none() {
-            return false;
-        }
-        match (spanish, &all[n..]) {
-            // "Acuérdate de llamar".
-            (true, ["de", verb, ..] | [verb, ..]) => is_infinitive(verb),
-            (false, [to, _, ..]) => to.eq_ignore_ascii_case("to"),
-            _ => false,
-        }
+    (0..all.len().min(DAY + 1)).filter_map(move |n| {
+        let day = all[..n].iter().copied();
+        let day: Vec<&str> = day
+            .skip_while(|w| BEFORE.contains(&w.to_lowercase().as_str()))
+            .collect();
+        let day = day.join(" ");
+        (n == 0 || resolve_as(&day, now, Reading::Reminder).is_some()).then(|| all[n..].to_vec())
     })
 }
 
@@ -151,7 +230,15 @@ pub fn instead(said: &str, today: Date, tool: &str, arguments: &Value) -> Option
     if tool == NAME {
         let now = PrimitiveDateTime::new(today, Time::MIDNIGHT);
         let told = Told::read(arguments, said, now)?;
-        return is_to_do(said, today, Some(&told)).then(|| one_to_do(said, arguments))?;
+        if !is_to_do(said, today, Some(&told)) {
+            return None;
+        }
+        let mut arguments = arguments.clone();
+        if told.fact.due.is_none() && starts_ahead(&told, own_words(said).unwrap_or(said), today) {
+            arguments["due"] = arguments["date"].take();
+            arguments["due_iso"] = arguments["date_iso"].take();
+        }
+        return one_to_do(said, &arguments);
     }
     if tool != "add_tasks" || is_to_do(said, today, None) {
         return None;

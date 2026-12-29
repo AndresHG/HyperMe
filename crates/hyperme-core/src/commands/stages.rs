@@ -447,11 +447,13 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
         thread: Option<&str>,
     ) -> Understood<'a> {
         let span = tracing::Span::current();
-        // Spec 12, R-132: something to do cannot become a fact.
-        let to_do = to_do::is_to_do(command, context.today(), None);
+        // Spec 12, R-24 and R-132: only "remember …" can become a fact, and not something to do. A joined
+        // call has every tool, and a model takes other sentences for facts.
+        let fact =
+            to_do::asks_to_remember(command) && !to_do::is_to_do(command, context.today(), None);
         let tools: Vec<&Tool> = tools
             .iter()
-            .filter(|name| !(to_do && *name == remember::NAME))
+            .filter(|name| fact || *name != remember::NAME)
             .filter_map(|n| self.registry.get(n))
             .collect();
         let offered: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();

@@ -103,6 +103,8 @@ Not here: the tools a command calls on a connector
   adelante"). What to do and what the user or "we" owe is a to-do, and a day said brings it back that day; the rest is a fact. The
   card says which, and its first key makes it the other. The decision is one function, `is_to_do`
   (`hyperme-core`'s `knowledge/to_do.rs`), with its examples as a table in `tests/kb_to_do.rs`: change those two together.
+  The `remember` tool is offered only when the words after the name start with "remember", "recuerda" and the like. Offered to every
+  command that no keyword decides, as at first, the model also made facts of plain sentences (the check of 29 December 2026).
 - The card of a to-do changed by voice stays 10 s, shown by a thin line that fills along its bottom;
   the pointer on it stops the time (owner, 24 December 2026,
   [#1361](https://github.com/AndresHG/hyperme/issues/1361)). One clock, `watch_done_card`, asks

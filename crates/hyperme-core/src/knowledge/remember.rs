@@ -17,7 +17,7 @@ use crate::commands::keywords::KeywordRow;
 use crate::commands::tools::{object, text, when};
 
 pub const NAME: &str = "remember";
-pub const DESCRIPTION: &str = "Keep a fact the user asks to remember about a person, a company, a project or themselves: how somebody is, what was agreed, what somebody else will do, what is past. Not for something to do, nor for what the user or \"we\" have to do, even in only a part of the sentence: that is add_tasks.";
+pub const DESCRIPTION: &str = "Keep a fact the user asks to remember about a person, a company, a project or themselves: how somebody is, what was agreed, what somebody else will do, what is past. Not for something to do, nor for what the user or \"we\" have to do, owe or will do, even in only a part of the sentence: that is add_tasks.";
 
 /// The keywords that lead to it. "Remember to call Alex" is a task: [`super::to_do`] says which of the
 /// two it is, and the model where code cannot.
