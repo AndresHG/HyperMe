@@ -148,8 +148,8 @@ live_ear() {
   open -g -n --env HYPERME_REQUIRE_TEST_COPY=1 --env "GITHUB_ACTIONS=$GITHUB_ACTIONS" --env "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" --env "ImageOS=$ImageOS" "$work/bundle/HyperMe Rig Ear.app" --args "$@"
 }
 # live_beside <seconds>: it takes the Mac's sound beside HyperMe, with HyperMe's own left out as HyperMe does,
-# into heard/system.wav. Whatever only one of the two files has is that program's. No microphone, and no
-# verdict reads it. It ends by itself.
+# into heard/system.wav. Whatever only one of the two files has is that program's. No microphone. A
+# verdict reads it only to say that the Mac lost the call's sound for both. It ends by itself.
 live_beside() {
   mkdir -p "$live_dir/heard"
   live_ear record --secs "$1" --tap --skip "$pid" --out "$live_dir/heard" --listen "$LIVE_ME,$LIVE_THEM" --log "$live_dir/heard.jsonl" 2>> "$live_dir/tools.txt" || true

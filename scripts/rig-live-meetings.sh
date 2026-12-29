@@ -3,14 +3,16 @@
 # Issue 1630: spec 1293's live checks with macOS's own streams (`real_streams`), sourced by
 # scripts/rig-live.sh. A tone stands for each side: 440 Hz is what the call app plays, 880 Hz goes into
 # the microphone. What HyperMe has open is asked of an outside witness, and what it kept is read from its
-# files. No sound leaves the Mac: only streams.py's and tones.py's numbers do.
+# files, in numbers (streams.py, tones.py and lost.py). The only sound that leaves the Mac is one meeting's
+# invented tones, for three days (live.yml, "Keep the invented sound").
 #
 # The verdicts read the files of one folder, so scripts/test-rig-live.sh proves each one offline:
 #   nothing_before_yes_verdict, own_file_verdict, dictation_inside_verdict, after_hang_up_verdict,
 #   killed_recording_verdict
 #
 # A check whose instrument did not work is not measured (3), which is not green. So is one without its
-# permissions, or with a question of macOS on the screen (scripts/rig-live-bundle.sh).
+# permissions, or with a question of macOS on the screen (scripts/rig-live-bundle.sh). And so is what needs the
+# call's sound when the Mac itself lost it (live_mac_lost_it).
 # shellcheck source=scripts/rig-live-bundle.sh
 . "$root/scripts/rig-live-bundle.sh"
 
@@ -35,6 +37,23 @@ live_none() {
 }
 # live_tone <file> <hz|other>: one digit for each second of that side, 1 with the tone.
 live_tone() { jq -er --arg t "$2" 'if $t == "other" then .other else .with[$t] end' "$1" 2> /dev/null; }
+
+# live_mac_lost_it <folder>: the whole second of the call's file at which this Mac stopped giving the call's
+# sound to every recording, HyperMe's and the other program's alike (rig/live/lost.py); fails when it was not
+# that. HyperMe losing it alone is HyperMe's, and red. The other program must have had the call's tone until
+# then, or its silence says nothing.
+live_mac_lost_it() {
+  local at
+  at=$(jq -er 'select(.both == true) | .heard | floor' "$1/lost.json" 2> /dev/null) || return 1
+  live_until_lost "$(live_tone "$1/heard.json" "$LIVE_THEM")" "$at" || return 1
+  jq -er '.them | floor' "$1/lost.json" 2> /dev/null
+}
+# live_until_lost <digits> <second>: that tone is there from the start (3 s for a stream to open) to that
+# second, one whole second of it at least.
+live_until_lost() { [[ "${1:0:$2}" =~ ^0{0,3}1+$ ]]; }
+# live_without_break <digits> <second>: the digits without what is heard in that second and the one on each side.
+live_without_break() { awk -v s="$1" -v at="$2" 'BEGIN { for (i = 1; i <= length(s); i++) printf "%s", (i >= at && i <= at + 2 ? "0" : substr(s, i, 1)); print "" }'; }
+live_say_lost() { echo "not measured: this Mac stopped giving the call's sound to every recording at once, so nothing after it is proven: $(tr -d '\n' < "$1/lost.json")"; }
 # live_recorded <folder>: whether the recording itself worked, without which nothing is proven by an absence.
 # Every verdict asks it first.
 live_recorded() {
@@ -70,15 +89,29 @@ nothing_before_yes_verdict() {
 # AC-35 (R-1, 6.1): each tone in its own file only, from the start to the end (3 s for a stream to open),
 # and nothing else in either: HyperMe's own start sound was played meanwhile.
 own_file_verdict() {
-  local d=$1 bad=0 n own not got
+  local d=$1 lost why
   live_recorded "$d" || return $?
   [ -e "$d/own-sound" ] || { echo "not measured: the witness saw no sound of HyperMe's own, so its absence proves nothing"; return 3; }
+  why=$(own_file_faults "$d") && return 0
+  # Everything it says must come from that one moment; then nothing is proven, and nothing is red.
+  if lost=$(live_mac_lost_it "$d") && own_file_faults "$d" "$lost" > /dev/null; then live_say_lost "$d"; return 3; fi
+  echo "$why"
+  return 1
+}
+# own_file_faults <folder> [second at which the Mac lost the call's sound]: what is wrong with the two files.
+# With that second, the call's side is asked for its tone until then alone, and the break of all sound just
+# there may be heard as neither tone.
+own_file_faults() {
+  local d=$1 lost=${2:-} bad=0 n own not got
   for n in me them; do
     if [ "$n" = me ]; then own=$LIVE_ME not=$LIVE_THEM; else own=$LIVE_THEM not=$LIVE_ME; fi
     got=$(live_tone "$d/$n.json" "$own")
-    if ! [[ "$got" =~ ^0{0,3}1.*10{0,2}$ ]]; then echo "$n: its own tone is not there from start to end: '$got'"; bad=1; fi
+    if [ "$n" = them ] && [ -n "$lost" ]; then
+      live_until_lost "$got" "$lost" || { echo "$n: its own tone is not there until it was lost: '$got'"; bad=1; }
+    elif ! [[ "$got" =~ ^0{0,3}1.*10{0,2}$ ]]; then echo "$n: its own tone is not there from start to end: '$got'"; bad=1; fi
     for not in "$not" other; do
       got=$(live_tone "$d/$n.json" "$not")
+      if [ "$not" = other ] && [ -n "$lost" ]; then got=$(live_without_break "$got" "$lost"); fi
       # The first and the last second may be cut in the middle of the tone.
       if ! [[ "$got" =~ ^[01]{0,3}0{10,}[01]{0,2}$ ]]; then
         # A dictation's edges are such cuts too: single seconds, in the user's own side only.
@@ -95,7 +128,7 @@ own_file_verdict() {
 # AC-14 (R-22, R-23): a dictation of 6 s in the middle: pasted; the Mac's sound not muted, while the same
 # dictation with no meeting mutes it; its stretch, and that alone, silent in the user's file; the call goes on.
 dictation_inside_verdict() {
-  local d=$1 bad=0 got
+  local d=$1 bad=0 got lost
   live_recorded "$d" || return $?
   grep -qx true "$d/mute-without.txt" 2> /dev/null || { echo "not measured: a dictation with no meeting did not mute the Mac either"; return 3; }
   if ! grep -qx pasted "$d/dictated.txt" 2> /dev/null; then echo "the dictation was not pasted: '$(cat "$d/dictated.txt" 2> /dev/null)'"; bad=1; fi
@@ -106,7 +139,12 @@ dictation_inside_verdict() {
   got=$(live_tone "$d/me.json" "$LIVE_ME")
   if ! [[ "$got" =~ ^0{0,3}1{5,}0{4,9}1{3,}0{0,2}$ ]]; then echo "the user's side does not leave out the dictation, and that alone: '$got'"; bad=1; fi
   got=$(live_tone "$d/them.json" "$LIVE_THEM")
-  if ! [[ "$got" =~ ^0{0,3}1{14,}0{0,2}$ ]]; then echo "the call's side did not go on through it: '$got'"; bad=1; fi
+  if ! [[ "$got" =~ ^0{0,3}1{14,}0{0,2}$ ]]; then
+    # Only this part needs the call's sound: any other fault is red, whatever the Mac did.
+    if [ "$bad" = 0 ] && lost=$(live_mac_lost_it "$d") && live_until_lost "$got" "$lost"; then live_say_lost "$d"; return 3; fi
+    echo "the call's side did not go on through it: '$got'"
+    bad=1
+  fi
   return "$bad"
 }
 
@@ -239,6 +277,12 @@ live_stretch() {
   python3 -I "$root/rig/live/streams.py" "$live_dir/witness.jsonl" "$pid" "$2" "${3:-$(live_now)}" > "$live_dir/$1.json" 2>> "$live_dir/tools.txt"
 }
 live_tones() { python3 -I "$root/rig/live/tones.py" "$1" "$LIVE_ME" "$LIVE_THEM" "$LIVE_ME_LATE" "$LIVE_THEM_LATE" 2>> "$live_dir/tools.txt"; }
+# live_lost <the call's file>: whether the Mac lost the call's sound for the other program too, at the same instant.
+live_lost() {
+  python3 -I "$root/rig/live/lost.py" both "$1" "$(head -1 "$live_dir/started-ms")" "$live_dir/heard/system.wav" \
+    "$(jq -r 'select(.ev == "tap_first") | .t' "$live_dir/heard.jsonl")" \
+    "$(python3 -I -c 'import time; print(time.time() - time.clock_gettime(time.CLOCK_UPTIME_RAW))')" 2>> "$live_dir/tools.txt"
+}
 # live_last_second <name>: what was open in the second that ends now.
 live_last_second() {
   local to
@@ -426,6 +470,7 @@ meetings_with_real_streams() {
     live_tones "$(meet_folder "$id")/me.wav" > "$live_dir/me.json"
     live_tones "$(meet_folder "$id")/them.wav" > "$live_dir/them.json"
     live_tones "$live_dir/heard/system.wav" > "$live_dir/heard.json"
+    live_lost "$(meet_folder "$id")/them.wav" > "$live_dir/lost.json"
     # Only made-up tones are in them: kept for a few days, to see whose a hole or a strange sound is.
     mkdir -p "$live_dir/kept"
     cp "$(meet_folder "$id")/me.wav" "$(meet_folder "$id")/them.wav" "$live_dir/kept/" 2>> "$live_dir/tools.txt"

@@ -1692,6 +1692,17 @@ live_side() { echo "{\"seconds\":33.0,\"with\":{\"880\":\"$2\",\"440\":\"$1\",\"
 live_ten() { for _ in 1 2 3 4 5 6 7 8 9 10; do echo "$1"; done; } # <ms>: ten dictations of it
 # live_folder <folder>: a run that had its permissions to the end.
 live_folder() { echo yes > "$1/bundle.txt"; printf 'ready none\nstarted none\nend none\n' > "$1/looks.txt"; }
+# live_mac_loses [them|heard]: in a good folder, the call's sound gone for good after 12.3 s, with the break of all
+# sound heard as neither tone in that second: in both recordings, or in that one alone.
+live_mac_loses() {
+  local n
+  for n in ${1:-them heard}; do
+    live_side 001111111111100000000000000000000 000000000000000000000000000000000 \
+      | sed 's/"other":"0*"/"other":"000000000000100000000000000000000"/' > "$n.json"
+  done
+  sed -i.b 's/"other":"0*"/"other":"000000000000110000000000000000000"/' me.json
+  if [ $# = 0 ]; then echo '{"both": true, "them": 12.3, "heard": 12.1}'; else echo '{"both": false, "them": 12.3}'; fi > lost.json
+}
 good_folder() {
   local d=$2 n
   rm -rf "$d"
@@ -1722,7 +1733,8 @@ good_folder() {
       echo '{"open": 4.9, "others": ["com.brave.Browser"]}' > "$d/held-closing.json"
       echo 33.4 > "$d/yes-to-end"
       live_side 000000000000000000000000000000000 011111111111000000111111111111110 > "$d/me.json"
-      live_side 001111111111111111111111111111110 000000000000000000000000000000000 > "$d/them.json"
+      live_side 001111111111111111111111111111110 000000000000000000000000000000000 | tee "$d/heard.json" > "$d/them.json"
+      echo '{"both": false, "why": "none was lost"}' > "$d/lost.json"
       printf 'false\ntrue\ntrue\nfalse\n' > "$d/mute-without.txt"
       for n in 1 2 3 4 5 6; do echo false; done > "$d/mute-inside.txt"
       echo pasted > "$d/dictated.txt"
@@ -1976,6 +1988,23 @@ s5_case 1 "1293 AC-35: the user's tone in the call's file is red" streams own_fi
 s5_case 1 "1293 AC-35: a silent file is red" streams own_file_verdict 'live_side 000000000000000000000000000000000 000000000000000000000000000000000 > them.json'
 s5_case 1 "1293 AC-35: a sound that is neither tone is red" streams own_file_verdict 'sed -i.b "s/\"other\":\"0*\"/\"other\":\"000000000000110000000000000000000\"/" them.json'
 s5_case 1 "1293 AC-35: a file that cannot be read is red" streams own_file_verdict ': > me.json'
+# A hosted Mac that itself loses the call's sound, for HyperMe and for the program beside it alike.
+s5_case 3 "#1630: AC-35: the call's sound lost by both at once is not measured" streams own_file_verdict 'live_mac_loses'
+s5_case 1 "#1630: AC-35: lost by HyperMe alone is red" streams own_file_verdict 'live_mac_loses them'
+s5_case 1 "#1630: AC-35: with no comparison of the two it is red" streams own_file_verdict 'live_mac_loses; rm lost.json'
+s5_case 1 "#1630: AC-35: the other program that never had it vouches for nothing" streams own_file_verdict 'live_mac_loses; cp me.json heard.json'
+s5_case 1 "#1630: AC-35: nor one that had it only at times" streams own_file_verdict 'live_mac_loses; sed -i.b s/0011111/0011011/ heard.json'
+s5_case 1 "#1630: AC-35: a hole before it was lost is still red" streams own_file_verdict 'live_mac_loses; sed -i.b s/0011111/0011011/ them.json'
+s5_case 1 "#1630: AC-35: the user's tone in the call's file is still red" streams own_file_verdict 'live_mac_loses; sed -i.b "s/\"880\":\"000000/\"880\":\"000011/" them.json'
+s5_case 1 "#1630: AC-35: the call's tone in the user's file is still red" streams own_file_verdict 'live_mac_loses; sed -i.b "s/\"440\":\"000000/\"440\":\"000011/" me.json'
+s5_case 1 "#1630: AC-35: a strange sound far from the break is still red" streams own_file_verdict 'live_mac_loses; sed -i.b "s/\"other\":\"[01]*\"/\"other\":\"000000011000000000000000000000000\"/" them.json'
+s5_case 1 "#1630: AC-35: a user's file with nothing in it is still red" streams own_file_verdict 'live_mac_loses; live_side 000000000000000000000000000000000 000000000000000000000000000000000 > me.json'
+s5_case 3 "#1630: AC-14: the call's sound lost by both at once is not measured" streams dictation_inside_verdict 'live_mac_loses'
+s5_case 1 "#1630: AC-14: lost by HyperMe alone is red" streams dictation_inside_verdict 'live_mac_loses them'
+s5_case 1 "#1630: AC-14: a hole before it was lost is still red" streams dictation_inside_verdict 'live_mac_loses; sed -i.b s/0011111/0011011/ them.json'
+s5_case 1 "#1630: AC-14: a dictation that was not pasted is still red" streams dictation_inside_verdict 'live_mac_loses; echo copied > dictated.txt'
+s5_case 1 "#1630: AC-14: the call muted is still red" streams dictation_inside_verdict 'live_mac_loses; echo true >> mute-inside.txt'
+s5_case 1 "#1630: AC-14: the dictated words in the user's file are still red" streams dictation_inside_verdict 'live_mac_loses; live_side 000000000000000000000000000000000 011111111111111111111111111111110 > me.json'
 s5_case 0 "1293 AC-14: a dictation in the middle" streams dictation_inside_verdict
 s5_case 3 "1293 AC-14: a Mac that is never muted is not measured" streams dictation_inside_verdict 'sed -i.b s/true/false/ mute-without.txt'
 s5_case 1 "1293 AC-14: a dictation that was not pasted is red" streams dictation_inside_verdict 'echo copied > dictated.txt'
@@ -2488,6 +2517,45 @@ PY
     && : > "$d/bad.wav" && ! python3 -I "$root/rig/live/tones.py" "$d/bad.wav" 440 2> /dev/null
 )
 expect 0 "#1630: a file's tones, by the second, and what is none of them" tones_tool
+# lost_tool <want> <HyperMe's sound> <the other's>: what lost.py says of two recordings of 10 s, of which the
+# other's began half a second later. Each is given as the stretches of the call that it has, in the call's seconds.
+lost_tool() {
+  local d="$scratch/lost-tool"
+  mkdir -p "$d"
+  python3 -I - "$d" "$2" "$3" << 'PY'
+import array, math, sys, wave
+def write(name, rate, begins, has):
+    has = [tuple(map(float, x.split("-"))) for x in has.split()]
+    def at(t):
+        return 3000 * math.cos(2 * math.pi * 440 * t) if any(a <= t < b for a, b in has) else 0
+    with wave.open(f"{sys.argv[1]}/{name}.wav", "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
+        w.writeframes(array.array("h", (int(at(begins + i / rate)) for i in range(int(rate * (10 if begins == 0 else 11))))).tobytes())
+write("them", 16000, 0, sys.argv[2])
+write("heard", 48000, .5, sys.argv[3])
+PY
+  # The meeting began at 1000 s of the wall clock, which is 900 s ahead of the other.
+  [ "$(python3 -I "$root/rig/live/lost.py" both "$d/them.wav" 1000000 "$d/heard.wav" 100.5 900 | jq -c .both)" = "$1" ]
+}
+expect 0 "#1630: both lost it at once" lost_tool true "0.1-5" "0.1-5"
+expect 0 "#1630: a moment of sound after the break is not its return" lost_tool true "0.1-4.8 4.97-4.98" "0.1-4.8"
+expect 0 "#1630: HyperMe alone lost it" lost_tool false "0.1-5" "0.1-20"
+expect 0 "#1630: the other alone lost it" lost_tool false "0.1-20" "0.1-5"
+expect 0 "#1630: the other lost it a second later" lost_tool false "0.1-5" "0.1-6"
+expect 0 "#1630: the other had it again" lost_tool false "0.1-5" "0.1-5 7-20"
+expect 0 "#1630: HyperMe had it again" lost_tool false "0.1-5 7-20" "0.1-5"
+expect 0 "#1630: a call that hangs up at the end is no loss" lost_tool false "0.1-8.5" "0.1-8.5"
+expect 0 "#1630: two files that never had any sound" lost_tool false "" ""
+whole_tool() { # <want> <sound>
+  lost_tool false "$2" "" || return 1
+  [ "$(python3 -I "$root/rig/live/lost.py" whole "$scratch/lost-tool/them.wav" | jq -c '[.whole, (.silent | length)]')" = "$1" ]
+}
+expect 0 "#1630: a recording with its sound from start to end" whole_tool "[true,0]" "0.5-9.5"
+expect 0 "#1630: one with a hole of 200 ms" whole_tool "[false,1]" "0.5-5 5.2-9.5"
+expect 0 "#1630: one that lost it for good" whole_tool "[false,1]" "0.5-5"
+expect 0 "#1630: one with nothing in it" whole_tool "[false,1]" ""
+lost_unread() { : > "$scratch/lost-tool/bad.wav"; ! python3 -I "$root/rig/live/lost.py" whole "$scratch/lost-tool/bad.wav" 2> /dev/null; }
+expect 0 "#1630: a file that cannot be read says nothing" lost_unread
 s5_case 0 "1293 AC-5: the sign and the icon are red over the fixture and in full screen" meetsign recording_sign_verdict
 s5_case 3 "1293 AC-5: an app that did not start is not measured" meetsign recording_sign_verdict 'rm started'
 s5_case 1 "1293 AC-5: a Hyper that shows is red" meetsign recording_sign_verdict 'rm hyper'
@@ -3690,6 +3758,14 @@ printf '# live\nok one\nok one\nnot ok two\nnot ok soak\n# exit 1\n' > "$scratch
 printf '# live\nnot ok one\nok two # SKIP not measured: x\nok soak # SKIP y\n# exit 1\n' > "$scratch/m6.tap"
 merged_strict() { [ "$(merge_reports "$scratch/checks-m.txt" "$scratch/m5.tap" "$scratch/m6.tap" | tr '\n' '|')" = "# live|not ok one|not ok two|not ok soak|# exit 1|" ]; }
 printf '# live\nok one\nok two\nok soak # SKIP not measured: 12 of 30 dictations traced\n# exit 1\n' > "$scratch/m7.tap"
+merged_unmeasured() { # <first> <retry> <wanted line>: of a check that a Mac could not measure at one of the two (#1630)
+  echo live::one > "$scratch/checks-u.txt"
+  echo "$1" > "$scratch/mu1.tap"
+  echo "$2" > "$scratch/mu2.tap"
+  [ "$(merge_reports "$scratch/checks-u.txt" "$scratch/mu1.tap" "$scratch/mu2.tap" | tr '\n' '|')" = "# live|$3|# exit 1|" ]
+}
+expect 0 "#1630: not measured, then red on the retry, is red" merged_unmeasured "ok one # SKIP not measured" "not ok one" "not ok one"
+expect 0 "#1630: not measured on both tries is not green" merged_unmeasured "ok one # SKIP not measured" "ok one # SKIP not measured" "ok one # SKIP not measured"
 merged_reason() { merge_reports "$scratch/checks-m.txt" "$scratch/m7.tap" "$scratch/m2.tap" | grep -qx "ok soak # SKIP not measured: 12 of 30 dictations traced"; }
 expect 0 "AC-8b-1: a soak not measured at the first try keeps its own reason after the retry" merged_reason
 expect 0 "R-10: a duplicated first ok is not taken, and a red first is not turned into a skip by the retry (review 1 of PR 962)" merged_strict
