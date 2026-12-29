@@ -543,10 +543,6 @@ const SELECTION_LEFT_OUT: &str = "Selected text not used. To use it, say \u{201c
 /// The day of a to-do is the model's, from words beside those it gave (spec 27, R-11).
 const WORKED_OUT: &str = "Hyper worked out this day. Check it.";
 
-fn is_worked_out(plan: &Plan, dates: &[hyperme_core::commands::dates::CheckedDate]) -> bool {
-    plan.sets_a_day() && dates.iter().any(|date| date.worked_out)
-}
-
 /// Says on the command's first card that its day is the model's, or that the selected text was left
 /// out. A card with a quiet line of its own keeps it; the command's steps say it in every case.
 fn say_left_out(card: &mut CommandView, said: &Said) {
@@ -1472,7 +1468,7 @@ async fn act_on(app: &AppHandle, acting: Acting<'_>) -> Found {
                 task_actions::plan(&call, &dates, &open, &heard)
             };
             let mut said = said;
-            if plan.as_ref().is_ok_and(|plan| is_worked_out(plan, &dates)) {
+            if plan.as_ref().is_ok_and(|plan| plan.worked_out) {
                 said.steps.push(WORKED_OUT.to_owned());
             }
             match plan {
@@ -1817,7 +1813,7 @@ pub(crate) async fn add_own_words(app: &impl TaskWrites, said: &Said) -> Result<
         task_actions::plan(&call, &dates, &[], &heard).map_err(|_| nothing())?
     };
     plan.questions.clear();
-    let worked_out = is_worked_out(&plan, &dates);
+    let worked_out = plan.worked_out;
     let lines = describe(&plan.change, &[]);
     let (now_ms, today) = self::now(&rules);
     let applied = apply(&store, plan, now_ms, today, &rules).await?;
@@ -4143,6 +4139,7 @@ pub(crate) mod tests {
         use hyperme_core::commands::task_actions::AddTask;
         let (_, today) = now(&hyperme_core::tasks::DayRules::default());
         Plan {
+            worked_out: false,
             change: Change::Add(vec![AddTask {
                 title: title.to_owned(),
                 notes: None,
@@ -4186,6 +4183,7 @@ pub(crate) mod tests {
         assert!(open.is_empty(), "the undone add is gone");
 
         let missing = Plan {
+            worked_out: false,
             change: Change::Finish {
                 task: Pick::Task(9_999),
                 how: hyperme_core::tasks::Finish::Done,
@@ -4312,6 +4310,7 @@ pub(crate) mod tests {
         let id = tauri::async_runtime::block_on(app.store.open()).unwrap()[0].id;
         assert_eq!(*app.wrote.lock().unwrap(), [id]);
         let finish = Plan {
+            worked_out: false,
             change: Change::Finish {
                 task: Pick::Task(id),
                 how: hyperme_core::tasks::Finish::Done,
@@ -4404,6 +4403,7 @@ pub(crate) mod tests {
 
     fn which_report() -> Plan {
         Plan {
+            worked_out: false,
             change: Change::Finish {
                 task: Pick::Asked,
                 how: hyperme_core::tasks::Finish::Done,

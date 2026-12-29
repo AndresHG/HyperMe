@@ -3037,6 +3037,7 @@ fn a_task_added_with_no_morning_card_is_new_until_undone() {
     };
     assert!(!has_new());
     let plan = Plan {
+        worked_out: false,
         change: Change::Add(vec![AddTask {
             title: "Check the mark".into(),
             notes: None,
