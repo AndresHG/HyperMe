@@ -64,7 +64,9 @@ fn is_separator(c: char) -> bool {
 pub fn route(transcript: &str, command_key: bool, selection: bool) -> Route {
     let text = match after_name(transcript) {
         Some(rest) => rest,
-        None if command_key => transcript.trim(),
+        None if command_key => transcript[after_please(transcript, 0)..]
+            .trim_start_matches(is_separator)
+            .trim_end(),
         None => return Route::Dictation,
     };
     // Nothing asked for (the name alone, or the key over silence): paste what was said, so
@@ -166,7 +168,8 @@ fn after_me(text: &str, from: usize) -> usize {
     }
 }
 
-/// Skips a "please" or "por favor" right after the name ("Hyper por favor, apunta leche").
+/// Skips a "please" or "por favor" right after the name ("Hyper por favor, apunta leche"), or first
+/// with the command key.
 fn after_please(text: &str, from: usize) -> usize {
     let word_at = |from| next_word(text, from).map(|(s, e)| (key(&text[s..e]), e));
     match word_at(from) {

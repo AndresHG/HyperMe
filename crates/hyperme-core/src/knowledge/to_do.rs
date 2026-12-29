@@ -67,17 +67,20 @@ const OWED: [&str; 32] = [
 ];
 
 /// Guesses that start as [`OWED`] does: "I must have left the badge", "debo haberme equivocado". How the
-/// words start, so "debo decirle" is none.
+/// words start, so "debo decirle" and "I must verify" are none.
 const GUESSED: [&str; 8] = [
     "i must have",
     "we must have",
-    "i must ve",
-    "we must ve",
+    "i must ve ",
+    "we must ve ",
     "debo haber",
     "debemos haber",
     "debo de ",
     "debemos de ",
 ];
+
+/// What the user or "we" did starts with one of these: "hoy he hablado con Ana", "today I had to wait".
+const PAST: [&str; 7] = ["he", "hemos", "tuve", "tuvimos", "had", "was", "were"];
 
 /// Said before a day that is a deadline: "antes del viernes tengo que mandarlo".
 const BEFORE: [&str; 6] = ["antes", "de", "del", "para", "before", "by"];
@@ -112,13 +115,28 @@ pub fn is_to_do(said: &str, today: Date, told: Option<&Told>) -> bool {
     })
 }
 
-/// Whether the day the model gave as the one it is true from is from today on. A fact with no day has
-/// today's, so today counts only when it was said.
+/// Whether the day a fact is true from is ahead. A fact with no day has today's, so today counts only
+/// when it was said, and not of something plainly past. What is left may be past ("today I signed"):
+/// a to-do too many costs less than one lost.
 fn starts_ahead(told: &Told, own: &str, today: Date) -> bool {
-    let today = today.to_string();
+    let day = today.to_string();
     let from = told.fact.dates.as_deref().unwrap_or_default();
     let says_today = || words(own).iter().any(|w| w == "hoy" || w == "today");
-    from > today.as_str() || (from == today && says_today())
+    from > day.as_str() || (from == day && says_today() && !is_past(own, today))
+}
+
+/// "Hoy le he dicho que sí", "I had to wait today": by the first word that is no pronoun.
+fn is_past(own: &str, today: Date) -> bool {
+    after_a_day(own, today).any(|rest| {
+        let said = words(&rest.join(" "));
+        let pronoun = |w: &&String| {
+            WITH_VERB.contains(&w.as_str()) || matches!(w.as_str(), "yo" | "i" | "we")
+        };
+        let mut verbs = said.iter().skip_while(pronoun).map(String::as_str);
+        // "He quedado con Ana", "he de llamar": still to come.
+        verbs.next().is_some_and(|verb| PAST.contains(&verb))
+            && !matches!(verbs.next(), Some("quedado" | "comprometido" | "de"))
+    })
 }
 
 /// "I have to renew the insurance", "mañana me toca abrir".

@@ -17,7 +17,7 @@ enum Is {
 use Is::{FactAs, ToDo, ToDoAs};
 
 /// Said on Thursday 24 December 2026.
-const EXAMPLES: [(&str, Is); 62] = [
+const EXAMPLES: [(&str, Is); 71] = [
     // Something to do.
     ("recuerda llamar a Ana", ToDo),
     ("Recuerda: enviar la factura el jueves.", ToDo),
@@ -95,6 +95,10 @@ const EXAMPLES: [(&str, Is); 62] = [
         ToDoAs("Luis", "commitment", ""),
     ),
     ("recuerda antes del viernes llamar a Luis", ToDo),
+    (
+        "remember that I must verify the invoice with Kim",
+        ToDoAs("Kim", "event", ""),
+    ),
     // The day of it given as the one it is true from.
     (
         "recuerda que el lunes abro yo la tienda",
@@ -107,6 +111,14 @@ const EXAMPLES: [(&str, Is); 62] = [
     (
         "recuerda que debo decirle a Ana que no voy",
         ToDoAs("Ana", "event", ""),
+    ),
+    (
+        "recuerda que hoy he quedado con Ana a las ocho",
+        ToDoAs("me", "event", "since hoy=2026-12-24"),
+    ),
+    (
+        "recuerda que hoy he de llamar a Ana",
+        ToDoAs("me", "event", ""),
     ),
     // The rest is a fact: how somebody is, what somebody else will do, what is past.
     (
@@ -184,6 +196,30 @@ const EXAMPLES: [(&str, Is); 62] = [
     (
         "recuerda que debo de tener la llave en casa de Ana",
         FactAs("me", "status", ""),
+    ),
+    (
+        "recuerda que Ana tiene que viajar los lunes",
+        FactAs("Ana", "commitment", ""),
+    ),
+    (
+        "recuerda que tuve que cambiar de proveedor",
+        FactAs("me", "event", ""),
+    ),
+    (
+        "recuerda que hoy tuve que cambiar de proveedor",
+        FactAs("me", "event", "since hoy=2026-12-24"),
+    ),
+    (
+        "recuerda que hoy le he dicho que sí a Ana",
+        FactAs("me", "event", ""),
+    ),
+    (
+        "remember that today I had to change supplier",
+        FactAs("me", "event", ""),
+    ),
+    (
+        "remember that Kim says we had to change supplier",
+        FactAs("Kim", "status", ""),
     ),
     (
         "remember that Kim owes me an answer",
