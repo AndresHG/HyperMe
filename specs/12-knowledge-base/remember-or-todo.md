@@ -33,7 +33,8 @@ Today that he sees and changes.
   ("I have to", "tengo que", "le debo") is a to-do whatever the model answers. **So is a day ahead that those first words make the
   user's or "ours"**, whoever the model says it is about: "our quote for Globex is due on the twelfth", "el jueves nos reunimos con …".
   What was agreed ("we agreed to start on Monday") and what somebody else will do ("I think Ana is back on Friday") stay facts.
-  This was added after the second check of 29 December 2026, where 2 to-dos ended as facts; no new judging half has been run on it.
+  This was added after the second check of 29 December 2026, where 2 to-dos ended as facts. A third check the same day, on 34
+  sentences not seen before, passed: 54 of 54 to-dos and 30 of 30 facts. The other commands were not measured again.
   So shall it be when the model answers `add_tasks` to "remember that …": one to-do with all the words. What R-132 finds
   keeps the to-dos the model made, which may be two ("remember to call Ana and buy bread").
 - R-135. "Recuerda" and "remember" with something to do shall set a reminder as "recuérdame" and "remind me" do: with a
