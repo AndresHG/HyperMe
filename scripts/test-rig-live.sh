@@ -2027,8 +2027,19 @@ says_other_openings() { # <verdict> <folder kind>
 says_other_openings own_file_verdict streams
 says_other_openings dictation_inside_verdict streams
 says_other_openings lost_sound_verdict realfreeze
-two_clocks() { local a b; read -r a b < <(live_clock) && python3 -I -c 'import sys, time; a, b = map(float, sys.argv[1:]); sys.exit(not (abs(time.time() - a - time.clock_gettime(time.CLOCK_UPTIME_RAW)) < 5 and abs(time.time() - b - time.clock_gettime(time.CLOCK_MONOTONIC_RAW)) < 5))' "$a" "$b"; }
-expect 0 "#1630: the witness's clock first, then the one of HyperMe's log" two_clocks
+# Made-up clocks, 4000 s apart: the two names are macOS's, and a Mac that never slept has both the same.
+made_up_clocks() {
+  local a b
+  # shellcheck disable=SC2032 # only live_clock calls it here
+  python3() { command python3 -I -c 'import sys, time; time.CLOCK_UPTIME_RAW, time.CLOCK_MONOTONIC_RAW = "up", "mono"; time.clock_gettime = {"up": 1000.0, "mono": 5000.0}.__getitem__; exec(sys.argv[1])' "${@: -1}"; }
+  read -r a b < <(live_clock); unset -f python3
+  python3 -I -c 'import sys, time; a, b = map(float, sys.argv[1:]); sys.exit(not (abs(time.time() - a - 1000) < 5 and abs(time.time() - b - 5000) < 5))' "$a" "$b"
+}
+expect 0 "#1630: the witness's clock first, then the one of HyperMe's log" made_up_clocks
+if [ "$(uname)" = Darwin ]; then # the real ones exist only there, as the live run does
+  two_clocks() { local a b; read -r a b < <(live_clock) && python3 -I -c 'import sys, time; a, b = map(float, sys.argv[1:]); sys.exit(not (abs(time.time() - a - time.clock_gettime(time.CLOCK_UPTIME_RAW)) < 5 and abs(time.time() - b - time.clock_gettime(time.CLOCK_MONOTONIC_RAW)) < 5))' "$a" "$b"; }
+  expect 0 "#1630: and so with the Mac's own clocks" two_clocks
+fi
 says_repaired() { s5_case 0 "$1" streams "$2" 'live_mac_repaired'; grep -q '2 time(s).*12.3-13.1 s, 25.6-26.4 s' "$scratch/s5.out" || fail "$1: it does not say how many"; }
 says_repaired "#1630: AC-35: two repaired deaths pass, and it says how many" own_file_verdict
 says_repaired "#1630: AC-14: two repaired deaths pass, and it says how many" dictation_inside_verdict
