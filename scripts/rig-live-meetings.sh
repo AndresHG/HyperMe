@@ -8,11 +8,12 @@
 #
 # The verdicts read the files of one folder, so scripts/test-rig-live.sh proves each one offline:
 #   nothing_before_yes_verdict, own_file_verdict, dictation_inside_verdict, after_hang_up_verdict,
-#   killed_recording_verdict
+#   killed_recording_verdict, lost_sound_verdict
 #
 # A check whose instrument did not work is not measured (3), which is not green. So is one without its
 # permissions, or with a question of macOS on the screen (scripts/rig-live-bundle.sh). And so is what needs the
-# call's sound when the Mac itself lost it (live_mac_lost_it).
+# call's sound when the Mac itself lost it for good with no break of all sound before (live_mac_lost_it). Beside
+# such a break HyperMe has to have it back (rig/live/lost.py): that passes, and says how often.
 # shellcheck source=scripts/rig-live-bundle.sh
 . "$root/scripts/rig-live-bundle.sh"
 
@@ -53,6 +54,15 @@ live_mac_lost_it() {
 live_until_lost() { [[ "${1:0:$2}" =~ ^0{0,3}1+$ ]]; }
 # live_without_break <digits> <second>: the digits without what is heard in that second and the one on each side.
 live_without_break() { awk -v s="$1" -v at="$2" 'BEGIN { for (i = 1; i <= length(s); i++) printf "%s", (i >= at && i <= at + 2 ? "0" : substr(s, i, 1)); print "" }'; }
+# live_wrong <folder>: what lost.py found wrong with the call's file, in samples; without its answer that is wrong.
+live_wrong() { jq -er '.wrong | arrays | if length > 0 then join("; ") else "" end' "$1/lost.json" 2> /dev/null || echo "nobody could say what was lost of the call's sound"; }
+# live_repaired <folder> <digits> <digit>: the digits with that one in each second a repaired death touched, whose
+# sound lost.py judged in samples. Without its answer they are as they were.
+live_repaired() {
+  awk -v s="$2" -v d="$3" -v at=" $(jq -r '(.seconds // []) | join(" ")' "$1/lost.json" 2> /dev/null) " \
+    'BEGIN { for (i = 1; i <= length(s); i++) printf "%s", (index(at, " " (i - 1) " ") ? d : substr(s, i, 1)); print "" }'
+}
+live_say_repaired() { jq -r '.repaired // [] | select(length > 0) | "the Mac took the call\u0027s sound from every recording \(length) time(s), and HyperMe had it back: missing \(map("\(.[0])-\(.[1]) s") | join(", "))"' "$1/lost.json" 2> /dev/null; }
 live_say_lost() { echo "not measured: this Mac stopped giving the call's sound to every recording at once, so nothing after it is proven: $(tr -d '\n' < "$1/lost.json")"; }
 # live_recorded <folder>: whether the recording itself worked, without which nothing is proven by an absence.
 # Every verdict asks it first.
@@ -92,7 +102,13 @@ own_file_verdict() {
   local d=$1 lost why
   live_recorded "$d" || return $?
   [ -e "$d/own-sound" ] || { echo "not measured: the witness saw no sound of HyperMe's own, so its absence proves nothing"; return 3; }
-  why=$(own_file_faults "$d") && return 0
+  why=$(live_wrong "$d")
+  if [ -n "$why" ]; then
+    echo "them: $why"
+    own_file_faults "$d"
+    return 1
+  fi
+  if why=$(own_file_faults "$d"); then live_say_repaired "$d"; return 0; fi
   # Everything it says must come from that one moment; then nothing is proven, and nothing is red.
   if lost=$(live_mac_lost_it "$d") && own_file_faults "$d" "$lost" > /dev/null; then live_say_lost "$d"; return 3; fi
   echo "$why"
@@ -100,18 +116,22 @@ own_file_verdict() {
 }
 # own_file_faults <folder> [second at which the Mac lost the call's sound]: what is wrong with the two files.
 # With that second, the call's side is asked for its tone until then alone, and the break of all sound just
-# there may be heard as neither tone.
+# there may be heard as neither tone. So may each break after which HyperMe had it back, in both files.
 own_file_faults() {
-  local d=$1 lost=${2:-} bad=0 n own not got
+  local d=$1 lost=${2:-} bad=0 n own not got at
   for n in me them; do
     if [ "$n" = me ]; then own=$LIVE_ME not=$LIVE_THEM; else own=$LIVE_THEM not=$LIVE_ME; fi
     got=$(live_tone "$d/$n.json" "$own")
+    if [ "$n" = them ]; then got=$(live_repaired "$d" "$got" 1); fi
     if [ "$n" = them ] && [ -n "$lost" ]; then
       live_until_lost "$got" "$lost" || { echo "$n: its own tone is not there until it was lost: '$got'"; bad=1; }
     elif ! [[ "$got" =~ ^0{0,3}1.*10{0,2}$ ]]; then echo "$n: its own tone is not there from start to end: '$got'"; bad=1; fi
     for not in "$not" other; do
       got=$(live_tone "$d/$n.json" "$not")
       if [ "$not" = other ] && [ -n "$lost" ]; then got=$(live_without_break "$got" "$lost"); fi
+      if [ "$n" = them ]; then got=$(live_repaired "$d" "$got" 0); elif [ "$not" = other ]; then
+        for at in $(jq -r '.repaired // [] | .[][0] | floor' "$d/lost.json" 2> /dev/null); do got=$(live_without_break "$got" "$at"); done
+      fi
       # The first and the last second may be cut in the middle of the tone.
       if ! [[ "$got" =~ ^[01]{0,3}0{10,}[01]{0,2}$ ]]; then
         # A dictation's edges are such cuts too: single seconds, in the user's own side only.
@@ -138,12 +158,44 @@ dictation_inside_verdict() {
   fi
   got=$(live_tone "$d/me.json" "$LIVE_ME")
   if ! [[ "$got" =~ ^0{0,3}1{5,}0{4,9}1{3,}0{0,2}$ ]]; then echo "the user's side does not leave out the dictation, and that alone: '$got'"; bad=1; fi
-  got=$(live_tone "$d/them.json" "$LIVE_THEM")
+  got=$(live_wrong "$d")
+  if [ -n "$got" ]; then echo "the call's side did not go on through it: $got"; return 1; fi
+  got=$(live_repaired "$d" "$(live_tone "$d/them.json" "$LIVE_THEM")" 1)
   if ! [[ "$got" =~ ^0{0,3}1{14,}0{0,2}$ ]]; then
     # Only this part needs the call's sound: any other fault is red, whatever the Mac did.
     if [ "$bad" = 0 ] && lost=$(live_mac_lost_it "$d") && live_until_lost "$got" "$lost"; then live_say_lost "$d"; return 3; fi
     echo "the call's side did not go on through it: '$got'"
     bad=1
+  fi
+  if [ "$bad" = 0 ]; then live_say_repaired "$d"; fi
+  return "$bad"
+}
+
+# AC-36 (R-30): all sound of the Mac held for 0.2 s, which kills every recording of a program's sound: HyperMe has
+# the call's back within 2 s, by opening its own again, and the microphone's goes on whole; the sign stays, and
+# macOS asks nothing. Nobody else records, so only HyperMe's own opening can have brought it back.
+lost_sound_verdict() {
+  local d=$1 bad=0 got why
+  live_recorded "$d" || return $?
+  if ! grep -qxE '[0-9.]+ [0-9.]+' "$d/held.txt" 2> /dev/null; then echo "not measured: the Mac's sound was not held: '$(head -c 200 "$d/held.txt" 2> /dev/null)'"; return 3; fi
+  got=$(cat "$d/lost.json" 2> /dev/null)
+  if ! jq -e '(.bit | type) == "boolean" and (.swaps | type) == "number" and (.wrong | type) == "array"' <<< "$got" > /dev/null 2>&1; then
+    echo "nobody could say what was lost: '${got:0:200}'"
+    return 1
+  fi
+  why=$(jq -r '.wrong | join("; ")' <<< "$got")
+  if [ -n "$why" ]; then echo "$why"; bad=1; fi
+  if jq -e '.bit and .swaps == 0' <<< "$got" > /dev/null; then echo "the call's sound was lost, and HyperMe's log has no opening again"; bad=1; fi
+  if [ "$(grep -cx yes "$d/sign.txt" 2> /dev/null)" -lt 5 ] 2> /dev/null || grep -qvx yes "$d/sign.txt"; then
+    echo "the sign did not stay, or was not looked at: $(tr '\n' ' ' < "$d/sign.txt" 2> /dev/null)"
+    bad=1
+  fi
+  if grep -q 'macOS asks' "$d/asked.txt" 2> /dev/null; then echo "after it, $(cat "$d/asked.txt")"; bad=1; fi
+  jq -e '.recording == true and .meeting != null' "$d/after.json" > /dev/null 2>&1 || { echo "it does not record any more: '$(head -c 200 "$d/after.json" 2> /dev/null)'"; bad=1; }
+  if [ "$bad" = 0 ]; then
+    if ! grep -qx 'after none' "$d/asked.txt" 2> /dev/null; then echo "not measured: nobody could see whether macOS asked something after it: '$(cat "$d/asked.txt" 2> /dev/null)'"; return 3; fi
+    if ! jq -e .bit <<< "$got" > /dev/null; then echo "not measured: the Mac's sound was held, and no recording was lost by it: ${got:0:300}"; return 3; fi
+    jq -r '"the call\u0027s sound was away \(.back) s; HyperMe opened its recording again \(.swaps) time(s)"' <<< "$got"
   fi
   return "$bad"
 }
@@ -277,11 +329,21 @@ live_stretch() {
   python3 -I "$root/rig/live/streams.py" "$live_dir/witness.jsonl" "$pid" "$2" "${3:-$(live_now)}" > "$live_dir/$1.json" 2>> "$live_dir/tools.txt"
 }
 live_tones() { python3 -I "$root/rig/live/tones.py" "$1" "$LIVE_ME" "$LIVE_THEM" "$LIVE_ME_LATE" "$LIVE_THEM_LATE" 2>> "$live_dir/tools.txt"; }
-# live_lost <the call's file>: whether the Mac lost the call's sound for the other program too, at the same instant.
+# live_clock: how far the wall clock is ahead of the witness's.
+live_clock() { python3 -I -c 'import time; print(time.time() - time.clock_gettime(time.CLOCK_UPTIME_RAW))'; }
+# live_lost <the call's file>: what is missing in it, and whose fault that is, by the other program and HyperMe's log.
 live_lost() {
-  python3 -I "$root/rig/live/lost.py" both "$1" "$(head -1 "$live_dir/started-ms")" "$live_dir/heard/system.wav" \
-    "$(jq -r 'select(.ev == "tap_first") | .t' "$live_dir/heard.jsonl")" \
-    "$(python3 -I -c 'import time; print(time.time() - time.clock_gettime(time.CLOCK_UPTIME_RAW))')" 2>> "$live_dir/tools.txt"
+  python3 -I "$root/rig/live/lost.py" call "$1" "$(head -1 "$live_dir/started-ms")" "$live_dir/heard/system.wav" \
+    "$live_dir/heard.jsonl" "$live_dir/logs/warnings.log" "$(live_clock | tee "$live_dir/clock.txt")" "$LIVE_THEM" 2>> "$live_dir/tools.txt"
+}
+# live_freeze <seconds>: holds all sound of this Mac. Only on a GitHub-hosted Mac, which is asked right here and
+# again by freeze.py; NEVER on a person's. Prints when it began and ended, by the witness's clock.
+live_freeze() {
+  live_hosted || { echo "REFUSED: the sound is held only on a GitHub-hosted Mac"; return 2; }
+  sudo python3 -I "$root/rig/live/freeze.py" "$1" 2>&1 && return 0
+  # Whatever became of it, the Mac has its sound again.
+  sudo killall -CONT coreaudiod 2>&1
+  return 1
 }
 # live_last_second <name>: what was open in the second that ends now.
 live_last_second() {
@@ -520,6 +582,46 @@ meetings_with_real_streams() {
     say "#   real streams: $(live_not_started)"
   fi
   live_look end
+  stop
+  live_end
+}
+
+# meeting_gets_its_sound_back: AC-36, about two and a half minutes. A recording of its own, after the others: what
+# holding the sound does to a Mac may last. From then on nobody but HyperMe opens a recording, since any new
+# one may bring the old ones back (run 52475521136): no live_beside here, and the call and the voice go on.
+meeting_gets_its_sound_back() {
+  local from id n
+  start_wanted real-freeze || return 0
+  live_begin real-freeze 300 || return
+  if HYPERME_NO_WALKTHROUGH=1 start_app real-freeze "$(live_scenario)"; then
+    sleep "$SETTLED_S"
+    live_speak "$LIVE_ME"
+    live_call_on
+    sleep 1
+    from=$(live_now)
+    if live_yes; then
+      echo yes > "$live_dir/started"
+      id=$(meet_now .meeting)
+      sleep 10
+      # The run had its permissions until here. What macOS asks after it is HyperMe's own doing.
+      live_look end
+      live_freeze 0.2 > "$live_dir/held.txt"
+      for n in 1 2 3 4 5 6 7 8 9 10; do
+        sleep 1
+        if meet_sign_up; then echo yes; else echo "no, at $n s"; fi
+      done > "$live_dir/sign.txt"
+      meet_keep "$live_dir" after
+      live_stretch recording "$from"
+      live_look after "$live_dir/asked.txt"
+      live_call_off
+      until_n 45 meet_is '.recording == false and .meeting == null' || say "#   real freeze: the meeting did not close"
+      # shellcheck disable=SC2046 # two moments
+      python3 -I "$root/rig/live/lost.py" frozen "$(meet_folder "$id")/them.wav" "$(meet_folder "$id")/me.wav" "$(head -1 "$live_dir/started-ms")" \
+        "$live_dir/logs/warnings.log" "$(live_clock | tee "$live_dir/clock.txt")" $(cat "$live_dir/held.txt") "$LIVE_THEM" "$LIVE_ME" > "$live_dir/lost.json" 2>> "$live_dir/tools.txt"
+    fi
+  else
+    say "#   real freeze: $(live_not_started)"
+  fi
   stop
   live_end
 }

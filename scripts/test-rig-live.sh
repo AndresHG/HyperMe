@@ -1701,7 +1701,15 @@ live_mac_loses() {
       | sed 's/"other":"0*"/"other":"000000000000100000000000000000000"/' > "$n.json"
   done
   sed -i.b 's/"other":"0*"/"other":"000000000000110000000000000000000"/' me.json
-  if [ $# = 0 ]; then echo '{"both": true, "them": 12.3, "heard": 12.1}'; else echo '{"both": false, "them": 12.3}'; fi > lost.json
+  if [ $# = 0 ]; then echo '{"both": true, "them": 12.3, "heard": 12.1, "wrong": []}'; else echo '{"both": false, "them": 12.3, "wrong": []}'; fi > lost.json
+}
+# live_mac_repaired: in a good folder, a break at 12.3 s and one at 25.6 s, after which HyperMe had the call's sound
+# back: a digit missing in its file, and the breaks heard as neither tone in both, beside a dictation's edge.
+live_mac_repaired() {
+  live_side 001111111111011111111111111111110 000000000000000000000000000000000 \
+    | sed 's/"other":"0*"/"other":"000000000000110000000000011000000"/' > them.json
+  sed -i.b 's/"other":"0*"/"other":"000000000000100000100000010000000"/' me.json
+  echo '{"both": false, "wrong": [], "repaired": [[12.3, 13.1], [25.6, 26.4]], "seconds": [12, 13, 25, 26]}' > lost.json
 }
 good_folder() {
   local d=$2 n
@@ -1724,6 +1732,15 @@ good_folder() {
       echo '{"state":"Closing","card":"CallEnded","recording":true,"open":true,"asked":6}' | tee "$d/ended-before.json" > "$d/ended-after.json"
       printf 'keydown code=36\nkeydown code=53\n' > "$d/ended-keys.txt"
       echo '{"state":"Idle","card":null,"recording":false,"open":false,"meeting":null}' > "$d/ended-closed.json" ;;
+    realfreeze)
+      live_folder "$d"; echo yes > "$d/started"
+      echo '{"open": 22.1, "others": ["com.brave.Browser"]}' > "$d/recording.json"
+      echo "1500.100 1500.305" > "$d/held.txt"
+      for n in 1 2 3 4 5 6 7 8 9 10; do echo yes; done > "$d/sign.txt"
+      echo "after none" > "$d/asked.txt"
+      echo '{"recording":true,"meeting":"1"}' > "$d/after.json"
+      echo '{"bit": true, "swaps": 1, "back": 0.71, "holes": [[10.2, 10.9]], "wrong": []}' > "$d/lost.json"
+      ;;
     streams)
       live_folder "$d"; echo yes > "$d/started"
       : > "$d/own-sound"; : > "$d/ended-card"; : > "$d/started-again"
@@ -1734,7 +1751,7 @@ good_folder() {
       echo 33.4 > "$d/yes-to-end"
       live_side 000000000000000000000000000000000 011111111111000000111111111111110 > "$d/me.json"
       live_side 001111111111111111111111111111110 000000000000000000000000000000000 | tee "$d/heard.json" > "$d/them.json"
-      echo '{"both": false, "why": "none was lost"}' > "$d/lost.json"
+      echo '{"both": false, "why": "none was lost", "repaired": [], "seconds": [], "wrong": []}' > "$d/lost.json"
       printf 'false\ntrue\ntrue\nfalse\n' > "$d/mute-without.txt"
       for n in 1 2 3 4 5 6; do echo false; done > "$d/mute-inside.txt"
       echo pasted > "$d/dictated.txt"
@@ -1963,6 +1980,7 @@ streams own_file_verdict
 streams dictation_inside_verdict
 streams after_hang_up_verdict
 streams killed_recording_verdict
+realfreeze lost_sound_verdict
 reallock lock_ends_verdict
 realbudgets meeting_budgets_verdict
 LIST
@@ -1999,6 +2017,34 @@ s5_case 1 "#1630: AC-35: the user's tone in the call's file is still red" stream
 s5_case 1 "#1630: AC-35: the call's tone in the user's file is still red" streams own_file_verdict 'live_mac_loses; sed -i.b "s/\"440\":\"000000/\"440\":\"000011/" me.json'
 s5_case 1 "#1630: AC-35: a strange sound far from the break is still red" streams own_file_verdict 'live_mac_loses; sed -i.b "s/\"other\":\"[01]*\"/\"other\":\"000000011000000000000000000000000\"/" them.json'
 s5_case 1 "#1630: AC-35: a user's file with nothing in it is still red" streams own_file_verdict 'live_mac_loses; live_side 000000000000000000000000000000000 000000000000000000000000000000000 > me.json'
+# Lost beside a break of all sound, and HyperMe had it back.
+says_repaired() { s5_case 0 "$1" streams "$2" 'live_mac_repaired'; grep -q '2 time(s).*12.3-13.1 s, 25.6-26.4 s' "$scratch/s5.out" || fail "$1: it does not say how many"; }
+says_repaired "#1630: AC-35: two repaired deaths pass, and it says how many" own_file_verdict
+says_repaired "#1630: AC-14: two repaired deaths pass, and it says how many" dictation_inside_verdict
+for verdict in own_file_verdict dictation_inside_verdict; do
+  s5_case 1 "#1630: what the samples have wrong is red, whatever the digits say ($verdict)" streams "$verdict" 'sed -i.b "s/\"wrong\": \[\]/\"wrong\": [\"x\"]/" lost.json'
+  s5_case 1 "#1630: it is red beside a repaired death too ($verdict)" streams "$verdict" 'live_mac_repaired; sed -i.b "s/\"wrong\": \[\]/\"wrong\": [\"x\"]/" lost.json'
+  s5_case 1 "#1630: a sound of the call nobody compared is red ($verdict)" streams "$verdict" ': > lost.json'
+  s5_case 1 "#1630: so is an answer with no word of what is wrong ($verdict)" streams "$verdict" 'echo "{\"both\": false}" > lost.json'
+done
+s5_case 1 "#1630: AC-35: the user's tone in the call's file is red beside repaired deaths" streams own_file_verdict 'live_mac_repaired; sed -i.b "s/\"880\":\"000000/\"880\":\"000011/" them.json'
+s5_case 1 "#1630: AC-35: a strange sound far from them is red" streams own_file_verdict 'live_mac_repaired; sed -i.b "s/\"other\":\"0000000/\"other\":\"0000110/" them.json'
+s5_case 1 "#1630: AC-35: and in the user's file" streams own_file_verdict 'live_mac_repaired; sed -i.b "s/\"other\":\"0000000/\"other\":\"0000110/" me.json'
+s5_case 1 "#1630: AC-14: a second missing far from them is red" streams dictation_inside_verdict 'live_mac_repaired; sed -i.b s/00111111/00110111/ them.json'
+s5_case 1 "#1630: AC-14: the user's side is never excused by a repaired death" streams dictation_inside_verdict 'live_mac_repaired; live_side 000000000000000000000000000000000 011111111111000000111111101111110 > me.json'
+# All sound held on purpose.
+s5_case 0 "1293 AC-36: the call's sound is back after the Mac lost it" realfreeze lost_sound_verdict
+s5_case 3 "1293 AC-36: a sound that was not held is not measured" realfreeze lost_sound_verdict 'echo "REFUSED: the sound is held only on a GitHub-hosted Mac" > held.txt'
+s5_case 3 "1293 AC-36: held with nothing lost is not measured" realfreeze lost_sound_verdict 'echo "{\"bit\": false, \"swaps\": 0, \"back\": 0.3, \"wrong\": []}" > lost.json'
+s5_case 1 "1293 AC-36: with nothing lost, a fault is still red" realfreeze lost_sound_verdict 'echo "{\"bit\": false, \"swaps\": 0, \"back\": 0.3, \"wrong\": [\"x\"]}" > lost.json'
+s5_case 1 "1293 AC-36: lost and never back is red" realfreeze lost_sound_verdict 'echo "{\"bit\": true, \"swaps\": 0, \"back\": null, \"wrong\": [\"never came back\"]}" > lost.json'
+s5_case 1 "1293 AC-36: back with no opening again in the log is red" realfreeze lost_sound_verdict 'echo "{\"bit\": true, \"swaps\": 0, \"back\": 0.7, \"wrong\": []}" > lost.json'
+s5_case 1 "1293 AC-36: files that cannot be read are red" realfreeze lost_sound_verdict ': > lost.json'
+s5_case 1 "1293 AC-36: a sign that went is red" realfreeze lost_sound_verdict 'echo "no, at 11 s" >> sign.txt'
+s5_case 1 "1293 AC-36: a sign that was not looked at is red" realfreeze lost_sound_verdict ': > sign.txt'
+s5_case 1 "1293 AC-36: a question of macOS after it is red" realfreeze lost_sound_verdict 'echo "after macOS asks for a permission: 1 questions, 0 warnings" > asked.txt'
+s5_case 3 "1293 AC-36: a screen nobody could read after it is not measured" realfreeze lost_sound_verdict 'rm asked.txt'
+s5_case 1 "1293 AC-36: a meeting that ended by it is red" realfreeze lost_sound_verdict 'echo "{\"recording\":false,\"meeting\":null}" > after.json'
 s5_case 3 "#1630: AC-14: the call's sound lost by both at once is not measured" streams dictation_inside_verdict 'live_mac_loses'
 s5_case 1 "#1630: AC-14: lost by HyperMe alone is red" streams dictation_inside_verdict 'live_mac_loses them'
 s5_case 1 "#1630: AC-14: a hole before it was lost is still red" streams dictation_inside_verdict 'live_mac_loses; sed -i.b s/0011111/0011011/ them.json'
@@ -2419,9 +2465,9 @@ expect 0 "#1630: no function of the meetings' runs is defined twice" names_once
 bundle_alone() {
   [ "$(grep -c 'live_app' "$here/scripts/rig-live.sh")" = 1 ] \
     && [ "$(grep -rlE 'live_(allow|ready) ' "$here/scripts" "$here/rig" "$here/.github" | grep -v test-rig-live.sh | sed 's|.*/||' | sort | tr '\n' ' ')" = "rig-live-bundle.sh rig-live-meetings.sh " ] \
-    && [ "$(grep -c '^ *live_begin ' "$here/scripts/rig-live-meetings.sh")" = 3 ] && ! grep -q 'live_begin' "$here/scripts/rig-live.sh"
+    && [ "$(grep -c '^ *live_begin ' "$here/scripts/rig-live-meetings.sh")" = 4 ] && ! grep -q 'live_begin' "$here/scripts/rig-live.sh"
 }
-expect 0 "#1630: only the three runs of meetings use the bundle" bundle_alone
+expect 0 "#1630: only the four runs of meetings use the bundle" bundle_alone
 # No sound among the evidence: neither the data folder nor a .wav of any run. The one exception, by its whole
 # line, is the busy Mac's comparison (#1293): run by hand, with no meeting, and its files hold only the test's tone.
 # shellcheck disable=SC2016 # the workflow's own line
@@ -2546,6 +2592,164 @@ expect 0 "#1630: the other had it again" lost_tool false "0.1-5" "0.1-5 7-20"
 expect 0 "#1630: HyperMe had it again" lost_tool false "0.1-5 7-20" "0.1-5"
 expect 0 "#1630: a call that hangs up at the end is no loss" lost_tool false "0.1-8.5" "0.1-8.5"
 expect 0 "#1630: two files that never had any sound" lost_tool false "" ""
+# call_tool: what lost.py says of the call's file with the other program's log and HyperMe's, on made-up sound.
+# Everything is in seconds of the meeting, which began at 100 of the capture's clock. `them` and `ear` are the
+# stretches with the tone; `breaks` `<at>:<ms>` are in the other's log, and what its file leaves out; `swaps`
+# `<at>:<ms>:<opened>` in HyperMe's. EAR_HZ is the other's tone. `me` is the microphone's, for `frozen`. <change>: shell run on the files.
+made_up_call() { # <folder> <them> <ear> <breaks> <swaps> [me]
+  mkdir -p "$1"
+  python3 -I - "$@" << 'PY'
+import array, json, math, os, sys, wave
+d, them, ear, breaks, swaps = sys.argv[1:6]
+def spans(text): return [tuple(map(float, x.split("-"))) for x in text.split()]
+def write(name, rate, times, has, hz):
+    has = spans(has)
+    with wave.open(f"{d}/{name}.wav", "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
+        w.writeframes(array.array("h", (int(3000 * math.cos(2 * math.pi * hz * t)) if any(a <= t < b for a, b in has) else 0 for t in times)).tobytes())
+write("them", 16000, [i / 16000 for i in range(16000 * 16)], them, 440)
+write("me", 16000, [i / 16000 for i in range(16000 * 16)], sys.argv[6] if len(sys.argv) > 6 else "0.1-16", 880)
+# The other began half a second later, and its file has no time for a break.
+rate, breaks = 48000, [tuple(map(float, x.split(":"))) for x in breaks.split()]
+times, said = [], [{"ev": "tap_first", "at": 100.5}]
+for i in range(rate * 17):
+    t = .5 + i / rate
+    if all(not at <= t < at + ms / 1000 for at, ms in breaks): times.append(t)
+for at, ms in breaks:
+    said.append({"ev": "break", "at": 100 + at, "ms": ms, "frame": sum(t < at for t in times)})
+said.append({"ev": "breaks", "count": len(breaks), "untimed": 0})
+write("heard", rate, times, ear, int(os.environ.get("EAR_HZ", 440)))
+open(f"{d}/heard.jsonl", "w").write("".join(json.dumps(x) + "\n" for x in said))
+with open(f"{d}/app.log", "w") as f:
+    f.write("1000500\tWARN\thyperme::meeting\tmeeting: something else\n")
+    for x in swaps.split():
+        at, ms, opened = map(float, x.split(":"))
+        f.write(f"1000500\tWARN\thyperme_platform::meeting_capture\tmeeting: the others' recording went silent after a break of {ms:g} ms at {(100 + at) * 1000:.0f}, opened again at {(100 + opened) * 1000:.0f}, {(opened - at) * 1000:.0f} ms not heard\n")
+PY
+}
+call_tool() { # <want: .both, how many repaired, whether something is wrong> <them> <ear> <breaks> <swaps> [change]
+  local d="$scratch/call-tool" got
+  made_up_call "$d" "$2" "$3" "$4" "$5" || return 1
+  if [ -n "${6:-}" ]; then (cd "$d" && eval "$6") || return 1; fi
+  # The meeting began at 1000 s of the wall clock, which is 900 s ahead of the capture's.
+  python3 -I "$root/rig/live/lost.py" call "$d/them.wav" 1000000 "$d/heard.wav" "$d/heard.jsonl" "$d/app.log" 900 440 > "$d/said.json" || return 1
+  got=$(jq -c '[.both, (.repaired | length), (.wrong | length > 0)]' "$d/said.json")
+  [ "$got" = "$1" ] || { cat "$d/said.json"; return 1; }
+}
+env_call_tool() { local -x EAR_HZ=$1; shift; call_tool "$@"; } # <the other's Hz> <as call_tool>
+expect 0 "#1630: a whole call has nothing wrong" call_tool "[false,0,false]" "0.1-16" "0.1-20" "" ""
+expect 0 "#1630: a repaired death passes" call_tool "[false,1,false]" "0.1-6 6.8-16" "0.1-6" "6:270" "6:270:6.7"
+expect 0 "#1630: with the other's recording brought back by the swap too" call_tool "[false,1,false]" "0.1-6 6.8-16" "0.1-6 6.9-20" "6:270" "6:270:6.7"
+expect 0 "#1630: and with a crumb of sound in the hole" call_tool "[false,1,false]" "0.1-6 6.17-6.18 6.8-16" "0.1-6" "6:270" "6:270:6.7"
+expect 0 "#1630: two repaired deaths are two" call_tool "[false,2,false]" "0.1-5 5.8-10 10.9-16" "0.1-5 6-10" "5:270 10:300" "5:270:5.7 10:300:10.8"
+expect 0 "#1630: a break in the other's log moves what its file has after it" call_tool "[false,1,false]" "0.1-10 10.8-16" "0.1-10" "3:900 10:270" "10:270:10.7"
+expect 0 "#1630: a swap while the other still heard the call is red" call_tool "[false,0,true]" "0.1-6 6.8-16" "0.1-20" "6:270" "6:270:6.7"
+expect 0 "#1630: so is one with the other silent for 0.2 s only" call_tool "[false,0,true]" "0.1-6 6.8-16" "0.1-6 6.47-20" "6:270" "6:270:6.7"
+expect 0 "#1630: and one with the other silent a second later" call_tool "[false,0,true]" "0.1-6 6.8-16" "0.1-7" "6:270" "6:270:6.7"
+expect 0 "#1630: a swap that lost nothing is red" call_tool "[false,0,true]" "0.1-16" "0.1-20" "6:270" "6:270:6.7"
+expect 0 "#1630: an other that never had the tone vouches for nothing" call_tool "[false,0,true]" "0.1-6 6.8-16" "" "6:270" "6:270:6.7"
+expect 0 "#1630: nor does one that had another tone" env_call_tool 660 "[false,0,true]" "0.1-6 6.8-16" "0.1-6" "6:270" "6:270:6.7"
+expect 0 "#1630: both lost it beside a break, with no swap: red" call_tool "[false,0,true]" "0.1-6" "0.1-6" "6:270" ""
+expect 0 "#1630: also when it came back by itself" call_tool "[false,0,true]" "0.1-6 6.8-16" "0.1-6" "6:270" ""
+expect 0 "#1630: both lost it for good with no break: the Mac's" call_tool "[true,0,false]" "0.1-6" "0.1-6" "" ""
+expect 0 "#1630: a break of 4 ms is none" call_tool "[true,0,false]" "0.1-6" "0.1-6" "6:4" ""
+expect 0 "#1630: nor is one two seconds before" call_tool "[true,0,false]" "0.1-6" "0.1-6" "4:270" ""
+expect 0 "#1630: HyperMe alone lost it for good" call_tool "[false,0,true]" "0.1-6" "0.1-20" "" ""
+expect 0 "#1630: away for over 2 s is red" call_tool "[false,0,true]" "0.1-6 8.2-16" "0.1-6" "6:270" "6:270:6.7"
+expect 0 "#1630: away for just under 2 s passes" call_tool "[false,1,false]" "0.1-6 7.9-16" "0.1-6" "6:270" "6:270:6.7"
+expect 0 "#1630: opened again and never back is red" call_tool "[false,0,true]" "0.1-6" "0.1-6" "6:270" "6:270:6.7"
+expect 0 "#1630: a hole of 20 ms elsewhere is red" call_tool "[false,1,true]" "0.1-6 6.8-11 11.02-16" "0.1-6" "6:270" "6:270:6.7"
+expect 0 "#1630: a hole of 20 ms in a call with nothing else is red" call_tool "[false,0,true]" "0.1-11 11.02-16" "0.1-20" "" ""
+expect 0 "#1630: a swap beside no break does not count" call_tool "[false,0,true]" "0.1-6 6.8-16" "0.1-6" "6:270" "6:3:6.7"
+expect 0 "#1630: a swap of another meeting does not count" call_tool "[false,0,true]" "0.1-6 6.8-16" "0.1-6" "6:270" "-60:270:-59"
+expect 0 "#1630: nor is it a fault of this one" call_tool "[false,0,false]" "0.1-16" "0.1-20" "" "-60:270:-59"
+expect 0 "#1630: one swap mends one hole" call_tool "[false,1,true]" "0.1-6 6.1-6.2 6.8-16" "0.1-6" "6:270" "6:270:6.7"
+expect 0 "#1630: another tone beside a repaired hole is red" call_tool "[false,1,true]" "0.1-6 6.8-16" "0.1-6" "6:270" "6:270:6.7" "python3 -I -c '
+import array, math, wave
+r = wave.open(\"them.wav\"); s = array.array(\"h\", r.readframes(r.getnframes())); r.close()
+for i in range(int(6.9 * 16000), int(7 * 16000)): s[i] = int(3000 * math.cos(2 * math.pi * 880 * i / 16000))
+w = wave.open(\"them.wav\", \"wb\"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(s.tobytes()); w.close()'"
+for change in 'rm heard.jsonl' ': > heard.jsonl' 'sed -i.b "/\"breaks\"/d" heard.jsonl' 'sed -i.b "/\"ev\": \"break\"/d" heard.jsonl' \
+  'sed -i.b "s/\"untimed\": 0/\"untimed\": 1/" heard.jsonl' 'echo "{\"ev\"" >> heard.jsonl' 'rm heard.wav'; do
+  expect 0 "#1630: a log of breaks that does not count is red ($change)" call_tool "[false,0,true]" "0.1-6 6.8-16" "0.1-6" "6:270" "6:270:6.7" "$change"
+  expect 0 "#1630: and is never the Mac's fault ($change)" call_tool "[false,0,true]" "0.1-6" "0.1-6" "6:270" "" "$change"
+done
+expect 0 "#1630: with no log of HyperMe's nothing was opened again" call_tool "[false,0,true]" "0.1-6 6.8-16" "0.1-6" "6:270" "6:270:6.7" "rm app.log"
+expect 0 "#1630: a line of HyperMe's in other words is red, also with nothing lost" call_tool "[false,0,true]" "0.1-16" "0.1-20" "" "6:270:6.7" "sed -i.b 's/opened again at/again at/' app.log"
+# frozen_tool <want: .bit, .swaps, whether something is wrong> <them> <me> <swaps>: all sound held from 6 to 6.2 s.
+frozen_tool() {
+  local d="$scratch/frozen-tool" got
+  made_up_call "$d" "$2" "" "" "$4" "$3" || return 1
+  python3 -I "$root/rig/live/lost.py" frozen "$d/them.wav" "$d/me.wav" 1000000 "$d/app.log" 900 106 106.2 440 880 > "$d/said.json" || return 1
+  got=$(jq -c '[.bit, .swaps, (.wrong | length > 0)]' "$d/said.json")
+  [ "$got" = "$1" ] || { cat "$d/said.json"; return 1; }
+}
+expect 0 "1293 AC-36: held, and HyperMe had it back" frozen_tool "[true,1,false]" "0.1-6 6.8-16" "0.1-6 6.28-16" "6:270:6.7"
+expect 0 "1293 AC-36: a second death later, mended too" frozen_tool "[true,2,false]" "0.1-6 6.8-9 9.8-16" "0.1-6 6.28-16" "6:270:6.7 9:30:9.7"
+expect 0 "1293 AC-36: today's app never has it back" frozen_tool "[true,0,true]" "0.1-6" "0.1-6 6.28-16" ""
+expect 0 "1293 AC-36: opened again and never back" frozen_tool "[true,1,true]" "0.1-6" "0.1-6 6.28-16" "6:270:6.7"
+expect 0 "1293 AC-36: back after over 2 s" frozen_tool "[true,1,true]" "0.1-6 8.2-16" "0.1-6 6.28-16" "6:270:6.7"
+expect 0 "1293 AC-36: back with no swap" frozen_tool "[true,0,true]" "0.1-6 6.8-16" "0.1-6 6.28-16" ""
+expect 0 "1293 AC-36: only the break itself is no bite" frozen_tool "[false,0,false]" "0.1-6 6.28-16" "0.1-6 6.28-16" ""
+expect 0 "1293 AC-36: nothing at all is no bite" frozen_tool "[false,0,false]" "0.1-16" "0.1-16" ""
+expect 0 "1293 AC-36: a swap with nothing lost is red" frozen_tool "[true,1,true]" "0.1-16" "0.1-16" "6:270:6.7"
+expect 0 "1293 AC-36: a hole elsewhere is red" frozen_tool "[true,1,true]" "0.1-6 6.8-11 11.02-16" "0.1-6 6.28-16" "6:270:6.7"
+expect 0 "1293 AC-36: a microphone away for longer is red" frozen_tool "[true,1,true]" "0.1-6 6.8-16" "0.1-6 6.7-16" "6:270:6.7"
+expect 0 "1293 AC-36: a microphone that never came back is red" frozen_tool "[true,1,true]" "0.1-6 6.8-16" "0.1-6" "6:270:6.7"
+expect 0 "1293 AC-36: a microphone's hole elsewhere is red" frozen_tool "[true,1,true]" "0.1-6 6.8-16" "0.1-6 6.28-10 10.1-16" "6:270:6.7"
+held_outside() { ! python3 -I "$root/rig/live/lost.py" frozen "$scratch/frozen-tool/them.wav" "$scratch/frozen-tool/me.wav" 1000000 "$scratch/frozen-tool/app.log" 900 114 114.2 440 880 2> /dev/null; }
+expect 0 "1293 AC-36: held after the recording says nothing" held_outside
+# The sound of a person's Mac is never held: both the script and the tool refuse, and nothing is asked of sudo.
+freeze_refused() ( # <hosted: 0 or 1>
+  : > "$scratch/freeze-asked"
+  sudo() { echo "$*" >> "$scratch/freeze-asked"; [ "$1" = python3 ] && echo "1.0 1.2"; }
+  if [ "$1" = 1 ]; then
+    live_hosted() { return 1; }
+    said=$(live_freeze 0.2) && return 1
+    [[ "$said" == REFUSED:* ]] && [ ! -s "$scratch/freeze-asked" ]
+  else
+    live_hosted() { return 0; }
+    [ "$(live_freeze 0.2)" = "1.0 1.2" ] && [ "$(cat "$scratch/freeze-asked")" = "python3 -I $root/rig/live/freeze.py 0.2" ]
+  fi
+)
+expect 0 "#1630: the sound of a Mac that is not GitHub's is never held" freeze_refused 1
+expect 0 "#1630: on GitHub's it is held once, for 0.2 s" freeze_refused 0
+freeze_let_go() (
+  : > "$scratch/freeze-asked"
+  live_hosted() { return 0; }
+  sudo() { echo "$*" >> "$scratch/freeze-asked"; return 1; }
+  live_freeze 0.2 > /dev/null && return 1
+  [ "$(tail -1 "$scratch/freeze-asked")" = "killall -CONT coreaudiod" ]
+)
+expect 0 "#1630: a hold that failed is let go" freeze_let_go
+# The tool's own decision, with no process looked for: a model and a user.
+freeze_allowed() {
+  python3 -I -c 'import importlib.util, sys
+spec = importlib.util.spec_from_file_location("freeze", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+sys.exit(0 if (m.allowed("VirtualMac2,1", "runner"), m.allowed("Mac15,3", "runner"), m.allowed("VirtualMac2,1", "someone"), m.allowed("", "")) == (True, False, False, False) else 1)' "$root/rig/live/freeze.py"
+}
+expect 0 "#1630: freeze.py itself allows only GitHub's virtual Mac and its user" freeze_allowed
+# From the hold to the verdict nobody but HyperMe opens a recording, and only one place holds the sound.
+# shellcheck disable=SC2016 # the script's own words
+freeze_alone() {
+  local body
+  body=$(sed -n '/^meeting_gets_its_sound_back() {$/,/^}$/p' "$here/scripts/rig-live-meetings.sh" | grep -v '^ *#')
+  [ "$(grep -c live_freeze <<< "$body")" = 1 ] || return 1
+  ! sed -n '/live_freeze/,$p' <<< "$body" | grep -qE 'live_beside|live_ear|live_listen|live_call_on|live_speak|live_dictate' \
+    && ! grep -q live_beside <<< "$body" \
+    && [ "$(cat "$here"/scripts/*.sh | grep -c 'rig/live/freeze.py" "\$1"')" = 1 ]
+}
+expect 0 "#1630: nobody else records from the hold to the verdict" freeze_alone
+# The other program tells its breaks in the words that lost.py reads.
+# shellcheck disable=SC2016 # Swift's own words
+breaks_told() {
+  local swift="$here/rig/probe/meet/Meet.swift"
+  grep -qF 'emit("break", ["at": end, "ms": ((from - end) * 1e4).rounded() / 10, "frame": frames])' "$swift" \
+    && grep -qF 'emit("breaks", ["count": tap.3.breaks, "untimed": tap.3.untimed])' "$swift" \
+    && grep -qF '"at": AVAudioTime.seconds(forHostTime: time.pointee.mHostTime)' "$swift" \
+    && grep -qF 'side.came(time.pointee, Int(b.frameLength)); side.take(b)' "$swift"
+}
+expect 0 "#1630: the other program tells its breaks as they are read" breaks_told
 whole_tool() { # <want> <sound>
   lost_tool false "$2" "" || return 1
   [ "$(python3 -I "$root/rig/live/lost.py" whole "$scratch/lost-tool/them.wav" | jq -c '[.whole, (.silent | length)]')" = "$1" ]
@@ -3205,6 +3409,7 @@ verdict_for() {
     dictation_inside_a_meeting) echo dictation_inside_verdict ;;
     stops_after_hang_up) echo after_hang_up_verdict ;;
     killed_while_recording) echo killed_recording_verdict ;;
+    lost_sound_comes_back) echo lost_sound_verdict ;;
     recording_sign_is_always_there) echo recording_sign_verdict ;;
     enter_after_a_dictation_goes_to_the_app) echo enter_after_dictation_verdict ;;
     digits_reach_the_app) echo later_digits_verdict ;;

@@ -148,8 +148,8 @@ live_ear() {
   open -g -n --env HYPERME_REQUIRE_TEST_COPY=1 --env "GITHUB_ACTIONS=$GITHUB_ACTIONS" --env "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" --env "ImageOS=$ImageOS" "$work/bundle/HyperMe Rig Ear.app" --args "$@"
 }
 # live_beside <seconds>: it takes the Mac's sound beside HyperMe, with HyperMe's own left out as HyperMe does,
-# into heard/system.wav. Whatever only one of the two files has is that program's. No microphone. A
-# verdict reads it only to say that the Mac lost the call's sound for both. It ends by itself.
+# into heard/system.wav, and tells every break of it. Whatever only one of the two files has is that program's.
+# No microphone. A verdict reads it only for whose fault it is that the call's sound was lost. It ends by itself.
 live_beside() {
   mkdir -p "$live_dir/heard"
   live_ear record --secs "$1" --tap --skip "$pid" --out "$live_dir/heard" --listen "$LIVE_ME,$LIVE_THEM" --log "$live_dir/heard.jsonl" 2>> "$live_dir/tools.txt" || true
@@ -168,14 +168,15 @@ mic $LIVE_ME
 SIDES
 }
 
-# live_look <moment>: one line in looks.txt, `<moment> none` when macOS asks for no permission on the screen.
+# live_look <moment> [file]: one line in looks.txt or that file, `<moment> none` when macOS asks for no permission
+# on the screen.
 # A question stays there until somebody answers it, also when its program has ended.
 live_look() {
   local asked shown
   asked=$(osascript -e 'tell application "System Events"' -e 'if not (exists process "UserNotificationCenter") then return 0' \
     -e 'return count of windows of process "UserNotificationCenter"' -e 'end tell' 2>&1 | tr '\n' ' ' | sed 's/ $//')
   shown=$(rw list 2> /dev/null | live_warnings)
-  echo "$1 $(live_asking "$asked" "$shown")" >> "$live_dir/looks.txt"
+  echo "$1 $(live_asking "$asked" "$shown")" >> "${2:-$live_dir/looks.txt}"
 }
 # live_warnings: of a window list, how many are macOS's own about a permission; nothing without a list.
 live_warnings() { awk -F'\t' '($3 == "UserNotificationCenter" || $3 == "universalAccessAuthWarn") && $5 == 1 && $8 > 1 && $9 > 1 { n++ } END { if (NR) print n + 0 }'; }
