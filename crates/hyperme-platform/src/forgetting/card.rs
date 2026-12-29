@@ -430,7 +430,7 @@ fn notes(plan: &Plan) -> Vec<String> {
     if plan.short {
         all.push("Some of its words are too short to look for elsewhere.".to_owned());
     }
-    all.push("Meetings are not looked in.".to_owned());
+    all.push("Nothing is deleted from your meetings.".to_owned());
     all
 }
 

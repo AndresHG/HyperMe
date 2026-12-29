@@ -474,6 +474,10 @@ async fn any_other_table_is_named() {
              VALUES ('work', 'e1', 'Ana chose the red bicycle: party', 5, 6);
          INSERT INTO mail_meta (account, id, subject, snippet, received_at, labels, to_answer)
              VALUES ('work', 'm1', 'News', 'Ana chose the red bicycle today', 5, '', 0);
+         INSERT INTO meeting (id, started_ms, utc_offset_min, started_by, language, cleanup, title)
+             VALUES ('m', 5, 0, 'menu', 'en', 'off', 'Ana chose the red bicycle: call');
+         INSERT INTO meeting_turn (meeting, reading, position, side, start_ms, end_ms, language, raw)
+             VALUES ('m', 1, 0, 'user', 0, 9, 'en', 'So Ana chose the red bicycle');
          CREATE TABLE later (id INTEGER PRIMARY KEY, words TEXT);
          INSERT INTO later (words) VALUES ('she chose the red bicycle');",
     )
@@ -493,6 +497,14 @@ async fn any_other_table_is_named() {
             (
                 "Your mail, as HyperMe last read it",
                 "Ana chose the red bicycle today"
+            ),
+            (
+                "A meeting, as long as the meeting is there",
+                "Ana chose the red bicycle: call"
+            ),
+            (
+                "A meeting, as long as the meeting is there",
+                "So Ana chose the red bicycle"
             ),
         ]
     );

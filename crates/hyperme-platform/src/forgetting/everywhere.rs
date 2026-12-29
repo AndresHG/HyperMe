@@ -295,6 +295,7 @@ fn place(table: &str) -> &'static str {
         "task" => "A to-do that comes from GitHub, Linear or mail",
         "mail_meta" | "mail_not_now" => "Your mail, as HyperMe last read it",
         "events" | "event_people" => "Your calendar, as HyperMe last read it",
+        _ if table.starts_with("meeting") => "A meeting, as long as the meeting is there",
         _ => "HyperMe's own data",
     }
 }

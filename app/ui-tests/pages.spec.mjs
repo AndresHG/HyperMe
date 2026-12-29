@@ -5172,7 +5172,7 @@ const forgetCard = (number, more = {}) => {
         { part: part('To-do', '2026-11-27', 'Tell Sam that the launch moves to 20 January'), place: null, all: null },
       ],
       stays: [part('What it replaced, in History', null, 'The launch is on 12 January')],
-      notes: ['Not looked for: the same thing said in other words.', 'Meetings are not looked in.'],
+      notes: ['Not looked for: the same thing said in other words.', 'Nothing is deleted from your meetings.'],
       out_of_reach: ['What was already sent, mails you wrote, backups.', 'Threads of your deep tasks that Claude Code kept.'],
       ...more,
     },

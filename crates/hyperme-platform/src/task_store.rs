@@ -1497,7 +1497,21 @@ impl SqliteTaskStore {
     /// Every row, of any table, that holds `words`: what the user is shown before they forget a fact
     /// (spec 12, R-19).
     pub(crate) fn rows_with(&self, words: &Words) -> Result<Vec<holding::Row>, TaskError> {
-        sql(holding::rows(&self.db(), words))
+        let tables = sql(holding::tables(&self.db()))?;
+        let mut all = Vec::new();
+        for table in tables {
+            let mut from = None;
+            loop {
+                // The file is let go between them: a meeting that starts writes to it first.
+                let (some, next) = sql(holding::some(&self.db(), &table, from))?;
+                if some.is_empty() {
+                    break;
+                }
+                from = next;
+                all.extend(some.into_iter().filter(|row| !row.lines(words).is_empty()));
+            }
+        }
+        Ok(all)
     }
 
     /// Whether nothing deleted is left in the write-ahead log.

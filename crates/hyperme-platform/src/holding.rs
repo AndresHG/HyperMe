@@ -75,17 +75,6 @@ pub(crate) fn tables(db: &Connection) -> Result<Vec<String>> {
     names.query_map([], |row| row.get(0))?.collect()
 }
 
-/// Every row that holds `words`.
-pub(crate) fn rows(db: &Connection, words: &Words) -> Result<Vec<Row>> {
-    let mut all = Vec::new();
-    for table in tables(db)? {
-        all.extend(read(db, &table, "", [], |row| {
-            !row.lines(words).is_empty()
-        })?);
-    }
-    Ok(all)
-}
-
 /// Some rows of `table`, those after `from`, and what is `from` for the next ones. None at its end.
 pub(crate) fn some(
     db: &Connection,
@@ -95,11 +84,12 @@ pub(crate) fn some(
     const SOME: i64 = 100;
     let numbered = format!("SELECT rowid AS n FROM \"{table}\"");
     if db.prepare(&numbered).is_err() {
-        // `WITHOUT ROWID`: the day's totals, which are few.
-        let from = from.unwrap_or(0);
-        let rows = read(db, table, "LIMIT ?1 OFFSET ?2", (SOME, from), |_| true)?;
-        let next = from + rows.len() as i64;
-        return Ok((rows, Some(next)));
+        // `WITHOUT ROWID`: all at once, since a sync may take some away meanwhile. They are few.
+        let rows = match from {
+            None => read(db, table, "", [], |_| true)?,
+            Some(_) => Vec::new(),
+        };
+        return Ok((rows, Some(0)));
     }
     // By number, so that those before are not read again, nor one missed when they are deleted.
     let after = "WHERE rowid > ?1 ORDER BY rowid LIMIT ?2";
@@ -159,7 +149,7 @@ mod tests {
                 if rows.is_empty() {
                     break;
                 }
-                assert!(rows.len() <= 100);
+                assert!(rows.len() <= 100 || table == "named");
                 all.extend(rows.iter().map(|row| row.text("words").unwrap().to_owned()));
                 if from.is_none() && table != "named" {
                     let first = format!("DELETE FROM {table} WHERE words < 'words 050'");
