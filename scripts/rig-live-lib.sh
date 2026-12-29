@@ -2467,17 +2467,17 @@ pill_held_verdict() {
 
 # #1435 AC-3: frames.tsv (`rig-windows frames`) has the pill each time Escape ended it; after.tsv has
 # Hyper alone, and hyper-after.txt counts his colours: he is drawn. The way back takes 180 ms, so a
-# pill that had opened first is up 360 ms at least, and the sampler, which looks for a missing window
-# every 100 ms with a slow list, can miss up to 200 ms of it: seen for less than 160 ms, it was cut short.
+# pill that had opened first is up 360 ms at least. The sampler sees it again within one slow list
+# (tens of ms) and a frame, and its going within a frame: seen for less than 270 ms, it was cut short.
 pill_cut_short_verdict() {
-  local pid=$1 d=$2 bad=0 n
-  n=$(awk -F'\t' '
-    function ends() { if (up && last - first < 160) cut++; up = 0 }
+  local pid=$1 d=$2 bad=0 n seen
+  read -r n seen <<< "$(awk -F'\t' '
+    function ends() { if (up) { seen = seen " " int(last - first); if (last - first < 270) cut++ } up = 0 }
     /^#/ || NF < 9 { next }
     $6 == "-" { ends(); next }
     { if (!up) first = $1; up = 1; last = $1 }
-    END { ends(); print cut + 0 }' "$d/frames.tsv" 2> /dev/null) || n=0
-  if [ "$n" = 0 ]; then echo "not measured: no change was cut short"; return 3; fi
+    END { ends(); print cut + 0, seen }' "$d/frames.tsv" 2> /dev/null)"
+  if [ "${n:-0}" = 0 ]; then echo "not measured: no change was cut short (the pill seen for ms: ${seen:-never})"; return 3; fi
   no_pill "$d/after.tsv" "$pid" || bad=1
   if ! is_count "$(cat "$d/hyper-after.txt" 2> /dev/null)"; then echo "not measured: Hyper's window was not captured"; [ "$bad" = 1 ] || return 3; return 1; fi
   if [ "$(cat "$d/hyper-after.txt")" -le 2 ]; then echo "Hyper is not back after the changes cut short"; bad=1; fi
