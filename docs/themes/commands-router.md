@@ -105,7 +105,8 @@ Not here: the tools a command calls on a connector
   The `remember` tool is offered only when the words after the name start with "remember", "recuerda" and the like. Offered to every
   command that no keyword decides, as at first, the model also made facts of plain sentences (the check of 29 December 2026).
   Whose it is comes from the user's first words too ("our quote is due …", "el jueves nos reunimos …"): a model may say it is about
-  the company named, or about nobody (the second check, same day).
+  the company named, or about nobody (the second check, same day). The third check passed on unseen sentences
+  ([numbers](../results/2026-12-29-remember-to-do-or-fact.md)); its words are closed, and a change needs new ones to judge it.
 - A to-do's day given by the model in part ("Friday" for "last Friday") is the model's day when the rest of the words show it
   (`unread_day` in `commands/dates.rs`; spec 27, R-11). The card then says "Hyper worked out this day. Check it." A reminder has
   only the part about its own weekday, "viernes 8" given as "el viernes" (`other_week`); a day said elsewhere may be another thing's.

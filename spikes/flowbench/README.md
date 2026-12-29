@@ -604,6 +604,10 @@ them with a day still to come (`ahead`), on both sides. It is asked alone: 204 c
 written before the run:** rules 1 to 3 as they were, and rule 5, at most 1 of the 5 facts with a future day ends as a to-do, in any
 run. Rule 4, the 480 other commands, is not measured again: it passed on 29 December.
 
+It ran the same day and passed; C was kept ([numbers](../../docs/results/2026-12-29-remember-to-do-or-fact.md)). The words are
+closed: a later change needs a new half. A run never writes over an earlier one, so give the judge the file its last lines name
+(`split-2.jsonl` and so on), not always `split.jsonl`.
+
 ```sh
 target/release/flowbench --remember --runs 3 --pace-ms 300 --cap-usd 0.30 \
   --commands-file remember-3.json --split joined:anthropic-messages:claude-haiku-5-5:low
