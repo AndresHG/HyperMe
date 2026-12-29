@@ -653,6 +653,20 @@ verdict_is 1 "#1361: a line that ran on during the dictation is red" after_dicta
 verdict_is 1 "#1361: a card gone too soon after the dictation is red" after_dictation yes no "" "done"
 verdict_is 1 "#1361: no Undo after the dictation is red" after_dictation yes yes false "done"
 verdict_is 1 "#1361: an Undo that undid nothing is red" after_dictation yes yes true "done"
+# What the page kept of the line (line_kept): each change once, with its time.
+line_was() { setup s3 > /dev/null && line_stopped_and_went_on "$1" "${2-4000}"; }
+verdict_is 0 "#1361: a line that stopped and went on is read from the page's own record" line_was '[[100,"runs"],[4100,"stopped"],[6300,"runs"]]'
+verdict_is 1 "#1361: a line that never stopped did not stop" line_was '[[100,"runs"],[10100,"gone"]]'
+verdict_is 1 "#1361: a line that stopped and did not go on did not go on" line_was '[[100,"runs"],[4100,"stopped"]]'
+verdict_is 1 "#1361: a card that left while its line was stopped did not go on" line_was '[[100,"runs"],[4100,"stopped"],[6300,"gone"]]'
+verdict_is 1 "#1361: a line that stopped only 6 s after the press is late" line_was '[[100,"runs"],[10000,"stopped"],[12200,"runs"]]'
+verdict_is 1 "#1361: a line that stopped before the press did not stop for it" line_was '[[100,"runs"],[3000,"stopped"],[3500,"runs"]]'
+verdict_is 1 "#1361: no record is no answer" line_was ""
+verdict_is 1 "#1361: no time of the press is no answer" line_was '[[100,"runs"],[4100,"stopped"],[6300,"runs"]]' ""
+line_waits() { setup s3 > /dev/null && [ "$(line_wait "$1" "$2")" = "$3" ]; }
+verdict_is 0 "#1361: the 6 s count from the line's new start, by the page" line_waits '[[100,"runs"],[4100,"stopped"],[6300,"runs"]]' 8300 4
+verdict_is 0 "#1361: 6 s already gone are not waited for again" line_waits '[[100,"runs"],[4100,"stopped"],[6300,"runs"]]' 13000 0
+verdict_is 0 "#1361: with no record it waits the whole 6 s" line_waits "" "" 6
 undo_late() { setup s3 > /dev/null && undo_late_verdict "$@"; }
 verdict_is 0 "#1361: Undo pressed at 7 s that took the task away is green" undo_late true undone dropped
 verdict_is 1 "#1361: no Undo at 7 s is red" undo_late false "done" open

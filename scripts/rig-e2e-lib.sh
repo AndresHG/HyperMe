@@ -1954,22 +1954,57 @@ after_dictation_verdict() {
   if [ "$4" != undone ]; then echo "the command did not end as undone: '$4'"; bad=1; fi
   return "$bad"
 }
+# keep_line: from now on the pill's page notes each change of the done card's line with its time, in ms:
+# runs, stopped, none (a card with no line) or gone (no done card). A look from here takes a while on a
+# slow Mac and can miss the second or so the line stands still.
+keep_line() {
+  js pill "const kept = window.__line = [];
+    const look = () => {
+      const up = document.querySelector('#card:not([hidden]) h1')?.innerText === 'Added', line = document.querySelector('#card .time-left');
+      const is = !up ? 'gone' : !line ? 'none' : line.classList.contains('running') ? 'runs' : 'stopped';
+      if (kept.at(-1)?.[1] !== is) kept.push([Math.round(performance.now()), is]);
+    };
+    window.__lineWatch?.disconnect();
+    look();
+    (window.__lineWatch = new MutationObserver(look)).observe(document.body, { subtree: true, childList: true, attributes: true });
+    return true" > /dev/null
+}
+line_kept() { js pill "return window.__line ?? []"; }
+page_now() { js pill "return Math.round(performance.now())"; }
+# line_stopped_and_went_on <what the page kept> <ms of the press>: within 5 s of the press the line stood
+# still, and what came next is that it runs.
+line_stopped_and_went_on() {
+  [ -n "$1" ] && [ -n "$2" ] && echo "$1" | jq -e --argjson press "$2" \
+    '. as $l | any(range(length - 1); $l[.][1] == "stopped" and $l[. + 1][1] == "runs" and $l[.][0] >= $press and $l[.][0] <= $press + 5000)' > /dev/null 2>&1
+}
+# line_wait <what the page kept> <its clock now>: how many seconds are left of the 6 after the line last began
+# to run; 6 when that is not known.
+line_wait() {
+  jq -rn --argjson l "${1:-null}" --argjson now "${2:-null}" \
+    '([$l // [] | .[] | select(.[1] == "runs") | .[0]] | last) as $on
+     | if $on == null or $now == null then 6 else [[0, 6000 - ($now - $on)] | max, 6000] | min / 1000 end' 2> /dev/null || echo 6
+}
+line_went_on() { line_stopped_and_went_on "$(line_kept)" "$1"; }
 done_card_after_a_dictation() {
-  local t=done_card_after_a_dictation stopped=no up=no pressed=""
+  local t=done_card_after_a_dictation stopped=no up=no pressed="" sent="" at=""
   if done_card_for "Hyper, add a task: feed the cat" "Feed the cat"; then
+    keep_line
     sleep 4
-    rig_post /rig/press > /dev/null
-    if until_n 5 line_stopped; then stopped=yes; fi
+    at=$(page_now)
+    sent=$(rig_post /rig/press)
+    if until_n 15 line_went_on "$at"; then stopped=yes; fi
     until_n 15 not_busy
-    sleep 6
-    if done_card_up; then
-      up=yes
-      pressed=$(js pill "const undo = [...document.querySelectorAll('#card .keys button')].find(b => b.innerText.startsWith('Undo'));
-        if (undo) undo.click(); return !!undo")
-      undone_as "feed the cat"
-    fi
+    # 6 s from the line's new start, by the page's clock, and one look that also presses: what a slow Mac
+    # takes for each look is not time the card had.
+    sleep "$(line_wait "$(line_kept)" "$(page_now)")"
+    pressed=$(js pill "if (document.querySelector('#card:not([hidden]) h1')?.innerText !== 'Added') return 'gone';
+      const undo = [...document.querySelectorAll('#card .keys button')].find(b => b.innerText.startsWith('Undo'));
+      if (undo) undo.click(); return !!undo")
+    if [ "$pressed" != '"gone"' ]; then up=yes; fi
     # Text left on the clipboard has a card of its own to show, so the done card rightly goes.
-    say "#   the dictation ended as (outcome and ms): $(insert_times | tail -1)"
+    say "#   the press at $at: $sent; the card's line, by the page (ms): $(line_kept); now $(page_now)"
+    say "#   the dictation ended as (outcome and ms): $(insert_times | tail -1); dictations so far: $(insert_times | grep -c .)"
+    if [ "$up" = yes ]; then undone_as "feed the cat"; fi
   fi
   report "$t" "$(after_dictation_verdict "$stopped" "$up" "$pressed" "$(command_ended "feed the cat")")"
   clear_pill
