@@ -156,6 +156,31 @@ export const commands = {
 	 *  goes, as an answer card's thread does (R-20; review of PR 348).
 	 */
 	chatClose: (thread: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_close", { thread }, options),
+	/**  How many facts wait, for Home's line and its dot (R-122). */
+	knowledgeWaiting: (options?: InvokeOptions) => __TAURI_INVOKE<number>("knowledge_waiting", undefined, options),
+	/**  What waits, all of it, and the newest `limit` of what was learned, with these words in them. */
+	knowledgeView: (query: string, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<KnowledgeView_Serialize>("knowledge_view", { query, limit }, options),
+	knowledgeAnswer: (seen: SeenFact_Deserialize, answer: RowAnswer, options?: InvokeOptions) => __TAURI_INVOKE<ClickDid_Serialize>("knowledge_answer", { seen, answer }, options),
+	/**  How many got the yes. */
+	knowledgeKeepAll: (seen: SeenFact_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<number>("knowledge_keep_all", { seen }, options),
+	knowledgeAct: (seen: SeenFact_Deserialize, act: FactAct_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ClickDid_Serialize>("knowledge_act", { seen, act }, options),
+	/**  Two that do not agree: `right` is, or both are. */
+	knowledgeChoose: (right: SeenFact_Deserialize, other: SeenFact_Deserialize, both: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ClickDid_Serialize>("knowledge_choose", { right, other, both }, options),
+	knowledgeTakeBack: (undo: number, options?: InvokeOptions) => __TAURI_INVOKE<ClickDid_Serialize>("knowledge_take_back", { undo }, options),
+	/**  The page was left. */
+	knowledgeLeft: (options?: InvokeOptions) => __TAURI_INVOKE<null>("knowledge_left", undefined, options),
+	/**  Show in Finder. It makes no folder (R-113). */
+	knowledgeReveal: (options?: InvokeOptions) => __TAURI_INVOKE<null>("knowledge_reveal", undefined, options),
+	/**  Settings, Knowledge (R-115). */
+	knowledgeSettings: (options?: InvokeOptions) => __TAURI_INVOKE<KnowledgeSettings_Serialize>("knowledge_settings", undefined, options),
+	/**  One change. */
+	knowledgeSettingsSet: (set: LearningChange_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("knowledge_settings_set", { set }, options),
+	/**  Everything that forgetting this fact would erase, and what it would not. Erases nothing. */
+	knowledgeForgetCard: (fact: string, options?: InvokeOptions) => __TAURI_INVOKE<ForgetSays_Serialize>("knowledge_forget_card", { fact }, options),
+	/**  The user's yes to the card with this number, with the choices they ticked. */
+	knowledgeForget: (number: number, ticked: number[], options?: InvokeOptions) => __TAURI_INVOKE<ForgetSays_Serialize>("knowledge_forget", { number, ticked }, options),
+	/**  The card was closed: its words are not held any more. */
+	knowledgeForgetClose: (options?: InvokeOptions) => __TAURI_INVOKE<null>("knowledge_forget_close", undefined, options),
 	/**
 	 *  Every number on the Insights page (R-15). `page` 0 is the grid's last 26 weeks, 1 the 26
 	 *  before, and so on. Every boundary is a local date in the Mac's zone, read here.
@@ -1300,6 +1325,22 @@ export type ChoiceView = {
 	deny: boolean,
 };
 
+export type ClickDid = ClickDid_Serialize | ClickDid_Deserialize;
+
+export type ClickDid_Deserialize = {
+	what: ClickEnd,
+	undo?: number | null,
+	left: string[],
+};
+
+export type ClickDid_Serialize = {
+	what: ClickEnd,
+	undo: number | null,
+	left: string[],
+};
+
+export type ClickEnd = "done" | "not_yet" | "asks_more" | "known" | "wrong" | "owes_nothing" | "changed" | "chat_gone" | "no_history" | "off";
+
 /**  What Today asks after a mirrored issue is ticked done (spec 92 slice 11, D-5). */
 export type CloseOfferView = {
 	task: number,
@@ -2404,6 +2445,66 @@ export type EventRow_Serialize = {
 	link_text: string | null,
 };
 
+export type FactAct = FactAct_Serialize | FactAct_Deserialize;
+
+export type FactAct_Deserialize = { act: "undo" } | { act: "wrong" } | { act: "link"; said: string; was?: string | null; to?: string | null } | { act: "not_private" };
+
+export type FactAct_Serialize = { act: "undo" } | { act: "wrong" } | { act: "link"; said: string; was: string | null; to: string | null } | { act: "not_private" };
+
+/**  A name in the words, and the page it leads to. */
+export type FactName = FactName_Serialize | FactName_Deserialize;
+
+/**  A name in the words, and the page it leads to. */
+export type FactName_Deserialize = {
+	said: string,
+	/**  `None` when it leads nowhere yet. */
+	page?: KnownPage | null,
+	/**  The words that settled it. */
+	why?: string | null,
+};
+
+/**  A name in the words, and the page it leads to. */
+export type FactName_Serialize = {
+	said: string,
+	/**  `None` when it leads nowhere yet. */
+	page: KnownPage | null,
+	/**  The words that settled it. */
+	why: string | null,
+};
+
+/**  One of two that do not agree. */
+export type FactSide = FactSide_Serialize | FactSide_Deserialize;
+
+/**  One of two that do not agree. */
+export type FactSide_Deserialize = {
+	seen: SeenFact_Deserialize,
+	page: string,
+	/**  The exact words it comes from; none for what the user told Hyper. */
+	said?: string | null,
+	dates?: string | null,
+	told: boolean,
+	source?: FactSource | null,
+};
+
+/**  One of two that do not agree. */
+export type FactSide_Serialize = {
+	seen: SeenFact_Serialize,
+	page: string,
+	/**  The exact words it comes from; none for what the user told Hyper. */
+	said: string | null,
+	dates: string | null,
+	told: boolean,
+	source: FactSource | null,
+};
+
+export type FactSource = {
+	/**  `chat`, `mail`, `meeting` or `task`. */
+	kind: string,
+	title: string,
+	/**  `2026-12-18`. */
+	day: string,
+};
+
 export type FallbackView = {
 	provider: string,
 	name: string,
@@ -2425,6 +2526,95 @@ export type FixOutcome =
 { outcome: "fixed"; text: string } | 
 /**  The dictionary warns that the word is common; ask, then send again confirmed. */
 { outcome: "needs_confirm"; heard: string };
+
+export type ForgetCard = ForgetCard_Serialize | ForgetCard_Deserialize;
+
+export type ForgetCard_Deserialize = {
+	/**  What the yes is for. */
+	number: number,
+	/**  Something changed since the card before. */
+	again: boolean,
+	words: string,
+	page: string,
+	goes: ForgetPart_Deserialize[],
+	choices: ForgetChoice_Deserialize[],
+	stays: ForgetPart_Deserialize[],
+	notes: string[],
+	out_of_reach: string[],
+};
+
+export type ForgetCard_Serialize = {
+	/**  What the yes is for. */
+	number: number,
+	/**  Something changed since the card before. */
+	again: boolean,
+	words: string,
+	page: string,
+	goes: ForgetPart_Serialize[],
+	choices: ForgetChoice_Serialize[],
+	stays: ForgetPart_Serialize[],
+	notes: string[],
+	out_of_reach: string[],
+};
+
+export type ForgetChoice = ForgetChoice_Serialize | ForgetChoice_Deserialize;
+
+export type ForgetChoice_Deserialize = {
+	part: ForgetPart_Deserialize,
+	/**  Where it is, when `part` does not say it. */
+	place?: string | null,
+	/**  All it says, when that is more than the extract in `part`. */
+	all?: string | null,
+};
+
+export type ForgetChoice_Serialize = {
+	part: ForgetPart_Serialize,
+	/**  Where it is, when `part` does not say it. */
+	place: string | null,
+	/**  All it says, when that is more than the extract in `part`. */
+	all: string | null,
+};
+
+export type ForgetPart = ForgetPart_Serialize | ForgetPart_Deserialize;
+
+export type ForgetPart_Deserialize = {
+	what: string,
+	/**  `2026-12-18`. */
+	day?: string | null,
+	words: string[],
+};
+
+export type ForgetPart_Serialize = {
+	what: string,
+	/**  `2026-12-18`. */
+	day: string | null,
+	words: string[],
+};
+
+/**  What the sheet shows. */
+export type ForgetSays = ForgetSays_Serialize | ForgetSays_Deserialize;
+
+/**  What the sheet shows. */
+export type ForgetSays_Deserialize = { says: "card"; card: ForgetCard_Deserialize } | 
+/**  It cannot be done, or not now. With `by_hand` the user has to mend a page. */
+{ says: "no"; why: string; by_hand: boolean } | { says: "forgotten" } | { says: "still"; parts: ForgetPart_Deserialize[]; 
+/**  Some of its words were not looked for elsewhere. */
+short: boolean } | { says: "not_all"; pages: ForgetPart_Deserialize[]; 
+/**  It can be forgotten again. */
+again: boolean; still: ForgetPart_Deserialize[] } | { says: "halfway"; why: string; gone: ForgetPart_Deserialize[]; left: ForgetPart_Deserialize[]; 
+/**  Whether the fact is still in Learned, when that is known. */
+learned?: boolean | null };
+
+/**  What the sheet shows. */
+export type ForgetSays_Serialize = { says: "card"; card: ForgetCard_Serialize } | 
+/**  It cannot be done, or not now. With `by_hand` the user has to mend a page. */
+{ says: "no"; why: string; by_hand: boolean } | { says: "forgotten" } | { says: "still"; parts: ForgetPart_Serialize[]; 
+/**  Some of its words were not looked for elsewhere. */
+short: boolean } | { says: "not_all"; pages: ForgetPart_Serialize[]; 
+/**  It can be forgotten again. */
+again: boolean; still: ForgetPart_Serialize[] } | { says: "halfway"; why: string; gone: ForgetPart_Serialize[]; left: ForgetPart_Serialize[]; 
+/**  Whether the fact is still in Learned, when that is known. */
+learned: boolean | null };
 
 /**  A timed item on the hour grid: an event block or a task chip. */
 export type GridItem = GridItem_Serialize | GridItem_Deserialize;
@@ -2704,12 +2894,87 @@ export type KeysView = {
 	cleanup: boolean,
 };
 
+export type KnowledgeSettings = KnowledgeSettings_Serialize | KnowledgeSettings_Deserialize;
+
+export type KnowledgeSettings_Deserialize = {
+	/**  Where the folder is, in words, and whether it is there yet. */
+	folder: string,
+	made: boolean,
+	models: LearnModel[],
+	/**  The one chosen, which may not be among them any more. */
+	model?: LearnModel | null,
+	month_usd?: number | null,
+	/**  `None` when it could not be read, which must not hide whether learning is on. */
+	spent_usd?: number | null,
+	chat: LearnsFromChat,
+	stopped?: LearningStopped | null,
+};
+
+export type KnowledgeSettings_Serialize = {
+	/**  Where the folder is, in words, and whether it is there yet. */
+	folder: string,
+	made: boolean,
+	models: LearnModel[],
+	/**  The one chosen, which may not be among them any more. */
+	model: LearnModel | null,
+	month_usd: number | null,
+	/**  `None` when it could not be read, which must not hide whether learning is on. */
+	spent_usd: number | null,
+	chat: LearnsFromChat,
+	stopped: LearningStopped | null,
+};
+
+export type KnowledgeView = KnowledgeView_Serialize | KnowledgeView_Deserialize;
+
+export type KnowledgeView_Deserialize = {
+	closed?: string | null,
+	waiting: WaitingFact_Deserialize[],
+	disagree: ([FactSide_Deserialize, FactSide_Deserialize])[],
+	learned: LearnedFact_Deserialize[],
+	/**  There are more learned facts than these. */
+	more: boolean,
+	pages: KnownPage[],
+	unread: number,
+	missing: string[],
+	not_gone: NotForgotten_Deserialize[],
+	/**  Learning from Chat is on. */
+	learns: boolean,
+};
+
+export type KnowledgeView_Serialize = {
+	closed: string | null,
+	waiting: WaitingFact_Serialize[],
+	disagree: ([FactSide_Serialize, FactSide_Serialize])[],
+	learned: LearnedFact_Serialize[],
+	/**  There are more learned facts than these. */
+	more: boolean,
+	pages: KnownPage[],
+	unread: number,
+	missing: string[],
+	not_gone: NotForgotten_Serialize[],
+	/**  Learning from Chat is on. */
+	learns: boolean,
+};
+
+export type KnownPage = {
+	id: string,
+	/**  With what tells it apart, where it is an answer. */
+	name: string,
+};
+
 /**  Later on an alert: the to-dos it puts off, and its choices while they are open. */
 export type LaterView = {
 	/**  The to-dos this card names: a click sends them back, so it never puts off another's. */
 	todos: number[],
 	/**  Empty while closed. */
 	choices: RemindChoice[],
+};
+
+/**  A model that can write down facts, of a provider the user has a key for (R-83). */
+export type LearnModel = {
+	provider: string,
+	provider_name: string,
+	model: string,
 };
 
 /**
@@ -2720,6 +2985,64 @@ export type Learned = {
 	written: string,
 	heard: string,
 };
+
+export type LearnedFact = LearnedFact_Serialize | LearnedFact_Deserialize;
+
+export type LearnedFact_Deserialize = {
+	seen: SeenFact_Deserialize,
+	at_ms: number,
+	page: string,
+	/**  `current`, `replaced` or `wrong`. */
+	state: string,
+	private: boolean,
+	stays_out: boolean,
+	said: string,
+	/**  `None` when the user told Hyper. */
+	source?: FactSource | null,
+	chat?: number | null,
+	names: FactName_Deserialize[],
+	replaced?: string | null,
+};
+
+export type LearnedFact_Serialize = {
+	seen: SeenFact_Serialize,
+	at_ms: number,
+	page: string,
+	/**  `current`, `replaced` or `wrong`. */
+	state: string,
+	private: boolean,
+	stays_out: boolean,
+	said: string,
+	/**  `None` when the user told Hyper. */
+	source: FactSource | null,
+	chat: number | null,
+	names: FactName_Serialize[],
+	replaced: string | null,
+};
+
+export type LearningChange = LearningChange_Serialize | LearningChange_Deserialize;
+
+export type LearningChange_Deserialize = 
+/**  With the provider and the model whose names were on the screen. */
+{ set: "chat_on"; provider: string; model: string } | { set: "chat_off" } | { set: "model"; provider: string; model: string } | 
+/**  Dollars a month; `None` when the field is emptied. */
+{ set: "month"; usd?: number | null };
+
+export type LearningChange_Serialize = 
+/**  With the provider and the model whose names were on the screen. */
+{ set: "chat_on"; provider: string; model: string } | { set: "chat_off" } | { set: "model"; provider: string; model: string } | 
+/**  Dollars a month; `None` when the field is emptied. */
+{ set: "month"; usd: number | null };
+
+/**  Why it learns nothing though it is on (R-117). */
+export type LearningStopped = "month" | "day" | "refused" | 
+/**  The limit is less than one read may cost, in any month. */
+"too_low" | 
+/**  The key of its provider was taken away. */
+"no_key";
+
+/**  Whether Hyper learns from Chat, and if not, what is missing first. */
+export type LearnsFromChat = "on" | "off" | "no_model" | "model_gone" | "no_limit" | "no_chats";
 
 /**  The microphone level while recording, 0 to 1. */
 export type Level = number | null;
@@ -3241,6 +3564,27 @@ export type MorningCard_Serialize = {
 	mail_part: MailPart_Serialize | null,
 };
 
+/**  A forgotten fact that can still be read somewhere. */
+export type NotForgotten = NotForgotten_Serialize | NotForgotten_Deserialize;
+
+/**  A forgotten fact that can still be read somewhere. */
+export type NotForgotten_Deserialize = {
+	fact: string,
+	/**  The name of the page. `None` when only HyperMe's own log has it. */
+	page?: string | null,
+	/**  It can be forgotten again. */
+	again: boolean,
+};
+
+/**  A forgotten fact that can still be read somewhere. */
+export type NotForgotten_Serialize = {
+	fact: string,
+	/**  The name of the page. `None` when only HyperMe's own log has it. */
+	page: string | null,
+	/**  It can be forgotten again. */
+	again: boolean,
+};
+
 /**  What a press on Make notes says yes to: this service, this address and this model. */
 export type NotesButton = {
 	provider: string,
@@ -3266,6 +3610,8 @@ export type OutcomeCount = {
 	week: number,
 	all: number,
 };
+
+export type PageKind = "person" | "company" | "project" | "me";
 
 /**  What Paste again did, for the page. */
 export type PasteOutcome = PasteOutcome_Serialize | PasteOutcome_Deserialize;
@@ -3628,6 +3974,11 @@ export type RoleView_Serialize = {
 	language_hints: boolean,
 };
 
+/**  The answer to a row that waits. */
+export type RowAnswer = { say: "keep" } | { say: "is"; kind: PageKind } | { say: "of"; page: string } | { say: "discard" };
+
+export type RowAsks = { what: "who_is"; name: string; kinds: PageKind[] } | { what: "whose"; title: string; pages: KnownPage[] } | { what: "private" } | { what: "of_you" } | { what: "not_yet" } | { what: "shown" };
+
 /**  The samples row in Settings → Privacy (R-12). */
 export type SamplesView = {
 	count: number,
@@ -3643,6 +3994,27 @@ export type Section = {
 	page: string,
 	/**  ⌘1 to ⌘9, by position (spec 271, R-7). */
 	shortcut: string,
+};
+
+/**  What the user saw of a row when they clicked. */
+export type SeenFact = SeenFact_Serialize | SeenFact_Deserialize;
+
+/**  What the user saw of a row when they clicked. */
+export type SeenFact_Deserialize = {
+	fact: string,
+	words: string,
+	page?: string | null,
+	ends?: string | null,
+	against?: string | null,
+};
+
+/**  What the user saw of a row when they clicked. */
+export type SeenFact_Serialize = {
+	fact: string,
+	words: string,
+	page: string | null,
+	ends: string | null,
+	against: string | null,
 };
 
 /**  What the page shows. Never holds a key: only whether one is set. */
@@ -4147,6 +4519,28 @@ export type UndoOutcome = "undone" |
 "nothing_left";
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };
+
+export type WaitingFact = WaitingFact_Serialize | WaitingFact_Deserialize;
+
+export type WaitingFact_Deserialize = {
+	seen: SeenFact_Deserialize,
+	page?: string | null,
+	said: string,
+	source: FactSource,
+	asks: RowAsks,
+	private: boolean,
+	of_you: boolean,
+};
+
+export type WaitingFact_Serialize = {
+	seen: SeenFact_Serialize,
+	page: string | null,
+	said: string,
+	source: FactSource,
+	asks: RowAsks,
+	private: boolean,
+	of_you: boolean,
+};
 
 /**  Where a waiting item comes from (R-17). */
 export type WaitingFrom = "connector" | "stale_task" | "dictionary" | "proposals";
