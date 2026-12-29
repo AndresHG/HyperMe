@@ -853,7 +853,7 @@ async fn press_keys(events: mpsc::Sender<Event>, presses: Vec<(Duration, Duratio
         let _ = events.try_send(Event::KeyDown);
         let _ = events.try_send(Event::PressedAt(pressed));
         tokio::time::sleep(hold).await;
-        let _ = events.try_send(Event::KeyUp);
+        let _ = events.try_send(Event::KeyUpAt(std::time::Instant::now()));
     }
 }
 

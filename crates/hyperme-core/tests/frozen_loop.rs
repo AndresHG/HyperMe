@@ -180,6 +180,26 @@ async fn a_session_that_fails_meanwhile_keeps_the_sound_that_waits() {
     assert_eq!(mic_stops(&log), 1);
 }
 
+/// Spec 25, R-5: a tap let go in time is a tap however late the held loop reads its release:
+/// nothing of it is sent, pasted or kept.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tap_read_late_is_still_a_tap() {
+    let log = Log::new();
+    let (mut h, history) = frozen(&log, FakeSpeech::new(&log, WORDS), settings());
+    // Told and not slept, so a slow machine cannot make the tap a hold.
+    let pressed = std::time::Instant::now();
+    h.send(Event::KeyDown).await;
+    h.send(Event::PressedAt(pressed)).await;
+    h.until(&Status::Recording).await;
+    h.frames(0, 5).await;
+    h.send(Event::KeyUpAt(pressed + ms(100))).await;
+    let seen = h.until(&Status::Idle).await;
+    assert_eq!(seen, [Status::Cancelled, Status::Idle]);
+    assert!(!log.has("finalize") && log.pasted().is_empty());
+    assert!(kept(&history).is_empty());
+    assert_eq!(mic_stops(&log), 1);
+}
+
 /// AC-1: the second press of a double tap, given in time while the loop is held past the time for
 /// it, still makes the dictation hands-free.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

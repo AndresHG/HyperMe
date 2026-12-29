@@ -1387,6 +1387,29 @@ async fn a_saved_dictionary_reaches_the_speech_terms_before_the_session_opens() 
     );
 }
 
+/// R-5: the hold counts from the key's own press when the engine took it late, so a real dictation
+/// is never cut to a tap. A stamp on another clock is not believed: a tap stays a tap.
+#[tokio::test(start_paused = true)]
+async fn a_press_taken_late_still_counts_from_the_key() {
+    for (stamped_ago, words_kept) in [(200, true), (6_000, false)] {
+        let log = Log::new();
+        let speech = FakeSpeech::new(&log, "said on a busy Mac");
+        let cleanup = FakeCleanup::new(&log, "Said on a busy Mac.");
+        let mut h = Harness::start(&log, speech, cleanup, settings());
+        let now = || tokio::time::Instant::now().into_std();
+        let stamp = now().checked_sub(ms(stamped_ago)).unwrap();
+        h.send(Event::KeyDown).await;
+        h.send(Event::PressedAt(stamp)).await;
+        h.until(&Status::Recording).await;
+        h.frames(0, 5).await;
+        tokio::time::sleep(ms(100)).await;
+        h.send(Event::KeyUpAt(now())).await;
+        let seen = h.until(&Status::Idle).await;
+        assert_eq!(!seen.contains(&Status::Cancelled), words_kept, "{seen:?}");
+        assert_eq!(log.pasted().len(), usize::from(words_kept));
+    }
+}
+
 // ---- Hands-free (#167): double-tap to lock, tap again to stop ----
 
 /// Taps the hotkey, then presses it again `gap` after the release.
@@ -1394,7 +1417,8 @@ async fn double_tap(h: &mut Harness, gap: u64) {
     h.send(Event::KeyDown).await;
     h.until(&Status::Recording).await;
     tokio::time::sleep(ms(100)).await;
-    h.send(Event::KeyUp).await;
+    h.send(Event::KeyUpAt(tokio::time::Instant::now().into_std()))
+        .await;
     tokio::time::sleep(ms(gap)).await;
     h.send(Event::KeyDown).await;
 }
