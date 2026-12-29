@@ -953,7 +953,8 @@ fn for_retry(found: Option<(Step, Option<CommandView>)>, open: &[Task], ticket: 
     match found {
         None => Retried::Nothing("That does not read as a command".into()),
         Some((Step::Apply { plan, said, .. }, _)) => {
-            let card = confirm_card(&plan, open);
+            let mut card = confirm_card(&plan, open);
+            say_left_out(&mut card, &said);
             Retried::Card(Box::new((Step::Confirm { plan, said }, card)))
         }
         Some((Step::Offline { .. }, _)) => Retried::Ended(
@@ -4034,7 +4035,23 @@ pub(crate) mod tests {
         ));
         assert!(matches!(
             for_retry(apply, &open, false),
-            Retried::Card(card) if matches!(card.0, Step::Confirm { .. })
+            Retried::Card(card) if matches!(card.0, Step::Confirm { .. }) && card.1.note.is_none()
+        ));
+        // Spec 27, R-11: the day that Hyper worked out is said on this card too.
+        let mut worked_out = said(None);
+        worked_out.steps.push(WORKED_OUT.to_owned());
+        let apply = Some((
+            Step::Apply {
+                plan: which_report(),
+                said: worked_out,
+                title: "Done".to_owned(),
+                lines: vec![],
+            },
+            None,
+        ));
+        assert!(matches!(
+            for_retry(apply, &open, false),
+            Retried::Card(card) if card.1.note.as_deref() == Some(WORKED_OUT)
         ));
         let task = task_actions::offline("call the dentist", 0, date!(2026 - 11 - 27));
         assert!(matches!(
