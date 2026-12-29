@@ -595,9 +595,10 @@ target/release/flowbench --runs 3 --in-mail --joined-context --commands-file thr
 ## 9d. "Remember": a to-do or a fact (spec 12)
 
 `--remember` asks every `--split` setup twice: arm A without the knowledge base's `remember` tool, arm C with it. Every run asks
-every case. The set is `remember.json` (68 invented cases, half of them only to judge) beside the 480 of section 9c, and the
+every case. The set is `remember.json` (102 invented cases, 34 of them only to judge) beside the 480 of section 9c, and the
 decision rule, written before any run, is in `specs/12-knowledge-base/remember-or-todo.md`. Only the owner starts the paid run:
-3,288 calls, about 1.25 USD, hard stop at 3.
+3,492 calls, about 1.60 USD, hard stop at 3. The first run (29 December 2026) took neither arm; the half that judged it is now
+part of the tuning half, and the new one (`-rem2-`) was written by somebody who had not seen the words of the rule.
 
 ```sh
 target/release/flowbench --remember --runs 3 --pace-ms 300 --cap-usd 3 \

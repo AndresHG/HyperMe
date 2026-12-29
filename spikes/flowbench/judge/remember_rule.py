@@ -5,8 +5,8 @@ usage: remember_rule.py <split.jsonl> <remember.json> <other case file>... [--ru
        remember_rule.py --self-test
 
 A is the commands of today, C the rule as built, and B is C without R-134: the tool the model itself
-chose, read from the same calls. Only the half marked `judge` counts for rules 1 to 3; the half marked
-`tune` is printed apart.
+chose, read from the same calls. Only the cases marked `judge` count for rules 1 to 3; those marked
+`tune`, the judging half of an earlier run among them, are printed apart.
 """
 import json
 import sys
