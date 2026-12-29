@@ -47,11 +47,11 @@ use std::fmt;
 
 use hyperme_core::config::ReasoningWire;
 use hyperme_core::llm::{End, Event, LanguageModel, Message, Opaque, Output, Request, ToolChoice};
-use hyperme_core::traits::Error;
+use hyperme_core::traits::{Error, ErrorKind};
 use serde_json::{Value, json};
 
 use super::{
-    Body, FILTERED, REFUSED, arguments, cut_off, declined, read_events, reported, send, stopped,
+    Body, FILTERED, REFUSED, arguments, declined, read_events, reported, send, stopped,
     test_request, unsendable, whole,
 };
 use crate::chat::ChatHost;
@@ -236,14 +236,12 @@ impl OpenAiResponses {
                 let why = response["incomplete_details"]["reason"]
                     .as_str()
                     .unwrap_or("unknown");
+                let what = format!("the answer was cut off ({why})");
+                let mut error = stopped(&self.host, &self.model, &what);
                 if why == "max_output_tokens" {
-                    return Some(cut_off(&self.host, &self.model));
+                    error.kind = ErrorKind::CutOff;
                 }
-                Some(stopped(
-                    &self.host,
-                    &self.model,
-                    &format!("the answer was cut off ({why})"),
-                ))
+                Some(error)
             }
             _ => None,
         }

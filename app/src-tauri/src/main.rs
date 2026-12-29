@@ -35,6 +35,8 @@ mod diagnostics;
 mod dictionary;
 #[cfg(target_os = "macos")]
 mod events;
+#[cfg(target_os = "macos")]
+mod forget_card;
 // Pure and tested everywhere; only the macOS app uses them until Linux and Windows follow.
 #[cfg(any(target_os = "macos", test))]
 mod geometry;
@@ -48,6 +50,10 @@ mod icon;
 mod insights;
 #[cfg(any(target_os = "macos", test))]
 mod install;
+#[cfg(target_os = "macos")]
+mod knowledge_page;
+#[cfg(target_os = "macos")]
+mod learn_questions;
 #[cfg(any(target_os = "macos", test))]
 mod lifecycle;
 #[cfg(any(target_os = "macos", test))]
@@ -407,6 +413,8 @@ fn main() {
                 meetings::sign::install(app.handle(), meetings::on());
                 meetings::init(app.handle(), meetings::on());
             }
+            #[cfg(target_os = "macos")]
+            learn_questions::start(app.handle());
             // Spec 391, slice 5: what waits at start shows on Hyper as a still mark.
             #[cfg(target_os = "macos")]
             waiting_mark::refresh(app.handle());

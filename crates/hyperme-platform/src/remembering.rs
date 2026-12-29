@@ -109,32 +109,15 @@ pub enum Pick {
 
 impl Asked {
     fn whose(choices: Choices, folder: Folder<'_>) -> Self {
-        let of = |id: &String| folder.known.iter().find(|k| k.id == *id);
-        let pages: Vec<_> = choices.pages.iter().filter_map(of).collect();
-        let label = |page: &Known| {
-            let same = |other: &&&Known| other.name == page.name && other.kind == page.kind;
-            let twins = pages.iter().filter(same).count() > 1;
-            if !twins {
-                return format!("{} · {}", page.name, kind_name(page.kind));
-            }
-            // Two of one name are told apart by what was last known of each, never by the number of
-            // their files (R-22).
-            let text = folder.pages.iter().find(|p| p.id == page.id);
-            let facts = text.map(|p| p.current()).unwrap_or_default();
-            let last = facts.iter().rev().find(|fact| !fact.private);
-            let last = last.map(|fact| shown(&fact.words));
-            let last = last.as_deref().unwrap_or("nothing to tell them by yet");
-            format!("{} · {}", page.name, short(last))
-        };
-        let to = |page: &Known| {
-            let id = page.id.clone();
+        let to = |id: String| {
             Pick::Page(if choices.owes {
                 To::Another(id)
             } else {
                 To::Page(id)
             })
         };
-        let mut options: Vec<_> = pages.iter().map(|page| (label(page), to(page))).collect();
+        let pages = told_apart(&choices.pages, folder).into_iter();
+        let mut options: Vec<_> = pages.map(|(label, id)| (label, to(id))).collect();
         options.extend(
             choices
                 .new
@@ -178,6 +161,27 @@ impl Asked {
             .map(|(label, _)| label.clone())
             .collect()
     }
+}
+
+/// What a choice of pages says, with the id of each. Two of one name are told apart by what was last
+/// known of each, never by the number of their files (R-22), and never by something private.
+pub(crate) fn told_apart(pages: &[String], folder: Folder<'_>) -> Vec<(String, String)> {
+    let of = |id: &String| folder.known.iter().find(|k| k.id == *id);
+    let pages: Vec<_> = pages.iter().filter_map(of).collect();
+    let label = |page: &Known| {
+        let same = |other: &&&Known| other.name == page.name && other.kind == page.kind;
+        if pages.iter().filter(same).count() < 2 {
+            return format!("{} · {}", page.name, kind_name(page.kind));
+        }
+        let text = folder.pages.iter().find(|p| p.id == page.id);
+        let facts = text.map(|p| p.current()).unwrap_or_default();
+        let last = facts.iter().rev().find(|fact| !fact.private);
+        let last = last.map(|fact| shown(&fact.words));
+        let last = last.as_deref().unwrap_or("nothing to tell them by yet");
+        format!("{} · {}", page.name, short(last))
+    };
+    let all = pages.iter().map(|page| (label(page), page.id.clone()));
+    all.collect()
 }
 
 fn kind_name(kind: Kind) -> &'static str {

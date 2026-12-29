@@ -340,8 +340,7 @@ impl ToolRegistry {
         self
     }
 
-    /// With "Hyper, remember …" (spec 12, R-24). Only the switch of the knowledge base adds it:
-    /// without it the model is never offered the tool.
+    /// With "Hyper, remember …" (spec 12, R-24), which the app adds.
     pub fn with_remember(self) -> ToolRegistry {
         use crate::knowledge::remember::{DESCRIPTION, NAME, schema};
         self.with_built_in(NAME, DESCRIPTION, schema(), ToolClass::Local)

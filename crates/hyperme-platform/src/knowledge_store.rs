@@ -11,8 +11,9 @@ use std::io::{BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Component, Path, PathBuf};
 
 use hyperme_core::knowledge::change::{Change, Detail, NewPage, PageEdit, PagePart, Struck};
-use hyperme_core::knowledge::copies::{self, Names};
-use hyperme_core::knowledge::fact::{self, Page};
+use hyperme_core::knowledge::copies::{self, Names, shown};
+use hyperme_core::knowledge::fact::{self, Fact, Page};
+use hyperme_core::knowledge::forget::{Forgot, Mark, taken};
 use hyperme_core::knowledge::merge;
 use hyperme_core::knowledge::page::{self, Applied, BrokenHeader, LineEdit, Placed, Section};
 use hyperme_core::safe_write;
@@ -54,6 +55,16 @@ pub enum StoreError {
     Disk(std::io::Error),
     /// The change is in the log and `recover` finishes it: it must not be made again.
     Unfinished(Box<StoreError>),
+}
+
+/// A forgotten fact that may still be read (R-128).
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct NotGone {
+    pub fact: String,
+    /// The page. `None` when only HyperMe's own log has it.
+    pub path: Option<String>,
+    /// What its lines there say. None when the page cannot be read.
+    pub words: Vec<String>,
 }
 
 impl std::fmt::Display for StoreError {
@@ -330,7 +341,11 @@ impl<D: Disk> KnowledgeStore<D> {
         let Some(change) = self.open_change()? else {
             return Ok(None);
         };
-        self.write_pages(&change).map(Some)
+        match &change.forgot {
+            Some(forgot) => self.erase(&change.id, forgot),
+            None => self.write_pages(&change),
+        }
+        .map(Some)
     }
 
     /// Removes the temporary files a crash left: they hold the user's words.
@@ -414,8 +429,39 @@ impl<D: Disk> KnowledgeStore<D> {
         Ok(struck)
     }
 
+    /// The pairs that do not agree and that the user keeps, each in the order of their ids (R-108).
+    pub fn both(&self) -> Result<HashSet<[String; 2]>, StoreError> {
+        let mut all = Vec::new();
+        self.each_change(|change| {
+            if change.undoes.is_some() || change.both.is_some() {
+                all.push((change.id, change.undoes, change.both));
+            }
+        })?;
+        let (mut both, mut undone) = (HashSet::new(), HashSet::new());
+        for (id, undoes, pair) in all.into_iter().rev() {
+            if !undone.contains(&id) {
+                undone.extend(undoes);
+                both.extend(pair);
+            }
+        }
+        Ok(both)
+    }
+
     /// Every change in the log, oldest first, one line in memory at a time.
     pub(crate) fn each_change(&self, mut each: impl FnMut(Change)) -> Result<(), StoreError> {
+        self.each_logged(|mut entry| {
+            if entry.get("change").is_some() {
+                each(serde_json::from_value(entry["change"].take())?);
+            }
+            Ok(())
+        })
+    }
+
+    /// Each line of the log. An error of `each` says that it cannot be read.
+    fn each_logged(
+        &self,
+        mut each: impl FnMut(Value) -> serde_json::Result<()>,
+    ) -> Result<(), StoreError> {
         let Some(path) = self.own_file(LOG)? else {
             return Ok(());
         };
@@ -430,14 +476,11 @@ impl<D: Disk> KnowledgeStore<D> {
             if cut {
                 return Err(StoreError::BrokenLog);
             }
-            let Ok(mut entry) = serde_json::from_slice::<Value>(&line) else {
+            let Ok(entry) = serde_json::from_slice::<Value>(&line) else {
                 cut = true;
                 continue;
             };
-            if entry.get("change").is_some() {
-                let change = serde_json::from_value(entry["change"].take());
-                each(change.map_err(|_| StoreError::BrokenLog)?);
-            }
+            each(entry).map_err(|_| StoreError::BrokenLog)?;
         }
         Ok(())
     }
@@ -476,7 +519,8 @@ impl<D: Disk> KnowledgeStore<D> {
     /// it. It reads every page, one at a time. A page where the fact still stands is in `left`, and so
     /// is one that cannot be read, which may have it. `None` when there is no such change.
     pub fn undo(&mut self, change: &str, id: &str, at: &str) -> Result<Option<Done>, StoreError> {
-        let Some(change) = self.change(change)? else {
+        // What was forgotten does not come back (R-18), and neither does its fingerprint go.
+        let Some(change) = self.change(change)?.filter(|c| c.forgot.is_none()) else {
             return Ok(None);
         };
         self.take_back(fact::undo(&change, id, at)).map(Some)
@@ -491,7 +535,7 @@ impl<D: Disk> KnowledgeStore<D> {
         id: &str,
         at: &str,
     ) -> Result<Option<Done>, StoreError> {
-        let (mut part, mut ended) = (None, Vec::new());
+        let (mut part, mut ended, mut later) = (None, Vec::new(), Vec::new());
         self.each_change(|one| {
             // The user's key on "Replaces: …" is a change of its own, after the fact came in.
             let ends = |d: &Detail| d.fact == fact && d.said.is_empty() && d.against.is_some();
@@ -499,11 +543,14 @@ impl<D: Disk> KnowledgeStore<D> {
                 part = fact::only(&one, fact);
             } else if one.details.iter().any(ends) {
                 ended.extend(one.edits);
+            } else if part.is_some() {
+                later.extend(one.edits.into_iter().filter(|e| e.edit.fact == fact));
             }
         })?;
         let Some(mut part) = part else {
             return Ok(None);
         };
+        fact::follow(&mut part, fact, &later);
         part.edits.extend(ended);
         let back = Change {
             // The rest of that change stands.
@@ -511,6 +558,243 @@ impl<D: Disk> KnowledgeStore<D> {
             ..fact::undo(&part, id, at)
         };
         self.take_back(back).map(Some)
+    }
+
+    /// Forgets a fact (R-18): `change` says which, by ids and marks. The pages that still have it are
+    /// in `left`; while it is at home on one the log has it all, so it can be done again.
+    pub(crate) fn forget(&mut self, change: &Change, forgot: &Forgot) -> Result<Done, StoreError> {
+        if !self.writable()? {
+            return Err(StoreError::ReadOnly);
+        }
+        if self.open_change()?.is_some() {
+            return Err(StoreError::EarlierOpen);
+        }
+        self.log(&json!({ "change": change }))
+            .map_err(StoreError::Disk)?;
+        self.erase(&change.id, forgot)
+    }
+
+    /// Does what the log says was forgotten, and marks it done.
+    fn erase(&mut self, change: &str, forgot: &Forgot) -> Result<Done, StoreError> {
+        let open = |why| StoreError::Unfinished(Box::new(why));
+        let mut done = Done::default();
+        // The line at home last, and only when no other page has the fact: without it the fact is
+        // not in Learned, and what stayed elsewhere could never be forgotten.
+        for home in [false, true] {
+            for path in self.pages().map_err(open)? {
+                let wrote = self.take_lines(&path, forgot, home).map_err(open)?;
+                done.note(&path, wrote);
+            }
+            if !done.left.is_empty() {
+                break;
+            }
+        }
+        // With no home left, as when a line came back during a stop, the user could not ask for it
+        // again: the log is cut now, and the page is said.
+        if done.left.is_empty() || !self.may_be_at_home(&forgot.fact).map_err(open)? {
+            self.cut_log(forgot).map_err(open)?;
+        }
+        self.log(&json!({ "done": change, "left": done.left }))
+            .map_err(|e| open(StoreError::Disk(e)))?;
+        Ok(done)
+    }
+
+    /// What was forgotten and may still be read here (R-128). When no page has a fact any more and
+    /// all can be read, as after the user took its last line away by hand, the log is cut now.
+    pub(crate) fn not_gone(&mut self) -> Result<Vec<NotGone>, StoreError> {
+        // Each Forget, with the pages it left, and every fact the log still has words of.
+        let (mut forgets, mut worded) =
+            (Vec::<(String, Forgot, Vec<String>)>::new(), HashSet::new());
+        self.each_logged(|mut entry| {
+            if let Some(id) = entry["done"].as_str()
+                && let Some((_, _, left)) = forgets.iter_mut().find(|(change, _, _)| change == id)
+            {
+                *left = serde_json::from_value(entry["left"].take()).unwrap_or_default();
+            }
+            if entry.get("change").is_none() {
+                return Ok(());
+            }
+            let change: Change = serde_json::from_value(entry["change"].take())?;
+            for edit in change.edits {
+                if edit.edit.from.is_some() || edit.edit.to.is_some() {
+                    worded.insert(edit.edit.fact);
+                }
+            }
+            worded.extend(change.details.into_iter().map(|detail| detail.fact));
+            forgets.extend(change.forgot.map(|forgot| (change.id, forgot, Vec::new())));
+            Ok(())
+        })?;
+        if forgets.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (mut texts, mut unread) = (Vec::new(), Vec::new());
+        for path in self.pages()? {
+            match self.read(&path) {
+                Ok(text) => texts.push((path, text)),
+                Err(_) => unread.push(path),
+            }
+        }
+        let mut all = Vec::new();
+        for (_, forgot, left) in &forgets {
+            let ids = || forgot.before.iter().chain([&forgot.fact]);
+            let mut there = Vec::new();
+            for (path, text) in &texts {
+                let has = |id: &&String| text.contains(id.as_str()) && page::names_fact(text, id);
+                if ids().any(|id| has(&id)) {
+                    let known = page::known(text).into_iter();
+                    let lines = known.filter(|(id, _)| forgot.has(id));
+                    let words = lines.map(|(_, placed)| {
+                        Fact::read(&placed.line).map_or(placed.line, |fact| fact.words)
+                    });
+                    let read = |words: String| shown(&words).trim_matches('~').to_owned();
+                    there.push(NotGone {
+                        fact: forgot.fact.clone(),
+                        path: Some(path.clone()),
+                        words: words.map(read).collect(),
+                    });
+                }
+            }
+            for path in left.iter().filter(|path| unread.contains(path)) {
+                there.push(NotGone {
+                    fact: forgot.fact.clone(),
+                    path: Some(path.clone()),
+                    words: Vec::new(),
+                });
+            }
+            if there.is_empty() && ids().any(|id| worded.contains(id)) {
+                let cut = unread.is_empty() && self.writable()? && self.cut_log(forgot).is_ok();
+                if !cut {
+                    there.push(NotGone {
+                        fact: forgot.fact.clone(),
+                        path: None,
+                        words: Vec::new(),
+                    });
+                }
+            }
+            all.extend(there);
+        }
+        // One may have been forgotten twice.
+        let mut seen = HashSet::new();
+        all.retain(|one| seen.insert((one.fact.clone(), one.path.clone())));
+        Ok(all)
+    }
+
+    /// What is in the folder and is no page of it, by name, so that nobody has looked in it.
+    pub(crate) fn others(&self) -> Result<Vec<String>, StoreError> {
+        let pages = self.pages()?;
+        let mut all = Vec::new();
+        let ours = FOLDERS.map(|folder| (format!("{folder}/"), self.root.join(folder)));
+        for (inside, dir) in [(String::new(), self.root.clone())].iter().chain(&ours) {
+            if !is_real_dir(dir) {
+                continue;
+            }
+            for entry in std::fs::read_dir(dir).map_err(|_| StoreError::NoFolder)? {
+                let entry = entry.map_err(|_| StoreError::NoFolder)?;
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let path = format!("{inside}{name}");
+                let ours = inside.is_empty()
+                    && (name == OWN || FOLDERS.contains(&&*name) && is_real_dir(&entry.path()));
+                // What Finder leaves in any folder holds nobody's words.
+                if !ours && name != ".DS_Store" && !pages.contains(&path) {
+                    all.push(path);
+                }
+            }
+        }
+        all.sort();
+        Ok(all)
+    }
+
+    /// Whether some page is this fact's home, or cannot be read and may be it.
+    fn may_be_at_home(&self, fact: &str) -> Result<bool, StoreError> {
+        let is = |text: String| page::facts(&text).iter().any(|(id, _)| id == fact);
+        Ok(self
+            .pages()?
+            .iter()
+            .any(|path| self.read(path).map_or(true, is)))
+    }
+
+    /// Takes the marked lines off one page: those of its own facts, or those from other pages. The
+    /// page is `Left` when it still has the fact, or cannot be read and may have it.
+    fn take_lines(&mut self, path: &str, forgot: &Forgot, home: bool) -> Result<Wrote, StoreError> {
+        loop {
+            let text = match self.read(path) {
+                Ok(text) => text,
+                Err(StoreError::Disk(e)) if !is_the_pages_own(&e) => {
+                    return Err(StoreError::Disk(e));
+                }
+                Err(_) => return Ok(Wrote::Left),
+            };
+            let Ok(header) = page::header(&text) else {
+                let has = page::names_fact(&text, &forgot.fact);
+                return Ok(if has { Wrote::Left } else { Wrote::Already });
+            };
+            let (mut new, mut at_home) = (text.clone(), Vec::new());
+            for (fact, placed) in page::known(&text) {
+                if fact != forgot.fact {
+                    continue;
+                }
+                if (placed.section != Section::Others) != home {
+                    at_home.push(taken(fact, placed));
+                } else if forgot.lines.contains(&Mark::of(&header.id, &placed))
+                    && !page::has_notes(&text, &placed)
+                    && let Ok(Applied::Changed(cut)) = page::apply(&new, &taken(fact, placed))
+                {
+                    new = cut;
+                }
+            }
+            // What is still to go in the second round does not count in the first.
+            let mut rest = new.clone();
+            for edit in at_home.iter().filter(|_| !home) {
+                if let Ok(Applied::Changed(cut)) = page::apply(&rest, edit) {
+                    rest = cut;
+                }
+            }
+            let left = page::names_fact(&rest, &forgot.fact);
+            if new != text {
+                let Ok(file) = self.checked(path) else {
+                    return Ok(Wrote::Left);
+                };
+                let same = || std::fs::read(&file).is_ok_and(|now| now == text.as_bytes());
+                match self.disk.replace(&file, new.as_bytes(), &same) {
+                    Ok(true) => {}
+                    // Saved in an editor since it was read: read it again (R-4).
+                    Ok(false) => continue,
+                    Err(e) if is_the_pages_own(&e) => return Ok(Wrote::Left),
+                    Err(e) => return Err(StoreError::Disk(e)),
+                }
+            }
+            return Ok(match (left, new != text) {
+                (true, _) => Wrote::Left,
+                (false, true) => Wrote::Now,
+                (false, false) => Wrote::Already,
+            });
+        }
+    }
+
+    /// Writes the log anew without what was forgotten, whole and swapped at once.
+    fn cut_log(&mut self, forgot: &Forgot) -> Result<(), StoreError> {
+        let path = self.own_file(LOG)?.ok_or(StoreError::BrokenLog)?;
+        let was = std::fs::read(&path).map_err(StoreError::Disk)?;
+        let mut new = Vec::with_capacity(was.len());
+        for line in was.split_inclusive(|b| *b == b'\n') {
+            let entry = serde_json::from_slice::<Value>(line).ok();
+            let change = entry.and_then(|mut e| e.get_mut("change").map(Value::take));
+            let change = change.map(serde_json::from_value::<Change>);
+            let change = change.transpose().map_err(|_| StoreError::BrokenLog)?;
+            match change.and_then(|change| forgot.cut(&change)) {
+                Some(cut) => new.extend(format!("{}\n", json!({ "change": cut })).into_bytes()),
+                None => new.extend(line),
+            }
+        }
+        if new == was {
+            return Ok(());
+        }
+        let same = || std::fs::read(&path).is_ok_and(|now| now == was);
+        match self.disk.replace(&path, &new, &same) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(StoreError::ChangedMeanwhile(LOG.to_owned())),
+            Err(e) => Err(StoreError::Disk(e)),
+        }
     }
 
     fn take_back(&mut self, mut back: Change) -> Result<Done, StoreError> {

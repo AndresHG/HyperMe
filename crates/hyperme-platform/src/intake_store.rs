@@ -57,6 +57,12 @@ const MIGRATIONS: &[&str] = &[
         cost INTEGER NOT NULL,
         tries INTEGER NOT NULL DEFAULT 1
     );",
+    // 2: what the user discarded, as marks: whom it was about and its words (L-4).
+    "CREATE TABLE discarded (
+        page TEXT NOT NULL,
+        words TEXT NOT NULL,
+        PRIMARY KEY (page, words)
+    ) WITHOUT ROWID;",
 ];
 
 /// How a read ended (R-33).
@@ -152,6 +158,16 @@ fn facts(rows: Vec<(String, String)>) -> Vec<(String, Checked)> {
     rows.into_iter().filter_map(fact).collect()
 }
 
+/// A waiting fact as it was, to put it back where it stood.
+#[derive(Clone)]
+pub(crate) struct Was {
+    place: i64,
+    /// The change that is to save it, when it has the user's yes.
+    pub(crate) change: Option<String>,
+    pub(crate) id: String,
+    pub(crate) fact: Checked,
+}
+
 /// The folder as it is now, one copy of each page.
 pub(crate) struct Folder {
     pages: Vec<(String, String, String)>,
@@ -197,8 +213,18 @@ impl Folder {
         })
     }
 
+    /// The paths of the pages that cannot be read.
+    pub(crate) fn unread(&self) -> &[String] {
+        &self.unread
+    }
+
+    /// The ids of those that can.
+    pub(crate) fn ids(&self) -> HashSet<&str> {
+        self.pages.iter().map(|(id, _, _)| id.as_str()).collect()
+    }
+
     /// Whether some page is this fact's home.
-    fn has(&self, fact: &str) -> bool {
+    pub(crate) fn has(&self, fact: &str) -> bool {
         let there = |text: &str| page::facts(text).iter().any(|(id, _)| id == fact);
         self.pages.iter().any(|(_, _, text)| there(text))
     }
@@ -342,6 +368,127 @@ impl IntakeStore {
         Ok(facts(rows.collect::<Result<_, _>>()?))
     }
 
+    /// What has the user's yes and is not on its page yet, oldest first.
+    pub fn kept(&self) -> Result<Vec<(String, Checked)>, IntakeError> {
+        let mut all = self
+            .db
+            .prepare("SELECT id, body FROM fact WHERE change IS NOT NULL ORDER BY rowid")?;
+        let rows = all.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(facts(rows.collect::<Result<_, _>>()?))
+    }
+
+    /// A fact that waits, or has a yes and is not on its page, as it is.
+    pub(crate) fn was(&self, id: &str) -> Result<Option<Was>, IntakeError> {
+        let row = "SELECT rowid, change, body FROM fact WHERE id = ?1";
+        let row = self.db.query_row(row, [id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?))
+        });
+        let Some((place, change, body)) = row.optional()? else {
+            return Ok(None);
+        };
+        Ok(Some(Was {
+            place,
+            change,
+            id: id.to_owned(),
+            fact: serde_json::from_str(&body).map_err(|_| IntakeError::Unreadable)?,
+        }))
+    }
+
+    /// Puts facts back as they were, to wait again. With `all_of_them` also one that is not there any
+    /// more or has a yes; without it, those got an answer of their own and keep it.
+    pub(crate) fn put_back(&mut self, all: &[Was], all_of_them: bool) -> Result<(), IntakeError> {
+        let tx = self.db.transaction()?;
+        for was in all {
+            let body = body(&was.fact)?;
+            let there = tx.execute(
+                "UPDATE fact SET body = ?2, change = NULL WHERE id = ?1 AND (change IS NULL OR ?3)",
+                params![was.id, body, all_of_them],
+            )?;
+            if there == 0 && all_of_them {
+                tx.execute(
+                    "INSERT INTO fact (rowid, id, read, change, body)
+                     VALUES ((SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM fact WHERE rowid = ?1)), ?2, ?3, NULL, ?4)",
+                    params![was.place, was.id, was.fact.from.read, body],
+                )?;
+            }
+        }
+        Ok(tx.commit()?)
+    }
+
+    /// The user's no to one, its yes included when it is not on its page yet. Its words are not asked
+    /// again: only their mark is kept.
+    pub(crate) fn discard(&mut self, was: &Was) -> Result<(), IntakeError> {
+        let tx = self.db.transaction()?;
+        tx.execute("DELETE FROM fact WHERE id = ?1", [&was.id])?;
+        if let Some(mark) = was.fact.mark() {
+            tx.execute(
+                "INSERT OR IGNORE INTO discarded (page, words) VALUES (?1, ?2)",
+                [mark.page, mark.words],
+            )?;
+        }
+        Ok(tx.commit()?)
+    }
+
+    /// Takes the user's no back.
+    pub(crate) fn not_discarded(&mut self, was: &Was) -> Result<(), IntakeError> {
+        if let Some(mark) = was.fact.mark() {
+            self.db.execute(
+                "DELETE FROM discarded WHERE page = ?1 AND words = ?2",
+                [mark.page, mark.words],
+            )?;
+        }
+        self.put_back(std::slice::from_ref(was), true)
+    }
+
+    /// The marks of what the user discarded.
+    pub fn discarded(&self) -> Result<HashSet<Struck>, IntakeError> {
+        let mut all = self.db.prepare("SELECT page, words FROM discarded")?;
+        let all = all.query_map([], |r| {
+            Ok(Struck {
+                page: r.get(0)?,
+                words: r.get(1)?,
+            })
+        })?;
+        Ok(all.collect::<Result<_, _>>()?)
+    }
+
+    /// Takes away what still waits from the sources of a kind that are no longer `there`, and the marks of
+    /// what was read of them (R-90). A fact the user said yes to stays.
+    pub fn drop_gone(
+        &mut self,
+        kind: SourceKind,
+        there: impl Fn(&str) -> bool,
+    ) -> Result<(), IntakeError> {
+        let kind = kind_name(kind);
+        let sources: Vec<String> = {
+            let mut all = self
+                .db
+                .prepare("SELECT DISTINCT source FROM read WHERE kind = ?1")?;
+            all.query_map([kind], |r| r.get(0))?
+                .collect::<Result<_, _>>()?
+        };
+        let tx = self.db.transaction()?;
+        for source in sources.iter().filter(|source| !there(source)) {
+            tx.execute(
+                "DELETE FROM fact WHERE change IS NULL
+                 AND read IN (SELECT id FROM read WHERE kind = ?1 AND source = ?2)",
+                [kind, source],
+            )?;
+            tx.execute(
+                "DELETE FROM read WHERE kind = ?1 AND source = ?2
+                 AND id NOT IN (SELECT read FROM fact)",
+                [kind, source],
+            )?;
+            // With a read that stays, its marks stay: it is not made again.
+            tx.execute(
+                "DELETE FROM piece WHERE kind = ?1 AND source = ?2
+                 AND NOT EXISTS (SELECT 1 FROM read WHERE kind = ?1 AND source = ?2)",
+                [kind, source],
+            )?;
+        }
+        Ok(tx.commit()?)
+    }
+
     /// How many facts of the file cannot be read, for the user to know.
     pub fn unreadable(&self) -> Result<usize, IntakeError> {
         let mut all = self.db.prepare("SELECT id, body FROM fact")?;
@@ -385,6 +532,26 @@ impl IntakeStore {
         let tx = self.db.transaction()?;
         for id in ids {
             tx.execute("DELETE FROM fact WHERE id = ?1 AND change IS NULL", [id])?;
+        }
+        Ok(tx.commit()?)
+    }
+
+    /// Forget (R-18): takes away the facts of `gone`, and leaves those of `cut` as they are given,
+    /// without the forgotten words. Only of what waits.
+    pub(crate) fn forget(
+        &mut self,
+        gone: &[String],
+        cut: &[(String, Checked)],
+    ) -> Result<(), IntakeError> {
+        let tx = self.db.transaction()?;
+        for id in gone {
+            tx.execute("DELETE FROM fact WHERE id = ?1 AND change IS NULL", [id])?;
+        }
+        for (id, fact) in cut {
+            tx.execute(
+                "UPDATE fact SET body = ?2 WHERE id = ?1 AND change IS NULL",
+                params![id, body(fact)?],
+            )?;
         }
         Ok(tx.commit()?)
     }
@@ -534,6 +701,9 @@ impl IntakeStore {
         at: &str,
         stay: &mut Vec<String>,
     ) -> Result<Vec<String>, IntakeError> {
+        // Of a forgotten fact only its place is there, and there is nothing to take back.
+        let says = |e: &PageEdit| e.edit.from.is_some() || e.edit.to.is_some();
+        change.edits.retain(says);
         let now = Folder::read(folder)?;
         let pages = now.pages();
         let page = |id: &str| pages.iter().find(|p| p.id == id);

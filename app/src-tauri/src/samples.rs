@@ -127,7 +127,7 @@ mod commands {
         crate::runtime::data_dir(app).join("samples")
     }
 
-    fn with_store<T>(
+    pub fn with_store<T>(
         app: &AppHandle,
         f: impl FnOnce(&mut SampleStore) -> Result<T, String>,
     ) -> Result<T, String> {

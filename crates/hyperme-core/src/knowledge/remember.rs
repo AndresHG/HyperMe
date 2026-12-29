@@ -21,7 +21,6 @@ pub const DESCRIPTION: &str = "Keep a fact the user asks to remember about a per
 
 /// The keywords that lead to it. "Remember to call Alex" is a task: [`super::to_do`] says which of the
 /// two it is, and the model where code cannot.
-/// The app adds the row only while the knowledge base is on: with it off no word reads otherwise.
 pub fn keywords() -> KeywordRow {
     KeywordRow {
         command: NAME.to_owned(),

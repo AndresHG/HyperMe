@@ -34,6 +34,9 @@ This is what HyperMe 0.4 does. Settings > Privacy names each service that yours 
   edits, commands and questions, with what they need, such as the text you selected; mail and calendar
   content, when a summary, an answer or a draft you ask for needs it; and a meeting's text, if a
   service writes its notes.
+- **Learning from Chat** is off by default. When you turn it on, the questions of a chat that names
+  somebody or something Hyper knows may go to the provider you chose for learning, with what Hyper
+  knows about them and about you, except what is marked private.
 - **Deep tasks** are off by default. One that you start gives the mail, and what it reads, to your own
   Claude Code and through it to Anthropic. Its web searches, the addresses it opens and what it asks
   your tool servers can leave your Mac too. Claude Code also keeps the conversation on your Mac.

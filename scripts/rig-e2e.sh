@@ -132,7 +132,7 @@ finish() {
 # config as `auto`'s, whose scored stand-in's key is never saved; its test picks that stand-in while
 # the app runs (the rig refuses to start on a task sent elsewhere than the cleanup stand-in), so a
 # typed command shows "Commands have no key" (#1086). Spec 12's `knowledge`, no press and no Google
-# account: HYPERME_KNOWLEDGE on, and the calls of "remember". #1146's `keysave`, no press: the same
+# account: the calls of "remember" and the facts of one question. #1146's `keysave`, no press: the same
 # Automatic config, whose scored stand-in's key its one test saves on the Language model page.
 # Spec 1049's `dictations` (AC-7, slice 4), no timed press and no Google account: its test presses
 # three times (/rig/press); the speech stand-in answers the first two sessions with the short and
@@ -191,6 +191,8 @@ scenario() {
     said="the light in the kitchen is warm"
     text="The light in the kitchen is warm."
   fi
+  # Spec 12 AC-96: the dictation of forget_everywhere.
+  if [ "$1" = knowledge ]; then said="and alex example $FORGET_FACT on sundays"; fi
   if [ "$1" = dictations ]; then
     said="meet me at the harbour at six"
     delay=3000
@@ -213,6 +215,8 @@ scenario() {
     if [ "$1" = meetings ] || [ "$1" = deep ]; then echo 'meetings = true'; fi
     # AC-6, AC-9: words that a recognizer started again after a crash still knows.
     if [ "$1" = meetings ]; then printf 'meeting_phrases = ["%s", "%s", "%s"]\n' "$MEET_KEPT" "$MEET_HELD" "$MEET_HELD_ME"; fi
+    # Spec 12, AC-57 (`knowledge`): ten minutes of quiet in a chat is too long for a test.
+    if [ "$1" = knowledge ]; then echo "learn_quiet_s = $LEARN_QUIET_S"; fi
     if [ "$1" = stall ]; then printf 'hide_hyper = true\nmax_length_s = 18\n'; fi
     # Spec 1049 AC-7 (`dayturn`): the day starts on a whole minute 3 to 4 minutes from now, local,
     # so the panel's header can be seen to turn; panel_date_turns reads the time from turn.at.
@@ -258,6 +262,9 @@ scenario() {
       printf '[[cleanup.replies]]\nsaid_has = "quarterly"\ntext = "%s"\n' "$DICTATION_LONG"
       printf '[[cleanup.replies]]\nsaid_has = "lighthouse"\ntext = "%s"\n' "$DICTATION_SHORT"
     fi
+    if [ "$1" = knowledge ]; then
+      printf '[[cleanup.replies]]\nsaid_has = "on sundays"\ntext = "And Alex Example %s on Sundays."\n' "$FORGET_FACT"
+    fi
     if [ "$1" = chat ] || [ "$1" = idle ]; then
       printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\n' "$BOX_SAID" "$BOX_WORDS"
       printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\npiece_ms = %s\n' "$CHAT_STREAM_Q" "$CHAT_STREAM_A" "$CHAT_PIECE_MS"
@@ -294,7 +301,7 @@ scenario() {
       '{"tasks":[{"title":"llamar al banco"}]}'
     # Spec 12 (`knowledge`): what the model calls for each sentence of its tests.
     if [ "$1" = knowledge ]; then
-      for fact in "likes tea" "prefers a call" "is on sick leave"; do
+      for fact in "likes tea" "prefers a call" "is on sick leave" "$FORGET_FACT"; do
         case "$fact" in *sick*) private=true kind=status ;; *) private=false kind=preference ;; esac
         printf "[[commands]]\nwhen = \"%s\"\ntool = \"remember\"\narguments = '%s'\n" "$fact" \
           "{\"sentence\":\"$fact\",\"about\":{\"said\":\"Alex Example\",\"whole\":\"Alex Example\",\"other\":\"\"},\"kind\":\"$kind\",\"sensitive\":$private}"
@@ -307,6 +314,9 @@ scenario() {
       # The model calls it a fact: that it is a to-do is the app's to say.
       printf "[[commands]]\nwhen = \"mañana entregamos el informe\"\ntool = \"remember\"\narguments = '%s'\n" \
         '{"sentence":"entregamos el informe mañana","about":{"said":"nosotros"},"kind":"commitment","sensitive":false,"due":"mañana"}'
+      # AC-57: what the model finds in the question of learn_from_a_question.
+      printf "[[commands]]\nwhen = \"%s\"\ntool = \"save_facts\"\narguments = '%s'\n" "$LEARN_FACT" \
+        "{\"facts\":[{\"sentence\":\"$LEARN_FACT\",\"about\":{\"said\":\"Alex Example\",\"whole\":\"Alex Example\",\"other\":\"\"},\"kind\":\"role\",\"sensitive\":false,\"piece\":1,\"quote\":\"now that Alex Example $LEARN_FACT\",\"matters\":2}]}"
     fi
     # Issue 1361: the three done cards.
     printf "[[commands]]\nwhen = \"feed the cat\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
@@ -491,11 +501,9 @@ launch() {
   # Spec 1049 R-17a: the quick panel users have, with nothing set; the web sheet, the way back, in
   # `websheet` and while a test sets `web_panel`.
   # Spec 1049 R-11: the perf marks (`drawn draft`, `panel left …`) panel_draft_takes_the_frame reads.
-  local idle_ms idle_env=() hold_ms knowledge=""
+  local idle_ms idle_env=() hold_ms
   unset HYPERME_NATIVE_PANEL
   if [ "$started" = websheet ] || [ "${web_panel:-}" = 1 ]; then export HYPERME_NATIVE_PANEL=0; fi
-  # Spec 12: the knowledge base is off everywhere else, as it is for users.
-  if [ "$started" = knowledge ]; then knowledge=1; fi
   # Spec 1049 AC-10a: the `idle` start's quiet time (sheet_idle_ms_of), read once by a rig build;
   # every other start keeps two minutes.
   idle_ms=$(sheet_idle_ms_of "$started")
@@ -509,7 +517,7 @@ launch() {
   other_tools "$work/other-tools" "$work/other-tools.txt"
   # A new app counts from none (meet_closed).
   rm -f "$work/meet.expired"
-  env ${idle_env[@]+"${idle_env[@]}"} PATH="$work/other-tools:$PATH" HYPERME_PERF_LOG="$work/perf.log" HYPERME_KNOWLEDGE=$knowledge HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
+  env ${idle_env[@]+"${idle_env[@]}"} PATH="$work/other-tools:$PATH" HYPERME_PERF_LOG="$work/perf.log" HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
   pid=$!
   driver_up || return 1
   baseline=$(windows)

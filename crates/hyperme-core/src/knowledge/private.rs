@@ -169,6 +169,12 @@ pub fn is_marked(text: &str) -> bool {
     })
 }
 
+/// The text without the mark a user wrote in it.
+pub fn unmarked(text: &str) -> String {
+    let words = text.split_whitespace().filter(|word| !is_marked(word));
+    words.collect::<Vec<_>>().join(" ")
+}
+
 /// Whether a word of the list is in the text. It sets the mark on what is told, behind the model;
 /// for a line typed by hand it only suggests it, in Learned (owner, 24 December 2026, K-11). It
 /// finds few of the private things people write, so nothing may promise that it protects them.

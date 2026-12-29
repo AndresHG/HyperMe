@@ -115,7 +115,10 @@ The full list, by version, is in the [changelog](CHANGELOG.md).
   your to-dos and meetings. An edit sends the text you selected. Mail and calendar content goes to
   your model provider only when a summary, answer or draft you asked for needs it. If you set a
   fallback provider, it gets the audio, or the text of a dictation, edit or command, when the
-  first one fails. Mail and Chat answers never go to a fallback. A meeting's text goes to a
+  first one fails. Mail and Chat answers never go to a fallback. If you turn on learning from Chat,
+  off by default, all the questions of a chat that names somebody or something Hyper knows go to the
+  provider you chose for it, private matters too, with what Hyper knows about them and about you,
+  except what is marked private. A meeting's text goes to a
   service only to write its notes: when you press **Make notes**, or after each call if you choose
   that. A deep task gives the mail and what it reads to your own Claude Code and through it to
   Anthropic, and its web searches, the addresses it opens and what it asks your tool servers can

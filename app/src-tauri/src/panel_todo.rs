@@ -606,6 +606,16 @@ pub struct Todo {
 }
 
 impl Todo {
+    /// The to-dos whose title `has` what was forgotten go, before the next read (spec 12 R-130).
+    pub fn forget(&mut self, has: &dyn Fn(&str) -> bool) {
+        let before = self.list.rows.len();
+        self.list.rows.retain(|(row, _)| !has(&row.title));
+        self.ticked.retain(|ticked| !has(&ticked.row.title));
+        if self.list.rows.len() < before {
+            self.selected = None;
+        }
+    }
+
     /// The rows as shown at `now_ms`: the last read, with each row ticked a moment ago kept at
     /// its place, drawn done, while it stays (5.6).
     pub fn rows(&self, now_ms: u64) -> Vec<(Row, Target)> {

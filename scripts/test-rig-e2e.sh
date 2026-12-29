@@ -328,6 +328,46 @@ if command -v sqlite3 > /dev/null; then
   fi
 fi
 
+# Spec 12 AC-57: the two learning checks, on what the stand-in received and what waits.
+if command -v sqlite3 > /dev/null; then
+  learning() { # test, what /rig/said answers, the facts that wait -> its line
+    (
+      setup "learning-$1" > /dev/null
+      data_dir="$work/data" reply="Thanks." heard=$2
+      rm -f "$data_dir/knowledge.sqlite3"
+      sqlite3 "$data_dir/knowledge.sqlite3" "CREATE TABLE fact (change TEXT, body TEXT); $3"
+      learn_question() { :; }
+      launch() { :; }
+      stop() { :; }
+      clear_pill() { :; }
+      keep_keychain() { :; }
+      rig_get() { echo "$heard"; }
+      "$1" > /dev/null 2>&1
+      grep -Eo '^(not )?ok' "$tap"
+    )
+  }
+  asks() { jq -cn --arg s "$1" '{"1": {"rig-learning": ["save_facts " + $s], "rig-chat": ["Thanks."]}}'; }
+  one="INSERT INTO fact VALUES (NULL, 'leads the design team');"
+  verdicts=$(
+    learning learning_is_off '{"1":{"rig-chat":["runs the night shift"]}}' ""
+    learning learning_is_off "$(asks "runs the night shift")" ""
+    learning learning_is_off "" ""
+    learning learn_from_a_question "$(asks "leads the design team")" "$one"
+    learning learn_from_a_question '{"1":{}}' "$one"
+    learning learn_from_a_question "$(asks "leads the design team")" ""
+    learning learn_from_a_question "$(asks "leads the design team")" "INSERT INTO fact VALUES ('c1', 'leads the design team');"
+    learning learn_from_a_question "$(asks "leads the design team Thanks.")" "$one"
+    learning learn_from_a_question "$(asks "leads the design team, runs the night shift")" "$one"
+  )
+  if [ "$(tr '\n' ',' <<< "$verdicts")" = "ok,not ok,not ok,ok,not ok,not ok,not ok,not ok,not ok," ]; then
+    pass "AC-57: learning's checks tell a request too many, an answer sent and a fact that does not wait"
+  else
+    fail "AC-57: learning's checks tell a request too many, an answer sent and a fact that does not wait ($(tr '\n' ',' <<< "$verdicts"))"
+  fi
+else
+  fail "AC-57: learning's checks (no sqlite3)"
+fi
+
 if command -v sqlite3 > /dev/null; then
   verdicts=$(
     setup store > /dev/null

@@ -49,6 +49,8 @@ pub struct Row {
     pub open: Vec<Open>,
     /// A current fact that does not agree with this one or that it may replace: its id and words.
     pub against: Option<(String, String)>,
+    /// The words of the one it replaced, which its undo makes current again.
+    pub replaced: Option<String>,
 }
 
 /// No word of a fact reaches a log (R-79).
@@ -82,7 +84,17 @@ pub fn list<D: Disk>(store: &KnowledgeStore<D>) -> Result<Vec<Row>, Why> {
     // Each fact as it came, and what was settled of its names since, the last word last.
     let mut born: Vec<(String, String, Detail)> = Vec::new();
     let mut later: HashMap<String, Vec<Detail>> = HashMap::new();
+    // Which fact each one ended, when it came or when the user said so.
+    let mut ended: HashMap<String, String> = HashMap::new();
     store.each_change(|change| {
+        for detail in &change.details {
+            let old = if detail.said.is_empty() {
+                detail.against.clone()
+            } else {
+                fact::ended_by(&change, &detail.fact).map(str::to_owned)
+            };
+            ended.extend(old.map(|old| (detail.fact.clone(), old)));
+        }
         for detail in change.details {
             // Only a fact that comes in has the words it came with.
             if detail.said.is_empty() {
@@ -129,6 +141,10 @@ pub fn list<D: Disk>(store: &KnowledgeStore<D>) -> Result<Vec<Row>, Why> {
                 let (_, section, other) = here.get(id)?;
                 (*section == Section::Now).then(|| (id.clone(), shown(&other.words)))
             });
+            let replaced = ended.get(&detail.fact).and_then(|id| {
+                let (_, section, old) = here.get(id)?;
+                (*section == Section::History).then(|| shown(&old.words))
+            });
             let wrong = fact
                 .dates
                 .as_deref()
@@ -151,6 +167,7 @@ pub fn list<D: Disk>(store: &KnowledgeStore<D>) -> Result<Vec<Row>, Why> {
                 links,
                 open,
                 against: against.filter(|_| state == State::Current),
+                replaced,
                 fact: detail.fact.clone(),
                 change,
                 at,
@@ -223,6 +240,24 @@ pub fn relink<D: Disk>(
     };
     let change = with(store, |folder| {
         folder.relink((&row.fact, &row.page.1), said, was, to, stamp)
+    })?;
+    save(store, change)
+}
+
+/// The user takes the private mark off (R-26, AC-89).
+pub fn not_private<D: Disk>(
+    store: &mut KnowledgeStore<D>,
+    row: &Row,
+    now: Moment<'_>,
+) -> Result<(String, Vec<String>), Why> {
+    let id = now.id(&format!("not private {}", row.fact));
+    let stamp = Stamp {
+        change: &id,
+        at: now.at,
+        today: now.today,
+    };
+    let change = with(store, |folder| {
+        folder.not_private((&row.fact, &row.page.1), stamp)
     })?;
     save(store, change)
 }

@@ -2181,6 +2181,17 @@ pub fn withdraw_own_card(app: &AppHandle, key: &str) {
     });
 }
 
+/// What was forgotten (spec 12 R-130) is on no card any more: neither on the one on screen nor on one
+/// that waits to rise after it, which go first.
+pub fn close_cards_saying(app: &AppHandle, has: &dyn Fn(&str) -> bool) {
+    {
+        let mut shared = lock(app);
+        shared.held.retain(|(card, _)| !card.says(has));
+        shared.gave_way.take_if(|card| card.says(has));
+    }
+    crate::chats::close_saying(app, has);
+}
+
 /// Issue 692: the card that rose on its own under `key` is replaced by `card` while it is on
 /// screen or held; otherwise nothing shows.
 pub fn replace_own_card(app: &AppHandle, key: &str, card: pill::Card) {
@@ -5365,6 +5376,11 @@ pub fn dictation_busy(app: &AppHandle) -> bool {
     shared.busy || shared.panel.box_mic
 }
 
+/// A voice command is on screen, at work or waiting for the user.
+pub fn command_on_screen(app: &AppHandle) -> bool {
+    matches!(lock(app).card.card(), Some(pill::Card::Command(_)))
+}
+
 /// A click on the ask box's microphone (spec 391, R-16, R-23): on the open sheet with nothing
 /// running, the box takes the cursor and a dictation starts into it, sent where the hotkey's
 /// key-down goes; a second click sends the key-up, as releasing the key would. `cancel` (Esc in
@@ -6380,6 +6396,21 @@ pub fn history_enabled(app: &AppHandle) -> bool {
     lock(app).history_enabled
 }
 
+/// Runs `work` on the history store and on the last dictation as it is kept to paste it again, for
+/// Forget (spec 12, `forget.md`, R-130).
+pub fn with_history_and_last<T>(
+    app: &AppHandle,
+    work: impl FnOnce(&mut SqliteHistory, &mut Option<String>) -> T,
+) -> Result<T, String> {
+    let history = lock(app).history.clone();
+    let mut inner = history.lock().unwrap_or_else(PoisonError::into_inner);
+    let HistoryInner { store, last_text } = &mut *inner;
+    let store = store
+        .as_mut()
+        .ok_or_else(|| "History is not available yet".to_owned())?;
+    Ok(work(store, last_text))
+}
+
 /// Runs `change` on the history store, for Home's actions.
 pub fn with_history_mut<T>(
     app: &AppHandle,
@@ -6436,14 +6467,12 @@ pub fn with_history<T>(
 pub fn menu_action(app: &AppHandle, id: &str) {
     match id {
         "paste-last" | "copy-last" => {
-            let text = {
-                let shared = lock(app);
-                let inner = shared
-                    .history
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                inner.last_text()
-            };
+            // The app's lock is let go of first: Forget may be holding History's (spec 12, R-131).
+            let history = lock(app).history.clone();
+            let text = history
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .last_text();
             let Some(text) = text else {
                 set_status(app, "No dictation yet");
                 return;

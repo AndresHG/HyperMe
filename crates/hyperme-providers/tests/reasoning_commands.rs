@@ -617,6 +617,12 @@ fn levels_are_the_ones_the_model_takes() {
     let sonnet = model("anthropic", "claude-sonnet-5-5");
     assert_eq!(sonnet.reasoning, ["off", "low", "medium", "high"]);
     assert_eq!(sonnet.reasoning_off.as_deref(), Some("between_tools"));
+    // Sonnet 5.6 cannot stop thinking, and costs what 5.5 does.
+    let newer = model("anthropic", "claude-sonnet-5-6");
+    assert_eq!(newer.reasoning, ["low", "medium", "high"]);
+    assert_eq!(newer.reasoning_off, None);
+    assert_eq!(newer.price_input_per_million_usd, Some(2.0));
+    assert_eq!(newer.price_output_per_million_usd, Some(10.0));
     let luna = model("openai", "gpt-6-luna");
     assert_eq!(luna.reasoning, ["off", "low", "medium", "high"]);
     assert_eq!(luna.reasoning_off.as_deref(), Some("none"));
@@ -642,6 +648,7 @@ fn levels_are_the_ones_the_model_takes() {
     assert!(refused.contains("off, low, medium, high"), "{refused}");
     assert!(with_level("groq", "openai/gpt-oss-20b", "off").is_err());
     assert!(with_level("anthropic", "claude-sonnet-5-5", "off").is_ok());
+    assert!(with_level("anthropic", "claude-sonnet-5-6", "off").is_err());
 }
 
 /// Spec 560, AC-23 (R-24a), amending R-21 as #547 built it: the commands fallback speaks the

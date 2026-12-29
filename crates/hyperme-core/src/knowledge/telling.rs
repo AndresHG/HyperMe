@@ -298,6 +298,21 @@ impl Folder<'_> {
         Some(self.changed(edits, vec![detail], stamp))
     }
 
+    /// The user takes the private mark off a fact, which only they can (R-26). `None` when it is not
+    /// there any more, or has no mark.
+    pub fn not_private(&self, (fact, page): (&str, &str), stamp: Stamp<'_>) -> Option<Change> {
+        let page = self.page(page)?;
+        let old = page.current().into_iter().find(|f| f.id == fact)?;
+        let new = Fact {
+            private: false,
+            // The user may have written it in the words.
+            words: private::unmarked(&old.words),
+            ..old.clone()
+        };
+        let edits = vec![page.becomes(&old, &new)];
+        old.private.then(|| self.changed(edits, Vec::new(), stamp))
+    }
+
     fn changed(&self, edits: Vec<PageEdit>, details: Vec<Detail>, stamp: Stamp<'_>) -> Change {
         let mut change = Change {
             id: stamp.change.to_owned(),

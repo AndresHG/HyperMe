@@ -1,6 +1,6 @@
-//! "Hyper, remember …" in the app (spec 12, R-24 to R-26, R-81): its switch, where the folder is,
-//! and the card. What is asked, saved and said is `hyperme_platform::remembering`'s; here it gets a
-//! card, a time and a place.
+//! "Hyper, remember …" in the app (spec 12, R-24 to R-26, R-81): where the folder is, and the card.
+//! What is asked, saved and said is `hyperme_platform::remembering`'s; here it gets a card, a time and
+//! a place.
 //!
 //! The steps ride in the voice commands' card slot (`voice_commands::Step::Remember`), so the card,
 //! its keys, its serial and its one row in the command log are those of every other command. No word
@@ -8,10 +8,9 @@
 //! setting: Forget (R-18) must clear it there too.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use hyperme_core::commands::task_actions::{Undo, task_title};
-use hyperme_core::commands::tools::ToolRegistry;
 use hyperme_core::config::Config;
 use hyperme_core::knowledge::remember::{NAME, Told, keywords};
 use hyperme_core::knowledge::telling::To;
@@ -23,27 +22,11 @@ use tauri::{AppHandle, Manager};
 use crate::pill::{CommandStep, CommandView};
 use crate::voice_commands::{self, End, Ends, Said};
 
-/// Turns the knowledge base on while it is being built: only when it is exactly `1`. With it off no
-/// folder is made, the model is not offered the tool and no word reads otherwise.
-const SWITCH: &str = "HYPERME_KNOWLEDGE";
-
-fn on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var(SWITCH).is_ok_and(|value| value == "1"))
-}
-
 /// The config with the words that lead to "remember", for the commands only: it is never written.
 pub fn with_keywords(config: Arc<Config>) -> Arc<Config> {
-    if !on() {
-        return config;
-    }
     let mut config = Config::clone(&config);
     config.commands.keywords.push(keywords());
     Arc::new(config)
-}
-
-pub fn with_tool(tools: ToolRegistry) -> ToolRegistry {
-    if on() { tools.with_remember() } else { tools }
 }
 
 /// Where the card is.
@@ -59,7 +42,7 @@ pub enum Step {
         asked: Asked,
         first: Option<First>,
     },
-    /// Saved: ⌘Z takes it back for 5 seconds, and a number ends the fact it replaces.
+    /// Saved: ⌘Z takes it back for 10 seconds, and a number ends the fact it replaces.
     Saved { shown: Shown, confirmed: bool },
 }
 
@@ -94,13 +77,13 @@ impl Step {
 
 /// Whether it is something to do, whatever a model would say: offline too it is saved as a to-do.
 pub fn is_sure_to_do(said: &str, today: time::Date) -> bool {
-    on() && to_do::is_to_do(said, today, None)
+    to_do::is_to_do(said, today, None)
 }
 
-/// Whether "remember" was said with the knowledge base on: a to-do of it comes back that day as
+/// Whether "remember" was said: a to-do of it comes back that day as
 /// "remind me" does (R-135), and its card offers the other (R-136).
 pub fn is_remember(said: &str) -> bool {
-    on() && to_do::asks_to_remember(said)
+    to_do::asks_to_remember(said)
 }
 
 const AS_FACT: &str = "Remember it instead";
@@ -438,7 +421,7 @@ pub async fn undo(app: &AppHandle, changes: Vec<String>) -> Result<(), String> {
 
 /// The user's folder, and the file with the name this Mac writes under. `~/HyperMe` is the owner's
 /// own (R-1), so a test copy keeps one beside its other data.
-fn places(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
+pub fn places(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
     let data = crate::runtime::data_dir(app);
     let root = if cfg!(feature = "rig") || crate::install::running_test_copy() {
         data.join("Knowledge")
@@ -449,15 +432,18 @@ fn places(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
     Ok((root, data.join("knowledge-writer")))
 }
 
+/// Held by whatever is at the folder: a card's step, or learning before and after its request.
+pub static TURN: Mutex<()> = Mutex::new(());
+
 /// Runs `work` on the folder, off the async threads and one at a time.
 async fn on_folder<T: Send + 'static>(
     app: &AppHandle,
     work: impl FnOnce(&mut KnowledgeStore, Moment<'_>) -> Result<T, Why> + Send + 'static,
 ) -> Result<T, String> {
-    static ONE: Mutex<()> = Mutex::new(());
-    let app = app.clone();
-    tokio::task::spawn_blocking(move || {
-        let _one = ONE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let at = app.clone();
+    let done = tokio::task::spawn_blocking(move || {
+        let app = at;
+        let _one = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let (root, writer) = places(&app)?;
         let config = crate::runtime::config(&app).map_err(|e| e.to_string())?;
         let (_, today) = voice_commands::now(&crate::tasks::command_rules(&app, &config));
@@ -474,7 +460,11 @@ async fn on_folder<T: Send + 'static>(
             .map_err(|why| why.to_string())
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    if done.is_ok() {
+        crate::knowledge_page::changed(app);
+    }
+    done
 }
 
 #[cfg(test)]

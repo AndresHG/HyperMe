@@ -3,6 +3,7 @@
 //! costs a detail; one too few may cost the user an account.
 
 use crate::commands::day::folded_words;
+use crate::outgoing::KEY_STARTS;
 
 /// In place of what was cut.
 pub const CUT: &str = "[removed]";
@@ -19,23 +20,8 @@ const DIGITS: usize = 13;
 /// One that begins as "NL91" does has fewer in some countries.
 const ACCOUNT_DIGITS: usize = 12;
 
-/// How the keys of well-known services begin.
-const KEYS: [&str; 14] = [
-    "sk-",
-    "sk_",
-    "pk_",
-    "rk_",
-    "ghp_",
-    "gho_",
-    "ghs_",
-    "github_pat_",
-    "glpat-",
-    "AKIA",
-    "AIza",
-    "xox",
-    "eyJ",
-    "-----BEGIN",
-];
+/// How keys begin, besides those of [`KEY_STARTS`]. Here one too many costs only a detail.
+const MORE_KEYS: [&str; 5] = ["sk_", "pk_", "rk_", "xox", "-----BEGIN"];
 
 /// A line with one of these is cut whole: which of its words is the password cannot be told.
 const PASSWORD: [&str; 8] = [
@@ -313,7 +299,7 @@ fn plain(word: &str) -> String {
             && part.contains(|c: char| c.is_ascii_lowercase())
             && part.contains(|c: char| c.is_ascii_uppercase())
             && part.contains(['/', '+']);
-        made || signs || KEYS.iter().any(known)
+        made || signs || KEY_STARTS.iter().chain(&MORE_KEYS).any(known)
     });
     if key || inside.chars().count() > LONGEST {
         return format!("{before}{CUT}{after}");

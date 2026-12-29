@@ -458,8 +458,7 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
             .collect();
         let offered: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
         let mut system = fields_prompt(context, thread);
-        // Spec 12: only with the tool that needs them. While the knowledge base is off it is never
-        // offered, so every request stays as it was.
+        // Spec 12: only with the tool that needs them. A joined request offers every tool, so it has them.
         if offered.contains(&remember::NAME) {
             system = format!("{system}\n\n{}", remember::days(context.today()));
         }

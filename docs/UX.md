@@ -315,7 +315,7 @@ actions.
   2 (Style in Settings), the Waiting and Today blocks in Phase 4, Meetings in Phase 5.
   Nothing empty waits for a later phase.
 - The sidebar holds these sections, in this order, and no others (owner, 29 November 2026,
-  replacing "five at most"). ⌘1 to ⌘7 open them by position among the sections shown (spec 98,
+  replacing "five at most"). ⌘1 to ⌘9 open them by position among the sections shown (spec 98,
   R-5); the numbers below are with every section present:
   1. **Home** ⌘1
   2. **Chat** ⌘2 (0.2)
@@ -324,6 +324,8 @@ actions.
   5. **Dictionary** ⌘5
   6. **Insights** ⌘6 (0.2)
   7. **Calendar** ⌘7 (0.3, #232)
+  8. **Meetings** ⌘8 (0.4, #1293), only on a Mac that can have them
+  9. **Knowledge** ⌘9 (0.5, #12; owner, 28 December 2026)
 
   The 0.2 preview switch that hid Chat, Commands and Insights was removed on 4 December 2026.
   Another

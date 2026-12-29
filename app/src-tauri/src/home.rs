@@ -40,11 +40,13 @@ pub fn sections(dictionary_present: bool, meetings: bool) -> Vec<Section> {
     }
     // Spec 235, R-7: Insights after the Dictionary.
     list.push(("insights", "Insights", "home.html"));
-    // Spec 232, R-1: Calendar last, but for Meetings (spec 1293).
+    // Spec 232, R-1: Calendar after them, then Meetings (spec 1293).
     list.push(("calendar", "Calendar", "home.html"));
     if meetings {
         list.push(("meetings", "Meetings", "home.html"));
     }
+    // Spec 12, L-1: Knowledge last, so that no key changes.
+    list.push(("knowledge", "Knowledge", "home.html"));
     list.into_iter()
         .zip(KEYS)
         .map(|((id, title, page), shortcut)| Section {
@@ -667,7 +669,10 @@ mod window {
                     }
                     // The user went to another app: that is where Paste again goes back to.
                     WindowEvent::Focused(false) => record_front_app(&handle),
-                    WindowEvent::Destroyed => closed(&handle),
+                    WindowEvent::Destroyed => {
+                        closed(&handle);
+                        crate::knowledge_page::closed(&handle);
+                    }
                     _ => {}
                 });
                 let _ = window.set_focus();
@@ -1676,7 +1681,7 @@ mod tests {
     use super::*;
 
     /// AC-4 (R-5, R-21): Home, Chat, History, Commands, Dictionary once a dictionary exists,
-    /// Insights and Calendar, in order, with their keys; every view is a sidebar item (spec 271,
+    /// Insights, Calendar and Knowledge, in order, with their keys; every view is a sidebar item (spec 271,
     /// R-7, CH-4; spec 235, R-7; spec 232, AC-1). The keys follow the order of the sections
     /// shown.
     #[test]
@@ -1694,7 +1699,9 @@ mod tests {
                 ("commands", "⌘4"),
                 ("dictionary", "⌘5"),
                 ("insights", "⌘6"),
-                ("calendar", "⌘7")
+                ("calendar", "⌘7"),
+                // Spec 12, AC-73 (L-1): the last, so no key that was known changed.
+                ("knowledge", "⌘8")
             ]
         );
         // Spec 1293: Meetings is there only where the Mac can have them.

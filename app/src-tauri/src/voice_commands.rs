@@ -19,6 +19,7 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use hyperme_core::commands::event::CREATE_EVENT;
@@ -86,6 +87,45 @@ pub struct Said {
     /// The command as said, with the selected text it left out, while a card offers to include
     /// it (#1567, [`offer_text`]): in memory only, gone with that card, never in a row or a trace.
     pub again: Option<Box<Command>>,
+    pub alive: Alive,
+}
+
+/// One for each [`Said`] there is: on a card, on its way from one to the next or being written to
+/// the log. While there is any, its words may still reach the log, so Forget waits (spec 12,
+/// `forget.md`, R-130).
+#[derive(Debug)]
+pub struct Alive(&'static AtomicUsize);
+
+static ALIVE: AtomicUsize = AtomicUsize::new(0);
+
+impl Alive {
+    fn one_of(count: &'static AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(count)
+    }
+}
+
+impl Default for Alive {
+    fn default() -> Self {
+        Self::one_of(&ALIVE)
+    }
+}
+
+impl Clone for Alive {
+    fn clone(&self) -> Self {
+        Self::one_of(self.0)
+    }
+}
+
+impl Drop for Alive {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The words of a command are held somewhere, and may still be written to its log.
+pub fn any_alive() -> bool {
+    ALIVE.load(Ordering::SeqCst) > 0
 }
 
 impl Said {
@@ -119,6 +159,7 @@ impl Said {
             retry_of: None,
             account: None,
             again: None,
+            alive: Alive::default(),
         }
     }
 
@@ -235,6 +276,7 @@ pub(crate) fn log_row(
 pub fn ended(app: &AppHandle, end: End, said: &Said, undo: Option<Undo>) {
     let row = log_row(end, said, undo);
     let app = app.clone();
+    let alive = said.alive.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // Only the write holds the history lock: no trace cleanup (nothing is deleted), as the
         // usage totals do (PR 343), so the next key-down waits at most for this one insert.
@@ -243,6 +285,7 @@ pub fn ended(app: &AppHandle, end: End, said: &Said, undo: Option<Undo>) {
             // The message only: it never holds the words.
             Err(why) => tracing::warn!("command log: {why}"),
         }
+        drop(alive);
     });
 }
 
@@ -1551,8 +1594,7 @@ fn command_tools(
             &table.rows_said(words),
         )
         .with_events(connectors, &config.connectors);
-    crate::mail_summary::with_tools(crate::remember_card::with_tool(tools), in_mail)
-        .without(&config.commands.off)
+    crate::mail_summary::with_tools(tools.with_remember(), in_mail).without(&config.commands.off)
 }
 
 async fn apply(
@@ -3587,6 +3629,30 @@ pub(crate) mod tests {
         assert_eq!(*app.finished.lock().unwrap(), 0, "History keeps the words");
     }
 
+    /// Spec 12 R-130: the words of a command count while they are held, a copy's too, so Forget waits
+    /// until the one that is written to the log is let go of. A count of its own: other tests have
+    /// commands at the same time.
+    #[test]
+    fn words_count_while_they_are_held() {
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let held = || COUNT.load(Ordering::SeqCst);
+        let on_the_card = Said {
+            alive: Alive::one_of(&COUNT),
+            ..said(None)
+        };
+        let to_the_log = on_the_card.alive.clone();
+        assert_eq!(held(), 2);
+        let next = Said {
+            tool: String::new(),
+            ..on_the_card
+        };
+        assert_eq!(held(), 2);
+        drop(next);
+        assert_eq!(held(), 1);
+        drop(to_the_log);
+        assert_eq!(held(), 0);
+    }
+
     pub(crate) fn said(dictation: Option<i64>) -> Said {
         Said {
             words: "Hyper, done with the report".to_owned(),
@@ -3604,6 +3670,7 @@ pub(crate) mod tests {
             retry_of: None,
             account: None,
             again: None,
+            alive: Alive::default(),
         }
     }
 

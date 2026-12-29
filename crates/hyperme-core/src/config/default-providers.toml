@@ -238,7 +238,8 @@ prices_checked = "2026-11-26"
 # model list is not OpenAI-shaped, so the menu uses these models. Checked 2026-12-05 against
 # platform.claude.com/docs: Haiku 5.5 and Sonnet 5.5 refuse a thinking budget, so the level sets
 # how much adaptive thinking runs (output_config.effort). Haiku 5.5 turns thinking off with
-# "disabled"; Sonnet 5.5 refuses that and turns it off "between_tools". Cleanup runs through
+# "disabled"; Sonnet 5.5 refuses that and turns it off "between_tools"; Sonnet 5.6 refuses both
+# and always thinks, at "medium" when no level is sent. Cleanup runs through
 # the Messages API too, with thinking off, as it ran through the OpenAI SDK compatibility layer
 # before spec 560's slice 3 (which ignored reasoning_effort), so no reasoning_effort is listed.
 [providers.anthropic]
@@ -274,6 +275,17 @@ p90_ms = 2028
 usd_per_command = 0.00038
 measured = "2026-12-18"
 source = "docs/results/2026-12-18-command-split.md"
+
+# platform.claude.com/docs/en/models/sonnet-5-6/migration-guide and /docs/en/models/overview: the
+# price of Sonnet 5.5, a million tokens of context and 128,000 of answer. It cannot stop thinking,
+# so it lists no "off".
+[[providers.anthropic.models]]
+id = "claude-sonnet-5-6"
+tools = true
+price_input_per_million_usd = 2.00
+price_output_per_million_usd = 10.00
+prices_checked = "2026-12-28"
+reasoning = ["low", "medium", "high"]
 
 [[providers.anthropic.models]]
 id = "claude-sonnet-5-5"

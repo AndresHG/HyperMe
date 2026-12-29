@@ -11,6 +11,7 @@
   import Deep from './deep/Deep.svelte';
   import Diagnostics from './Diagnostics.svelte';
   import General from './General.svelte';
+  import Knowledge from './Knowledge.svelte';
   import Meetings from './Meetings.svelte';
   import Privacy from './Privacy.svelte';
   import Providers from './providers/Providers.svelte';
@@ -42,6 +43,7 @@
     'Setup',
     { id: 'connectors', title: 'Connectors' },
     ...(s.deep ? [{ id: 'deep-tasks', title: 'Deep tasks' }] : []),
+    { id: 'knowledge', title: 'Knowledge' },
     { id: 'privacy', title: 'Privacy' },
     { id: 'diagnostics', title: 'Diagnostics' },
     { id: 'advanced', title: 'Advanced' },
@@ -109,6 +111,7 @@
     <Providers {shown} />
     <Connectors on={shown('connectors')} />
     <Deep on={shown('deep-tasks')} />
+    <Knowledge on={shown('knowledge')} />
     <Privacy on={shown('privacy')} />
     <Diagnostics on={shown('diagnostics')} />
     <Advanced on={shown('advanced')} />

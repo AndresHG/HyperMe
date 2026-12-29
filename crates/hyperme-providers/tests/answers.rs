@@ -123,6 +123,7 @@ async fn ac10_messages_sends_thinking_and_the_new_version() {
         ("claude-haiku-5-5", "low", "adaptive", Some("low")),
         ("claude-haiku-5-5", "off", "disabled", None),
         ("claude-sonnet-5-5", "off", "between_tools", None),
+        ("claude-sonnet-5-6", "low", "adaptive", Some("low")),
     ] {
         let (request, body) = sent(
             |base| on("chat", "anthropic", model, base, Some(level)),
