@@ -305,6 +305,159 @@ fn a_partly_read_phrase_keeps_the_model_value() {
     assert_eq!(checked[0].check, DateCheck::Agree("2026-11-27".to_owned()));
 }
 
+/// Spec 27 R-11: the model gave only a part of the words for the day. Its day stands when the rest of
+/// them shows it, with the time we read, and only when no other task or time is in the call.
+#[test]
+fn a_day_said_beside_the_words_given() {
+    let tuesday = datetime!(2026-12-29 10:00);
+    let one =
+        |words: &str, iso: &str| json!({"tasks": [{"title": "x", "due": words, "due_iso": iso}]});
+    let check = |said: &str, now, arguments: &serde_json::Value| {
+        let checked = check_dates(arguments, said, now, &DayRules::default());
+        let value = match &checked[0].check {
+            DateCheck::Agree(v) | DateCheck::ModelOnly(v) | DateCheck::WordsOnly(v) => v.clone(),
+            DateCheck::Disagree { ours, .. } => ours.clone(),
+        };
+        (value, checked[0].worked_out)
+    };
+    for (said, words, model, day, worked_out) in [
+        (
+            "add call the garage on 3 January at 13:00",
+            "at 13:00",
+            "2027-01-03T13:00",
+            "2027-01-03T13:00",
+            true,
+        ),
+        (
+            "apunta llamar al taller el 3 de enero a las 13:00",
+            "a las 13:00",
+            "2027-01-03T13:00",
+            "2027-01-03T13:00",
+            true,
+        ),
+        (
+            "add call the garage on the 3rd of January at 13:00",
+            "at 13:00",
+            "2027-01-03",
+            "2027-01-03T13:00",
+            true,
+        ),
+        (
+            "add the report that was due last Friday",
+            "Friday",
+            "2026-12-25",
+            "2026-12-25",
+            true,
+        ),
+        (
+            "apunta el informe para el viernes 8",
+            "el viernes",
+            "2027-01-08",
+            "2027-01-08",
+            true,
+        ),
+        (
+            "add call Nora the day after tomorrow at 13:00",
+            "at 13:00",
+            "2026-12-31T13:00",
+            "2026-12-31T13:00",
+            true,
+        ),
+        // No sign of the model's day beside them: ours stands.
+        (
+            "add send the notes next Friday after the standup",
+            "next Friday",
+            "2027-01-08",
+            "2027-01-01",
+            false,
+        ),
+        (
+            "add call Nora at 13:00",
+            "at 13:00",
+            "2026-12-30T13:00",
+            "2026-12-29T13:00",
+            false,
+        ),
+        (
+            "apunta llamar a Nora por la mañana, a las 11",
+            "a las 11",
+            "2026-12-30T11:00",
+            "2026-12-29T11:00",
+            false,
+        ),
+        (
+            "add dinner on Friday 8 pm",
+            "Friday",
+            "2027-01-08",
+            "2027-01-01",
+            false,
+        ),
+        (
+            "add the call on 3 January at 13:00",
+            "on 3 January at 13:00",
+            "2027-01-03T13:00",
+            "2027-01-03T13:00",
+            false,
+        ),
+        (
+            "add call Nora tomorrow at 9 p.m.",
+            "tomorrow at 9 p.m.",
+            "2026-12-30T21:00",
+            "2026-12-30T21:00",
+            false,
+        ),
+        (
+            "add call Nora the day after tomorrow at 9",
+            "at 9",
+            "2026-12-31T09:00",
+            "2026-12-31T09:00",
+            true,
+        ),
+        (
+            "apunta llamar a Nora pasado mañana a las 9",
+            "a las 9",
+            "2026-12-31T09:00",
+            "2026-12-31T09:00",
+            true,
+        ),
+        (
+            "add call Nora today about tomorrow's demo at 13:00",
+            "at 13:00",
+            "2026-12-30T13:00",
+            "2026-12-29T13:00",
+            false,
+        ),
+        (
+            "add dinner on Friday 8 p.m.",
+            "Friday",
+            "2027-01-08",
+            "2027-01-01",
+            false,
+        ),
+        (
+            "add the backup on 3 January at 12am",
+            "at 12am",
+            "2027-01-03T00:00",
+            "2027-01-03T00:00",
+            true,
+        ),
+    ] {
+        let got = check(said, tuesday, &one(words, model));
+        assert_eq!(got, (day.to_owned(), worked_out), "{said}");
+    }
+    let march = datetime!(2026-03-02 10:00);
+    let marc = one("at 13:00", "2026-03-03T13:00");
+    let got = check("add call Marc at 13:00", march, &marc);
+    assert_eq!(got, ("2026-03-02T13:00".to_owned(), false));
+
+    let said = "add milk for tomorrow and call Nora at 13:00";
+    let mut two = one("at 13:00", "2026-12-30T13:00");
+    let tasks = two["tasks"].as_array_mut().unwrap();
+    tasks.push(json!({"title": "Milk"}));
+    let got = check(said, tuesday, &two);
+    assert_eq!(got, ("2026-12-29T13:00".to_owned(), false));
+}
+
 fn read_event(words: &str) -> Option<String> {
     dates::resolve_as(words, NOW, dates::Reading::Event).map(|s| s.to_string())
 }

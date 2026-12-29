@@ -9,7 +9,9 @@
 //!   dropped, so the task gets no date.
 //! - The reader's value wins over the model's (the owner's rule) only when it understood every
 //!   word of the phrase. When it understood only part ("Friday the 4th", "next week", "in two
-//!   weeks on Friday"), the model's value is used. Neither case asks a question.
+//!   weeks on Friday"), the model's value is used. Neither case asks a question. So it is when the
+//!   model gives only a part of the words for the day (29 December 2026): the part we read is ours,
+//!   and the day is the model's if the rest of the words show it.
 //!
 //! The reader covers the common forms in English and Spanish: today, tomorrow, the day after, a
 //! weekday ("this Friday", "next Friday", "el viernes que viene"), "in N days or weeks", a part of
@@ -30,6 +32,7 @@ use serde_json::Value;
 use time::{Date, Duration, PrimitiveDateTime, Time, Weekday};
 
 use crate::dictionary;
+use crate::knowledge::remember::MONTHS;
 use crate::tasks::DayRules;
 
 /// A day, and a time when one was said.
@@ -77,6 +80,9 @@ pub struct CheckedDate {
     pub field: String,
     pub words: String,
     pub check: DateCheck,
+    /// The words are only a part of what was said of the day, and the day is the model's
+    /// ([`unread_day`]): the card says so.
+    pub worked_out: bool,
 }
 
 /// The word fields and the ISO field the model fills next to each (the task tools, R-11).
@@ -95,6 +101,16 @@ pub fn check_dates(
     let mut found = Vec::new();
     let when = At { now, rules };
     walk(arguments, String::new(), &said, when, &mut found);
+    // With another task or another time in the call, a day in the rest of the words may be theirs.
+    let one = arguments["tasks"].as_array().is_none_or(|t| t.len() < 2)
+        && arguments["remind"].is_null()
+        && arguments["tasks"][0]["remind"].is_null();
+    if let ([date], true) = (&mut found[..], one)
+        && let Some(day) = unread_day(&tokens(&date.words), &date.check, &said, when)
+    {
+        date.check = DateCheck::ModelOnly(day.to_string());
+        date.worked_out = true;
+    }
     found
 }
 
@@ -129,6 +145,7 @@ fn walk(value: &Value, at: String, said: &[String], when: At, found: &mut Vec<Ch
                     field: format!("{at}/{words_key}"),
                     words: words.to_owned(),
                     check,
+                    worked_out: false,
                 });
             }
             for (key, inner) in map {
@@ -156,6 +173,142 @@ fn compare(ours: Option<Said>, model: Option<&str>) -> Option<DateCheck> {
         (Some(ours), None) => DateCheck::WordsOnly(ours.to_string()),
         (None, None) => return None,
     })
+}
+
+/// The model's day with our time, when `phrase`, the words we read, is only a part of what was `said` of the
+/// day and does not contradict it: a time alone with the model's day said elsewhere ("on 3 January at
+/// 13:00" given as "at 13:00"), or a weekday without what moves it ("last Friday" given as "Friday").
+/// With no sign of the model's day in the words ours stands.
+fn unread_day(phrase: &[String], check: &DateCheck, said: &[String], when: At) -> Option<Said> {
+    let DateCheck::Disagree { ours, model } = check else {
+        return None;
+    };
+    let ((ours, time), (theirs, _)) = (parse_iso(ours)?, parse_iso(model)?);
+    let at = said.windows(phrase.len()).position(|w| w == phrase)?;
+    let end = at + phrase.len();
+    let read = |words: &[String]| resolve_on(&words.join(" "), when.now, when.rules, Reading::Task);
+    // A phrase with a day of its own cannot take "today" too.
+    let time_alone = [&["today".to_owned()], phrase].concat();
+    let part = if read(&time_alone).is_some() {
+        let elsewhere = |from: usize, to: usize| to <= at || from >= end;
+        let runs = (0..said.len()).flat_map(|i| (i + 1..=said.len()).map(move |j| (i, j)));
+        let days = runs.filter_map(|(i, j)| {
+            // "La mañana" is the morning, never tomorrow.
+            let morning = said[i] == "mañana" && i > 0 && said[i - 1] == "la";
+            let day = read(&said[i..j]).filter(|day| day.time.is_none());
+            day.filter(|_| elsewhere(i, j) && !morning)
+                .map(|day| (i, j, day.date))
+        });
+        let mut days: Vec<(usize, usize, Date)> = days.collect();
+        // "Tomorrow" in "the day after tomorrow" is no day of its own.
+        let all = days.clone();
+        days.retain(|&(i, j, _)| {
+            !all.iter()
+                .any(|&(a, b, _)| a <= i && j <= b && b - a > j - i)
+        });
+        let sign = says_number(&said[..at], theirs)
+            || says_number(&said[end..], theirs)
+            || days.iter().any(|&(i, j, day)| {
+                day == theirs
+                    || (day.weekday() == theirs.weekday() && another_week(said, i, j, theirs))
+            });
+        // "Call Nora today about tomorrow's demo at 13:00".
+        let sign = sign && !days.iter().any(|(.., day)| *day == ours);
+        // The model's today, for an hour that has passed, is ours of tomorrow.
+        sign && ![when.now.date(), when.rules.day_of(when.now)].contains(&theirs)
+    } else {
+        theirs.weekday() == ours.weekday() && another_week(said, at, end, theirs)
+    };
+    (part && theirs != ours).then_some(Said { date: theirs, time })
+}
+
+/// Whether what stands right beside a weekday, `said[at..end]`, moves it to the week of `date`: "last
+/// Friday", "el viernes pasado", "Friday after next", "next week on Friday", "Friday the 8th".
+fn another_week(said: &[String], at: usize, end: usize, date: Date) -> bool {
+    let small = |w: &&str| {
+        matches!(
+            *w,
+            "on" | "at" | "in" | "of" | "the" | "en" | "de" | "el" | "la"
+        )
+    };
+    fn words(part: &[String]) -> Vec<&str> {
+        part.iter().map(String::as_str).collect()
+    }
+    let (before, after) = (words(&said[..at]), words(&said[end..]));
+    let last = before.iter().rposition(|w| !small(w)).map_or(0, |i| i + 1);
+    let first = after.iter().position(|w| !small(w)).unwrap_or(after.len());
+    let weeks = |count: &str, unit: &str| {
+        (matches!(count, "next" | "proxima") || number(count).is_some())
+            && matches!(unit, "week" | "weeks" | "semana" | "semanas")
+    };
+    let word_before = match before[..last] {
+        [.., "last" | "past" | "previous" | "pasado" | "ultimo"]
+        | [.., "after", "next"]
+        | [.., "semana", "que", "viene"] => true,
+        [.., count, unit] => weeks(count, unit),
+        _ => false,
+    };
+    let word_after = match after[first..] {
+        ["pasado" | "anterior", ..] | ["after", "next", ..] | ["semana", "que", "viene", ..] => {
+            true
+        }
+        [count, unit, ..] => weeks(count, unit),
+        _ => false,
+    };
+    // "The 8th of January", "el 8 de enero", with the weekday beside it: "viernes 8".
+    let near = 4;
+    word_before
+        || word_after
+        || says_number(
+            &said[at.saturating_sub(near)..(end + near).min(said.len())],
+            date,
+        )
+}
+
+/// Whether `words` hold the number of `date` as a day: "the 8th", "8 January", "el día 8", "viernes 8".
+/// "For 8 people", "from 6 to 8" and "Friday 8 pm" are none.
+fn says_number(words: &[String], date: Date) -> bool {
+    let day = date.day().to_string();
+    let months = MONTHS[usize::from(u8::from(date.month())) - 1];
+    let at = |i: Option<usize>| i.and_then(|i| words.get(i)).map_or("", String::as_str);
+    let month = |word: &str| !word.is_empty() && months.contains(&word);
+    (0..words.len()).any(|i| {
+        let ends = ["st", "nd", "rd", "th"];
+        let ordinal = ends.iter().find_map(|end| words[i].strip_suffix(end));
+        let (last, next) = (at(i.checked_sub(1)), at(Some(i + 1)));
+        let after = if matches!(next, "de" | "of") {
+            at(Some(i + 2))
+        } else {
+            next
+        };
+        // "Friday 8 pm", "8 p.m.", "8 de la tarde".
+        let hour = matches!(next, "am" | "pm")
+            || matches!((next, at(Some(i + 2))), ("a" | "p", "m") | ("de", "la"));
+        ordinal.unwrap_or(&words[i]) == day
+            && !hour
+            && (ordinal.is_some()
+                || matches!(last, "el" | "dia")
+                || weekday(last).is_some()
+                || month(last)
+                || month(after))
+    })
+}
+
+/// `2026-11-27`, or `2026-11-27T10:00` with seconds and an offset that are ignored.
+pub(super) fn parse_iso(value: &str) -> Option<(Date, Option<Time>)> {
+    let year: i32 = value.get(..4)?.parse().ok()?;
+    let month: u8 = value.get(5..7)?.parse().ok()?;
+    let day: u8 = value.get(8..10)?.parse().ok()?;
+    let date = Date::from_calendar_date(year, time::Month::try_from(month).ok()?, day).ok()?;
+    let time = match value.get(10..11) {
+        Some("T") => {
+            let h: u8 = value.get(11..13)?.parse().ok()?;
+            let m: u8 = value.get(14..16)?.parse().ok()?;
+            Some(Time::from_hms(h, m, 0).ok()?)
+        }
+        _ => None,
+    };
+    Some((date, time))
 }
 
 /// One date field checked as [`check_dates`] checks the task tools' (R-11), read as `reading`

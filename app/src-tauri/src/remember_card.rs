@@ -414,7 +414,8 @@ async fn make_to_do(app: &AppHandle, shown: Shown, said: Said, confirmed: bool) 
         Err(why) => return stays(app, &said, first, &why),
     };
     let (step, card) = made.card(said.now_by("add_tasks"), confirmed);
-    (step, CommandView { note: left, ..card })
+    let note = left.or(card.note);
+    (step, CommandView { note, ..card })
 }
 
 async fn give_up(app: &AppHandle, changes: Vec<String>) -> Gone {
