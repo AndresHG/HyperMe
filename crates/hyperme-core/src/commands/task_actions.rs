@@ -10,7 +10,7 @@ use std::slice;
 use serde_json::Value;
 use time::{Date, PrimitiveDateTime, SignedDuration, Time, UtcDateTime};
 
-use super::dates::{self, CheckedDate, DateCheck, Reading};
+use super::dates::{self, CheckedDate, DateCheck, Reading, parse_iso};
 use super::remind::{self, Choice, NoReminder};
 use super::tools::ValidCall;
 use crate::dictionary;
@@ -411,7 +411,12 @@ fn times(
         let by = text(item, key).filter(|words| remind::is_deadline(words, heard.said));
         if let Some(by) = by.filter(|_| key == "due" || due.is_none()) {
             let iso = text(item, &format!("{key}_iso"));
-            due = deadline(&by, iso.as_deref(), local, heard.rules);
+            let field = format!("{pointer}/{key}");
+            let worked_out = dates.iter().find(|d| d.worked_out && d.field == field);
+            due = match worked_out.and_then(|d| value(&d.check)) {
+                Some((date, time)) => Some(Due { date, time }),
+                None => deadline(&by, iso.as_deref(), local, heard.rules),
+            };
             due_said = due.and(Some(by));
         }
     }
@@ -543,6 +548,15 @@ fn read_reminder(words: &str, iso: Option<&str>, heard: &Heard<'_>) -> Remind {
 }
 
 impl Plan {
+    /// Whether it gives a task a day or a due date, and not only a reminder.
+    pub fn sets_a_day(&self) -> bool {
+        match &self.change {
+            Change::Add(tasks) => (tasks.iter()).any(|t| t.day.is_some() || t.due.is_some()),
+            Change::Update { update, .. } => update.day.is_some() || update.due.is_some(),
+            Change::Finish { .. } => false,
+        }
+    }
+
     /// Answers the first open question with the 0-based choice the card's key gave.
     pub fn answer(&mut self, choice: usize) -> Result<(), AnswerError> {
         let question = self
@@ -1096,21 +1110,4 @@ fn value(check: &DateCheck) -> Option<(Date, Option<Time>)> {
         | DateCheck::Disagree { ours: value, .. }
         | DateCheck::ModelOnly(value) => parse_iso(value),
     }
-}
-
-/// `2026-11-27`, or `2026-11-27T10:00` with seconds and an offset that are ignored.
-fn parse_iso(value: &str) -> Option<(Date, Option<Time>)> {
-    let year: i32 = value.get(..4)?.parse().ok()?;
-    let month: u8 = value.get(5..7)?.parse().ok()?;
-    let day: u8 = value.get(8..10)?.parse().ok()?;
-    let date = Date::from_calendar_date(year, time::Month::try_from(month).ok()?, day).ok()?;
-    let time = match value.get(10..11) {
-        Some("T") => {
-            let h: u8 = value.get(11..13)?.parse().ok()?;
-            let m: u8 = value.get(14..16)?.parse().ok()?;
-            Some(Time::from_hms(h, m, 0).ok()?)
-        }
-        _ => None,
-    };
-    Some((date, time))
 }

@@ -270,7 +270,7 @@ impl Told {
     }
 }
 
-const MONTHS: [[&str; 5]; 12] = [
+pub(crate) const MONTHS: [[&str; 5]; 12] = [
     ["january", "jan", "enero", "", ""],
     ["february", "feb", "febrero", "", ""],
     ["march", "mar", "marzo", "", ""],

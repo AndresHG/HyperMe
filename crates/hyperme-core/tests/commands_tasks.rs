@@ -1840,6 +1840,28 @@ async fn no_time_in_a_reminder_asks_when() {
     );
 }
 
+/// Spec 27 R-11: a deadline given only in part keeps the day the rest of the words show, in "remind me"
+/// too.
+#[tokio::test]
+async fn a_deadline_keeps_the_day_worked_out() {
+    let store = MemoryTaskStore::default();
+    for said in [
+        "apunta mandar el informe para el viernes 4",
+        "recuérdame mandar el informe para el viernes 4",
+    ] {
+        let task =
+            json!({"title": "Mandar el informe", "due": "el viernes", "due_iso": "2026-12-04"});
+        let plan = plan(&store, said, "add_tasks", json!({"tasks": [task]}));
+        let plan = plan.await.unwrap();
+        assert!(plan.sets_a_day(), "{said}");
+        let Change::Add(tasks) = plan.change else {
+            panic!("{said}");
+        };
+        let due = tasks[0].due.map(|due| due.date);
+        assert_eq!(due, Some(date!(2026 - 12 - 04)), "{said}");
+    }
+}
+
 /// Spec 12, R-135: "remember" with a day comes back that day, as "remind me" does, wherever the
 /// model put the day; with none it is in Today and does not alert. A deadline stays one.
 #[tokio::test]
