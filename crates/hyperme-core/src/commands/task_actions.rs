@@ -127,6 +127,9 @@ pub enum Question {
 pub struct Plan {
     pub change: Change,
     pub questions: Vec<Question>,
+    /// A day in it is the model's, from words beside those it gave ([`CheckedDate::worked_out`]): the
+    /// card says so.
+    pub worked_out: bool,
 }
 
 /// Why a call cannot become a change.
@@ -215,6 +218,7 @@ pub fn plan(
 ) -> Result<Plan, PlanError> {
     let args = &call.arguments;
     let mut questions = Vec::new();
+    let mut moved = false;
     let change = match call.tool.name.as_str() {
         "add_tasks" => {
             let chain = args["chain"].as_bool().unwrap_or(false);
@@ -224,14 +228,16 @@ pub fn plan(
                 && heard.asks()
                 && remind::is_it(&text(item, "title").unwrap_or_default())
             {
-                let change = change_of(item, "/tasks/0", None, dates, open, heard, &mut questions)?;
-                return Ok(Plan { change, questions });
+                let (change, moved) =
+                    change_of(item, "/tasks/0", None, dates, open, heard, &mut questions)?;
+                return Ok(Plan::new(change, questions, dates, moved));
             }
             let alone = items.len() == 1;
             let mut all: Vec<Times> = (items.iter().enumerate())
                 .map(|(i, item)| times(item, &format!("/tasks/{i}"), dates, heard, alone))
                 .collect();
             account(&items, &mut all, heard);
+            moved = all.iter().any(Times::is_moved);
             let mut tasks = Vec::new();
             for ((i, item), times) in items.iter().enumerate().zip(all) {
                 let at = Some(i);
@@ -253,7 +259,9 @@ pub fn plan(
         }
         "update_task" => {
             let title = text(args, "title").map(|t| task_title(&t));
-            change_of(args, "", title, dates, open, heard, &mut questions)?
+            let change = change_of(args, "", title, dates, open, heard, &mut questions)?;
+            moved = change.1;
+            change.0
         }
         "finish_task" => Change::Finish {
             task: target(args, open, true, &mut questions)?,
@@ -264,11 +272,12 @@ pub fn plan(
         },
         other => return Err(PlanError::NotATaskTool(other.to_owned())),
     };
-    Ok(Plan { change, questions })
+    Ok(Plan::new(change, questions, dates, moved))
 }
 
-/// The change to an open task that `item`, at `pointer` in the arguments, describes. In a
-/// reminder the task may be "it" (specs/1291-alerts, R-42), as it is when a new task is called so.
+/// The change to an open task that `item`, at `pointer` in the arguments, describes, and whether its
+/// reminder [is moved](Times::is_moved). In a reminder the task may be "it" (specs/1291-alerts, R-42),
+/// as it is when a new task is called so.
 fn change_of(
     item: &Value,
     pointer: &str,
@@ -277,7 +286,7 @@ fn change_of(
     open: &[Task],
     heard: &Heard<'_>,
     questions: &mut Vec<Question>,
-) -> Result<Change, PlanError> {
+) -> Result<(Change, bool), PlanError> {
     let asked = heard.asks();
     let said = text(item, "task").or_else(|| text(item, "title"));
     let task = match said {
@@ -293,7 +302,8 @@ fn change_of(
         times.remind = Some(Remind::Ask { past: false });
     }
     account(slice::from_ref(item), slice::from_mut(&mut times), heard);
-    Ok(Change::Update {
+    let moved = times.is_moved();
+    let change = Change::Update {
         task,
         update: TaskUpdate {
             title,
@@ -306,7 +316,8 @@ fn change_of(
             ..TaskUpdate::default()
         },
         after,
-    })
+    };
+    Ok((change, moved))
 }
 
 /// The day, the due time and the reminder of one task in a command.
@@ -316,9 +327,15 @@ struct Times {
     remind: Option<Remind>,
     /// The words of the reminder and of the due time.
     saved: Vec<String>,
+    /// The reminder's day is the model's ([`dates::other_week`]).
+    moved: bool,
 }
 
 impl Times {
+    fn is_moved(&self) -> bool {
+        self.moved && matches!(self.remind, Some(Remind::At(_)))
+    }
+
     fn is_empty(&self) -> bool {
         self.day.is_none() && self.due.is_none() && self.remind.is_none()
     }
@@ -402,6 +419,7 @@ fn times(
             due,
             remind: None,
             saved: Vec::new(),
+            moved: false,
         };
     }
 
@@ -451,11 +469,34 @@ fn times(
         let named = named.join(" ");
         words = remind::find(heard.said, &named, heard.now, heard.zone, heard.rules);
     }
+    let saved = words.iter().cloned().chain(due_said).collect();
+    let mut remind = words
+        .as_ref()
+        .map(|words| read_reminder(words, iso.as_deref(), heard));
+    // With another task or a due date, what stands beside the day may be theirs.
+    let other = match (&words, &iso, &remind) {
+        (Some(words), Some(iso), Some(Remind::At(reminder))) if alone && due.is_none() => {
+            reminder.local.and_then(|ours| {
+                let day = dates::other_week(words, ours.date(), iso, heard.said)?;
+                Some(Reminder::on(day, ours.time(), heard.zone))
+            })
+        }
+        _ => None,
+    };
+    let moved = other.is_some();
+    if let Some(other) = other {
+        remind = Some(if other.instant() > heard.now {
+            Remind::At(other)
+        } else {
+            Remind::Ask { past: true }
+        });
+    }
     Times {
         day: None,
         due,
-        saved: words.iter().cloned().chain(due_said).collect(),
-        remind: words.map(|words| read_reminder(&words, iso.as_deref(), heard)),
+        remind,
+        saved,
+        moved,
     }
 }
 
@@ -548,12 +589,17 @@ fn read_reminder(words: &str, iso: Option<&str>, heard: &Heard<'_>) -> Remind {
 }
 
 impl Plan {
-    /// Whether it gives a task a day or a due date, and not only a reminder.
-    pub fn sets_a_day(&self) -> bool {
-        match &self.change {
+    /// `moved`: a reminder's day is the model's. A day in `dates` counts only if it is saved as one.
+    fn new(change: Change, questions: Vec<Question>, dates: &[CheckedDate], moved: bool) -> Plan {
+        let sets_a_day = match &change {
             Change::Add(tasks) => (tasks.iter()).any(|t| t.day.is_some() || t.due.is_some()),
             Change::Update { update, .. } => update.day.is_some() || update.due.is_some(),
             Change::Finish { .. } => false,
+        };
+        Plan {
+            change,
+            questions,
+            worked_out: moved || (sets_a_day && dates.iter().any(|date| date.worked_out)),
         }
     }
 

@@ -222,6 +222,31 @@ fn unread_day(phrase: &[String], check: &DateCheck, said: &[String], when: At) -
     (part && theirs != ours).then_some(Said { date: theirs, time })
 }
 
+/// The model's day for a reminder whose `words` name a weekday and were read as `ours`, when they leave
+/// out what moves it to another week, as [`unread_day`] finds it: "viernes 8" given as "el viernes". The
+/// words may be a day and an hour said apart: then the weekday is looked for by its name, said once.
+/// What stands by another weekday is that one's: "el viernes lo del viernes 8".
+pub(super) fn other_week(words: &str, ours: Date, model: &str, said: &str) -> Option<Date> {
+    let ((theirs, _), words, said) = (parse_iso(model)?, tokens(words), tokens(said));
+    let is_ours = |w: &String| weekday(w) == Some(ours.weekday());
+    if theirs == ours || theirs.weekday() != ours.weekday() || !words.iter().any(is_ours) {
+        return None;
+    }
+    let whole = said.windows(words.len()).position(|w| w == words);
+    let (at, end) = match whole {
+        Some(at) => (at, at + words.len()),
+        None => {
+            let mut found = (0..said.len()).filter(|&i| is_ours(&said[i]));
+            let at = found.next()?;
+            (at, found.next().is_none().then_some(at + 1)?)
+        }
+    };
+    let named = |w: &String| weekday(w).is_some();
+    let from = said[..at].iter().rposition(named).map_or(0, |i| i + 1);
+    let to = (said[end..].iter().position(named)).map_or(said.len(), |i| end + i);
+    another_week(&said[from..to], at - from, end - from, theirs).then_some(theirs)
+}
+
 /// Whether what stands right beside a weekday, `said[at..end]`, moves it to the week of `date`: "last
 /// Friday", "el viernes pasado", "Friday after next", "next week on Friday", "Friday the 8th".
 fn another_week(said: &[String], at: usize, end: usize, date: Date) -> bool {
