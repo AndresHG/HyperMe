@@ -2624,7 +2624,7 @@ with open(f"{d}/app.log", "w") as f:
     f.write("1000500\tWARN\thyperme::meeting\tmeeting: something else\n")
     for x in swaps.split():
         at, ms, opened = map(float, x.split(":"))
-        f.write(f"1000500\tWARN\thyperme_platform::meeting_capture\tmeeting: the others' recording went silent after a break of {ms:g} ms at {(100 + at) * 1000:.0f}, opened again at {(100 + opened) * 1000:.0f}, {(opened - at) * 1000:.0f} ms not heard\n")
+        f.write(f"1000500\tWARN\thyperme_platform::meeting_capture\tmeeting: the others' recording went silent after a break of {ms:g} ms at {(100 + at) * 1000:.0f}, opening it again at {(100 + opened) * 1000:.0f}, {(opened - at) * 1000:.0f} ms not heard so far\n")
 PY
 }
 call_tool() { # <want: .both, how many repaired, whether something is wrong> <them> <ear> <breaks> <swaps> [change]
@@ -2675,7 +2675,7 @@ for change in 'rm heard.jsonl' ': > heard.jsonl' 'sed -i.b "/\"breaks\"/d" heard
   expect 0 "#1630: and is never the Mac's fault ($change)" call_tool "[false,0,true]" "0.1-6" "0.1-6" "6:270" "" "$change"
 done
 expect 0 "#1630: with no log of HyperMe's nothing was opened again" call_tool "[false,0,true]" "0.1-6 6.8-16" "0.1-6" "6:270" "6:270:6.7" "rm app.log"
-expect 0 "#1630: a line of HyperMe's in other words is red, also with nothing lost" call_tool "[false,0,true]" "0.1-16" "0.1-20" "" "6:270:6.7" "sed -i.b 's/opened again at/again at/' app.log"
+expect 0 "#1630: a line of HyperMe's in other words is red, also with nothing lost" call_tool "[false,0,true]" "0.1-16" "0.1-20" "" "6:270:6.7" "sed -i.b 's/opening it again at/again at/' app.log"
 # frozen_tool <want: .bit, .swaps, whether something is wrong> <them> <me> <swaps>: all sound held from 6 to 6.2 s.
 frozen_tool() {
   local d="$scratch/frozen-tool" got

@@ -322,6 +322,8 @@ jobs:
             ${{ runner.temp }}/live*/meeting/*/logs/warnings.log
             ${{ runner.temp }}/live*/real-*/started-ms
             ${{ runner.temp }}/live*/real-*/logs/warnings.log
+            ${{ runner.temp }}/live*/real-freeze/*.json*
+            ${{ runner.temp }}/live*/real-freeze/*.txt
             ${{ runner.temp }}/live*/meeting/*/*.t*
             ${{ runner.temp }}/live*/meeting/*/*.json
             ${{ runner.temp }}/live*/ask-keys/*.t*

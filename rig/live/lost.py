@@ -63,7 +63,7 @@ FLOOR_DB = -50
 NUMBER = r"(\d+(?:\.\d+)?)"
 SWAP_SAID = "the others' recording went silent"
 SWAP = re.compile(
-    rf"meeting: {SWAP_SAID} after a break of {NUMBER} ms at {NUMBER}, opened again at {NUMBER}, {NUMBER} ms not heard\s*$")
+    rf"meeting: {SWAP_SAID} after a break of {NUMBER} ms at {NUMBER}, opening it again at {NUMBER}, {NUMBER} ms not heard so far\s*$")
 
 
 def sound(path):
