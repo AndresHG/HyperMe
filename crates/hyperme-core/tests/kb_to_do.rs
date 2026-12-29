@@ -17,7 +17,7 @@ enum Is {
 use Is::{FactAs, ToDo, ToDoAs};
 
 /// Said on Thursday 24 December 2026.
-const EXAMPLES: [(&str, Is); 71] = [
+const EXAMPLES: [(&str, Is); 94] = [
     // Something to do.
     ("recuerda llamar a Ana", ToDo),
     ("Recuerda: enviar la factura el jueves.", ToDo),
@@ -120,7 +120,100 @@ const EXAMPLES: [(&str, Is); 71] = [
         "recuerda que hoy he de llamar a Ana",
         ToDoAs("me", "event", ""),
     ),
+    // The user's or "ours" by its words, with a day ahead, whoever a model says it is about.
+    (
+        "recuerda que mañana por la tarde nos reunimos con los de Acme",
+        ToDoAs("", "event", "mañana por la tarde=2026-12-25"),
+    ),
+    (
+        "recuerda que nuestra oferta para Acme vence el lunes",
+        ToDoAs("Acme", "date", "el lunes=2026-12-28"),
+    ),
+    (
+        "remember that our offer to Acme is due on Monday",
+        ToDoAs("Acme", "date", "on Monday=2026-12-28"),
+    ),
+    (
+        "remember that on Monday we're meeting Acme",
+        ToDoAs("Acme", "event", "since on Monday=2026-12-28"),
+    ),
+    (
+        "remember that we need the contract from Acme on Monday",
+        ToDoAs("Acme", "requirement", "on Monday=2026-12-28"),
+    ),
+    (
+        "remember I'm expected at Acme on Monday",
+        ToDoAs("Acme", "event", "on Monday=2026-12-28"),
+    ),
+    (
+        "recuerda que el lunes tengo reunión con Acme",
+        ToDoAs("Acme", "event", "el lunes=2026-12-28"),
+    ),
+    (
+        "recuerda que el lunes me reúno con Acme",
+        ToDoAs("Acme", "event", "el lunes=2026-12-28"),
+    ),
+    (
+        "recuerda que el lunes doy la demo a Acme",
+        ToDoAs("Acme", "event", "el lunes=2026-12-28"),
+    ),
+    (
+        "recuerda que el lunes lo entrego a Acme",
+        ToDoAs("Acme", "event", "el lunes=2026-12-28"),
+    ),
+    (
+        "recuerda que el lunes voy a Acme",
+        ToDoAs("Acme", "event", "el lunes=2026-12-28"),
+    ),
+    (
+        "recuerda que he quedado con Ana el lunes",
+        ToDoAs("Ana", "event", "el lunes=2026-12-28"),
+    ),
     // The rest is a fact: how somebody is, what somebody else will do, what is past.
+    (
+        "recuerda que el lunes nos mandan el catálogo los de Acme",
+        FactAs("Acme", "commitment", "el lunes=2026-12-28"),
+    ),
+    (
+        "remember that Kim is moving to our Lugo office on Monday",
+        FactAs("Kim", "event", "on Monday=2026-12-28"),
+    ),
+    (
+        "remember that we agreed with Acme to start on Monday",
+        FactAs("Acme", "terms", "on Monday=2026-12-28"),
+    ),
+    (
+        "recuerda que acordamos con Acme empezar el lunes",
+        FactAs("Acme", "terms", "el lunes=2026-12-28"),
+    ),
+    (
+        "recuerda que los Ramos vienen el lunes",
+        FactAs("los Ramos", "event", "el lunes=2026-12-28"),
+    ),
+    (
+        "recuerda que me lo manda Ana el lunes",
+        FactAs("Ana", "event", "el lunes=2026-12-28"),
+    ),
+    (
+        "recuerda que me pidió Ana la sala para el lunes",
+        FactAs("Ana", "event", "el lunes=2026-12-28"),
+    ),
+    (
+        "recuerda que creo que Ana vuelve el lunes",
+        FactAs("Ana", "event", "el lunes=2026-12-28"),
+    ),
+    (
+        "remember that I think Kim is back on Monday",
+        FactAs("Kim", "event", "on Monday=2026-12-28"),
+    ),
+    (
+        "recuerda que la foto del equipo es el lunes",
+        FactAs("", "event", "el lunes=2026-12-28"),
+    ),
+    (
+        "remember that our offer to Acme was due on Monday",
+        FactAs("Acme", "date", "on Monday=2026-12-21"),
+    ),
     (
         "recuerda que Ana prefiere llamadas",
         FactAs("Ana", "preference", ""),

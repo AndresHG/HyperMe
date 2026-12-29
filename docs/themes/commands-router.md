@@ -105,6 +105,11 @@ Not here: the tools a command calls on a connector
   (`hyperme-core`'s `knowledge/to_do.rs`), with its examples as a table in `tests/kb_to_do.rs`: change those two together.
   The `remember` tool is offered only when the words after the name start with "remember", "recuerda" and the like. Offered to every
   command that no keyword decides, as at first, the model also made facts of plain sentences (the check of 29 December 2026).
+  Whose it is comes from the user's first words too ("our quote is due …", "el jueves nos reunimos …"): a model may say it is about
+  the company named, or about nobody (the second check, same day).
+- A to-do's day given by the model in part ("Friday" for "last Friday") is the model's day when the rest of the words show it
+  (`unread_day` in `commands/dates.rs`; spec 27, R-11). The card then says "Hyper worked out this day. Check it." A reminder does not
+  have this yet.
 - The card of a to-do changed by voice stays 10 s, shown by a thin line that fills along its bottom;
   the pointer on it stops the time (owner, 24 December 2026,
   [#1361](https://github.com/AndresHG/hyperme/issues/1361)). One clock, `watch_done_card`, asks

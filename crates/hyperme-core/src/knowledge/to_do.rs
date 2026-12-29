@@ -82,6 +82,27 @@ const GUESSED: [&str; 8] = [
 /// What the user or "we" did starts with one of these: "hoy he hablado con Ana", "today I had to wait".
 const PAST: [&str; 7] = ["he", "hemos", "tuve", "tuvimos", "had", "was", "were"];
 
+/// Said first, they make the day ahead no plan of the user's: what was agreed is a fact ("we agreed to
+/// start on Monday"), and so is what somebody else will do ("I think Ana is back on Friday").
+const NO_PLAN: [&str; 11] = [
+    "agreed",
+    "settled",
+    "signed",
+    "think",
+    "believe",
+    "acordamos",
+    "acordado",
+    "pactamos",
+    "pactado",
+    "creo",
+    "supongo",
+];
+
+/// They end as "tengo" and "abro" do, and are no verb of the user's.
+const NO_VERB: [&str; 11] = [
+    "no", "lo", "como", "cuando", "todo", "eso", "esto", "solo", "luego", "pero", "dijo",
+];
+
 /// Said before a day that is a deadline: "antes del viernes tengo que mandarlo".
 const BEFORE: [&str; 6] = ["antes", "de", "del", "para", "before", "by"];
 
@@ -92,7 +113,8 @@ pub(super) fn openers() -> Vec<String> {
 /// Whether `said`, a command with the name stripped, is surely a to-do. Something to do is one by
 /// its form alone, before any model is asked: `told` is `None` then, and `false` leaves it to the
 /// model. `told` is a model's reading of it as a fact: what the user or "we" owe is a to-do too, by its
-/// words or by that reading, and so is what they have on a day from `today` on. All the rest is a fact.
+/// words or by that reading, and so is what they have on a day from `today` on, again by either. All the
+/// rest is a fact.
 pub fn is_to_do(said: &str, today: Date, told: Option<&Told>) -> bool {
     let Some((rest, spanish)) = after_opener(said) else {
         return false;
@@ -111,7 +133,8 @@ pub fn is_to_do(said: &str, today: Date, told: Option<&Told>) -> bool {
         // "Hay que mandar las actas": owed, and nobody is named.
         owes(own, today)
             || (told.fact.is_owed() && user != Some(false) && ahead != Some(false))
-            || (user == Some(true) && ahead.unwrap_or_else(|| starts_ahead(told, own, today)))
+            || ((user == Some(true) || is_ours(own, today))
+                && ahead.unwrap_or_else(|| starts_ahead(told, own, today)))
     })
 }
 
@@ -136,6 +159,47 @@ fn is_past(own: &str, today: Date) -> bool {
         // "He quedado con Ana", "he de llamar": still to come.
         verbs.next().is_some_and(|verb| PAST.contains(&verb))
             && !matches!(verbs.next(), Some("quedado" | "comprometido" | "de"))
+    })
+}
+
+/// "Our quote is due on Monday", "el jueves nos reunimos con Acme": the user's or "ours" by its first
+/// words, whoever a model says it is about, and not one of [`NO_PLAN`]. "My" says nothing: "my sister
+/// arrives on Monday" is what somebody else will do.
+fn is_ours(own: &str, today: Date) -> bool {
+    after_a_day(own, today).any(|rest| {
+        let said = words(&rest.join(" "));
+        let first = said.first().map_or("", String::as_str);
+        if said.iter().take(3).any(|w| NO_PLAN.contains(&w.as_str())) {
+            return false;
+        }
+        if matches!(
+            first,
+            "i" | "we"
+                | "our"
+                | "yo"
+                | "nosotros"
+                | "nosotras"
+                | "nuestro"
+                | "nuestra"
+                | "nuestros"
+                | "nuestras"
+        ) {
+            return true;
+        }
+        let pronoun = WITH_VERB.contains(&first);
+        // As it was said: "pidió" is somebody else's, "pido" the user's.
+        let Some(verb) = rest.get(usize::from(pronoun)) else {
+            return false;
+        };
+        if verb.starts_with(char::is_uppercase) {
+            return false;
+        }
+        // "Entregamos", "nos reunimos"; "abro", "me reúno", and not "la foto".
+        let one = !pronoun || matches!(first, "me" | "te" | "le" | "les" | "lo");
+        verb.ends_with("mos")
+            || (one && verb.ends_with('o') && !NO_VERB.contains(verb))
+            || matches!(*verb, "voy" | "doy" | "estoy")
+            || matches!(&rest[..], ["he", "quedado" | "de", ..])
     })
 }
 
