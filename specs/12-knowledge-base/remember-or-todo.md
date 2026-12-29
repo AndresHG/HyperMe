@@ -30,7 +30,11 @@ Today that he sees and changes.
   code shall make it a to-do: its title is the user's own words after "remember that", not the model's sentence, and that day its
   day. The day may be either of the two a fact has: when it is due, or since when it is true, where a model may put it; today counts
   there only when it was said, and not of something plainly past. **What the user or "we" owe by the words they start with**
-  ("I have to", "tengo que", "le debo") is a to-do whatever the model answers. So shall it be when the model answers `add_tasks` to "remember that …": one to-do with all the words. What R-132 finds
+  ("I have to", "tengo que", "le debo") is a to-do whatever the model answers. **So is a day ahead that those first words make the
+  user's or "ours"**, whoever the model says it is about: "our quote for Globex is due on the twelfth", "el jueves nos reunimos con …".
+  What was agreed ("we agreed to start on Monday") and what somebody else will do ("I think Ana is back on Friday") stay facts.
+  This was added after the second check of 29 December 2026, where 2 to-dos ended as facts; no new judging half has been run on it.
+  So shall it be when the model answers `add_tasks` to "remember that …": one to-do with all the words. What R-132 finds
   keeps the to-dos the model made, which may be two ("remember to call Ana and buy bread").
 - R-135. "Recuerda" and "remember" with something to do shall set a reminder as "recuérdame" and "remind me" do: with a
   day or an hour, it comes back then. Without either it is in Today and does not alert, as now.
@@ -43,7 +47,8 @@ Today that he sees and changes.
     one would hide it.
   - A fact taken back while a page cannot be read, or finished later, counts as gone: the to-do stays and the card says where the
     fact may still be.
-  - A fact made a to-do: the user's own words, the same as its title above, and its day.
+  - A fact made a to-do: the user's own words, the same as its title above, and its day. When that day is the model's, worked out
+    from words beside those it gave, the card says "Hyper worked out this day. Check it." (spec 27).
   - A to-do made a fact: the words after "remember that". It goes to the page of the one known name in them; with none
     or two the card asks whose it is (R-25). Nobody has judged whether it is sensitive, so it is private (R-26).
 - R-137. "Remind me" and "recuérdame" stay to-dos, whatever follows.
