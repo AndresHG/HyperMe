@@ -1,12 +1,15 @@
 """The decision rule of specs/12-knowledge-base/remember-or-todo.md ("How it is judged") over the calls
 of one `flowbench --split ... --remember` run. No model, no key, no network.
 
-usage: remember_rule.py <split.jsonl> <remember.json> <other case file>... [--runs 3]
+usage: remember_rule.py <split.jsonl> <remember.json> [<other case file>...] [--runs 3]
        remember_rule.py --self-test
 
 A is the commands of today, C the rule as built, and B is C without R-134: the tool the model itself
 chose, read from the same calls. Only the cases marked `judge` count for rules 1 to 3; those marked
 `tune`, the judging half of an earlier run among them, are printed apart.
+
+With no other case file rule 4 is left out: a run of the "remember" cases alone does not measure it. Rule 5
+is of the third judging half (remember-3.json), where `ahead` marks the facts with a day still to come.
 """
 import json
 import sys
@@ -63,6 +66,13 @@ def judge(rows, cases, other, runs, arm, part="judge"):
         ("2. at most 2 facts end as to-dos in most runs", len(facts) <= 2, facts),
         ("3. no 'remind me' moves, no mention wakes a command", not moved + woken, moved + woken),
     ]
+    ahead = {c["id"] for c in cases if c.get("ahead")}
+    if ahead:
+        early = [i for i in group("fact") if i in ahead and TO_DO in x[i]]
+        rule = "5. at most 1 fact with a future day ends as a to-do in any run"
+        out.append((rule, len(early) <= 1, early))
+    if not other:
+        return out
     was, now = right(rows, "A"), right(rows, arm)
     was = {k: v for k, v in was.items() if k[0] in other}
     now = {k: v for k, v in now.items() if k[0] in other}
@@ -97,6 +107,8 @@ def report(rows, cases, other, runs):
             print("| " + " | ".join(map(str, cells)) + " |")
     passed = {}
     for part in ("tune", "judge"):
+        if not any(c["part"] == part for c in cases):
+            continue
         for arm in "BC":
             rules = judge(rows, cases, other, runs, arm, part)
             print(f"\n{arm}, {part} half:")
@@ -105,6 +117,8 @@ def report(rows, cases, other, runs):
             if part == "judge":
                 passed[arm] = all(good for _, good, _ in rules)
     taken = "B" if passed["B"] else "C" if passed["C"] else None
+    if not other:
+        print("\nRule 4, the other commands, was not measured in this run.")
     print(f"\nTaken: {taken or 'neither: change the words and write a new judging half'}")
     return taken
 
@@ -153,6 +167,15 @@ def self_test():
     assert run(on(["o1", "o2"], verdict="wrong tool")) is None, "two points under"
     assert run(on([f"o{i}" for i in range(100)], total_ms=106)) is None, "slower"
     assert run(on(["o1"], 1, verdict="failed")) is None, "not a whole run"
+
+    # The third half: no other commands, and two facts with a day ahead.
+    cases = [c for c in cases if c["part"] == "judge"]
+    for c in cases[4:6]:
+        c["ahead"] = True
+    assert run(others=0) == "B"
+    assert run(on(["judge4", "judge6"], **as_to_do), 0) == "B", "one with a day ahead may move"
+    assert run(on(["judge4", "judge5"], 1, **as_to_do), 0) is None, "two may not, even once"
+    assert run(on(["judge1"], 1, tool=FACT, **raw_fact), 0) is None, "one to-do lost, once"
     print("\nself-test passed")
 
 
