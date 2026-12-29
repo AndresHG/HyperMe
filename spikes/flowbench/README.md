@@ -595,16 +595,19 @@ target/release/flowbench --runs 3 --in-mail --joined-context --commands-file thr
 ## 9d. "Remember": a to-do or a fact (spec 12)
 
 `--remember` asks every `--split` setup twice: arm A without the knowledge base's `remember` tool, arm C with it. Every run asks
-every case. The set is `remember.json` (102 invented cases, 34 of them only to judge) beside the 480 of section 9c, and the
-decision rule, written before any run, is in `specs/12-knowledge-base/remember-or-todo.md`. Only the owner starts the paid run:
-3,492 calls, about 1.60 USD, hard stop at 3. The first run (29 December 2026) took neither arm; the half that judged it is now
-part of the tuning half, and the new one (`-rem2-`) was written by somebody who had not seen the words of the rule.
+every case. The decision rule, written before any run, is in `specs/12-knowledge-base/remember-or-todo.md`. Only the owner starts
+a paid run. The two of 29 December 2026 took neither arm: a to-do ended as a fact in each. The halves that judged them are read, so
+`remember.json` (102 invented cases) is all tuning now.
+
+`remember-3.json` is the third judging half: 34 cases by an agent that had seen neither the rule nor the earlier sentences, 12 of
+them with a day still to come (`ahead`), on both sides. It is asked alone: 204 calls, about 0.09 USD, hard stop at 0.30. **Its bar,
+written before the run:** rules 1 to 3 as they were, and rule 5, at most 1 of the 5 facts with a future day ends as a to-do, in any
+run. Rule 4, the 480 other commands, is not measured again: it passed on 29 December.
 
 ```sh
-target/release/flowbench --remember --runs 3 --pace-ms 300 --cap-usd 3 \
-  --commands-file remember.json --commands-file commands.json --commands-file routing.json \
-  --commands-file wide.json --split joined:anthropic-messages:claude-haiku-5-5:low
-python3 judge/remember_rule.py target/split.jsonl remember.json commands.json routing.json wide.json
+target/release/flowbench --remember --runs 3 --pace-ms 300 --cap-usd 0.30 \
+  --commands-file remember-3.json --split joined:anthropic-messages:claude-haiku-5-5:low
+python3 judge/remember_rule.py target/split.jsonl remember-3.json
 ```
 
 `judge/remember_rule.py --self-test` checks the rule on made-up answers, with no key.
