@@ -235,6 +235,11 @@ struct Args {
     #[arg(long)]
     in_mail: bool,
 
+    /// --split: ask every setup twice, without the knowledge base's `remember` tool (arm A) and
+    /// with it (arm C), every case in every run (specs/12-knowledge-base/remember-or-todo.md)
+    #[arg(long, requires = "split")]
+    remember: bool,
+
     /// --split: a dictionary file in the app's format (one term a line, `written: heard, …`);
     /// each case's context carries the app's dictionary line from it, with the built-in name
     /// "Hyper" as the app adds (#1037, AC-14's second thread run). Default: the app's line for
@@ -809,8 +814,19 @@ fn case_files(args: &Args) -> Vec<PathBuf> {
 async fn split_run(args: &Args) -> Result<()> {
     let world = stage2::owner_world_in(args.in_mail)?;
     let files = case_files(args);
-    let fixtures = stage2::cases(&world, &files)?;
+    let remember_world = match args.remember {
+        true => Some(stage2::owner_world_in(args.in_mail)?.with_remember()),
+        false => None,
+    };
+    let fixtures = stage2::cases(remember_world.as_ref().unwrap_or(&world), &files)?;
     let (mut setups, skipped) = split::setups(&args.split, &http_client()?)?;
+    if args.remember {
+        let (with, _) = split::setups(&args.split, &http_client()?)?;
+        let without = setups.into_iter().map(|s| s.in_arm(false));
+        setups = without
+            .chain(with.into_iter().map(|s| s.in_arm(true)))
+            .collect();
+    }
     if args.in_mail {
         for setup in setups
             .iter_mut()
@@ -831,6 +847,7 @@ async fn split_run(args: &Args) -> Result<()> {
     let (dictionary, dictionary_terms) = split::dictionary_line(text.as_deref())?;
     let (body, calls) = split::run(split::Options {
         world: &world,
+        remember_world: remember_world.as_ref(),
         fixtures: &fixtures,
         setups: &setups,
         skipped: &skipped,

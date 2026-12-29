@@ -22,8 +22,12 @@ pub mod fake_reader;
 pub mod field_watcher;
 pub mod history;
 pub mod hotkey;
+pub mod intake_store;
 #[cfg(target_os = "macos")]
 pub mod keychain;
+pub mod knowledge_store;
+pub mod learned;
+pub mod learning;
 pub mod log_file;
 pub mod meeting_capture;
 pub mod meeting_files;
@@ -47,6 +51,7 @@ pub mod power;
 pub mod presence;
 // Spec 1049: the native quick panel's C interface.
 pub mod quick_panel;
+pub mod remembering;
 pub mod sample_store;
 #[cfg(target_os = "macos")]
 pub mod selection;

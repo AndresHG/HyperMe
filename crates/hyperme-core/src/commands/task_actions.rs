@@ -58,6 +58,16 @@ pub struct Heard<'a> {
     pub rules: &'a DayRules,
     /// What "it" may mean (R-42): one is that one, several are asked, none asks among all.
     pub it: &'a [TaskId],
+    /// "Remember" with something to do reminds as "remind me" does (spec 12, R-135). Only while the
+    /// knowledge base is on.
+    pub remember: bool,
+}
+
+impl Heard<'_> {
+    /// Whether a day or an hour in it is when to remind (R-40).
+    fn asks(&self) -> bool {
+        self.remember || remind::asked(self.said)
+    }
 }
 
 /// By hand: `Zone` has no `Debug`, and what was said stays out of any log.
@@ -172,6 +182,9 @@ pub enum Undo {
         created_at: i64,
         finished_at: Option<i64>,
     },
+    /// Take back these changes of the knowledge folder, the last one first (spec 12, R-14): the
+    /// folder's own log has what they did. No task is concerned, so [`undo`] has nothing to do.
+    Remembered(Vec<String>),
 }
 
 /// Why ⌘Z did nothing.
@@ -208,7 +221,7 @@ pub fn plan(
             let items = args["tasks"].as_array().cloned().unwrap_or_default();
             // "Remind me of it" as a new task: no to-do is called "it".
             if let [item] = items.as_slice()
-                && remind::asked(heard.said)
+                && heard.asks()
                 && remind::is_it(&text(item, "title").unwrap_or_default())
             {
                 let change = change_of(item, "/tasks/0", None, dates, open, heard, &mut questions)?;
@@ -265,7 +278,7 @@ fn change_of(
     heard: &Heard<'_>,
     questions: &mut Vec<Question>,
 ) -> Result<Change, PlanError> {
-    let asked = remind::asked(heard.said);
+    let asked = heard.asks();
     let said = text(item, "task").or_else(|| text(item, "title"));
     let task = match said {
         Some(said) if asked && remind::is_it(&said) => it(said, open, heard, questions)?,
@@ -366,7 +379,7 @@ fn times(
     };
     let words = text(item, "remind");
     let iso = text(item, "remind_iso");
-    if !remind::asked(heard.said) {
+    if !heard.asks() {
         let hour = words.filter(|words| due.is_none() && remind::all_in(words, heard.said));
         if let Some(words) = hour {
             // The hour of the day beside it, wherever the two were said.
@@ -466,7 +479,7 @@ fn deadline(by: &str, iso: Option<&str>, now: PrimitiveDateTime, rules: &DayRule
 /// costs less than a wrong hour or a time that is lost. Of several tasks, one with no time asks
 /// when another has one: "remind me tomorrow to call Ana and buy milk".
 fn account(items: &[Value], all: &mut [Times], heard: &Heard<'_>) {
-    if !remind::asked(heard.said) {
+    if !heard.asks() {
         return;
     }
     let saved: Vec<String> = all.iter().flat_map(|times| times.saved.clone()).collect();
@@ -888,6 +901,8 @@ fn steps(undo: Undo) -> Vec<RevertStep> {
             created_at,
             finished_at,
         }],
+        // Not a task: the knowledge folder undoes it.
+        Undo::Remembered(_) => vec![],
     }
 }
 
@@ -914,7 +929,7 @@ pub fn offline(words: &str, now_ms: i64, today: Date) -> NewTask {
 /// path) is left as it was, so names, acronyms, URLs and paths are never changed. A domain,
 /// path or file name is a word with a `/` in it, or a `.` followed by a letter or digit
 /// ("example.com", "src/main.rs", "package.json"; #1057); "etc." still gets its capital.
-fn task_title(title: &str) -> String {
+pub fn task_title(title: &str) -> String {
     let Some((at, first)) = title.char_indices().find(|(_, c)| c.is_alphanumeric()) else {
         return title.to_owned();
     };

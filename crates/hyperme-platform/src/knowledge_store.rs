@@ -1,0 +1,1049 @@
+//! The knowledge folder on disk (spec 12, R-1, R-3, R-4, R-6, R-7): the pages, and the log in
+//! `.hyperme/` that makes a change whole or absent.
+//!
+//! A change is written to the log and synced, then its pages are written, then it is marked done.
+//! There is one writer and it finishes what is open before it starts anything, so only the log's
+//! last change can be unfinished. Its edits say what each line was and what it becomes, so
+//! finishing it is applying them again.
+
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
+use std::path::{Component, Path, PathBuf};
+
+use hyperme_core::knowledge::change::{Change, Detail, NewPage, PageEdit, PagePart, Struck};
+use hyperme_core::knowledge::copies::{self, Names};
+use hyperme_core::knowledge::fact::{self, Page};
+use hyperme_core::knowledge::merge;
+use hyperme_core::knowledge::page::{self, Applied, BrokenHeader, LineEdit, Placed, Section};
+use hyperme_core::safe_write;
+use serde_json::{Value, json};
+
+const FOLDERS: [&str; 4] = ["people", "organisations", "contexts", "meetings"];
+pub(crate) const ME: &str = "me.md";
+const OWN: &str = ".hyperme";
+const LOG: &str = "log.jsonl";
+/// Names the one Mac that writes the folder (R-6).
+const WRITER: &str = "writer";
+
+/// Why nothing, or not everything, was written. Says no word of a page.
+#[derive(Debug)]
+pub enum StoreError {
+    /// The folder is not there or cannot be read: nothing counts as deleted (R-7).
+    NoFolder,
+    /// The place of the folder, by its name, has other files, so it is not made there (R-1).
+    NotOurs(String),
+    /// Another Mac writes this folder (R-6).
+    ReadOnly,
+    /// Not a page of the folder: outside it, reached by a link, or of another name (R-1).
+    NotAPage(String),
+    /// The page's header cannot be read, so nothing is written to it (R-4).
+    BrokenHeader(String),
+    /// The page is not in the folder under any name.
+    Missing(String),
+    /// The line or the new page's name is not as the caller last read it: read again (R-4).
+    ChangedMeanwhile(String),
+    /// Another page has this new page's id: it needs one of its own.
+    IdTaken(String),
+    /// The page's own text would hide the new line, as a block of code never closed does.
+    Hidden(String),
+    /// The log or `writer` cannot be read, or is not a plain file.
+    BrokenLog,
+    /// An earlier change is still open, and nothing of this one was taken: `recover` first.
+    EarlierOpen,
+    /// The disk refused, and nothing of the change was written.
+    Disk(std::io::Error),
+    /// The change is in the log and `recover` finishes it: it must not be made again.
+    Unfinished(Box<StoreError>),
+}
+
+impl std::fmt::Display for StoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoFolder => write!(f, "the knowledge folder is not there"),
+            // In lines that each fit a card's (about 46 characters).
+            Self::NotOurs(name) => write!(
+                f,
+                "A folder named {name}, in capitals or not,\nalready has other files in it.\nMove or rename it, then say this again."
+            ),
+            Self::ReadOnly => write!(f, "another Mac writes this knowledge folder"),
+            Self::NotAPage(path) => write!(f, "{path} is not a page of the knowledge folder"),
+            Self::BrokenHeader(path) => write!(f, "the header of {path} cannot be read"),
+            Self::Missing(path) => write!(f, "{path} is not in the knowledge folder"),
+            Self::ChangedMeanwhile(path) => write!(f, "{path} changed meanwhile"),
+            Self::IdTaken(path) => write!(f, "the id of {path} is another page's"),
+            Self::Hidden(path) => write!(f, "a line added to {path} would be hidden there"),
+            Self::BrokenLog => write!(f, "the knowledge log cannot be read"),
+            Self::EarlierOpen => write!(f, "an earlier change to the knowledge is not finished"),
+            Self::Disk(error) => write!(f, "the knowledge folder: {error}"),
+            Self::Unfinished(why) => write!(f, "saved, but not on its page yet: {why}"),
+        }
+    }
+}
+
+impl std::error::Error for StoreError {}
+
+/// Whether an error is the page's own and will not pass by itself: locked in Finder, no right to
+/// it, a name the disk does not take. A full disk is not. If it is the whole folder that refuses,
+/// the log cannot be closed either, and the change stays open.
+fn is_the_pages_own(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{
+        InvalidFilename, IsADirectory, NotADirectory, NotFound, PermissionDenied,
+    };
+    matches!(
+        error.kind(),
+        PermissionDenied | InvalidFilename | NotFound | NotADirectory | IsADirectory
+    )
+}
+
+/// The ways the store writes. A test puts one in between that stops after any write.
+pub trait Disk {
+    /// Adds `bytes` at the end and syncs them. On an error the file is as it was.
+    fn append(&mut self, path: &Path, bytes: &[u8]) -> std::io::Result<()>;
+    /// Replaces the file if `still` holds just before the swap; false when it did not.
+    fn replace(
+        &mut self,
+        path: &Path,
+        bytes: &[u8],
+        still: &dyn Fn() -> bool,
+    ) -> std::io::Result<bool>;
+    /// Deletes the file if `still` holds just before; false when it did not.
+    fn remove(&mut self, path: &Path, still: &dyn Fn() -> bool) -> std::io::Result<bool>;
+}
+
+#[derive(Debug, Default)]
+pub struct OnDisk;
+
+impl Disk for OnDisk {
+    fn append(&mut self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        let new = !path.exists();
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?;
+        if let (true, Some(folder)) = (new, path.parent()) {
+            safe_write::sync_folder(folder)?;
+        }
+        append_whole(&mut file, bytes, std::fs::File::sync_all)
+    }
+
+    fn replace(
+        &mut self,
+        path: &Path,
+        bytes: &[u8],
+        still: &dyn Fn() -> bool,
+    ) -> std::io::Result<bool> {
+        safe_write::replace_if(path, bytes, still)
+    }
+
+    fn remove(&mut self, path: &Path, still: &dyn Fn() -> bool) -> std::io::Result<bool> {
+        if !still() {
+            return Ok(false);
+        }
+        std::fs::remove_file(path)?;
+        path.parent().map_or(Ok(()), safe_write::sync_folder)?;
+        Ok(true)
+    }
+}
+
+/// What a change did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Done {
+    /// Pages written now. After a recovery the caller says so: a line the user deleted between the
+    /// crash and the recovery cannot be told from one never written, and is written again.
+    pub written: Vec<String>,
+    /// Pages the change could not be written to: the user changed that line or broke the header
+    /// since, deleted or locked the page, or has one of their own at a new page's name. Theirs
+    /// stays, that part of the change is not saved, and the caller says so.
+    pub left: Vec<String>,
+    /// After an undo, the lines on its pages that were not there before what it undid, and the
+    /// caller says which: see [`KnowledgeStore::stayed`]. `None` when a page cannot be read now, so
+    /// that it is not taken for "nothing stayed".
+    pub stayed: Option<Vec<Stayed>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stayed {
+    pub path: String,
+    pub line: String,
+    /// It says what the undone change brought; otherwise it was written, learned or changed since.
+    pub brought: bool,
+}
+
+enum Wrote {
+    Now,
+    Already,
+    Left,
+}
+
+impl Done {
+    fn note(&mut self, path: &str, wrote: Wrote) {
+        let list = match wrote {
+            Wrote::Now => &mut self.written,
+            Wrote::Left => &mut self.left,
+            Wrote::Already => return,
+        };
+        if !list.iter().any(|p| p == path) {
+            list.push(path.to_owned());
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct KnowledgeStore<D = OnDisk> {
+    root: PathBuf,
+    /// This Mac, as `writer` names it.
+    mac: String,
+    disk: D,
+}
+
+impl KnowledgeStore {
+    pub fn new(root: impl Into<PathBuf>, mac: &str) -> Self {
+        Self::with_disk(root, mac, OnDisk)
+    }
+}
+
+impl<D: Disk> KnowledgeStore<D> {
+    pub fn with_disk(root: impl Into<PathBuf>, mac: &str, disk: D) -> Self {
+        Self {
+            root: root.into(),
+            mac: mac.to_owned(),
+            disk,
+        }
+    }
+
+    /// Makes the folder and its parts, for the first use only: a folder that is gone later is
+    /// never made again (R-7). One with other files in it is not ours, and is left as it is: on
+    /// most Macs `~/HyperMe` and `~/hyperme` are the same folder, and facts must not land in
+    /// somebody's copy of a repository. `.hyperme/` marks ours, so it is made first.
+    pub fn create(&mut self) -> Result<(), StoreError> {
+        if !is_real_dir(&self.root.join(OWN)) && self.has_other_files()? {
+            let name = self.root.file_name().unwrap_or_default();
+            return Err(StoreError::NotOurs(name.to_string_lossy().into_owned()));
+        }
+        for folder in [&OWN].into_iter().chain(&FOLDERS) {
+            std::fs::create_dir_all(self.root.join(folder)).map_err(StoreError::Disk)?;
+        }
+        Ok(())
+    }
+
+    /// Whether something is where the folder goes. Finder's own file does not count.
+    fn has_other_files(&self) -> Result<bool, StoreError> {
+        let entries = match std::fs::read_dir(&self.root) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            entries => entries.map_err(StoreError::Disk)?,
+        };
+        for entry in entries {
+            if entry.map_err(StoreError::Disk)?.file_name() != ".DS_Store" {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The pages of the folder, by path inside it. Links are not followed (R-1).
+    pub fn pages(&self) -> Result<Vec<String>, StoreError> {
+        // Its own part is there from the start, so an unmounted disk's empty folder is told apart.
+        if !is_real_dir(&self.root.join(OWN)) {
+            return Err(StoreError::NoFolder);
+        }
+        let mut all = Vec::new();
+        if self.checked(ME).is_ok_and(|p| p.exists()) {
+            all.push(ME.to_owned());
+        }
+        for folder in FOLDERS {
+            let dir = self.root.join(folder);
+            if !is_real_dir(&dir) {
+                continue;
+            }
+            for entry in std::fs::read_dir(&dir).map_err(|_| StoreError::NoFolder)? {
+                let entry = entry.map_err(|_| StoreError::NoFolder)?;
+                if let Some(name) = entry.file_name().to_str() {
+                    let path = format!("{folder}/{name}");
+                    if self.checked(&path).is_ok() {
+                        all.push(path);
+                    }
+                }
+            }
+        }
+        all.sort();
+        Ok(all)
+    }
+
+    /// A page's text.
+    pub fn read(&self, path: &str) -> Result<String, StoreError> {
+        let file = self.checked(path)?;
+        match std::fs::read_to_string(file) {
+            Ok(text) => Ok(text),
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                Err(StoreError::BrokenHeader(path.to_owned()))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Err(StoreError::Missing(path.to_owned()))
+            }
+            Err(e) => Err(StoreError::Disk(e)),
+        }
+    }
+
+    /// Whether this Mac may write the folder (R-6). A log that names no writer is not ours either:
+    /// a sync service may not have brought `writer` yet.
+    pub fn writable(&self) -> Result<bool, StoreError> {
+        match self.own_file(WRITER)? {
+            Some(file) => std::fs::read_to_string(file)
+                .map(|mac| mac.trim() == self.mac)
+                .map_err(StoreError::Disk),
+            None => Ok(self.own_file(LOG)?.is_none()),
+        }
+    }
+
+    /// Makes this Mac the one that writes the folder, when the user says so in Settings: the other
+    /// Mac is gone, or `writer` was lost (R-6). The other one reads only from its next use on.
+    pub fn take_over(&mut self) -> Result<(), StoreError> {
+        self.own_file(WRITER)?;
+        let writer = self.root.join(OWN).join(WRITER);
+        let mac = self.mac.as_bytes();
+        let done = self.disk.replace(&writer, mac, &|| true);
+        done.map(|_| ()).map_err(StoreError::Disk)
+    }
+
+    /// A file of `.hyperme/`, if it is there. A link in its place is not followed (R-1).
+    fn own_file(&self, name: &str) -> Result<Option<PathBuf>, StoreError> {
+        let own = self.root.join(OWN);
+        if !is_real_dir(&own) {
+            return Err(StoreError::NoFolder);
+        }
+        let file = own.join(name);
+        match std::fs::symlink_metadata(&file) {
+            Ok(meta) if meta.is_file() => Ok(Some(file)),
+            Ok(_) => Err(StoreError::BrokenLog),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(StoreError::Disk(e)),
+        }
+    }
+
+    /// Finishes a change a crash or a full disk cut short (R-3), and says what became of it.
+    /// `None` when there was none. Called when the knowledge is opened, before any `commit`.
+    pub fn recover(&mut self) -> Result<Option<Done>, StoreError> {
+        if !self.writable()? {
+            return Ok(None);
+        }
+        self.sweep()?;
+        let Some(change) = self.open_change()? else {
+            return Ok(None);
+        };
+        self.write_pages(&change).map(Some)
+    }
+
+    /// Removes the temporary files a crash left: they hold the user's words.
+    fn sweep(&self) -> Result<(), StoreError> {
+        let mut dirs = vec![self.root.clone()];
+        dirs.extend(FOLDERS.iter().chain([&OWN]).map(|f| self.root.join(f)));
+        for dir in dirs.iter().filter(|d| is_real_dir(d)) {
+            for entry in std::fs::read_dir(dir).map_err(StoreError::Disk)?.flatten() {
+                let name = entry.file_name();
+                let Some(of) = name.to_str().and_then(safe_write::leftover_of) else {
+                    continue;
+                };
+                // The folder itself holds one file of ours; the rest there is the user's.
+                if *dir != self.root || of == ME {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The log's last change, when it is not marked done.
+    fn open_change(&self) -> Result<Option<Change>, StoreError> {
+        let Some(mut last) = self.last_logged()? else {
+            return Ok(None);
+        };
+        if last.get("done").is_some() {
+            return Ok(None);
+        }
+        serde_json::from_value(last["change"].take())
+            .map(Some)
+            .map_err(|_| StoreError::BrokenLog)
+    }
+
+    /// A change by its id, for the one undo that Commands and Learned share (R-14).
+    pub fn change(&self, id: &str) -> Result<Option<Change>, StoreError> {
+        let mut found = None;
+        self.each_change(|change| {
+            if change.id == id {
+                found = Some(change);
+            }
+        })?;
+        Ok(found)
+    }
+
+    /// What the user struck, which is not learned again of the same page (R-14, K-13).
+    /// What was struck on a page is struck on the one it was merged into.
+    pub fn struck(&self) -> Result<HashSet<Struck>, StoreError> {
+        let mut all = Vec::new();
+        self.each_change(|change| {
+            let merged = change.gone_pages.first();
+            let merged = merged.and_then(|gone| {
+                let kept = edits(&change).next()?.page().to_owned();
+                Some((page::header(&gone.text).ok()?.id, kept))
+            });
+            if change.undoes.is_some() || !change.struck.is_empty() || merged.is_some() {
+                all.push((change.id, change.undoes, change.struck, merged));
+            }
+        })?;
+        // The last first: an undo that was itself undone takes nothing back.
+        let (mut struck, mut undone) = (HashSet::new(), HashSet::new());
+        let mut into: HashMap<String, String> = HashMap::new();
+        for (id, undoes, words, merged) in all.into_iter().rev() {
+            if undone.contains(&id) {
+                continue;
+            }
+            undone.extend(undoes);
+            for wrong in words {
+                let kept = into.get(&wrong.page).cloned();
+                struck.extend(kept.map(|page| Struck {
+                    page,
+                    words: wrong.words.clone(),
+                }));
+                struck.insert(wrong);
+            }
+            if let Some((gone, kept)) = merged {
+                let last = into.get(&kept).cloned().unwrap_or(kept);
+                into.insert(gone, last);
+            }
+        }
+        Ok(struck)
+    }
+
+    /// Every change in the log, oldest first, one line in memory at a time.
+    pub(crate) fn each_change(&self, mut each: impl FnMut(Change)) -> Result<(), StoreError> {
+        let Some(path) = self.own_file(LOG)? else {
+            return Ok(());
+        };
+        let file = std::fs::File::open(path).map_err(StoreError::Disk)?;
+        let mut cut = false;
+        for line in BufReader::new(file).split(b'\n') {
+            let line = line.map_err(StoreError::Disk)?;
+            if line.trim_ascii().is_empty() {
+                continue;
+            }
+            // Only the last line may be cut short: that is what a crash leaves.
+            if cut {
+                return Err(StoreError::BrokenLog);
+            }
+            let Ok(mut entry) = serde_json::from_slice::<Value>(&line) else {
+                cut = true;
+                continue;
+            };
+            if entry.get("change").is_some() {
+                let change = serde_json::from_value(entry["change"].take());
+                each(change.map_err(|_| StoreError::BrokenLog)?);
+            }
+        }
+        Ok(())
+    }
+
+    /// The names a link can have, one page in memory at a time.
+    pub fn names(&self) -> Result<Names, StoreError> {
+        let mut names = Names::default();
+        for path in self.pages()? {
+            let text = self.read(&path).ok();
+            names.add(&path, text.as_deref());
+        }
+        Ok(names)
+    }
+
+    /// Gives a folder from before facts showed on every page they concern those lines, as one
+    /// change that can be undone (R-17). Once: `None` when it was done, undone since or not.
+    pub fn add_copies(&mut self, at: &str) -> Result<Option<Done>, StoreError> {
+        if self.change(copies::FIRST)?.is_some() {
+            return Ok(None);
+        }
+        let mut all = Vec::new();
+        for path in self.pages()? {
+            // One that cannot be read still has its name, and a header nobody sees.
+            let text = self.read(&path).unwrap_or_else(|_| "---".into());
+            let id = page::header(&text).map_or_else(|_| String::new(), |h| h.id);
+            all.push((id, path, text));
+        }
+        let pages: Vec<_> = all
+            .iter()
+            .map(|(id, path, text)| Page { id, path, text })
+            .collect();
+        self.commit(&copies::first(&pages, at)).map(Some)
+    }
+
+    /// Undoes a change (R-14), its facts' lines on other pages included, also those that came after
+    /// it. It reads every page, one at a time. A page where the fact still stands is in `left`, and so
+    /// is one that cannot be read, which may have it. `None` when there is no such change.
+    pub fn undo(&mut self, change: &str, id: &str, at: &str) -> Result<Option<Done>, StoreError> {
+        let Some(change) = self.change(change)? else {
+            return Ok(None);
+        };
+        self.take_back(fact::undo(&change, id, at)).map(Some)
+    }
+
+    /// The same for one of the facts a change brought, with the one it ended: the others stay (R-14).
+    /// `None` when that change did not bring it.
+    pub fn undo_fact(
+        &mut self,
+        change: &str,
+        fact: &str,
+        id: &str,
+        at: &str,
+    ) -> Result<Option<Done>, StoreError> {
+        let (mut part, mut ended) = (None, Vec::new());
+        self.each_change(|one| {
+            // The user's key on "Replaces: …" is a change of its own, after the fact came in.
+            let ends = |d: &Detail| d.fact == fact && d.said.is_empty() && d.against.is_some();
+            if one.id == change {
+                part = fact::only(&one, fact);
+            } else if one.details.iter().any(ends) {
+                ended.extend(one.edits);
+            }
+        })?;
+        let Some(mut part) = part else {
+            return Ok(None);
+        };
+        part.edits.extend(ended);
+        let back = Change {
+            // The rest of that change stands.
+            undoes: None,
+            ..fact::undo(&part, id, at)
+        };
+        self.take_back(back).map(Some)
+    }
+
+    fn take_back(&mut self, mut back: Change) -> Result<Done, StoreError> {
+        let mut left: Vec<String> = Vec::new();
+        // A merge moves facts whole, with the page they were on.
+        if back.new_pages.is_empty() && back.gone_pages.is_empty() {
+            let (mut names, mut with) = (Names::default(), Vec::new());
+            for path in self.pages()? {
+                let text = self.read(&path).ok();
+                names.add(&path, text.as_deref());
+                let Some(text) = text else {
+                    left.push(path);
+                    continue;
+                };
+                let has = |e: &PageEdit| page::names_fact(&text, &e.edit.fact);
+                if back.edits.iter().any(has) {
+                    let id = page::header(&text).map_or_else(|_| String::new(), |h| h.id);
+                    with.push((id, path, text));
+                }
+            }
+            let pages: Vec<_> = with
+                .iter()
+                .map(|(id, path, text)| Page { id, path, text })
+                .collect();
+            let whole: Vec<_> = pages.iter().filter(|p| !p.id.is_empty()).copied().collect();
+            copies::spread(&mut back, &whole, &names);
+            left.extend(copies::behind(&back, &pages).into_iter().map(str::to_owned));
+        }
+        let mut done = self.commit(&back)?;
+        for path in &left {
+            done.note(path, Wrote::Left);
+        }
+        Ok(done)
+    }
+
+    /// Makes one change (R-3, R-4). Nothing is written unless every page can take it, but for a
+    /// line from another page: the fact is saved at home all the same, and that page is in `left`.
+    pub fn commit(&mut self, change: &Change) -> Result<Done, StoreError> {
+        if !self.writable()? {
+            return Err(StoreError::ReadOnly);
+        }
+        if self.open_change()?.is_some() {
+            return Err(StoreError::EarlierOpen);
+        }
+        for (n, new) in change.new_pages.iter().enumerate() {
+            // Two names that differ only in case are one file on most Macs.
+            let same = |other: &NewPage| other.path.to_lowercase() == new.path.to_lowercase();
+            if change.new_pages[..n].iter().any(same) {
+                return Err(StoreError::ChangedMeanwhile(new.path.clone()));
+            }
+            let id = |new: &NewPage| page::header(&new.text).map(|h| h.id);
+            let own = id(new).map_err(|_| StoreError::BrokenHeader(new.path.clone()))?;
+            // Two pages with one id would be taken for one, and the second never written.
+            let twice = change.new_pages[..n]
+                .iter()
+                .any(|other| id(other).as_ref() == Ok(&own));
+            if twice || self.by_id(&own)?.is_some() {
+                return Err(StoreError::IdTaken(new.path.clone()));
+            }
+            if self.checked(&new.path)?.exists() {
+                return Err(StoreError::ChangedMeanwhile(new.path.clone()));
+            }
+        }
+        // A page is taken away only as the user saw it.
+        for gone in &change.gone_pages {
+            let id = page::header(&gone.text).map(|h| h.id);
+            let id = id.map_err(|_| StoreError::BrokenHeader(gone.path.clone()))?;
+            let (path, text) = self.find(&id, &gone.path)?;
+            if text != gone.text {
+                return Err(StoreError::ChangedMeanwhile(gone.path.clone()));
+            }
+            // A copy of the file would still hold it all, and its undo would be refused.
+            if let Some((copy, _)) = self.by_id_but(&id, Some(&path))? {
+                return Err(StoreError::IdTaken(copy));
+            }
+        }
+        // Each page as all its edits leave it, so two edits of one page are checked in order.
+        let mut texts: Vec<(String, String)> = Vec::new();
+        // What is logged: without the lines a page cannot take, and with the headings made for them.
+        let mut change = change.clone();
+        let (mut passed, mut kept, mut made) = (Vec::new(), Vec::new(), Vec::new());
+        for edit in edits(&change) {
+            let path = || edit.path().to_owned();
+            let copy = edit.is_copy();
+            let mut pass = || {
+                passed.push(path());
+                kept.push(false);
+            };
+            let new = change.new_pages.iter().find(|n| n.path == edit.path());
+            // Known by its file: one duplicated by hand has the same id.
+            let (file, text) = match new {
+                Some(new) => (new.path.clone(), new.text.clone()),
+                None => match self.find(edit.page(), edit.path()) {
+                    Ok(found) => found,
+                    Err(StoreError::Missing(_) | StoreError::BrokenHeader(_)) if copy => {
+                        pass();
+                        continue;
+                    }
+                    Err(StoreError::Disk(e)) if copy && is_the_pages_own(&e) => {
+                        pass();
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                },
+            };
+            let at = match texts.iter().position(|(known, _)| *known == file) {
+                Some(at) => at,
+                None => {
+                    texts.push((file, text));
+                    texts.len() - 1
+                }
+            };
+            if let Edit::Line(line) = edit
+                && copy
+                && cannot_take(&texts[at].1, &line.edit)
+            {
+                pass();
+                continue;
+            }
+            match edit.apply(&texts[at].1) {
+                Ok(Applied::Changed(text)) => {
+                    if let Edit::Line(line) = edit
+                        && copy
+                        && let Some(heading) = page::made_heading(&texts[at].1, &line.edit)
+                    {
+                        made.push(PagePart {
+                            page: line.page.clone(),
+                            path: line.path.clone(),
+                            edit: heading,
+                        });
+                    }
+                    texts[at].1 = text;
+                }
+                Ok(Applied::Already) => {}
+                Ok(Applied::Theirs) => return Err(StoreError::ChangedMeanwhile(path())),
+                Ok(Applied::Hidden) | Err(_) if copy => {
+                    pass();
+                    continue;
+                }
+                Ok(Applied::Hidden) => return Err(StoreError::Hidden(path())),
+                Err(_) => return Err(StoreError::BrokenHeader(path())),
+            }
+            kept.push(true);
+        }
+        // The edits of facts come first in `kept`; the parts after them are never passed over.
+        let mut keep = kept.into_iter();
+        change.edits.retain(|_| keep.next() != Some(false));
+        made.retain(|m| !change.parts.contains(m));
+        change.parts.extend(made);
+        if self.own_file(WRITER)?.is_none() {
+            self.take_over()?;
+        }
+        self.log(&json!({ "change": change }))
+            .map_err(StoreError::Disk)?;
+        let mut done = self.write_pages(&change)?;
+        for path in &passed {
+            done.note(path, Wrote::Left);
+        }
+        Ok(done)
+    }
+
+    /// Writes a change that is in the log, and marks it done.
+    fn write_pages(&mut self, change: &Change) -> Result<Done, StoreError> {
+        let open = |why| StoreError::Unfinished(Box::new(why));
+        let mut done = Done::default();
+        for new in &change.new_pages {
+            let wrote = self.write_new(new).map_err(open)?;
+            done.note(&new.path, wrote);
+        }
+        // Without the page an undo brings back, its facts stay on the page they are on.
+        let homeless = change.undoes.is_some() && !done.left.is_empty();
+        // A fact that its own page did not take goes to no other.
+        let mut not_home: HashSet<&str> = HashSet::new();
+        for edit in edits(change) {
+            if let Edit::Line(line) = edit
+                && edit.is_copy()
+                && not_home.contains(line.edit.fact.as_str())
+            {
+                continue;
+            }
+            let wrote = if homeless {
+                Wrote::Left
+            } else {
+                self.write_edit(edit).map_err(open)?
+            };
+            if let (Edit::Line(line), Wrote::Left, false, false) =
+                (edit, &wrote, edit.is_copy(), homeless)
+            {
+                not_home.insert(&line.edit.fact);
+            }
+            done.note(edit.path(), wrote);
+        }
+        // Last: what could not be written elsewhere is still on the page.
+        let whole = done.left.is_empty();
+        for gone in &change.gone_pages {
+            let wrote = if whole {
+                self.take_away(gone).map_err(open)?
+            } else {
+                Wrote::Left
+            };
+            done.note(&gone.path, wrote);
+        }
+        self.log(&json!({ "done": change.id, "left": done.left }))
+            .map_err(|e| open(StoreError::Disk(e)))?;
+        done.stayed = self.stayed(change).ok();
+        Ok(done)
+    }
+
+    /// What an undo leaves on the pages it took something from. It only reads them, so it can be
+    /// asked again at any time, as after a stop. Nothing stayed on a page that is gone.
+    pub fn stayed(&self, undo: &Change) -> Result<Vec<Stayed>, StoreError> {
+        let mut pages: Vec<(&str, &str)> = Vec::new();
+        for edit in edits(undo).filter(|edit| edit.takes_away()) {
+            if !pages.iter().any(|(id, _)| *id == edit.page()) {
+                pages.push((edit.page(), edit.path()));
+            }
+        }
+        let mut all = Vec::new();
+        for (id, at) in pages {
+            let (path, text) = match self.find(id, at) {
+                Ok(found) => found,
+                Err(StoreError::Missing(_)) => continue,
+                Err(e) => return Err(e),
+            };
+            all.extend(merge::stayed(undo, &text).iter().map(|left| Stayed {
+                path: path.clone(),
+                line: left.line.to_owned(),
+                brought: left.brought,
+            }));
+        }
+        Ok(all)
+    }
+
+    fn write_new(&mut self, new: &NewPage) -> Result<Wrote, StoreError> {
+        let id = page::header(&new.text)
+            .map_err(|_| StoreError::BrokenLog)?
+            .id;
+        // Made before the crash, and perhaps renamed since: one page, never two with one id.
+        if self.by_id(&id)?.is_some() {
+            return Ok(Wrote::Already);
+        }
+        let Ok(file) = self.checked(&new.path) else {
+            return Ok(Wrote::Left);
+        };
+        match self
+            .disk
+            .replace(&file, new.text.as_bytes(), &|| !file.exists())
+        {
+            Ok(true) => Ok(Wrote::Now),
+            Ok(false) => Ok(Wrote::Left),
+            Err(e) if is_the_pages_own(&e) => Ok(Wrote::Left),
+            Err(e) => Err(StoreError::Disk(e)),
+        }
+    }
+
+    fn take_away(&mut self, gone: &NewPage) -> Result<Wrote, StoreError> {
+        let id = page::header(&gone.text)
+            .map_err(|_| StoreError::BrokenLog)?
+            .id;
+        let (path, text) = match self.find(&id, &gone.path) {
+            Ok(found) => found,
+            Err(StoreError::Missing(_)) => return Ok(Wrote::Already),
+            Err(StoreError::BrokenHeader(_)) => return Ok(Wrote::Left),
+            Err(e) => return Err(e),
+        };
+        let Ok(file) = self.checked(&path) else {
+            return Ok(Wrote::Left);
+        };
+        // Edited since: theirs stays.
+        let same = || std::fs::read(&file).is_ok_and(|now| now == gone.text.as_bytes());
+        if text != gone.text {
+            return Ok(Wrote::Left);
+        }
+        match self.disk.remove(&file, &same) {
+            Ok(true) => Ok(Wrote::Now),
+            Ok(false) => Ok(Wrote::Left),
+            Err(e) if is_the_pages_own(&e) => Ok(Wrote::Left),
+            Err(e) => Err(StoreError::Disk(e)),
+        }
+    }
+
+    fn write_edit(&mut self, edit: Edit<'_>) -> Result<Wrote, StoreError> {
+        loop {
+            let (path, text) = match self.find(edit.page(), edit.path()) {
+                Ok(found) => found,
+                Err(StoreError::Missing(_) | StoreError::BrokenHeader(_)) => {
+                    return Ok(Wrote::Left);
+                }
+                Err(StoreError::Disk(e)) if is_the_pages_own(&e) => return Ok(Wrote::Left),
+                Err(e) => return Err(e),
+            };
+            let new = match edit.apply(&text) {
+                Ok(Applied::Changed(new)) => new,
+                Ok(Applied::Already) => return Ok(Wrote::Already),
+                Ok(Applied::Theirs | Applied::Hidden) | Err(_) => return Ok(Wrote::Left),
+            };
+            let Ok(file) = self.checked(&path) else {
+                return Ok(Wrote::Left);
+            };
+            // Saved in an editor since it was read: read it again (R-4).
+            let same = || std::fs::read(&file).is_ok_and(|now| now == text.as_bytes());
+            match self.disk.replace(&file, new.as_bytes(), &same) {
+                Ok(true) => return Ok(Wrote::Now),
+                Ok(false) => {}
+                Err(e) if is_the_pages_own(&e) => return Ok(Wrote::Left),
+                Err(e) => return Err(StoreError::Disk(e)),
+            }
+        }
+    }
+
+    /// A page where it is now, with its text: by the path it was last seen at, and when that is not
+    /// it any more, by the id in its header (R-7).
+    fn find(&self, id: &str, at: &str) -> Result<(String, String), StoreError> {
+        let mut broken = false;
+        match self.read(at) {
+            Ok(text) => match page::header(&text) {
+                Ok(header) if header.id == id => {
+                    return Ok((at.to_owned(), text));
+                }
+                Ok(_) => {}
+                Err(_) => broken = true,
+            },
+            // Its folder may be gone too, with the page now in another.
+            Err(StoreError::Missing(_) | StoreError::NotAPage(_)) => {}
+            Err(StoreError::BrokenHeader(_)) => broken = true,
+            Err(e) => return Err(e),
+        }
+        if let Some(found) = self.by_id(id)? {
+            return Ok(found);
+        }
+        Err(if broken {
+            StoreError::BrokenHeader(at.to_owned())
+        } else {
+            StoreError::Missing(at.to_owned())
+        })
+    }
+
+    /// The page with this id in its header, and its text.
+    fn by_id(&self, id: &str) -> Result<Option<(String, String)>, StoreError> {
+        self.by_id_but(id, None)
+    }
+
+    /// The same, passing over the page at `but`.
+    fn by_id_but(
+        &self,
+        id: &str,
+        but: Option<&str>,
+    ) -> Result<Option<(String, String)>, StoreError> {
+        for path in self.pages()? {
+            if Some(path.as_str()) != but
+                && let Ok(text) = self.read(&path)
+                && page::header(&text).is_ok_and(|h| h.id == id)
+            {
+                return Ok(Some((path, text)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Where a page is on disk: `me.md`, or one Markdown file directly in one of the four folders,
+    /// with no link on the way (R-1).
+    fn checked(&self, path: &str) -> Result<PathBuf, StoreError> {
+        let no = || StoreError::NotAPage(path.to_owned());
+        let mut parts = Path::new(path).components();
+        let (folder, name) = match (parts.next(), parts.next(), parts.next()) {
+            (Some(Component::Normal(me)), None, None) if me == ME => (None, me),
+            (Some(Component::Normal(folder)), Some(Component::Normal(name)), None)
+                if FOLDERS.iter().any(|f| folder == *f) =>
+            {
+                (Some(folder), name)
+            }
+            _ => return Err(no()),
+        };
+        let name = name.to_str().ok_or_else(no)?;
+        if name.starts_with('.') || !name.ends_with(".md") {
+            return Err(no());
+        }
+        let mut file = self.root.clone();
+        if let Some(folder) = folder {
+            file.push(folder);
+            if !is_real_dir(&file) {
+                return Err(no());
+            }
+        }
+        file.push(name);
+        match std::fs::symlink_metadata(&file) {
+            Ok(meta) if !meta.is_file() => Err(no()),
+            _ => Ok(file),
+        }
+    }
+
+    fn log(&mut self, line: &Value) -> std::io::Result<()> {
+        let path = self.root.join(OWN).join(LOG);
+        self.disk.append(&path, format!("{line}\n").as_bytes())
+    }
+
+    /// The log's last whole line, read from its end. What a crash left after it is cut off: it was
+    /// never on disk whole, so no page was written for it. Empty lines are passed over.
+    fn last_logged(&self) -> Result<Option<Value>, StoreError> {
+        let Some(path) = self.own_file(LOG)? else {
+            return Ok(None);
+        };
+        let mut file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .map_err(StoreError::Disk)?;
+        let len = file.metadata().map_err(StoreError::Disk)?.len();
+        let mut size = 64 * 1024;
+        loop {
+            let from = len.saturating_sub(size);
+            let mut end = Vec::new();
+            file.seek(SeekFrom::Start(from))
+                .and_then(|_| file.read_to_end(&mut end))
+                .map_err(StoreError::Disk)?;
+            let whole = end.iter().rposition(|b| *b == b'\n').map_or(0, |n| n + 1);
+            let lines = end[..whole].trim_ascii_end();
+            let start = lines.iter().rposition(|b| *b == b'\n').map(|n| n + 1);
+            if start.is_none() && from > 0 {
+                size *= 4;
+                continue;
+            }
+            if whole < end.len() {
+                file.set_len(from + whole as u64)
+                    .and_then(|()| file.sync_all())
+                    .map_err(StoreError::Disk)?;
+            }
+            let line = &lines[start.unwrap_or(0)..];
+            if line.is_empty() {
+                return Ok(None);
+            }
+            return serde_json::from_slice(line)
+                .map(Some)
+                .map_err(|_| StoreError::BrokenLog);
+        }
+    }
+}
+
+/// An edit of a fact's line, or of another part of a page.
+#[derive(Clone, Copy)]
+enum Edit<'a> {
+    Line(&'a PageEdit),
+    Part(&'a PagePart),
+}
+
+/// Whether a line from another page has to stay as it is on this one: it is where no fact is read,
+/// or taking it away would leave the user's notes under another fact.
+fn cannot_take(text: &str, edit: &LineEdit) -> bool {
+    let read = page::known(text).iter().any(|(id, _)| *id == edit.fact);
+    // With words typed after its id it is not read as the fact's, but it is there as given.
+    let from = |(_, line): &(_, Placed)| edit.from.as_ref() == Some(line);
+    let hidden =
+        !read && page::names_fact(text, &edit.fact) && !page::copies(text).iter().any(from);
+    let away = edit.from.as_ref().filter(|_| edit.to.is_none());
+    hidden || away.is_some_and(|line| page::has_notes(text, line))
+}
+
+/// All the edits of a change, in the order they are made.
+fn edits(change: &Change) -> impl Iterator<Item = Edit<'_>> {
+    let lines = change.edits.iter().map(Edit::Line);
+    lines.chain(change.parts.iter().map(Edit::Part))
+}
+
+impl<'a> Edit<'a> {
+    fn page(self) -> &'a str {
+        match self {
+            Self::Line(edit) => &edit.page,
+            Self::Part(edit) => &edit.page,
+        }
+    }
+
+    fn path(self) -> &'a str {
+        match self {
+            Self::Line(edit) => &edit.path,
+            Self::Part(edit) => &edit.path,
+        }
+    }
+
+    /// Whether it is only of a line from another page.
+    fn is_copy(self) -> bool {
+        let Self::Line(edit) = self else {
+            return false;
+        };
+        let places = edit.edit.from.iter().chain(&edit.edit.to);
+        places.into_iter().all(|p| p.section == Section::Others)
+    }
+
+    fn takes_away(self) -> bool {
+        match self {
+            Self::Line(edit) => edit.edit.to.is_none(),
+            Self::Part(edit) => edit.edit.to.is_none(),
+        }
+    }
+
+    fn apply(self, text: &str) -> Result<Applied, BrokenHeader> {
+        match self {
+            Self::Line(edit) => page::apply(text, &edit.edit),
+            Self::Part(edit) => page::apply_part(text, &edit.edit),
+        }
+    }
+}
+
+/// All of it on the disk, or none of it in the file: what was not saved is not finished later.
+fn append_whole(
+    file: &mut std::fs::File,
+    bytes: &[u8],
+    sync: impl Fn(&std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let was = file.metadata()?.len();
+    let written = file.write_all(bytes).and_then(|()| sync(file));
+    if written.is_err() {
+        let _ = file.set_len(was);
+    }
+    written
+}
+
+fn is_real_dir(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::append_whole;
+
+    /// AC-1, R-3: a log line the disk did not take is not in the log, so nothing finishes it later.
+    #[test]
+    fn a_line_not_synced_is_not_there() {
+        let path = std::env::temp_dir().join(format!("hyperme-kb-log-{}", std::process::id()));
+        let mut file = std::fs::File::create(&path).unwrap();
+        append_whole(&mut file, b"one\n", |_| Ok(())).unwrap();
+        let full = |_: &std::fs::File| Err(std::io::ErrorKind::StorageFull.into());
+        append_whole(&mut file, b"two\n", full).unwrap_err();
+        assert_eq!(std::fs::read(&path).unwrap(), b"one\n");
+        std::fs::remove_file(&path).unwrap();
+    }
+}

@@ -10,12 +10,13 @@
 //! samples/samples.json   {"es-h412": {facts}}                     the app's own record
 //! ```
 //!
-//! Every file is written to `<name>.tmp` and renamed, the WAV first, so a reader never sees half
+//! Every file is replaced whole (`safe_write`), the WAV first, so a reader never sees half
 //! a file and a crash leaves at worst a WAV with no gold text (R-9, AC-8). One writer only.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use hyperme_core::safe_write;
 use hyperme_core::samples::{SampleFacts, Samples, sample_name};
 use hyperme_core::traits::{DictationId, Error, ErrorKind};
 use serde_json::{Map, Value, json};
@@ -87,16 +88,11 @@ impl SampleStore {
         }
     }
 
-    /// Writes `bytes` to `<file>.tmp` and renames it over `file`.
+    /// Replaces `file` with `bytes`, whole.
     fn replace(&self, file: &str, bytes: &[u8]) -> Result<(), Error> {
         let path = self.dir.join(file);
-        let tmp = self.dir.join(format!("{file}.tmp"));
-        std::fs::write(&tmp, bytes)
-            .and_then(|()| std::fs::rename(&tmp, &path))
-            .map_err(|e| {
-                let _ = std::fs::remove_file(&tmp);
-                error(format!("writing {}: {e}", path.display()))
-            })
+        safe_write::replace(&path, bytes)
+            .map_err(|e| error(format!("writing {}: {e}", path.display())))
     }
 
     /// Sets (`Some`) or removes (`None`) `name` in one JSON file.
@@ -132,9 +128,13 @@ impl SampleStore {
                 let file = p.file_name().and_then(|f| f.to_str()).unwrap_or_default();
                 let wav = p.extension().is_some_and(|x| x == "wav")
                     && self.names.values().any(|n| file == format!("{n}.wav"));
-                wav || JSON_FILES
-                    .iter()
-                    .any(|j| file == *j || file == format!("{j}.tmp"))
+                // What a crash left holds dictated words or audio too, so Delete all takes it;
+                // `<name>.tmp` is how versions up to 0.3.4 named theirs.
+                let left = safe_write::leftover_of(file);
+                wav || left.is_some_and(|of| of.ends_with(".wav") || JSON_FILES.contains(&of))
+                    || JSON_FILES
+                        .iter()
+                        .any(|j| file == *j || file == format!("{j}.tmp"))
             })
             .collect()
     }

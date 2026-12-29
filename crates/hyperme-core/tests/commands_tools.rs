@@ -157,7 +157,7 @@ fn add_tasks_takes_a_chain_with_words_and_iso_dates() {
 }
 
 /// AC-4a (R-11): a due time is taken with or without its offset, since models often leave it
-/// out, and words in the ISO field are still refused.
+/// out, and so is a day alone ("due Friday"); words in the ISO field are still refused.
 #[test]
 fn a_due_time_without_an_offset_is_taken() {
     let registry = ToolRegistry::built_in();
@@ -167,6 +167,7 @@ fn a_due_time_without_an_offset_is_taken() {
         "2026-11-28T10:00",
         "2026-11-28T10:00:00Z",
         "2026-11-28T10:00:00.5+01:00",
+        "2026-11-28",
     ] {
         let add = call(
             "add_tasks",
@@ -179,7 +180,7 @@ fn a_due_time_without_an_offset_is_taken() {
             "{due}"
         );
     }
-    for due in ["Friday at 10", "2026-11-28", "10:00"] {
+    for due in ["Friday at 10", "2026-11", "10:00"] {
         let add = call(
             "add_tasks",
             json!({"tasks": [{"title": "Send the form", "due_iso": due}]}),
@@ -489,6 +490,7 @@ fn a_title_is_kept_in_the_users_words() {
         zone: &Utc,
         rules: &hyperme_core::tasks::DayRules::default(),
         it: &[],
+        remember: false,
     };
     let plan = hyperme_core::commands::task_actions::plan(&valid, &[], &[], &heard).unwrap();
     let hyperme_core::commands::task_actions::Change::Add(tasks) = plan.change else {

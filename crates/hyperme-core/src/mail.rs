@@ -13,6 +13,7 @@
 
 pub mod deep;
 pub mod draft;
+pub mod filter;
 pub mod summary;
 
 use crate::chat::{AnswerEvent, AnswerModel, Earlier, Message};
@@ -226,7 +227,9 @@ pub(crate) fn kind_words(kind: ErrorKind) -> &'static str {
         ErrorKind::Busy => "the provider is busy",
         ErrorKind::Limited => "the provider's limit is reached",
         ErrorKind::Device => "a device failed",
-        ErrorKind::TooLong | ErrorKind::Other => "the provider answered with an error",
+        ErrorKind::TooLong | ErrorKind::CutOff | ErrorKind::Other => {
+            "the provider answered with an error"
+        }
     }
 }
 

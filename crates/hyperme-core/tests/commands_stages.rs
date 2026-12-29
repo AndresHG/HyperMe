@@ -2002,3 +2002,151 @@ async fn the_rescues_classifier_does_not_note_again() {
     assert_eq!(classifier.asked().len(), 1, "the rescue ran");
     assert_eq!(seen.into_inner().unwrap(), ["offered"]);
 }
+
+/// Spec 12, R-24: the request that offers `remember` also has the days around today with their
+/// weekdays. Without the tool there is no such line (spec 1037, AC-3).
+#[tokio::test]
+async fn only_remember_gets_the_days_around_today() {
+    use hyperme_core::knowledge::remember::{NAME, keywords};
+    let mut on = world();
+    on.registry = on.registry.with_remember();
+    on.table = KeywordTable::new(&[keywords()]);
+    let task = call("add_tasks", json!({"tasks": [{"title": "Tea"}]}));
+    let fact = call(NAME, json!({"sentence": "likes tea"}));
+    for (world, said, answer, has) in [
+        (world(), "remind me to buy tea", task, false),
+        (on, "remember that Alex likes tea", fact, true),
+    ] {
+        let (classifier, fields) = (Fake::default(), Fake::answering(vec![answer]));
+        let understood = stages(&world, &classifier, &fields)
+            .understand(said, &context())
+            .await;
+        assert!(
+            matches!(understood, Understood::Call { .. }),
+            "{understood:?}"
+        );
+        let asked = &fields.asked()[0];
+        assert_eq!(asked.system.contains("The days around today: "), has);
+        assert_eq!(asked.system.contains("Monday 2026-11-23, "), has);
+        assert_eq!(asked.tools.contains(&NAME.to_owned()), has);
+        // What the user owes is a task.
+        assert!(asked.tools.contains(&"add_tasks".to_owned()));
+    }
+}
+
+/// Spec 12, AC-100 and AC-101 (R-132, R-134), both when a keyword decides and in the joined call:
+/// something to do is never offered `remember`, and what the user owes is a task whatever the model
+/// called. Without the knowledge base nothing changes.
+#[tokio::test]
+async fn remember_is_a_task_or_a_fact() {
+    use hyperme_core::knowledge::remember::{NAME, keywords};
+    let task = || call("add_tasks", json!({"tasks": [{"title": "Llamar a Ana"}]}));
+    let fact = |about: &str| {
+        let sentence = "entrega el informe";
+        call(
+            NAME,
+            json!({"sentence": sentence, "about": {"said": about}, "kind": "commitment"}),
+        )
+    };
+    let owed = "recuerda que el viernes entregamos el informe";
+    let hers = "recuerda que Ana entrega el informe el viernes";
+    for joined in [false, true] {
+        for (on, said, answer, offered, tool, title) in [
+            (
+                true,
+                "recuerda llamar a Ana",
+                task(),
+                false,
+                "add_tasks",
+                "Llamar a Ana",
+            ),
+            (
+                true,
+                owed,
+                fact("nosotros"),
+                true,
+                "add_tasks",
+                "el viernes entregamos el informe",
+            ),
+            (
+                true,
+                owed,
+                task(),
+                true,
+                "add_tasks",
+                "el viernes entregamos el informe",
+            ),
+            (true, hers, fact("Ana"), true, NAME, ""),
+            (false, owed, task(), false, "add_tasks", "Llamar a Ana"),
+        ] {
+            let mut world = world();
+            if on {
+                world.registry = world.registry.with_remember();
+                let mut rows = Config::default().commands.keywords;
+                // In the joined call the words name no row, as "acuérdate" with another verb does.
+                let mut row = keywords();
+                if joined {
+                    row.words = vec!["zzz".to_owned()];
+                }
+                rows.push(row);
+                world.table = KeywordTable::new(&rows);
+            }
+            let (classifier, fields) = (Fake::classifying("tasks"), Fake::answering(vec![answer]));
+            let mut stages = stages(&world, &classifier, &fields);
+            stages.joined = joined.then_some(Joined { rescue: None });
+            let understood = stages.understand(said, &context()).await;
+            let Understood::Call { call, .. } = understood else {
+                panic!("{said}: {understood:?}");
+            };
+            let has = fields.asked()[0].tools.contains(&NAME.to_owned());
+            assert_eq!((has, call.tool.name.as_str()), (offered, tool), "{said}");
+            let first = &call.arguments["tasks"][0]["title"];
+            assert_eq!(first.as_str().unwrap_or(""), title, "{said}");
+        }
+    }
+}
+
+/// Spec 12, R-24: a sentence that only holds the word is a dictation without "Hyper" or the command
+/// key, so no model sees it. Said to Hyper, `remember` is not offered for it: the request is the one
+/// there is with no knowledge base, byte for byte.
+#[tokio::test]
+async fn only_remember_can_become_a_fact() {
+    use hyperme_core::commands::route::{Route, route};
+    use hyperme_core::knowledge::remember::keywords;
+    let mut on = world();
+    on.registry = on.registry.with_remember();
+    let mut rows = Config::default().commands.keywords;
+    rows.push(keywords());
+    on.table = KeywordTable::new(&rows);
+    let off = world();
+    for said in [
+        "Ana no recuerda la reunión del martes",
+        "gracias por recordarme lo del informe",
+        "dile a Luis que recuerde traer el contrato",
+        "Alex doesn't remember the meeting on Tuesday",
+        "thanks for reminding me about the report",
+        "the call with Beta moved to eleven",
+    ] {
+        assert_eq!(route(said, false, false), Route::Dictation, "{said}");
+        let to_hyper = Route::Command {
+            text: said.to_owned(),
+        };
+        assert_eq!(route(&format!("Hyper, {said}"), false, false), to_hyper);
+        assert_eq!(route(said, true, false), to_hyper);
+        let mut asked = Vec::new();
+        for world in [&off, &on] {
+            let classifier = Fake::default();
+            let fields = Fake::answering(vec![call("just_dictation", json!({}))]);
+            joined(world, &classifier, &fields, None)
+                .understand(said, &context())
+                .await;
+            let request = &fields.asked()[0];
+            asked.push((
+                request.system.clone(),
+                request.user.clone(),
+                request.tools.clone(),
+            ));
+        }
+        assert_eq!(asked[0], asked[1], "{said}");
+    }
+}

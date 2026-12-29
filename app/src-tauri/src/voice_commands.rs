@@ -142,6 +142,17 @@ impl Said {
     }
 }
 
+impl Said {
+    /// Changed on its card from a to-do into a fact, or back (spec 12, R-136).
+    pub(crate) fn now_by(self, tool: &str) -> Said {
+        Said {
+            tool: tool.to_owned(),
+            label: label_of(tool),
+            ..self
+        }
+    }
+}
+
 /// A tool's plain label on the Commands page.
 pub(crate) fn label_of(tool: &str) -> &'static str {
     match tool {
@@ -152,6 +163,7 @@ pub(crate) fn label_of(tool: &str) -> &'static str {
         CREATE_EVENT => "Event",
         hyperme_core::mail::summary::SUMMARIZE_MAIL => "Mail summary",
         hyperme_core::mail::summary::DRAFT_REPLY => "Draft reply",
+        hyperme_core::knowledge::remember::NAME => "Fact",
         _ => "Command",
     }
 }
@@ -238,7 +250,11 @@ pub fn ended(app: &AppHandle, end: End, said: &Said, undo: Option<Undo>) {
 /// done command's. After ⌘Z (`Undone`) or on any card still asking, the row keeps the words
 /// (review of PR 355).
 pub fn discards_words(step: &Step) -> bool {
-    matches!(step, Step::Done { .. })
+    match step {
+        Step::Done { .. } => true,
+        Step::Remember { step, .. } => step.is_done(),
+        _ => false,
+    }
 }
 
 /// A step the runtime let go of (Esc, the card went, a new dictation, the done card's time
@@ -252,7 +268,7 @@ pub fn dropped(app: &AppHandle, step: Step) {
 }
 
 /// How a command ends and lets go of its words: the app's history, or a test's fake.
-trait Ends {
+pub(crate) trait Ends {
     fn end(&self, end: End, said: &Said, undo: Option<Undo>);
     fn finish(&self, said: &Said);
 }
@@ -268,7 +284,7 @@ impl Ends for AppHandle {
 
 /// Where a command's task writes go, and who hears that Today changed: the app, or a test's
 /// fake.
-trait TaskWrites: Ends {
+pub(crate) trait TaskWrites: Ends {
     fn tasks(&self) -> Result<(Arc<SqliteTaskStore>, hyperme_core::tasks::DayRules), String>;
     /// Today's tasks changed: Home, its dot and the mark on Hyper follow (spec 391, R-12; spec
     /// 92, R-21).
@@ -320,6 +336,10 @@ fn let_go(ends: &impl Ends, step: Step) {
             step,
             said: Some(said),
         } => ends.end(crate::event_card::end_when_let_go(&step), &said, None),
+        Step::Remember { step, said } => {
+            let (end, undo) = crate::remember_card::end_when_let_go(&step);
+            ends.end(end, &said, undo);
+        }
         Step::Notice(_)
         | Step::Fix { .. }
         | Step::Mail { said: None, .. }
@@ -382,6 +402,11 @@ pub enum Step {
         step: crate::event_card::Step,
         said: Option<Said>,
     },
+    /// "Hyper, remember …" (spec 12): its own steps, on the same card.
+    Remember {
+        step: crate::remember_card::Step,
+        said: Said,
+    },
     /// Later on an alert put its to-dos off: ⌘Z brings them back for 10 seconds. No command, so
     /// nothing was said and nothing ends (specs/1291-alerts, R-23).
     PutOff(crate::tasks::PutBack),
@@ -394,6 +419,7 @@ impl Step {
             Step::Apply { .. } | Step::Offline { .. } => true,
             // Spec 381 slice 5: a summary, and a draft asked in Chat.
             Step::Mail { step, .. } => step.runs_first(),
+            Step::Remember { step, .. } => matches!(step, crate::remember_card::Step::Tell(_)),
             _ => false,
         }
     }
@@ -408,6 +434,7 @@ impl Step {
             | Step::Ticket { said, .. }
             | Step::Done { said, .. }
             | Step::Undone { said }
+            | Step::Remember { said, .. }
             | Step::Unclear { said, .. } => Some(said),
             Step::Notice(said)
             | Step::Fix { words: said, .. }
@@ -923,6 +950,13 @@ fn for_retry(found: Option<(Step, Option<CommandView>)>, open: &[Task], ticket: 
             End::Failed,
             "Offline: nothing was saved; try again when you are online".into(),
         ),
+        Some((
+            Step::Remember {
+                step: crate::remember_card::Step::Tell(told),
+                said,
+            },
+            _,
+        )) => Retried::Card(Box::new(crate::remember_card::check(told, said))),
         Some((Step::Notice(_), card)) => Retried::Ended(
             End::Failed,
             card.and_then(|c| c.lines.first().cloned())
@@ -1137,7 +1171,9 @@ impl CommandHost for AppHandle {
     type Model = hyperme_providers::commands::StageModel;
     type Models = hyperme_providers::any::CommandModels;
     fn config(&self) -> Result<Arc<hyperme_core::config::Config>, String> {
-        crate::runtime::config(self).map_err(|e| e.to_string())
+        crate::runtime::config(self)
+            .map(crate::remember_card::with_keywords)
+            .map_err(|e| e.to_string())
     }
     fn command_models(&self) -> Result<Arc<Self::Models>, String> {
         crate::runtime::command_models(self)
@@ -1245,6 +1281,9 @@ async fn work_out_in<H: CommandHost>(
         Stage1::Miss { .. } => None,
     };
     let tasks_row = row.as_deref() == Some("tasks");
+    // Something to do needs no model to know it (spec 12, R-132), where a task may be added at all.
+    let sure_to_do = registry.get("add_tasks").is_some()
+        && crate::remember_card::is_sure_to_do(&command.text, context.today());
     let now_ms = (now - time::UtcDateTime::UNIX_EPOCH).whole_milliseconds() as i64;
     let today = context.today();
     // #476 (owner, 4 December 2026): once the router is sure the words are a ticket, the
@@ -1272,7 +1311,9 @@ async fn work_out_in<H: CommandHost>(
         }
         Understood::TooLong => return Err(Handed::Failed(TOO_LONG.to_owned())),
         // R-22: offline, a task command still saves the words, to check the date.
-        Understood::Failed(error) if error.kind == ErrorKind::Network && tasks_row => {
+        Understood::Failed(error)
+            if error.kind == ErrorKind::Network && (tasks_row || sure_to_do) =>
+        {
             Act::OfflineTask
         }
         // Spec 232 R-31: offline, an event command saves nothing to send later.
@@ -1395,6 +1436,12 @@ async fn act_on(app: &AppHandle, acting: Acting<'_>) -> Found {
             .await;
             Ok(Some((step, Some(card))))
         }
+        hyperme_core::knowledge::remember::NAME => Ok(crate::remember_card::understood(
+            &call.arguments,
+            said,
+            today,
+            sure,
+        )),
         "add_tasks" | "update_task" | "finish_task" => {
             let store = crate::tasks::task_store(app)?;
             // Synchronous SQLite: off the engine's task (review of PR 355).
@@ -1410,6 +1457,7 @@ async fn act_on(app: &AppHandle, acting: Acting<'_>) -> Found {
                     zone: &AppClock,
                     rules: &crate::tasks::command_rules(app, config),
                     it: &crate::tasks::it(app, &open),
+                    remember: crate::remember_card::is_remember(&command.text),
                 };
                 task_actions::plan(&call, &dates, &open, &heard)
             };
@@ -1495,18 +1543,16 @@ fn command_tools(
     words: &str,
 ) -> ToolRegistry {
     let table = KeywordTable::new(&config.commands.keywords);
-    crate::mail_summary::with_tools(
-        ToolRegistry::built_in()
-            .with_tickets_said(
-                connectors,
-                &config.connectors,
-                ready,
-                &table.rows_said(words),
-            )
-            .with_events(connectors, &config.connectors),
-        in_mail,
-    )
-    .without(&config.commands.off)
+    let tools = ToolRegistry::built_in()
+        .with_tickets_said(
+            connectors,
+            &config.connectors,
+            ready,
+            &table.rows_said(words),
+        )
+        .with_events(connectors, &config.connectors);
+    crate::mail_summary::with_tools(crate::remember_card::with_tool(tools), in_mail)
+        .without(&config.commands.off)
 }
 
 async fn apply(
@@ -1532,7 +1578,7 @@ pub(crate) fn finished(app: &AppHandle, said: &Said) {
 
 /// A command that could not go on: it ends failed, and its card says why (with Paste as text
 /// when no History entry keeps the words).
-fn failed(app: &impl Ends, said: &Said, title: &str, line: &str) -> (Step, CommandView) {
+pub(crate) fn failed(app: &impl Ends, said: &Said, title: &str, line: &str) -> (Step, CommandView) {
     let mut said = said.clone();
     said.steps.push(format!("{title}: {line}"));
     app.end(End::Failed, &said, None);
@@ -1565,6 +1611,9 @@ async fn save(
             said.steps
                 .extend(lines.iter().map(|line| format!("{title}: {line}")));
             let mut card = done_card(&title, lines);
+            if said.tool == "add_tasks" && crate::remember_card::is_remember(&said.text) {
+                card = crate::remember_card::to_do_card(card);
+            }
             // Saved at once, this is the first card.
             if !confirmed {
                 say_left_out(&mut card, &said);
@@ -1593,6 +1642,7 @@ pub async fn start(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
         } => Some(save(app, plan, said, title, lines, false).await),
         Step::Offline { task, said } => Some(save_offline(app, task, said).await),
         Step::Mail { step, said } => crate::mail_summary::start(app, step, said).await,
+        Step::Remember { step, said } => crate::remember_card::start(app, step, said).await,
         other => {
             dropped(app, other);
             None
@@ -1653,50 +1703,117 @@ async fn undo_done(
         app.end(end, said, kept);
         notice_for(None, "Not undone", line)
     };
-    let Ok((store, _)) = app.tasks() else {
-        return stays_done(&said, "Daily tasks are off", undo);
-    };
     let Some(undo) = undo else {
         return stays_done(&said, "Nothing to undo", None);
     };
-    let kept = undo.clone();
+    match reverse(app, undo.clone()).await {
+        Ok(()) => undone(said),
+        Err((why, left)) => stays_done(&said, &why, left.then_some(undo)),
+    }
+}
+
+/// Undoes a command's task change, and Today follows. Else why not, and whether there is still
+/// something to undo.
+async fn reverse(app: &impl TaskWrites, undo: Undo) -> Result<(), (String, bool)> {
+    let Ok((store, _)) = app.tasks() else {
+        return Err(("Daily tasks are off".to_owned(), true));
+    };
     match task_actions::undo(undo, &*store).await {
         Ok(()) => {
             app.today_changed();
-            (
-                Step::Undone { said: said.clone() },
-                CommandView {
-                    serial: 0,
-                    step: CommandStep::Undone,
-                    title: "Undone".to_owned(),
-                    lines: vec![said.words],
-                    options: vec![],
-                    main: Some("Paste as text".to_owned()),
-                    second: None,
-                    third: None,
-                    attention: None,
-                    similar: Vec::new(),
-                    note: None,
-                    draft: None,
-                    ask: None,
-                    sheet_frame: false,
-                    working: None,
-                    tone: crate::pill::Tone::Plain,
-                    keys_until: None,
-                    chosen: None,
-                    more: None,
-                    write: None,
-                },
-            )
+            Ok(())
         }
-        Err(UndoError::EditedSince) => {
-            stays_done(&said, "Edited since: nothing was changed", Some(kept))
-        }
+        Err(UndoError::EditedSince) => Err(("Edited since: nothing was changed".to_owned(), true)),
         Err(UndoError::NothingLeft) => {
-            stays_done(&said, "Nothing left to undo: nothing was changed", None)
+            let why = "Nothing left to undo: nothing was changed";
+            Err((why.to_owned(), false))
         }
-        Err(UndoError::Store(why)) => stays_done(&said, &why.to_string(), Some(kept)),
+        Err(UndoError::Store(why)) => Err((why.to_string(), true)),
     }
+}
+
+/// [`reverse`], for a to-do that becomes a fact (spec 12, R-136).
+pub(crate) async fn take_back(app: &impl TaskWrites, undo: Undo) -> Result<Option<String>, String> {
+    let gone = reverse(app, undo).await;
+    gone.map(|()| None).map_err(|(why, _)| why)
+}
+
+/// A to-do made of a fact, saved, before its card.
+pub(crate) struct MadeToDo {
+    pub undo: Undo,
+    lines: Vec<String>,
+}
+
+impl MadeToDo {
+    pub fn card(self, mut said: Said, confirmed: bool) -> (Step, CommandView) {
+        said.field = self.lines.first().cloned();
+        said.steps
+            .extend(self.lines.iter().map(|line| format!("To-do: {line}")));
+        let card = crate::remember_card::to_do_card(done_card("", self.lines));
+        let step = Step::Done {
+            undo: Some(self.undo),
+            said,
+            confirmed,
+        };
+        (step, card)
+    }
+}
+
+/// Saves what was said to remember as one to-do in the user's own words, with the day they said and
+/// no model (spec 12, R-136). A time that cannot be read asks nothing here: its words are in the
+/// title.
+pub(crate) async fn add_own_words(app: &impl TaskWrites, said: &Said) -> Result<MadeToDo, String> {
+    use hyperme_core::commands::{dates, tools};
+    use hyperme_core::schedule::Zone;
+    use hyperme_core::scheduler::Clock;
+
+    let (store, rules) = app.tasks().map_err(|_| "Daily tasks are off".to_owned())?;
+    let fields = said.fields.as_deref().unwrap_or("null");
+    let fields = serde_json::from_str(fields).unwrap_or_default();
+    let nothing = || "Nothing to do in it".to_owned();
+    let arguments =
+        hyperme_core::knowledge::to_do::one_to_do(&said.text, &fields).ok_or_else(nothing)?;
+    let registry = ToolRegistry::built_in();
+    let call = tools::ToolCall {
+        name: "add_tasks".to_owned(),
+        arguments,
+    };
+    let call = tools::validate_call(&registry, &["add_tasks"], &[call]).map_err(|_| nothing())?;
+    let now = AppClock.now();
+    let local = now.to_offset(AppClock.offset_at(now));
+    let local = time::PrimitiveDateTime::new(local.date(), local.time());
+    let dates = dates::check_dates(&call.arguments, &said.text, local, &rules);
+    let mut plan = {
+        let heard = Heard {
+            said: &said.text,
+            now,
+            zone: &AppClock,
+            rules: &rules,
+            it: &[],
+            remember: true,
+        };
+        task_actions::plan(&call, &dates, &[], &heard).map_err(|_| nothing())?
+    };
+    plan.questions.clear();
+    let lines = describe(&plan.change, &[]);
+    let (now_ms, today) = self::now(&rules);
+    let applied = apply(&store, plan, now_ms, today, &rules).await?;
+    app.today_changed();
+    app.wrote(&applied.ids);
+    Ok(MadeToDo {
+        undo: applied.undo,
+        lines,
+    })
+}
+
+/// The card after ⌘Z took a command back: ↵ pastes its words as text (R-15).
+pub(crate) fn undone(said: Said) -> (Step, CommandView) {
+    let card = CommandView {
+        step: CommandStep::Undone,
+        main: Some("Paste as text".to_owned()),
+        ..done_card("Undone", vec![said.words.clone()])
+    };
+    (Step::Undone { said }, card)
 }
 
 // --- Card answers ------------------------------------------------------------------------------
@@ -1715,6 +1832,7 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
                 "This tool is off in Settings → AI models → Voice commands",
             ))
         }
+        Step::Remember { step, said } => crate::remember_card::main(app, step, said).await,
         Step::Confirm { plan, said } => {
             let Ok(store) = crate::tasks::task_store(app) else {
                 return Some(failed(app, &said, "Not saved", "Daily tasks are off"));
@@ -1942,6 +2060,7 @@ fn pasting(step: Step) -> Result<(Said, Option<End>), Box<Step>> {
         | Step::Choose { said, .. }
         | Step::Ticket { said, .. }
         | Step::Unclear { said, .. } => Ok((said, Some(End::Dropped))),
+        Step::Remember { step, said } if step.asks() => Ok((said, Some(End::Dropped))),
         Step::Undone { said } => Ok((said, Some(End::Undone))),
         Step::Event {
             step: crate::event_card::Step::Card(_),
@@ -1978,6 +2097,20 @@ pub async fn pick(app: &AppHandle, step: Step, n: u8) -> Option<(Step, CommandVi
             said: Some(said),
         } => return Some(crate::deep_draft::pick(step, said, n)),
         Step::Mail { step, said } => return crate::mail_summary::pick(app, step, said, n).await,
+        Step::Remember { step, said } => {
+            return crate::remember_card::pick(app, step, said, n).await;
+        }
+        other => other,
+    };
+    let step = match step {
+        Step::Done {
+            undo: Some(undo),
+            said,
+            confirmed,
+        } if n == 1 && crate::remember_card::is_remember(&said.text) => {
+            let first = crate::remember_card::First { undo, confirmed };
+            return Some(crate::remember_card::make_fact(app, said, first).await);
+        }
         other => other,
     };
     let Step::Choose { mut plan, said } = step else {
@@ -2023,7 +2156,7 @@ fn is_off(config: &hyperme_core::config::Config, tool: &str) -> bool {
 
 /// Now in Unix ms, and the day the task list is on by `rules`' day start (spec 92), as Today
 /// counts it.
-fn now(rules: &hyperme_core::tasks::DayRules) -> (i64, time::Date) {
+pub(crate) fn now(rules: &hyperme_core::tasks::DayRules) -> (i64, time::Date) {
     use hyperme_core::scheduler::Clock;
     let now = AppClock.now();
     (
@@ -2401,7 +2534,7 @@ fn notice(title: &str, line: &str) -> CommandView {
 }
 
 /// A notice and its step: with no History entry to keep the words, Paste as text (⌘↵).
-fn notice_for(said: Option<&Said>, title: &str, line: &str) -> (Step, CommandView) {
+pub(crate) fn notice_for(said: Option<&Said>, title: &str, line: &str) -> (Step, CommandView) {
     let words = unkept(said);
     let view = CommandView {
         second: words.as_ref().map(|_| "Paste as text".to_owned()),
@@ -2490,7 +2623,7 @@ pub(crate) fn put_off_card(put: Result<crate::tasks::PutBack, String>) -> (Step,
     }
 }
 
-fn done_card(title: &str, lines: Vec<String>) -> CommandView {
+pub(crate) fn done_card(title: &str, lines: Vec<String>) -> CommandView {
     CommandView {
         serial: 0,
         step: CommandStep::Done,
@@ -2738,7 +2871,7 @@ fn when(day: Option<time::Date>, due: Option<Due>) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use hyperme_core::commands::handler::LeftOut;
     use hyperme_core::commands::task_actions::Slot;
@@ -3454,7 +3587,7 @@ mod tests {
         assert_eq!(*app.finished.lock().unwrap(), 0, "History keeps the words");
     }
 
-    fn said(dictation: Option<i64>) -> Said {
+    pub(crate) fn said(dictation: Option<i64>) -> Said {
         Said {
             words: "Hyper, done with the report".to_owned(),
             pid: Some(42),
@@ -4096,6 +4229,48 @@ mod tests {
         // #1567: its first card, so it says the selected text was left out.
         assert_eq!(card.note.as_deref(), Some(SELECTION_LEFT_OUT));
         assert_eq!(app.changes(), 1);
+    }
+
+    /// Spec 12, AC-103 (R-136): a fact made a to-do has the user's own words and comes back the day
+    /// they said, and its undo takes it away; one that cannot be read has them all the same.
+    #[test]
+    fn a_fact_made_a_to_do_comes_back_the_day_said() {
+        use hyperme_core::schedule::Zone;
+        use hyperme_core::scheduler::Clock;
+        let app = Writes::new("own-words");
+        let mut said = said(None);
+        said.text = "remember that Ana sends the plan tomorrow".to_owned();
+        let tomorrow = AppClock.now() + time::Duration::DAY;
+        let tomorrow = tomorrow.to_offset(AppClock.offset_at(tomorrow)).date();
+        for (due, comes_back) in [
+            (
+                serde_json::json!({"due": "tomorrow", "due_iso": tomorrow.to_string()}),
+                true,
+            ),
+            (serde_json::json!({}), false),
+        ] {
+            said.fields = Some(due.to_string());
+            let made = tauri::async_runtime::block_on(add_own_words(&app, &said)).unwrap();
+            let open = tauri::async_runtime::block_on(app.store.open()).unwrap();
+            assert_eq!(open[0].title, "Ana sends the plan tomorrow");
+            assert_eq!(open[0].remind.is_some(), comes_back);
+            let (step, card) = made.card(said.clone().now_by("add_tasks"), false);
+            assert_eq!(card.title, "To-do");
+            assert!(card.lines[0].starts_with("Ana sends the plan tomorrow"));
+            let Step::Done {
+                undo, said: now, ..
+            } = step
+            else {
+                panic!("a saved to-do has its undo");
+            };
+            assert_eq!(now.label, "Task");
+            tauri::async_runtime::block_on(take_back(&app, undo.unwrap())).unwrap();
+            assert!(
+                tauri::async_runtime::block_on(app.store.open())
+                    .unwrap()
+                    .is_empty()
+            );
+        }
     }
 
     /// Spec 1291, AC-24 (R-42): a to-do saved by voice may be "it" next; one finished may not.

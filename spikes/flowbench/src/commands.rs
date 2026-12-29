@@ -515,6 +515,15 @@ impl World {
             deadline_ms: config.commands.deadline_ms,
         })
     }
+
+    /// The same with the knowledge base on, as the app adds its tool and its keywords.
+    pub fn with_remember(mut self) -> World {
+        let mut rows = Config::default().commands.keywords;
+        rows.push(hyperme_core::knowledge::remember::keywords());
+        self.table = KeywordTable::new(&rows);
+        self.registry = self.registry.with_remember();
+        self
+    }
 }
 
 /// Stage 2's answer for a case, or its failure, and the time it took, shared by every stage 3
@@ -743,6 +752,8 @@ fn planned(
         zone: &CaseClock,
         rules: &context.rules,
         it: &[it],
+        // A case's day is checked as the model gave it, the same with `remember` or without.
+        remember: false,
     };
     task_actions::plan(call, dates, &open, &heard).ok()
 }

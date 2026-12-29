@@ -131,7 +131,8 @@ finish() {
 # command is pressed when its test asks (/rig/press). Spec 1037's `nokey`, no press: Automatic's
 # config as `auto`'s, whose scored stand-in's key is never saved; its test picks that stand-in while
 # the app runs (the rig refuses to start on a task sent elsewhere than the cleanup stand-in), so a
-# typed command shows "Commands have no key" (#1086). #1146's `keysave`, no press: the same
+# typed command shows "Commands have no key" (#1086). Spec 12's `knowledge`, no press and no Google
+# account: HYPERME_KNOWLEDGE on, and the calls of "remember". #1146's `keysave`, no press: the same
 # Automatic config, whose scored stand-in's key its one test saves on the Language model page.
 # Spec 1049's `dictations` (AC-7, slice 4), no timed press and no Google account: its test presses
 # three times (/rig/press); the speech stand-in answers the first two sessions with the short and
@@ -291,6 +292,22 @@ scenario() {
       '{"tasks":[{"title":"call the bank"}]}'
     printf "[[commands]]\nwhen = \"llamar al banco\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
       '{"tasks":[{"title":"llamar al banco"}]}'
+    # Spec 12 (`knowledge`): what the model calls for each sentence of its tests.
+    if [ "$1" = knowledge ]; then
+      for fact in "likes tea" "prefers a call" "is on sick leave"; do
+        case "$fact" in *sick*) private=true kind=status ;; *) private=false kind=preference ;; esac
+        printf "[[commands]]\nwhen = \"%s\"\ntool = \"remember\"\narguments = '%s'\n" "$fact" \
+          "{\"sentence\":\"$fact\",\"about\":{\"said\":\"Alex Example\",\"whole\":\"Alex Example\",\"other\":\"\"},\"kind\":\"$kind\",\"sensitive\":$private}"
+      done
+      # Offered `remember`, the model would take it: something to do must not offer it (R-132).
+      printf "[[commands]]\nwhen = \"llamar a Ana el jueves\"\ntool = \"remember\"\narguments = '%s'\n" \
+        '{"sentence":"llamar a Ana el jueves","about":{"said":"Ana"},"kind":"event","sensitive":false}'
+      printf "[[commands]]\nwhen = \"llamar a Ana el jueves\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
+        '{"tasks":[{"title":"llamar a Ana","day":"el jueves"}]}'
+      # The model calls it a fact: that it is a to-do is the app's to say.
+      printf "[[commands]]\nwhen = \"mañana entregamos el informe\"\ntool = \"remember\"\narguments = '%s'\n" \
+        '{"sentence":"entregamos el informe mañana","about":{"said":"nosotros"},"kind":"commitment","sensitive":false,"due":"mañana"}'
+    fi
     # Issue 1361: the three done cards.
     printf "[[commands]]\nwhen = \"feed the cat\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
       '{"tasks":[{"title":"feed the cat"}]}'
@@ -372,9 +389,9 @@ CALLS
     fi
     # Spec 1049 AC-7's empty To do (`empty`): no Google account, so no event, no mail and nothing
     # waiting; no task either. Nor `pause`'s, `dayturn`'s, `tabturn`'s, `dictations`', `chat`'s, `idle`'s,
-    # `cards`', `historyoff`'s, `rebuild`'s and `rebuildmorning`'s (a mail would add to-dos to its store), `size`'s, `update`'s
-    # or `meetings`'.
-    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ] && [ "$1" != historyoff ] && [ "$1" != rebuild ] && [ "$1" != rebuildmorning ] && [ "$1" != size ] && [ "$1" != update ] && [ "$1" != meetings ] && [ "$1" != pause ]; then
+    # `cards`', `historyoff`'s, `rebuild`'s and `rebuildmorning`'s (a mail would add to-dos to its store), `size`'s, `update`'s,
+    # `meetings`' or `knowledge`'s.
+    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ] && [ "$1" != historyoff ] && [ "$1" != rebuild ] && [ "$1" != rebuildmorning ] && [ "$1" != size ] && [ "$1" != update ] && [ "$1" != meetings ] && [ "$1" != pause ] && [ "$1" != knowledge ]; then
     echo "[google]"
     case "$1" in
       panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;
@@ -474,9 +491,11 @@ launch() {
   # Spec 1049 R-17a: the quick panel users have, with nothing set; the web sheet, the way back, in
   # `websheet` and while a test sets `web_panel`.
   # Spec 1049 R-11: the perf marks (`drawn draft`, `panel left …`) panel_draft_takes_the_frame reads.
-  local idle_ms idle_env=() hold_ms
+  local idle_ms idle_env=() hold_ms knowledge=""
   unset HYPERME_NATIVE_PANEL
   if [ "$started" = websheet ] || [ "${web_panel:-}" = 1 ]; then export HYPERME_NATIVE_PANEL=0; fi
+  # Spec 12: the knowledge base is off everywhere else, as it is for users.
+  if [ "$started" = knowledge ]; then knowledge=1; fi
   # Spec 1049 AC-10a: the `idle` start's quiet time (sheet_idle_ms_of), read once by a rig build;
   # every other start keeps two minutes.
   idle_ms=$(sheet_idle_ms_of "$started")
@@ -490,7 +509,7 @@ launch() {
   other_tools "$work/other-tools" "$work/other-tools.txt"
   # A new app counts from none (meet_closed).
   rm -f "$work/meet.expired"
-  env ${idle_env[@]+"${idle_env[@]}"} PATH="$work/other-tools:$PATH" HYPERME_PERF_LOG="$work/perf.log" HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
+  env ${idle_env[@]+"${idle_env[@]}"} PATH="$work/other-tools:$PATH" HYPERME_PERF_LOG="$work/perf.log" HYPERME_KNOWLEDGE=$knowledge HYPERME_NO_WALKTHROUGH=1 HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
   pid=$!
   driver_up || return 1
   baseline=$(windows)

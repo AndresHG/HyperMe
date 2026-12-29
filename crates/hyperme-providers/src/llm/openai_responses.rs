@@ -51,7 +51,7 @@ use hyperme_core::traits::Error;
 use serde_json::{Value, json};
 
 use super::{
-    Body, FILTERED, REFUSED, arguments, declined, read_events, reported, send, stopped,
+    Body, FILTERED, REFUSED, arguments, cut_off, declined, read_events, reported, send, stopped,
     test_request, unsendable, whole,
 };
 use crate::chat::ChatHost;
@@ -236,6 +236,9 @@ impl OpenAiResponses {
                 let why = response["incomplete_details"]["reason"]
                     .as_str()
                     .unwrap_or("unknown");
+                if why == "max_output_tokens" {
+                    return Some(cut_off(&self.host, &self.model));
+                }
                 Some(stopped(
                     &self.host,
                     &self.model,
