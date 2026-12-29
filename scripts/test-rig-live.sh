@@ -2642,7 +2642,7 @@ call_tool() { # <want: .both, how many repaired, whether something is wrong> <th
   made_up_call "$d" "$2" "$3" "$4" "$5" || return 1
   if [ -n "${6:-}" ]; then (cd "$d" && eval "$6") || return 1; fi
   # The meeting began at 1000 s of the wall clock.
-  python3 -I "$root/rig/live/lost.py" call "$d/them.wav" 1000000 "$d/heard.wav" "$d/heard.jsonl" "$d/app.log" 900 -6100 440 > "$d/said.json" || return 1
+  python3 -I "$root/rig/live/lost.py" call "$d/them.wav" "$d/me.wav" 1000000 "$d/heard.wav" "$d/heard.jsonl" "$d/app.log" 900 -6100 440 880 > "$d/said.json" || return 1
   got=$(jq -c '[.both, (.repaired | length), (.wrong | length > 0)]' "$d/said.json")
   [ "$got" = "$1" ] || { cat "$d/said.json"; return 1; }
 }
@@ -2698,6 +2698,114 @@ for change in 'rm heard.jsonl' ': > heard.jsonl' 'sed -i.b "/\"breaks\"/d" heard
 done
 expect 0 "#1630: with no log of HyperMe's nothing was opened again" call_tool "[false,0,true]" "0.1-6 6.8-16" "0.1-6" "6:270" "6:270:6.7" "rm app.log"
 expect 0 "#1630: a line of HyperMe's in other words is red, also with nothing lost" call_tool "[false,0,true]" "0.1-16" "0.1-20" "" "6:270:6.7" "sed -i.b 's/opening it again at/again at/' app.log"
+# made_up_breaks <folder> <breaks> [death] [alone]: a call of 26 s with a dictation, on a Mac that drops all sound for
+# each `<at>:<ms>`, as HyperMe writes it: later sound follows on, until over 50 ms are missing and it fills them in.
+# death: `<at>:<opened again>`, from when the other's recording has only zeros. alone: a break of HyperMe's own.
+made_up_breaks() {
+  made_up_call "$1" "" "" "" "${5:-}" || return 1
+  python3 -I - "$@" << 'PY'
+import array, json, math, sys, wave
+d, breaks, death, alone = (sys.argv[1:5] + ["", ""])[:4]
+def pairs(text): return [tuple(map(float, x.split(":"))) for x in text.split()]
+def write(name, rate, samples):
+    with wave.open(f"{d}/{name}.wav", "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate); w.writeframes(array.array("h", samples).tobytes())
+def tone(rate, hz, a, b): return [int(3000 * math.cos(2 * math.pi * hz * (a + i / rate))) for i in range(round((b - a) * rate))]
+breaks, death = pairs(breaks), pairs(death)
+gone = [(at, at + ms / 1000) for at, ms in breaks]
+def mine(hz, gone, silent=None):
+    made, at = [], .1
+    made += [0] * 1600
+    for a, b in [*sorted(gone), (26, 26)]:
+        if a > at:
+            if at * 16000 > len(made) + 800: made += [0] * (round(at * 16000) - len(made))
+            made += tone(16000, hz, at, a)
+        at = max(at, b)
+    return made
+own = [(at, at + ms / 1000) for at, ms in pairs(alone)]
+write("them", 16000, mine(440, gone + own + death))
+me = mine(880, gone + own)
+me[int(8.2 * 16000):int(14.4 * 16000)] = [0] * (int(14.4 * 16000) - int(8.2 * 16000))
+write("me", 16000, me)
+heard, said, at = [], [{"ev": "tap_first", "at": 100.5}], .5
+for a, b in [*gone, (27, 27)]:
+    lost = min((x for x, _ in death), default=99)
+    heard += tone(48000, 440, at, min(a, max(at, lost))) + [0] * round(max(0, a - max(at, lost)) * 48000)
+    if b > a: said.append({"ev": "break", "at": 100 + a, "ms": round((b - a) * 1000, 1), "frame": len(heard)})
+    at = b
+said.append({"ev": "breaks", "count": len(gone), "untimed": 0})
+write("heard", 48000, heard)
+open(f"{d}/heard.jsonl", "w").write("".join(json.dumps(x) + "\n" for x in said))
+PY
+}
+# small_case <want> <name> <breaks> [death] [alone] [swaps] [change]: what both verdicts make of those files, read by
+# the tools themselves.
+small_case() {
+  local small="$scratch/small" verdict made=yes
+  made_up_breaks "$small" "$3" "${4:-}" "${5:-}" "${6:-}" && (cd "$small" && eval "${7:-}") || made=no
+  for verdict in ${only_verdict:-own_file_verdict dictation_inside_verdict}; do
+    # shellcheck disable=SC2329 # s5_case runs it
+    small_files() {
+      local n live_dir=.
+      for n in them me; do live_tones "$small/$n.wav" > "$n.json"; done
+      python3 -I "$root/rig/live/lost.py" call "$small/them.wav" "$small/me.wav" 1000000 "$small/heard.wav" "$small/heard.jsonl" "$small/app.log" 900 -6100 440 880 > lost.json
+      cp lost.json "$scratch/small.json"
+    }
+    s5_case "$1" "#1630: $2 ($verdict, $made)" streams "$verdict" 'small_files'
+    [ -z "${says:-}" ] || grep -qF "$says" "$scratch/s5.out" || fail "#1630: $2: it does not say '${says:-}' ($verdict): $(cat "$scratch/s5.out")"
+  done
+}
+small_case 0 "a call with no break" ""
+says="1 time(s), 14.8 ms in all" small_case 0 "a break of 14.8 ms that kills nothing" "5.3:14.8"
+says="1 time(s), 69.7 ms in all" small_case 0 "one of 69.7 ms, which HyperMe fills in" "5:69.7"
+says="3 time(s), 56.4 ms in all" small_case 0 "three of 18.2, 18.3 and 19.9 ms, filled in together" "5:18.2 5.05:18.3 5.1:19.9"
+says="HyperMe had it back" small_case 0 "small ones right before a repaired death" "15.834:13.2 15.879:14 16:26.5 16.080:14.9" "16:16.75" "" "16:26.5:16.55"
+says="2 time(s), 27.2 ms in all" small_case 0 "of them only the two before it count" "15.834:13.2 15.879:14 16:26.5 16.080:14.9" "16:16.75" "" "16:26.5:16.55"
+says="1 time(s), 100" small_case 0 "one of 100 ms passes" "5:100"
+small_case 1 "one of 101 ms is red" "5:101"
+says="3 time(s), 258" small_case 0 "just under 1 % of the call passes" "4:86 6:86 18:86"
+says="not measured: the Mac dropped more than 1 % of the call" small_case 3 "just over 1 % is not measured" "4:87 6:87 18:87"
+says="3 time(s), 261" small_case 3 "and it says how much" "4:87 6:87 18:87"
+small_case 1 "a red wins over it" "4:87 6:87 18:87" "" "20:69.7"
+says="HyperMe had it back" small_case 0 "a repaired death's own hole does not count for the 1 %" "16:270" "16:16.95" "" "16:270:16.8"
+# Each condition of the rule, not met.
+only_verdict=own_file_verdict small_case 1 "a break of 14.8 ms in HyperMe alone is red" "" "" "5.3:14.8"
+small_case 1 "one of 69.7 ms in HyperMe alone is red" "" "" "5:69.7"
+small_case 1 "one the other program told a second later is red" "6.3:69.7" "" "5:69.7"
+only_verdict=own_file_verdict small_case 1 "and so is a cut it told 1.3 s later" "5.3:14.8" "" "" "" 'sed -i.b "s/\"at\": 105.3,/\"at\": 106.6,/" heard.jsonl; grep -q 106.6 heard.jsonl'
+small_case 1 "HyperMe misses 30 ms more there than was told" "5:69.7" "" "5.0697:30"
+small_case 0 "8 ms more are the two clocks'" "5:69.7" "" "5.0697:8"
+small_case 1 "two holes for one break" "5:69.7" "" "5.3:69.7"
+small_case 1 "a break filled in before excuses nothing later" "5:69.7 6.3:14.8" "" "6.3148:45"
+heard_change() { # <python on `s`, the other's samples, at its break's frame `f`>
+  python3 -I - "$1" << 'PY'
+import array, json, math, sys, wave
+f = [json.loads(x) for x in open("heard.jsonl")][1]["frame"]
+with wave.open("heard.wav") as w: s = array.array("h", w.readframes(w.getnframes()))
+exec(sys.argv[1])
+with wave.open("heard.wav", "wb") as w:
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000); w.writeframes(s.tobytes())
+PY
+}
+small_case 1 "the other program had zeros right after it" "5:69.7" "" "" "" 'heard_change "for i in range(f + 480, f + 960): s[i] = 0"'
+small_case 1 "or right before it" "5:69.7" "" "" "" 'heard_change "for i in range(f - 960, f - 480): s[i] = 0"'
+small_case 1 "or another tone there" "5:69.7" "" "" "" 'heard_change "for i in range(f, f + 2400): s[i] = int(3000 * math.cos(2 * math.pi * 1000 * i / 48000))"'
+mine_change() { # <file> <python on its samples `s`>
+  python3 -I - "$1.wav" "$2" << 'PY'
+import array, math, sys, wave
+with wave.open(sys.argv[1]) as w: s = array.array("h", w.readframes(w.getnframes()))
+exec(sys.argv[2])
+with wave.open(sys.argv[1], "wb") as w:
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(s.tobytes())
+PY
+}
+only_verdict=own_file_verdict small_case 1 "a strange sound in the cut itself is red" "5.3:14.8" "" "" "" 'mine_change them "for i in range(84800, 85440): s[i] = int(3000 * math.cos(2 * math.pi * 1000 * i / 16000))"'
+small_case 1 "and one in the same second" "5.3:14.8" "" "" "" 'mine_change them "for i in range(88000, 89600): s[i] = int(3000 * math.cos(2 * math.pi * 1000 * i / 16000))"'
+small_case 1 "and a cut of HyperMe's own in the same second" "5.3:14.8" "" "5.7:14.8"
+small_case 1 "also where two of the judged pieces meet" "5.3:14.8" "" "5.7148:14.8"
+only_verdict=own_file_verdict small_case 1 "and in the user's file" "4.2:14.8" "" "" "" 'mine_change me "for i in range(70400, 72000): s[i] = int(3000 * math.cos(2 * math.pi * 1000 * i / 16000))"'
+small_case 1 "with no readable log a filled break is red" "5:69.7" "" "" "" 'rm heard.jsonl'
+only_verdict=own_file_verdict small_case 1 "and so is a cut" "5.3:14.8" "" "" "" 'rm heard.jsonl'
 # frozen_tool <want: .bit, .swaps, whether something is wrong> <them> <me> <swaps>: all sound held from 6 to 6.2 s.
 frozen_tool() {
   local d="$scratch/frozen-tool" got

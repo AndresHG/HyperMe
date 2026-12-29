@@ -1,6 +1,6 @@
 """What was lost of the call's sound, whose fault it is, and whether HyperMe had it back (issue 1630).
 
-    python3 -I rig/live/lost.py call THEM.wav STARTED_MS HEARD.wav HEARD.jsonl APP.log CLOCK APP_CLOCK HZ
+    python3 -I rig/live/lost.py call THEM.wav ME.wav STARTED_MS HEARD.wav HEARD.jsonl APP.log CLOCK APP_CLOCK HZ ME_HZ
     python3 -I rig/live/lost.py frozen THEM.wav ME.wav STARTED_MS APP.log CLOCK APP_CLOCK FROM TO THEM_HZ ME_HZ
     python3 -I rig/live/lost.py both THEM.wav STARTED_MS HEARD.wav HEARD_AT CLOCK
     python3 -I rig/live/lost.py whole THEM.wav
@@ -14,6 +14,15 @@ beside it, the tone is back within BACK_S, and the other program's own recording
 moment. Every other hole is in `wrong`, which is red; so are a swap of a recording that the other program still
 heard, and a loss of both beside a break with no swap. Prints one JSON object: `repaired`, the holes; `seconds`,
 the whole seconds they touch, whose own sound was judged here; `wrong`, in words; and what `both` prints.
+
+A hosted Mac also drops all sound for some ms, which loses no recording. Such a break is the machine's own fault,
+seen by a witness, and passes in both files, up to MOST_MS: the other program told it at that moment and had the
+call's tone right before and after, with no zeros; and each file has only a cut there, that misses no more than the
+breaks not yet filled in add up to (HyperMe fills them once they are over 50 ms together). `small` says how many
+there were and how long; in over MOST_SHARE of the time in which the call's tone is due, `much`, nothing is
+proven. The hole of a repaired death does not count for that. `me_seconds` are ME.wav's seconds with such cuts and
+nothing else; the rest of that file is for tones.py to judge. A cut that nobody told is excused in neither.
+`frozen` has no witness, so any hole beside the hold is red there.
 
 `both` says whether the Mac itself lost it for good: THEM.wav goes to exact zeros and stays there to its end,
 and HEARD.wav does the same at the same instant: `both`, `them` and `heard` (the second of each file at which it
@@ -61,6 +70,14 @@ HELD_S = 0.1
 # The pieces in which the sound around a hole is judged, and the level of tones.py.
 PIECE_S = 0.05
 FLOOR_DB = -50
+
+# The longest single break that passes, and the most of the call's time that all of them may take.
+MOST_MS = 100
+MOST_SHARE = 0.01
+# A cut has no more than this of sound that is not the tone, and may miss this more than was told.
+CUT_S = 0.01
+# This much exact zeros is no part of a tone.
+ZEROS_S = 0.001
 
 # The app's line for each time it opens the call's recording again: the one place that knows its words. Moments
 # are ms of CLOCK_MONOTONIC_RAW; the first is where the sound stopped.
@@ -197,6 +214,20 @@ class Heard:
         """The longest break that it told there: SAME_S from its end, as in the app's rule."""
         return max((ms for at, ms, _ in self.breaks if ms >= BREAK_MS and near(when, at, ms)), default=None)
 
+    def small(self, hz):
+        """The breaks of up to MOST_MS with the tone right before and after, and no zeros: when, and how long."""
+        size, frames = round(PIECE_S * self.rate), [0, *(f for _, _, f in self.breaks), len(self.samples)]
+        found = []
+        for (at, ms, f), before, after in zip(self.breaks, frames, frames[2:]):
+            sides = self.samples[max(before, f - size):f], self.samples[f:min(after, f + size)]
+            if BREAK_MS <= ms <= MOST_MS and all(self.whole_tone(side, hz) for side in sides):
+                found.append((at, ms))
+        return found
+
+    def whole_tone(self, piece, hz):
+        return len(piece) >= CUT_S * self.rate and level(piece, self.rate, hz)[0] >= FLOOR_DB \
+            and not stretches(self.rate, piece, ZEROS_S)
+
     def silent_at(self, when):
         """Whether it had been without any sound since before then."""
         return any(a < when - SAME_S and b > when for a, b, _, _ in self.silent)
@@ -227,6 +258,69 @@ def pieces(rate, samples, out, begin, end):
             yield a, samples[i:i + size]
 
 
+def due(out, end):
+    """From when to when the tone is due: without the zeros at the start and at the end."""
+    first = out[0][1] if out and out[0][0] == 0 and out[0][1] <= START_S else 0
+    return first, out[-1][0] if out and out[-1][1] == end else end
+
+
+def cuts(rate, samples, hz, first, last):
+    """Where the tone does not simply go on: from, to, how much of it is zeros, and whether it is a cut and no more."""
+    # Three samples of a tone always fit together in this way; any other sound, and a jump, do not.
+    k, least = 2 * math.cos(2 * math.pi * hz / rate), max(10, max(map(abs, samples)) / 100)
+    edge = round(ZEROS_S * rate)
+    begin, stop = round(first * rate) + edge, round(last * rate) - edge
+    marks = [(i, i + 1, 0) for i in range(max(begin, 1), stop - 1)
+             if abs(samples[i + 1] - k * samples[i] + samples[i - 1]) > least]
+    for a, b in stretches(rate, samples, ZEROS_S):
+        a, b = round(a * rate), round(b * rate)
+        if a >= begin and b <= stop:
+            marks.append((a, b, b - a))
+    found = []
+    for a, b, silent in sorted(marks):
+        if found and a - found[-1][1] < CUT_S * rate:
+            found[-1] = [found[-1][0], max(b, found[-1][1]), found[-1][2] + silent]
+        else:
+            found.append([a, b, silent])
+    return [(a / rate, b / rate, silent / rate, b - a - silent <= CUT_S * rate) for a, b, silent in found]
+
+
+def explained(found, small):
+    """Those of the cuts that are breaks the other program told, one for each, and miss no more than they did."""
+    left, passed, since, filled = list(small), [], -math.inf, 0
+    for cut in found:
+        a, b, silent, alone = cut
+        told = next((x for x in left if near(a, *x)), None)
+        owed = sum(ms for at, ms in small if since < at <= a + SAME_S) / 1000 - filled
+        if told and alone and silent <= owed + CUT_S:
+            left.remove(told)
+            passed.append(cut)
+            filled += silent
+        elif silent >= HOLE_S:
+            since, filled = b, 0
+    return passed
+
+
+def touches(cut, a, b):
+    return cut[0] < b and cut[1] > a
+
+
+def strange_in(second, rate, samples, hz, out, found, passed):
+    """Where in that second there is anything but the tone, the holes in `out` and the cuts that pass."""
+    for cut in found:
+        if cut not in passed and touches(cut, second, second + 1) and not any(touches(cut, a - PIECE_S, b + PIECE_S) for a, b in out):
+            return cut[0]
+    for at, piece in pieces(rate, samples, out + [(a, b) for a, b, _, _ in passed], second, second + 1):
+        db, strange = level(piece, rate, hz)
+        if db < FLOOR_DB or strange:
+            return at
+    return None
+
+
+def seconds_of(passed):
+    return sorted({n for a, b, _, _ in passed for n in range(int(a), int(b) + 1)})
+
+
 def at_start_or_end(a, b, end):
     return (a == 0 and b <= START_S) or (b == end and end - a < LOST_S)
 
@@ -250,12 +344,12 @@ def said(a, b):
     return f"from {a:.2f} to {b:.2f} s"
 
 
-def call(them, started_ms, heard, heard_log, app_log, clock, app_clock, hz):
+def call(them, me, started_ms, heard, heard_log, app_log, clock, app_clock, hz, me_hz):
     start = started_ms / 1000 - clock
     rate, samples = sound(them)
     end = len(samples) / rate
     out = holes(rate, samples)
-    found = {"both": False, "why": "nothing was lost for good", "repaired": [], "seconds": [], "wrong": []}
+    found = {"both": False, "why": "nothing was lost for good", "repaired": [], "seconds": [], "me_seconds": [], "wrong": []}
     wrong = found["wrong"]
     try:
         own = started_ms / 1000 - app_clock
@@ -263,14 +357,24 @@ def call(them, started_ms, heard, heard_log, app_log, clock, app_clock, hz):
     except (OSError, ValueError) as why:
         wrong.append(f"the app's log cannot be read: {why}")
         return found
-    if not swaps and all(at_start_or_end(a, b, end) for a, b in out):
-        return found
     try:
         other = Heard(heard, heard_log)
     except (OSError, EOFError, ValueError, KeyError, TypeError, wave.Error) as why:
+        # With no hole there is nothing to excuse; any cut is in the digits of tones.py.
+        if not swaps and all(at_start_or_end(a, b, end) for a, b in out):
+            return found
         wrong.append(f"sound was lost, and the other program's recording or its breaks cannot be read: {why}")
         return found
     found["breaks"] = len(other.breaks)
+    first, last = due(out, end)
+    small = [(at - start, ms) for at, ms in other.small(hz) if first <= at - start <= last]
+    total = sum(ms for _, ms in small)
+    found["small"] = {"count": len(small), "ms": round(total, 1), "percent": round(total / 10 / max(last - first, 0.001), 2)}
+    found["much"] = total / 1000 > MOST_SHARE * (last - first)
+    all_cuts = cuts(rate, samples, hz, first, last)
+    passed = explained(all_cuts, small)
+    every_hole = out
+    out = [(a, b) for a, b in out if {cut in passed for cut in all_cuts if touches(cut, a, b)} != {True}]
     theirs = [(a, b, beside(swaps, a, b), other.lost_at(start + a, hz)) for a, b in out]
     for i, (a, b, swap, also) in enumerate(theirs):
         broke = other.broke_at(start + a)
@@ -291,7 +395,8 @@ def call(them, started_ms, heard, heard_log, app_log, clock, app_clock, hz):
             elif also and broke is not None:
                 wrong.append(f"both lost the call's sound {said(a, b)} beside a break of {broke} ms, and HyperMe did not open its recording again")
             else:
-                wrong.append(f"the call's sound is missing {said(a, b)}")
+                told = f"a break of {broke} ms" if broke is not None else "no break"
+                wrong.append(f"the call's sound is missing {said(a, b)}, and the other program told {told} there")
         elif b == end:
             wrong.append(f"the call's sound never came back after {a:.2f} s, though HyperMe opened its recording again")
         elif b - a > BACK_S:
@@ -301,14 +406,19 @@ def call(them, started_ms, heard, heard_log, app_log, clock, app_clock, hz):
             found["seconds"] += range(int(a - PIECE_S), int(b + PIECE_S) + 1)
     for ms, at, _ in swaps:
         wrong.append(f"HyperMe opened its recording again for a break of {ms:g} ms at {at:.2f} s, where its file lost nothing")
-    found["seconds"] = sorted(set(found["seconds"]))
+    found["seconds"] = sorted({*found["seconds"], *seconds_of(passed)})
     # What those seconds have beside the hole itself, since no digit of tones.py judges them.
     for n in found["seconds"]:
-        for at, piece in pieces(rate, samples, out, n, n + 1):
-            db, strange = level(piece, rate, hz)
-            if db < FLOOR_DB or strange:
-                wrong.append(f"beside a repaired hole, at {at:.2f} s, there is not the call's tone alone")
-                break
+        at = strange_in(n, rate, samples, hz, every_hole, all_cuts, passed)
+        if at is not None:
+            wrong.append(f"beside a repaired hole or a break, at {at:.2f} s, there is not the call's tone alone")
+    rate, samples = sound(me)
+    out = holes(rate, samples)
+    all_cuts = cuts(rate, samples, me_hz, *due(out, len(samples) / rate))
+    passed = explained(all_cuts, small)
+    # Only the holes at the start and the end are nobody's fault here.
+    ends = [(a, b) for a, b in out if at_start_or_end(a, b, len(samples) / rate)]
+    found["me_seconds"] = [n for n in seconds_of(passed) if strange_in(n, rate, samples, me_hz, ends, all_cuts, passed) is None]
     return found
 
 
@@ -368,7 +478,7 @@ if __name__ == "__main__":
         elif sys.argv[1] == "both":
             answer = both(given[0], float(given[1]), given[2], float(given[3]), float(given[4]))
         elif sys.argv[1] == "call":
-            answer = call(given[0], float(given[1]), *given[2:5], *map(float, given[5:7]), int(given[7]))
+            answer = call(*given[:2], float(given[2]), *given[3:6], *map(float, given[6:8]), *map(int, given[8:10]))
         elif sys.argv[1] == "frozen":
             answer = frozen(*given[:2], float(given[2]), given[3], *map(float, given[4:8]), *map(int, given[8:10]))
         else:
