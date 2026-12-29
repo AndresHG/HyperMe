@@ -57,23 +57,27 @@ impl From<ConfigError> for FolderRefused {
 }
 
 /// The real path of a folder that a deep task may read, links resolved, or why it may not
-/// (R-8). `data` is HyperMe's own data folder. Judged when a folder is added and again when a task
-/// starts, since a link can have taken its place.
-pub fn deep_folder(folder: &Path, home: &Path, data: &Path) -> Result<PathBuf, FolderRefused> {
+/// (R-8). `ours` are HyperMe's own: its data folder and the knowledge folder, there or not (spec 12,
+/// R-54). Judged when a folder is added and again when a task starts, since a link can have taken its
+/// place.
+pub fn deep_folder(folder: &Path, home: &Path, ours: &[&Path]) -> Result<PathBuf, FolderRefused> {
     let real = std::fs::canonicalize(folder).map_err(|_| FolderRefused::Missing)?;
     if !real.is_dir() {
         return Err(FolderRefused::Missing);
     }
     // Without it nothing can be told apart from it.
     let home = std::fs::canonicalize(home).map_err(|_| FolderRefused::Missing)?;
-    let data = std::fs::canonicalize(data).unwrap_or_else(|_| data.to_owned());
     if same(&real, &home) {
         return Err(FolderRefused::Home);
     }
     if within(&home, &real) {
         return Err(FolderRefused::HoldsHome);
     }
-    if within(&real, &data) || within(&data, &real) {
+    let holds_ours = |own: &&Path| {
+        let own = std::fs::canonicalize(own).unwrap_or_else(|_| own.to_path_buf());
+        within(&real, &own) || within(&own, &real)
+    };
+    if ours.iter().any(holds_ours) {
         return Err(FolderRefused::Ours);
     }
     if within(&real, &home.join("Library")) {
@@ -102,11 +106,11 @@ pub fn add_deep_folder(
     text: &str,
     folder: &Path,
     home: &Path,
-    data: &Path,
+    ours: &[&Path],
 ) -> Result<String, FolderRefused> {
     let config = Config::parse(text, Path::new("config.toml"))?;
     let projects = &config.deep_runs.projects;
-    let real = deep_folder(folder, home, data)?;
+    let real = deep_folder(folder, home, ours)?;
     let whole = |path: &String| match path.strip_prefix("~/") {
         Some(rest) => home.join(rest),
         None => Path::new(path).to_owned(),

@@ -118,10 +118,10 @@ fn turned(
 }
 
 /// Adds the folder to the config, or says why not in the page's words (R-8).
-fn added(file: &ConfigFile, folder: &Path, home: &Path, data: &Path) -> Result<(), String> {
+fn added(file: &ConfigFile, folder: &Path, home: &Path, ours: &[&Path]) -> Result<(), String> {
     let mut refused = None;
     let written = file.rewrite_deep_runs(|text| {
-        add_deep_folder(text, folder, home, data).map_err(|why| match why {
+        add_deep_folder(text, folder, home, ours).map_err(|why| match why {
             FolderRefused::Config(error) => error,
             why => ConfigError::Parse {
                 path: folder.to_owned(),
@@ -200,7 +200,13 @@ pub async fn deep_tasks_pick_folder(app: AppHandle) -> Result<Option<PathBuf>, S
 pub fn deep_tasks_add_folder(app: AppHandle, folder: PathBuf) -> Result<(), String> {
     let home = app.path().home_dir().map_err(|e| e.to_string())?;
     let file = runtime::config_file(&app);
-    added(&file, &folder, &home, &runtime::data_dir(&app))
+    let (knowledge, _) = crate::remember_card::places(&app)?;
+    added(
+        &file,
+        &folder,
+        &home,
+        &[&runtime::data_dir(&app), &knowledge],
+    )
 }
 
 /// Takes the project out. Without one left the switch goes off (R-10).

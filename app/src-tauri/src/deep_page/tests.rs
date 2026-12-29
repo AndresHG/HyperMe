@@ -25,7 +25,7 @@ impl Here {
 
     fn add(&self, folder: &str) -> Result<(), String> {
         let home = self.folder.join("home");
-        added(&self.file, &home.join(folder), &home, &home.join("data"))
+        added(&self.file, &home.join(folder), &home, &[&home.join("data")])
     }
 
     fn turn(&self, on: bool) -> Result<(), String> {
