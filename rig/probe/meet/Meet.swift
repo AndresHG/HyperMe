@@ -16,7 +16,8 @@
 //                                      of BlackHole 2ch. A tap of the Mac's sound mixes the two and hears
 //                                      nothing, while whoever opens the first device as a microphone hears it
 //   meet record --secs N [--mic] [--mic-at S] [--tap] [--out DIR] [--skip PID] [--listen HZ,HZ]
-//                                      a stand-in for HyperMe: each side to its own WAV, with levels
+//                                      a stand-in for HyperMe: each side to its own WAV, with levels. Of the
+//                                      Mac's sound also every break over 5 ms, which its WAV does not show
 //   meet hear LOCALE FILE... [--alone] reads files with Apple's speech detector and recognizer
 //
 // Runs only on a GitHub-hosted macOS runner (the checks of rig/probe/guard.sh), but for `hear` and `witness`.
@@ -169,6 +170,9 @@ final class Side {
     var place = 0
     let rate: Double
     let lock = NSLock()
+    /// Where the latest sound ended, by the clock of `t`; the breaks over 5 ms, and the blocks with no time.
+    var end: Double?
+    var breaks = 0, untimed = 0
     init(_ name: String, _ format: AVAudioFormat, _ dir: String?) throws {
         self.name = name
         rate = format.sampleRate
@@ -179,6 +183,17 @@ final class Side {
                                        AVLinearPCMIsFloatKey: false],
                             commonFormat: format.commonFormat, interleaved: format.isInterleaved)
         }
+    }
+    /// Says a break before this block: where it began, how long it was, and after how many frames of the WAV.
+    /// Asked before `take`, for the Mac's sound alone.
+    func came(_ time: AudioTimeStamp, _ count: Int) {
+        guard time.mFlags.contains(.hostTimeValid) else { untimed += 1; return }
+        let from = AVAudioTime.seconds(forHostTime: time.mHostTime)
+        if let end, from - end > 0.005 {
+            breaks += 1
+            emit("break", ["at": end, "ms": ((from - end) * 1e4).rounded() / 10, "frame": frames])
+        }
+        end = max(end ?? 0, from + Double(count) / rate)
     }
     func take(_ b: AVAudioPCMBuffer) {
         lock.lock(); defer { lock.unlock() }
@@ -279,14 +294,17 @@ func startTap(_ dir: String?, skip: [pid_t]) throws -> (AudioObjectID, AudioObje
     let side = try Side("system", format, dir)
     var proc: AudioDeviceIOProcID?
     var told = false
-    s = AudioDeviceCreateIOProcIDWithBlock(&proc, agg, DispatchQueue(label: "tap")) { _, input, _, _, _ in
+    s = AudioDeviceCreateIOProcIDWithBlock(&proc, agg, DispatchQueue(label: "tap")) { _, input, time, _, _ in
         // An output device that also has a microphone (a headset, BlackHole) puts its own streams
         // before the tap's: the tap is the last buffer, not the only one.
         let all = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
-        if !told { told = true; emit("tap_first", ["buffers": all.map { Int($0.mNumberChannels) }]) }
+        if !told {
+            told = true
+            emit("tap_first", ["buffers": all.map { Int($0.mNumberChannels) }, "at": AVAudioTime.seconds(forHostTime: time.pointee.mHostTime)])
+        }
         guard let last = all.last else { return }
         var one = AudioBufferList(mNumberBuffers: 1, mBuffers: last)
-        if let b = AVAudioPCMBuffer(pcmFormat: format, bufferListNoCopy: &one) { side.take(b) }
+        if let b = AVAudioPCMBuffer(pcmFormat: format, bufferListNoCopy: &one) { side.came(time.pointee, Int(b.frameLength)); side.take(b) }
     }
     if s != noErr { fail("ioproc", s) }
     s = AudioDeviceStart(agg, proc)
@@ -497,7 +515,9 @@ case "record":
     for _ in 0..<Int(secs) { try await Task.sleep(for: .seconds(1)); sides.forEach { $0.second() } }
     engine?.stop()
     if let tap { AudioDeviceStop(tap.1, tap.2); AudioDeviceDestroyIOProcID(tap.1, tap.2)
-        AudioHardwareDestroyAggregateDevice(tap.1); AudioHardwareDestroyProcessTap(tap.0) }
+        AudioHardwareDestroyAggregateDevice(tap.1); AudioHardwareDestroyProcessTap(tap.0)
+        // How many it told: a log that lost one, or its end, does not count (rig/live/lost.py).
+        emit("breaks", ["count": tap.3.breaks, "untimed": tap.3.untimed]) }
     for s in sides { s.close(); emit("side", ["side": s.name, "frames": s.frames, "first": s.first ?? -1]) }
 
 case "hear":

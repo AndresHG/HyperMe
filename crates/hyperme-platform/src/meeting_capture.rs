@@ -351,8 +351,6 @@ struct Watch {
     end: Option<At>,
     /// The last block followed on from the one before. When none does it is the rate that is wrong.
     follows: bool,
-    /// When the zeros began, while they run.
-    silent: Option<At>,
     doubt: Option<Doubt>,
 }
 
@@ -360,8 +358,8 @@ struct Watch {
 struct Doubt {
     /// When the sound broke off, and when it went on.
     broke: (At, At),
-    /// Once zeros are kept: since when nothing is heard, and how long they are.
-    zeros: Option<(At, Duration)>,
+    /// How long the zeros are that are kept, once they have begun.
+    zeros: Option<Duration>,
     /// It is dead and waits for [`REOPEN`], and the log says so.
     waits: bool,
 }
@@ -371,9 +369,6 @@ impl Watch {
     /// a dead stream.
     fn take(&mut self, from: At, ear: &Ear) -> bool {
         let long = lasting(ear.block.len(), ear.rate);
-        let is_silent = ear.block.iter().all(|sample| *sample == 0.0);
-        let silent = is_silent.then(|| self.silent.unwrap_or(from));
-        self.silent = silent;
         let Some(end) = self.end else {
             self.end = Some(ear.came);
             return false;
@@ -393,26 +388,25 @@ impl Watch {
                 waits: false,
             });
         }
-        let Some(silent) = silent else {
+        if ear.block.iter().any(|sample| *sample != 0.0) {
             // Zeros may still begin after this sound, but not go on.
             self.doubt.take_if(|doubt| doubt.zeros.is_some());
             return false;
-        };
+        }
         let Some(doubt) = &mut self.doubt else {
             return false;
         };
         if doubt.zeros.is_none() && from > doubt.broke.1 + DEAD {
             return false;
         }
-        let since = silent.min(doubt.broke.0);
-        doubt.zeros.get_or_insert((since, Duration::ZERO)).1 += long;
+        *doubt.zeros.get_or_insert_default() += long;
         true
     }
 
     /// The break that the stream died after, if it is dead.
     fn died(&mut self) -> Option<&mut Doubt> {
         let doubt = self.doubt.as_mut();
-        doubt.filter(|d| d.zeros.is_some_and(|(_, long)| long >= DEAD))
+        doubt.filter(|d| d.zeros.is_some_and(|long| long >= DEAD))
     }
 }
 
@@ -420,14 +414,13 @@ impl Doubt {
     /// What the log says when a dead stream is opened again. The live checks look for these words.
     fn line(&self, now: At) -> String {
         let (from, to) = self.broke;
-        let since = self.zeros.map_or(from, |(since, _)| since);
         format!(
             "meeting: the others' recording went silent after a break of {} ms at {}, opening it \
              again at {}, {} ms not heard so far",
             to.saturating_sub(from).as_millis(),
             from.as_millis(),
             now.as_millis(),
-            now.saturating_sub(since).as_millis()
+            now.saturating_sub(from).as_millis()
         )
     }
 }

@@ -998,6 +998,34 @@ fn a_side_that_lives_is_not_opened_again() {
     }
 }
 
+/// AC-36, R-30: at 44.1 kHz a frame of each block waits for the next one. With zeros that begin
+/// inside a block and are kept back, every sample is still handed on once and at its moment.
+#[test]
+fn zeros_kept_back_at_another_rate_lose_no_sample() {
+    let flow = Flow::default();
+    let (feed, ear) = queue(44_100, &flow);
+    let mut listening = Listening::new(ear, flow, Side::Them);
+    let mut heard = Vec::new();
+    // Blocks of 100 ms: when each begins, and how many of its frames are sound.
+    let sound = [(0, 4410), (100, 4410), (227, 2205)];
+    let zeros = [(327, 0), (427, 0), (527, 0), (627, 0)];
+    for (began, loud) in sound.into_iter().chain(zeros).chain([(727, 4410)]) {
+        let mut block = [0.0; 4410];
+        block[..loud].fill(0.5);
+        feed.put(ms(began + 100), Some(ms(began)), &block, 1);
+        for Piece { from, pcm, .. } in listening.pieces(None) {
+            let first = pcm.iter().position(|sample| *sample != 0);
+            let loud = pcm.iter().filter(|sample| **sample != 0).count();
+            heard.push((from, pcm.len(), first, loud));
+        }
+    }
+    // The last sample of the sound inside the block is part sound.
+    let whole = |from| (ms(from), 1600, Some(0), 1600);
+    let cut = (ms(227), 1600, Some(0), 801);
+    let back = (ms(327), 6400 + 1600, Some(6400), 1600);
+    assert_eq!(heard, [whole(0), whole(100), cut, back]);
+}
+
 /// AC-36, R-30: a keeper that comes late to a stream that seemed dead and speaks again leaves it.
 #[test]
 fn a_call_that_speaks_again_before_it_is_judged_is_left_alone() {
@@ -1149,6 +1177,8 @@ fn a_silent_call_that_ends_is_only_lost() {
         wait("it is lost", || rig.count(Side::Them, &What::Lost) == 1);
         assert_eq!(rig.starts(0), 1);
         rig.has_in_place(Side::Them, 50 + blocks);
+        let heard = rig.heard.lock().unwrap();
+        assert_eq!(heard.last().unwrap().what, What::Lost, "the zeros first");
     }
 
     let mut rig = Rig::new();
@@ -1167,29 +1197,22 @@ fn a_silent_call_that_ends_is_only_lost() {
 }
 
 /// AC-36, R-30: the log's line of a dead stream, which the live checks look for. What was not heard
-/// counts from the zeros or from the break, whichever came first.
+/// counts from the break, however long it was quiet before.
 #[test]
 fn the_log_says_when_a_dead_call_is_opened_again() {
-    // Zeros from the 90th ms on, from the break, and from 100 ms after it.
-    for (before, after, not_heard) in [(10, 0, 910), (0, 0, 900), (0, 100, 900)] {
-        let flow = Flow::default();
-        let (feed, ear) = queue(1000, &flow);
-        let mut listening = Listening::new(ear, flow, Side::Them);
-        let say = |came: u64, frames: u64, value: f32| {
-            let data = vec![value; frames as usize];
-            feed.put(ms(came), Some(ms(came - frames)), &data, 1);
-        };
-        say(50, 50, 0.5);
-        say(100 - before, 50 - before, 0.5);
-        say(100, before, 0.0);
-        say(127 + after, after, 0.5);
-        say(627 + after, 500, 0.0);
+    let flow = Flow::default();
+    let (feed, ear) = queue(1000, &flow);
+    let mut listening = Listening::new(ear, flow, Side::Them);
+    // Ten quiet minutes, a break of 27 ms, and the zeros of a dead stream.
+    for came in (1..=600).map(|second| second * 1000).chain([601_027]) {
+        let began = Some(ms(came - 1000));
+        feed.put(ms(came), began, &[0.0; 1000], 1);
         listening.pieces(None);
-        let died = listening.watch.as_mut().and_then(Watch::died).unwrap();
-        let line = format!(
-            "meeting: the others' recording went silent after a break of 27 ms at 100, opening it \
-             again at 1000, {not_heard} ms not heard so far"
-        );
-        assert_eq!(died.line(ms(1000)), line);
     }
+    let died = listening.watch.as_mut().and_then(Watch::died).unwrap();
+    assert_eq!(
+        died.line(ms(601_100)),
+        "meeting: the others' recording went silent after a break of 27 ms at 600000, opening it \
+         again at 601100, 1100 ms not heard so far"
+    );
 }

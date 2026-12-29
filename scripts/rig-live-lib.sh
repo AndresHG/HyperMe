@@ -3068,6 +3068,7 @@ live_starts_of() {
     recording_sign_is_always_there) echo meeting-sign ;;
     black_pill_held | black_pill_buttons | black_pill_second_click | black_pill_beside_panel | black_pill_dragged | black_pill_keeps_focus | black_pill_full_screen) echo black-pill black-pill-reduced ;;
     nothing_recorded_before_yes | each_side_in_its_own_file | dictation_inside_a_meeting | stops_after_hang_up | killed_while_recording) echo real-streams real-streams-killed ;;
+    lost_sound_comes_back) echo real-freeze ;;
     *) return 1 ;;
   esac
 }

@@ -3822,5 +3822,8 @@ report_check each_side_in_its_own_file own_file_verdict "$work/real-streams"
 report_check dictation_inside_a_meeting dictation_inside_verdict "$work/real-streams"
 report_check stops_after_hang_up after_hang_up_verdict "$work/real-streams"
 report_check killed_while_recording killed_recording_verdict "$work/real-streams"
+# The last of all: it holds the Mac's sound service.
+meeting_gets_its_sound_back
+report_check lost_sound_comes_back lost_sound_verdict "$work/real-freeze"
 fx quit
 finish
