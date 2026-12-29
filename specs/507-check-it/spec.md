@@ -78,7 +78,7 @@ first (section 5).
   there was a proof before: a check that was cut short never leaves "passed". After a crash it is the same (R-20).
 - **R-8.** **Folders.** "Add folder…" opens macOS's folder panel. A folder shows its name and path, and a button Remove. At most four, as
   today. The name is the folder's own; a second with that name gets a number. HyperMe refuses, saying why, the home folder,
-  a folder that holds it, the home folder's Library, HyperMe's own data folder or one that holds it or is inside it, one that is already there, macOS's own (`/System`), one whose name
+  a folder that holds it, the home folder's Library, HyperMe's own data folder or the knowledge folder, or one that holds either or is inside it, one that is already there, macOS's own (`/System`), one whose name
   the rules cannot guard (the trial's `RunPolicy`), and a hidden folder or one inside it: the names of secret files are matched below the project, so inside `~/.docker` the rule for
   `.docker/config.json` says nothing. **When a task starts, before the mail is read, every folder of the project is judged again** by its real path, for all of these but "already there" and the limit of four, and the paths judged are the ones given to Claude Code
   (slice 3): a folder can have been replaced by a link since, or written by hand, and a project written by hand can have several. One function judges in both places. Everything else about a project keeps today's defaults and is changed in the file.

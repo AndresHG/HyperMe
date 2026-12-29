@@ -2276,7 +2276,7 @@ forget_everywhere() {
 # AC-96: a to-do with the fact's words comes due while Forget's card is open. After the yes its alert goes
 # and is not said again from the plan that the app keeps in memory.
 forget_a_to_do_that_speaks() {
-  local why="" page="people/Alex Example.md" title="Hear Alex play the $FORGET_WORD" due left
+  local why="" page="people/Alex Example.md" title="Hear how Alex $FORGET_FACT" due left
   alert_begin
   remember_said "Hyper, remember that Alex Example $FORGET_FACT"
   if ! until_n 15 known_has "$page" "- $FORGET_FACT"; then why="it was not remembered: $(pill_text)"; fi

@@ -86,7 +86,8 @@ pub(crate) fn some(
     let numbered = "SELECT count(*) = 1 AND max(upper(type)) = 'INTEGER' FROM pragma_table_info(?1)
                     WHERE pk > 0";
     let numbered: Option<bool> = db.query_row(numbered, [table], |row| row.get(0))?;
-    if numbered != Some(true) {
+    // The traces' `span` has none either, but it is long and holds no word of the user's.
+    if numbered != Some(true) && table != "span" {
         // All at once, since some may go meanwhile. They are few.
         let rows = match from {
             None => read(db, table, "", [], |_| true)?,
@@ -138,10 +139,11 @@ mod tests {
         db.execute_batch(
             "CREATE TABLE numbered (id INTEGER PRIMARY KEY, words TEXT);
              CREATE TABLE plain (words TEXT PRIMARY KEY);
-             CREATE TABLE named (words TEXT PRIMARY KEY) WITHOUT ROWID;",
+             CREATE TABLE named (words TEXT PRIMARY KEY) WITHOUT ROWID;
+             CREATE TABLE span (words TEXT, idx INTEGER, PRIMARY KEY (words, idx));",
         )
         .unwrap();
-        for table in ["numbered", "plain", "named"] {
+        for table in ["numbered", "plain", "named", "span"] {
             for n in 0..250 {
                 let insert = format!("INSERT INTO {table} (words) VALUES (?1)");
                 db.execute(&insert, [format!("words {n:0>3}")]).unwrap();
@@ -152,9 +154,9 @@ mod tests {
                 if rows.is_empty() {
                     break;
                 }
-                assert!(rows.len() <= 100 || table != "numbered");
+                assert!(rows.len() <= 100 || ["plain", "named"].contains(&table));
                 all.extend(rows.iter().map(|row| row.text("words").unwrap().to_owned()));
-                if from.is_none() {
+                if from.is_none() && table != "span" {
                     let first = format!("DELETE FROM {table} WHERE words < 'words 050'");
                     db.execute(&first, []).unwrap();
                     db.execute_batch("VACUUM").unwrap();
