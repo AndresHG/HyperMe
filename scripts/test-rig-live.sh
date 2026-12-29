@@ -2018,6 +2018,15 @@ s5_case 1 "#1630: AC-35: the call's tone in the user's file is still red" stream
 s5_case 1 "#1630: AC-35: a strange sound far from the break is still red" streams own_file_verdict 'live_mac_loses; sed -i.b "s/\"other\":\"[01]*\"/\"other\":\"000000011000000000000000000000000\"/" them.json'
 s5_case 1 "#1630: AC-35: a user's file with nothing in it is still red" streams own_file_verdict 'live_mac_loses; live_side 000000000000000000000000000000000 000000000000000000000000000000000 > me.json'
 # Lost beside a break of all sound, and HyperMe had it back.
+says_other_openings() { # <verdict> <folder kind>
+  s5_case 0 "#1630: an opening again outside the recording is told ($1)" "$2" "$1" 'sed -i.b "s/^{/{\"elsewhere\": [-60.0], /" lost.json'
+  grep -q '1 opening(s) again outside this recording, at -60' "$scratch/s5.out" || fail "#1630: it is not told ($1)"
+}
+says_other_openings own_file_verdict streams
+says_other_openings dictation_inside_verdict streams
+says_other_openings lost_sound_verdict realfreeze
+two_clocks() { local a b; read -r a b < <(live_clock) && python3 -I -c 'import sys, time; a, b = map(float, sys.argv[1:]); sys.exit(not (abs(time.time() - a - time.clock_gettime(time.CLOCK_UPTIME_RAW)) < 5 and abs(time.time() - b - time.clock_gettime(time.CLOCK_MONOTONIC_RAW)) < 5))' "$a" "$b"; }
+expect 0 "#1630: the witness's clock first, then the one of HyperMe's log" two_clocks
 says_repaired() { s5_case 0 "$1" streams "$2" 'live_mac_repaired'; grep -q '2 time(s).*12.3-13.1 s, 25.6-26.4 s' "$scratch/s5.out" || fail "$1: it does not say how many"; }
 says_repaired "#1630: AC-35: two repaired deaths pass, and it says how many" own_file_verdict
 says_repaired "#1630: AC-14: two repaired deaths pass, and it says how many" dictation_inside_verdict
@@ -2593,7 +2602,8 @@ expect 0 "#1630: HyperMe had it again" lost_tool false "0.1-5 7-20" "0.1-5"
 expect 0 "#1630: a call that hangs up at the end is no loss" lost_tool false "0.1-8.5" "0.1-8.5"
 expect 0 "#1630: two files that never had any sound" lost_tool false "" ""
 # call_tool: what lost.py says of the call's file with the other program's log and HyperMe's, on made-up sound.
-# Everything is in seconds of the meeting, which began at 100 of the capture's clock. `them` and `ear` are the
+# Everything is in seconds of the meeting, which began at 100 of the other's clock, and at 7100 of HyperMe's: that
+# one went on while the Mac slept. `them` and `ear` are the
 # stretches with the tone; `breaks` `<at>:<ms>` are in the other's log, and what its file leaves out; `swaps`
 # `<at>:<ms>:<opened>` in HyperMe's. EAR_HZ is the other's tone. `me` is the microphone's, for `frozen`. <change>: shell run on the files.
 made_up_call() { # <folder> <them> <ear> <breaks> <swaps> [me]
@@ -2624,15 +2634,15 @@ with open(f"{d}/app.log", "w") as f:
     f.write("1000500\tWARN\thyperme::meeting\tmeeting: something else\n")
     for x in swaps.split():
         at, ms, opened = map(float, x.split(":"))
-        f.write(f"1000500\tWARN\thyperme_platform::meeting_capture\tmeeting: the others' recording went silent after a break of {ms:g} ms at {(100 + at) * 1000:.0f}, opening it again at {(100 + opened) * 1000:.0f}, {(opened - at) * 1000:.0f} ms not heard so far\n")
+        f.write(f"1000500\tWARN\thyperme_platform::meeting_capture\tmeeting: the others' recording went silent after a break of {int(ms)} ms at {(7100 + at) * 1000:.0f}, opening it again at {(7100 + opened) * 1000:.0f}, {(opened - at) * 1000:.0f} ms not heard so far\n")
 PY
 }
 call_tool() { # <want: .both, how many repaired, whether something is wrong> <them> <ear> <breaks> <swaps> [change]
   local d="$scratch/call-tool" got
   made_up_call "$d" "$2" "$3" "$4" "$5" || return 1
   if [ -n "${6:-}" ]; then (cd "$d" && eval "$6") || return 1; fi
-  # The meeting began at 1000 s of the wall clock, which is 900 s ahead of the capture's.
-  python3 -I "$root/rig/live/lost.py" call "$d/them.wav" 1000000 "$d/heard.wav" "$d/heard.jsonl" "$d/app.log" 900 440 > "$d/said.json" || return 1
+  # The meeting began at 1000 s of the wall clock.
+  python3 -I "$root/rig/live/lost.py" call "$d/them.wav" 1000000 "$d/heard.wav" "$d/heard.jsonl" "$d/app.log" 900 -6100 440 > "$d/said.json" || return 1
   got=$(jq -c '[.both, (.repaired | length), (.wrong | length > 0)]' "$d/said.json")
   [ "$got" = "$1" ] || { cat "$d/said.json"; return 1; }
 }
@@ -2663,7 +2673,19 @@ expect 0 "#1630: a hole of 20 ms in a call with nothing else is red" call_tool "
 expect 0 "#1630: a swap beside no break does not count" call_tool "[false,0,true]" "0.1-6 6.8-16" "0.1-6" "6:270" "6:3:6.7"
 expect 0 "#1630: a swap of another meeting does not count" call_tool "[false,0,true]" "0.1-6 6.8-16" "0.1-6" "6:270" "-60:270:-59"
 expect 0 "#1630: nor is it a fault of this one" call_tool "[false,0,false]" "0.1-16" "0.1-20" "" "-60:270:-59"
-expect 0 "#1630: one swap mends one hole" call_tool "[false,1,true]" "0.1-6 6.1-6.2 6.8-16" "0.1-6" "6:270" "6:270:6.7"
+says_elsewhere() { jq -e '.elsewhere == [-60]' "$scratch/call-tool/said.json" > /dev/null; }
+expect 0 "#1630: but it is told" says_elsewhere
+expect 0 "#1630: a break of 5.6 ms, which the log has as 5, counts" call_tool "[false,1,false]" "0.1-6 6.8-16" "0.1-6" "6:5.6" "6:5.6:6.7"
+expect 0 "#1630: silence 0.3 s after the end of a break of 300 ms is its doing" call_tool "[false,1,false]" "0.1-6.6 7.5-16" "0.1-6 6.3-6.6" "6:300" "6:300:7.2"
+expect 0 "#1630: with the break a hole of its own too" call_tool "[false,1,false]" "0.1-6 6.3-6.6 7.5-16" "0.1-6 6.3-6.6" "6:300" "6:300:7.2"
+expect 0 "#1630: the 2 s count from the break" call_tool "[false,0,true]" "0.1-6 6.3-6.6 8.1-16" "0.1-6 6.3-6.6" "6:300" "6:300:7.2"
+expect 0 "#1630: a hole longer than the break is not the break's" call_tool "[false,1,true]" "0.1-6 6.4-6.6 7.5-16" "0.1-6 6.3-6.6" "6:300" "6:300:7.2"
+expect 0 "#1630: also when only the other still had it for those 0.3 s" call_tool "[false,1,false]" "0.1-6 7.5-16" "0.1-6 6.3-6.6" "6:300" "6:300:7.2"
+expect 0 "#1630: silence 0.6 s after it is not" call_tool "[false,0,true]" "0.1-6.9 7.8-16" "0.1-6 6.3-6.9" "6:300" "6:300:7.5"
+expect 0 "#1630: a second death the other program could not hear is red" call_tool "[false,1,true]" "0.1-5 5.8-10 10.9-16" "0.1-5" "5:270 10:300" "5:270:5.7 10:300:10.8"
+could_not_vouch() { jq -e '.wrong | length == 1 and (.[0] | test("cannot vouch") and (test("still heard") | not))' "$scratch/call-tool/said.json" > /dev/null; }
+expect 0 "#1630: and it says that it could not vouch, not that it heard" could_not_vouch
+expect 0 "#1630: one swap mends one hole" call_tool "[false,1,true]" "0.1-6 6.8-7.2 7.9-16" "0.1-6" "6:270" "6:270:6.7"
 expect 0 "#1630: another tone beside a repaired hole is red" call_tool "[false,1,true]" "0.1-6 6.8-16" "0.1-6" "6:270" "6:270:6.7" "python3 -I -c '
 import array, math, wave
 r = wave.open(\"them.wav\"); s = array.array(\"h\", r.readframes(r.getnframes())); r.close()
@@ -2680,7 +2702,7 @@ expect 0 "#1630: a line of HyperMe's in other words is red, also with nothing lo
 frozen_tool() {
   local d="$scratch/frozen-tool" got
   made_up_call "$d" "$2" "" "" "$4" "$3" || return 1
-  python3 -I "$root/rig/live/lost.py" frozen "$d/them.wav" "$d/me.wav" 1000000 "$d/app.log" 900 106 106.2 440 880 > "$d/said.json" || return 1
+  python3 -I "$root/rig/live/lost.py" frozen "$d/them.wav" "$d/me.wav" 1000000 "$d/app.log" 900 -6100 106 106.2 440 880 > "$d/said.json" || return 1
   got=$(jq -c '[.bit, .swaps, (.wrong | length > 0)]' "$d/said.json")
   [ "$got" = "$1" ] || { cat "$d/said.json"; return 1; }
 }
@@ -2693,11 +2715,13 @@ expect 0 "1293 AC-36: back with no swap" frozen_tool "[true,0,true]" "0.1-6 6.8-
 expect 0 "1293 AC-36: only the break itself is no bite" frozen_tool "[false,0,false]" "0.1-6 6.28-16" "0.1-6 6.28-16" ""
 expect 0 "1293 AC-36: nothing at all is no bite" frozen_tool "[false,0,false]" "0.1-16" "0.1-16" ""
 expect 0 "1293 AC-36: a swap with nothing lost is red" frozen_tool "[true,1,true]" "0.1-16" "0.1-16" "6:270:6.7"
+expect 0 "1293 AC-36: a swap from before the hold is no bite" frozen_tool "[false,0,false]" "0.1-4 4.8-16" "0.1-16" "4:30:4.7"
+expect 0 "1293 AC-36: nor is the end of its hole, if under 0.5 s of it is after the hold" frozen_tool "[false,0,false]" "0.1-5.6 6.3-16" "0.1-16" "5.6:30:6.2"
 expect 0 "1293 AC-36: a hole elsewhere is red" frozen_tool "[true,1,true]" "0.1-6 6.8-11 11.02-16" "0.1-6 6.28-16" "6:270:6.7"
 expect 0 "1293 AC-36: a microphone away for longer is red" frozen_tool "[true,1,true]" "0.1-6 6.8-16" "0.1-6 6.7-16" "6:270:6.7"
 expect 0 "1293 AC-36: a microphone that never came back is red" frozen_tool "[true,1,true]" "0.1-6 6.8-16" "0.1-6" "6:270:6.7"
 expect 0 "1293 AC-36: a microphone's hole elsewhere is red" frozen_tool "[true,1,true]" "0.1-6 6.8-16" "0.1-6 6.28-10 10.1-16" "6:270:6.7"
-held_outside() { ! python3 -I "$root/rig/live/lost.py" frozen "$scratch/frozen-tool/them.wav" "$scratch/frozen-tool/me.wav" 1000000 "$scratch/frozen-tool/app.log" 900 114 114.2 440 880 2> /dev/null; }
+held_outside() { ! python3 -I "$root/rig/live/lost.py" frozen "$scratch/frozen-tool/them.wav" "$scratch/frozen-tool/me.wav" 1000000 "$scratch/frozen-tool/app.log" 900 -6100 114 114.2 440 880 2> /dev/null; }
 expect 0 "1293 AC-36: held after the recording says nothing" held_outside
 # The sound of a person's Mac is never held: both the script and the tool refuse, and nothing is asked of sudo.
 freeze_refused() ( # <hosted: 0 or 1>

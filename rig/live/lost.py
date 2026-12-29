@@ -1,7 +1,7 @@
 """What was lost of the call's sound, whose fault it is, and whether HyperMe had it back (issue 1630).
 
-    python3 -I rig/live/lost.py call THEM.wav STARTED_MS HEARD.wav HEARD.jsonl APP.log CLOCK HZ
-    python3 -I rig/live/lost.py frozen THEM.wav ME.wav STARTED_MS APP.log CLOCK FROM TO THEM_HZ ME_HZ
+    python3 -I rig/live/lost.py call THEM.wav STARTED_MS HEARD.wav HEARD.jsonl APP.log CLOCK APP_CLOCK HZ
+    python3 -I rig/live/lost.py frozen THEM.wav ME.wav STARTED_MS APP.log CLOCK APP_CLOCK FROM TO THEM_HZ ME_HZ
     python3 -I rig/live/lost.py both THEM.wav STARTED_MS HEARD.wav HEARD_AT CLOCK
     python3 -I rig/live/lost.py whole THEM.wav
 
@@ -26,8 +26,9 @@ was lost) and `why` when it was not that. In `call` it is so only when the other
 end when no hosted Mac could give it: prints `whole` and the stretches of exact zeros of 100 ms or more.
 
 STARTED_MS is when the meeting began, by the wall clock; CLOCK the wall clock less the clock of `streams.py now`,
-by which HEARD_AT, FROM, TO, HEARD.jsonl (rig/probe/meet/Meet.swift) and the app's line count. Only numbers leave
-the files. Exit status 1 when a recording cannot be read; HEARD's log or the app's line unread is in `wrong`.
+by which HEARD_AT, FROM, TO and HEARD.jsonl (rig/probe/meet/Meet.swift) count. The app's line counts by another
+clock, which goes on while the Mac sleeps (CLOCK_MONOTONIC_RAW): APP_CLOCK is the wall clock less that one. A swap
+outside the recording is in `elsewhere`, by its seconds from the start. Only numbers leave the files. Exit status 1 when a recording cannot be read; HEARD's log or the app's line unread is in `wrong`.
 """
 import array
 import json
@@ -44,7 +45,8 @@ LOST_S = 3
 SILENT_S = 0.1
 START_S = 3
 END_S = 2
-# A tone never gives this much of exact zeros: the shortest hole. And the shortest break, as in the app's rule.
+# A tone never gives this much of exact zeros: the shortest hole. And the shortest break: the app's rule is over
+# 5 ms, and its line has whole ones.
 HOLE_S = 0.005
 BREAK_MS = 5
 # Two holes with less sound than this between them are one: a dying recording gives crumbs of 10 ms.
@@ -54,12 +56,14 @@ BACK_S = 2
 ALSO_S = 0.3
 # A freeze of 0.2 s broke all sound for 0.21 to 0.35 s (run 52475521136): what the microphone may lack for it.
 FREEZE_S = 0.6
+# How far before the hold a break of it may begin, by two clocks.
+HELD_S = 0.1
 # The pieces in which the sound around a hole is judged, and the level of tones.py.
 PIECE_S = 0.05
 FLOOR_DB = -50
 
 # The app's line for each time it opens the call's recording again: the one place that knows its words. Moments
-# are ms of CLOCK_UPTIME_RAW; the first is where the sound stopped.
+# are ms of CLOCK_MONOTONIC_RAW; the first is where the sound stopped.
 NUMBER = r"(\d+(?:\.\d+)?)"
 SWAP_SAID = "the others' recording went silent"
 SWAP = re.compile(
@@ -135,14 +139,15 @@ def whole(path):
 
 
 def swaps_of(path, start, end):
-    """The swaps of the recording from `start` to `end`: the break in ms, where it began, and the opening."""
+    """The swaps of the recording from `start` to `end`, by the app's clock: the break in ms, where it began, and the
+    opening; and where those outside it were."""
     try:
         with open(path, encoding="utf-8") as f:
             said = [line for line in f if SWAP_SAID in line]
     except FileNotFoundError:
         # The app writes it with its first warning, and a swap is one.
-        return []
-    found = []
+        return [], []
+    found, elsewhere = [], []
     for line in said:
         m = SWAP.search(line)
         if not m:
@@ -150,7 +155,9 @@ def swaps_of(path, start, end):
         ms, at, opened = float(m[1]), float(m[2]) / 1000, float(m[3]) / 1000
         if start - SAME_S <= at <= end:
             found.append((ms, at - start, opened - start))
-    return found
+        else:
+            elsewhere.append(round(at - start, 1))
+    return found, elsewhere
 
 
 class Heard:
@@ -178,15 +185,26 @@ class Heard:
 
     def lost_at(self, when, hz):
         """Whether it had the tone and went to exact zeros then, for ALSO_S at least."""
+        late = SAME_S + (self.broke_at(when) or 0) / 1000
         for a, _, own, to in self.silent:
-            if abs(a - when) <= SAME_S and to - own >= ALSO_S and own >= PIECE_S:
+            if -SAME_S <= a - when <= late and to - own >= ALSO_S and own >= PIECE_S:
                 last = self.samples[round((own - PIECE_S) * self.rate):round(own * self.rate)]
                 if level(last, self.rate, hz)[0] >= FLOOR_DB:
                     return True
         return False
 
     def broke_at(self, when):
-        return max((ms for at, ms, _ in self.breaks if ms > BREAK_MS and abs(at - when) <= SAME_S), default=None)
+        """The longest break that it told there: SAME_S from its end, as in the app's rule."""
+        return max((ms for at, ms, _ in self.breaks if ms >= BREAK_MS and near(when, at, ms)), default=None)
+
+    def silent_at(self, when):
+        """Whether it had been without any sound since before then."""
+        return any(a < when - SAME_S and b > when for a, b, _, _ in self.silent)
+
+
+def near(when, at, ms):
+    """Whether that moment is beside the break of `ms` that began `at`."""
+    return at - SAME_S <= when <= at + ms / 1000 + SAME_S
 
 
 def level(piece, rate, hz):
@@ -217,17 +235,22 @@ def beside(swaps, a, b):
     """Takes out of `swaps` the one that belongs to the hole from `a` to `b`: a break beside its start, opened in it."""
     for swap in swaps:
         ms, at, opened = swap
-        if ms > BREAK_MS and abs(at - a) <= SAME_S and at <= opened <= b + SAME_S:
+        if ms >= BREAK_MS and near(a, at, ms) and at <= opened <= b + SAME_S:
             swaps.remove(swap)
             return swap
     return None
+
+
+def belongs(a, b, broke, death, _, swap, also):
+    """Whether the hole from `a` to `b` is the break itself of the repaired death that is the next hole."""
+    return bool(swap and also and near(death, a, broke) and abs(swap[1] - a) <= SAME_S and b - a <= broke / 1000 + CRUMB_S)
 
 
 def said(a, b):
     return f"from {a:.2f} to {b:.2f} s"
 
 
-def call(them, started_ms, heard, heard_log, app_log, clock, hz):
+def call(them, started_ms, heard, heard_log, app_log, clock, app_clock, hz):
     start = started_ms / 1000 - clock
     rate, samples = sound(them)
     end = len(samples) / rate
@@ -235,7 +258,8 @@ def call(them, started_ms, heard, heard_log, app_log, clock, hz):
     found = {"both": False, "why": "nothing was lost for good", "repaired": [], "seconds": [], "wrong": []}
     wrong = found["wrong"]
     try:
-        swaps = swaps_of(app_log, start, start + end)
+        own = started_ms / 1000 - app_clock
+        swaps, found["elsewhere"] = swaps_of(app_log, own, own + end)
     except (OSError, ValueError) as why:
         wrong.append(f"the app's log cannot be read: {why}")
         return found
@@ -247,10 +271,16 @@ def call(them, started_ms, heard, heard_log, app_log, clock, hz):
         wrong.append(f"sound was lost, and the other program's recording or its breaks cannot be read: {why}")
         return found
     found["breaks"] = len(other.breaks)
-    for a, b in out:
-        swap, also, broke = beside(swaps, a, b), other.lost_at(start + a, hz), other.broke_at(start + a)
+    theirs = [(a, b, beside(swaps, a, b), other.lost_at(start + a, hz)) for a, b in out]
+    for i, (a, b, swap, also) in enumerate(theirs):
+        broke = other.broke_at(start + a)
+        # The sound may go on for a moment between the break and the death: then the break is a hole of its own.
+        if not swap and broke is not None and i + 1 < len(theirs) and belongs(a, b, broke, *theirs[i + 1]):
+            theirs[i + 1] = (a, *theirs[i + 1][1:])
+            continue
         if swap and not also:
-            wrong.append(f"HyperMe opened its recording again {said(a, b)}, and the other program still heard the call")
+            why = "had lost the call before and cannot vouch for it" if other.silent_at(start + a) else "still heard the call"
+            wrong.append(f"HyperMe opened its recording again {said(a, b)}, and the other program {why}")
         elif at_start_or_end(a, b, end):
             continue
         elif not swap:
@@ -282,7 +312,7 @@ def call(them, started_ms, heard, heard_log, app_log, clock, hz):
     return found
 
 
-def frozen(them, me, started_ms, app_log, clock, freeze_from, freeze_to, them_hz, me_hz):
+def frozen(them, me, started_ms, app_log, clock, app_clock, freeze_from, freeze_to, them_hz, me_hz):
     start = started_ms / 1000 - clock
     begun, over = freeze_from - start, freeze_to - start
     rate, samples = sound(them)
@@ -291,13 +321,16 @@ def frozen(them, me, started_ms, app_log, clock, freeze_from, freeze_to, them_hz
         raise ValueError("the sound was not held inside the recording")
     out = holes(rate, samples)
     wrong = []
-    swaps = swaps_of(app_log, start, start + end)
-    found = {"bit": bool(swaps), "swaps": len(swaps), "back": None, "holes": [(round(a, 3), round(b, 3)) for a, b in out], "wrong": wrong}
+    own = started_ms / 1000 - app_clock
+    swaps, elsewhere = swaps_of(app_log, own, own + end)
+    # One of before the hold is not its doing.
+    since = sum(at >= begun - HELD_S for _, at, _ in swaps)
+    found = {"bit": since > 0, "swaps": since, "back": None, "holes": [(round(a, 3), round(b, 3)) for a, b in out], "elsewhere": elsewhere, "wrong": wrong}
     for a, b in out:
         swap, held = beside(swaps, a, b), begun - SAME_S <= a <= over + SAME_S
         if at_start_or_end(a, b, end):
             continue
-        if b > begun and b - a >= SAME_S:
+        if b - max(a, begun) >= SAME_S:
             found["bit"] = True
         if held and found["back"] is None and b < end:
             found["back"] = round(b - a, 3)
@@ -335,9 +368,9 @@ if __name__ == "__main__":
         elif sys.argv[1] == "both":
             answer = both(given[0], float(given[1]), given[2], float(given[3]), float(given[4]))
         elif sys.argv[1] == "call":
-            answer = call(given[0], float(given[1]), *given[2:5], float(given[5]), int(given[6]))
+            answer = call(given[0], float(given[1]), *given[2:5], *map(float, given[5:7]), int(given[7]))
         elif sys.argv[1] == "frozen":
-            answer = frozen(*given[:2], float(given[2]), given[3], *map(float, given[4:7]), *map(int, given[7:9]))
+            answer = frozen(*given[:2], float(given[2]), given[3], *map(float, given[4:8]), *map(int, given[8:10]))
         else:
             raise ValueError(f"no such question: {sys.argv[1]}")
         print(json.dumps(answer))

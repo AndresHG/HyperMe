@@ -62,6 +62,8 @@ live_repaired() {
   awk -v s="$2" -v d="$3" -v at=" $(jq -r '(.seconds // []) | join(" ")' "$1/lost.json" 2> /dev/null) " \
     'BEGIN { for (i = 1; i <= length(s); i++) printf "%s", (index(at, " " (i - 1) " ") ? d : substr(s, i, 1)); print "" }'
 }
+# live_say_elsewhere <folder>: the lines of HyperMe's log about an opening again outside this recording.
+live_say_elsewhere() { jq -r '.elsewhere // [] | select(length > 0) | "HyperMe\u0027s log has \(length) opening(s) again outside this recording, at \(map("\(.) s") | join(", ")) from its start"' "$1/lost.json" 2> /dev/null; }
 live_say_repaired() { jq -r '.repaired // [] | select(length > 0) | "the Mac took the call\u0027s sound from every recording \(length) time(s), and HyperMe had it back: missing \(map("\(.[0])-\(.[1]) s") | join(", "))"' "$1/lost.json" 2> /dev/null; }
 live_say_lost() { echo "not measured: this Mac stopped giving the call's sound to every recording at once, so nothing after it is proven: $(tr -d '\n' < "$1/lost.json")"; }
 # live_recorded <folder>: whether the recording itself worked, without which nothing is proven by an absence.
@@ -102,6 +104,7 @@ own_file_verdict() {
   local d=$1 lost why
   live_recorded "$d" || return $?
   [ -e "$d/own-sound" ] || { echo "not measured: the witness saw no sound of HyperMe's own, so its absence proves nothing"; return 3; }
+  live_say_elsewhere "$d"
   why=$(live_wrong "$d")
   if [ -n "$why" ]; then
     echo "them: $why"
@@ -158,6 +161,7 @@ dictation_inside_verdict() {
   fi
   got=$(live_tone "$d/me.json" "$LIVE_ME")
   if ! [[ "$got" =~ ^0{0,3}1{5,}0{4,9}1{3,}0{0,2}$ ]]; then echo "the user's side does not leave out the dictation, and that alone: '$got'"; bad=1; fi
+  live_say_elsewhere "$d"
   got=$(live_wrong "$d")
   if [ -n "$got" ]; then echo "the call's side did not go on through it: $got"; return 1; fi
   got=$(live_repaired "$d" "$(live_tone "$d/them.json" "$LIVE_THEM")" 1)
@@ -183,6 +187,7 @@ lost_sound_verdict() {
     echo "nobody could say what was lost: '${got:0:200}'"
     return 1
   fi
+  live_say_elsewhere "$d"
   why=$(jq -r '.wrong | join("; ")' <<< "$got")
   if [ -n "$why" ]; then echo "$why"; bad=1; fi
   if jq -e '.bit and .swaps == 0' <<< "$got" > /dev/null; then echo "the call's sound was lost, and HyperMe's log has no opening again"; bad=1; fi
@@ -329,12 +334,15 @@ live_stretch() {
   python3 -I "$root/rig/live/streams.py" "$live_dir/witness.jsonl" "$pid" "$2" "${3:-$(live_now)}" > "$live_dir/$1.json" 2>> "$live_dir/tools.txt"
 }
 live_tones() { python3 -I "$root/rig/live/tones.py" "$1" "$LIVE_ME" "$LIVE_THEM" "$LIVE_ME_LATE" "$LIVE_THEM_LATE" 2>> "$live_dir/tools.txt"; }
-# live_clock: how far the wall clock is ahead of the witness's.
-live_clock() { python3 -I -c 'import time; print(time.time() - time.clock_gettime(time.CLOCK_UPTIME_RAW))'; }
+# live_clock: how far the wall clock is ahead of the witness's, and of the one HyperMe's log counts by, which goes
+# on while the Mac sleeps.
+live_clock() { python3 -I -c 'import time; print(*(time.time() - time.clock_gettime(c) for c in (time.CLOCK_UPTIME_RAW, time.CLOCK_MONOTONIC_RAW)))'; }
 # live_lost <the call's file>: what is missing in it, and whose fault that is, by the other program and HyperMe's log.
 live_lost() {
+  live_clock > "$live_dir/clock.txt"
+  # shellcheck disable=SC2046 # the two clocks
   python3 -I "$root/rig/live/lost.py" call "$1" "$(head -1 "$live_dir/started-ms")" "$live_dir/heard/system.wav" \
-    "$live_dir/heard.jsonl" "$live_dir/logs/warnings.log" "$(live_clock | tee "$live_dir/clock.txt")" "$LIVE_THEM" 2>> "$live_dir/tools.txt"
+    "$live_dir/heard.jsonl" "$live_dir/logs/warnings.log" $(cat "$live_dir/clock.txt") "$LIVE_THEM" 2>> "$live_dir/tools.txt"
 }
 # live_freeze <seconds>: holds all sound of this Mac. Only on a GitHub-hosted Mac, which is asked right here and
 # again by freeze.py; NEVER on a person's. Prints when it began and ended, by the witness's clock.
@@ -615,9 +623,10 @@ meeting_gets_its_sound_back() {
       live_look after "$live_dir/asked.txt"
       live_call_off
       until_n 45 meet_is '.recording == false and .meeting == null' || say "#   real freeze: the meeting did not close"
-      # shellcheck disable=SC2046 # two moments
+      live_clock > "$live_dir/clock.txt"
+      # shellcheck disable=SC2046 # the two clocks, and two moments
       python3 -I "$root/rig/live/lost.py" frozen "$(meet_folder "$id")/them.wav" "$(meet_folder "$id")/me.wav" "$(head -1 "$live_dir/started-ms")" \
-        "$live_dir/logs/warnings.log" "$(live_clock | tee "$live_dir/clock.txt")" $(cat "$live_dir/held.txt") "$LIVE_THEM" "$LIVE_ME" > "$live_dir/lost.json" 2>> "$live_dir/tools.txt"
+        "$live_dir/logs/warnings.log" $(cat "$live_dir/clock.txt") $(cat "$live_dir/held.txt") "$LIVE_THEM" "$LIVE_ME" > "$live_dir/lost.json" 2>> "$live_dir/tools.txt"
     fi
   else
     say "#   real freeze: $(live_not_started)"
