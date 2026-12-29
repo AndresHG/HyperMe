@@ -11,6 +11,8 @@ final class DictationPill {
     private unowned let controller: BubbleController
     /// A dictation records: the pill is drawn and its buttons act.
     private(set) var recording = false
+    /// Where the pill is from Hyper's corner.
+    private var offset = NSRect.zero
     /// The press in progress, with the button it began on.
     private struct Press { var on: HyperButton? }
     private var press: Press?
@@ -18,6 +20,8 @@ final class DictationPill {
     private(set) var goes: Timer?
     /// Whether a press puts the window's going off: after hands-free only.
     private var dropsPresses = false
+    /// How long the way back to Hyper takes.
+    private var leaves = PillLook.fade
     /// How often the window's shadow was taken anew, for the tests.
     private(set) var shadowsTaken = 0
     /// Whether a mouse button is down now (a closure so tests can set it).
@@ -55,9 +59,14 @@ final class DictationPill {
             goes?.invalidate()
             goes = nil
             press = nil
-            view.look.hush()
+            // Caught on its way back it keeps its bars: they fall by themselves.
+            if view.look.openShown == 0 { view.look.hush() }
         }
-        view.look.draw(size: offset.size, handsFree: handsFree)
+        // A held one opens to hands-free from where its middle was.
+        let opens = !starts && handsFree && !view.look.handsFree && !controller.view.reduceMotion()
+        let slide = opens ? self.offset.midX - offset.midX : nil
+        view.look.draw(size: offset.size, handsFree: handsFree, slide: slide)
+        self.offset = offset
         place(at: offset)
         view.refreshAids()
         guard starts else { return }
@@ -70,13 +79,22 @@ final class DictationPill {
         CATransaction.setCompletionBlock { [weak self] in
             MainActor.assumeIsolated { self?.fadedIn() }
         }
-        PillLook.fade(view.look, to: 1)
+        view.look.change(open: true, spot: visor)
         CATransaction.commit()
         // For scripts/gate-391.sh: when the dictation is on screen (AC-13).
         DrawnMark.write("drawn pill", in: view)
     }
 
-    /// A fade in ended, or was cut short: then the window has no shadow, or a newer fade is on.
+    /// Hyper's visor, in points of the pill; none with Reduce motion, where the pill only fades.
+    private var visor: VisorSpot? {
+        guard !controller.view.reduceMotion() else { return nil }
+        var spot = VisorSpot(controller.view.hyper.shownPose)
+        spot.centre.x -= offset.minX
+        spot.centre.y -= cell - offset.maxY
+        return spot
+    }
+
+    /// The change ended, or was cut short: then the window has no shadow, or a newer fade is on.
     private func fadedIn() {
         if recording { takeShadow() }
     }
@@ -96,7 +114,7 @@ final class DictationPill {
         takeShadow()
     }
 
-    /// The recording is over: the pill fades. After a held one its window goes with the fade. After
+    /// The recording is over: the pill goes back to Hyper. After a held one its window goes then. After
     /// hands-free it stays, empty, to take the rest of a double click (R-13).
     func end() {
         guard recording else { return }
@@ -105,7 +123,7 @@ final class DictationPill {
         view.look.setHovered(nil)
         view.refreshAids()
         panel.hasShadow = false
-        PillLook.fade(view.look, to: 0)
+        leaves = view.look.change(open: false, spot: visor)
         goLater()
     }
 
@@ -115,8 +133,7 @@ final class DictationPill {
         press = nil
         goes?.invalidate()
         goes = nil
-        PillLook.set(view.look, to: 0)
-        view.look.setCountdown(0)
+        view.look.close()
         view.refreshAids()
         // Hyper hidden may have taken his child off the screen, still attached.
         guard panel.isVisible || panel.parent != nil else { return }
@@ -128,7 +145,7 @@ final class DictationPill {
     private func goLater() {
         goes?.invalidate()
         let timer = Timer(
-            timeInterval: dropsPresses ? afterButtonQuiet : PillLook.fade, repeats: false
+            timeInterval: dropsPresses ? afterButtonQuiet : leaves, repeats: false
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.due() }
         }

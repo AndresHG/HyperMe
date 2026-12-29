@@ -25,7 +25,7 @@ transparent window with a painted card and shadow). This page exists so that doe
   resize), so it follows the capsule and the card; the 14-point bead has none, because macOS draws
   its outline in steps (docs/results/2026-11-28-pill-shadow.md). *Amended by spec 1364:* so may the
   black dictation pill's own window, "Dictation pill", which Swift draws over Hyper; its shadow is
-  macOS's too, taken again once the pill has faded in.
+  macOS's too, taken again once the pill is all there.
 - **A page never draws window corners or a window shadow.** A sheet, popover or dialog is drawn
   inside a native window's content, never as its own transparent window. A transparent window gets
   no correct system shadow (the shadow follows the window's shape only when `invalidateShadow` is

@@ -6,6 +6,12 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- When you dictate, Hyper's visor grows into the black pill and his eyes become two of its bars; when you
+  finish they turn back into him. The bars rise with your voice and fall softly. With Reduce motion it is
+  a plain fade (#1435).
+
 ## [0.4.0] - not yet released
 
 HyperMe can turn a call into text and notes, with your yes, and the sound never leaves your Mac. It

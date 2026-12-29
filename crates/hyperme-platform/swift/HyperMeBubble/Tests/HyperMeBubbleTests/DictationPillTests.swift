@@ -77,7 +77,7 @@ final class DictationPillTests: XCTestCase {
         // A held dictation leaves none: the window goes with its fade.
         controller.apply(.activity(.listening, pill: held))
         controller.apply(.activity(.working))
-        XCTAssertEqual(try XCTUnwrap(pill.goes).fireDate.timeIntervalSinceNow, PillLook.fade, accuracy: 0.1)
+        XCTAssertEqual(try XCTUnwrap(pill.goes).fireDate.timeIntervalSinceNow, VisorChange.duration, accuracy: 0.1)
         pill.buttonDown = { true }
         pill.due()
         XCTAssertTrue(pill.panel.isVisible, "nor a held one's from under a press")
@@ -138,8 +138,9 @@ final class DictationPillTests: XCTestCase {
         XCTAssertEqual(pill.panel.frame.minX, origin.x - 24)
         controller.apply(.activity(.handsFree, pill: free))
         XCTAssertEqual(pill.view.look.countdown, 9, "held to hands-free goes on")
-        // The next recording starts without them.
+        // The next recording starts without them, once the pill has gone back.
         controller.apply(.activity(.working))
+        pill.due()
         controller.apply(.activity(.listening, pill: held))
         XCTAssertEqual(pill.view.look.countdown, 0)
         XCTAssertEqual(pill.view.look.bars.map(\.frame.height).max(), 3)
@@ -184,19 +185,16 @@ final class DictationPillTests: XCTestCase {
         try assertAtItsOffset(controller, held)
     }
 
-    /// AC-10, R-9: only opacity is animated, and a change cut short ends with exactly one of them.
+    /// AC-10; #1435 AC-3, AC-8: a change cut short ends with exactly one of them, and nothing left.
     func testCutShort() throws {
         let controller = makeController()
         let pill = try XCTUnwrap(controller.pill)
         for wait in [0.04, 0.09] {
             controller.apply(.activity(.listening, pill: held))
             for layer in [pill.view.look, controller.view.drawing] {
-                XCTAssertEqual(layer.animationKeys(), [PillLook.fadeKey])
-                let fade = try XCTUnwrap(layer.animation(forKey: PillLook.fadeKey) as? CABasicAnimation)
-                XCTAssertEqual(fade.keyPath, "opacity")
-                XCTAssertEqual(fade.duration, 0.12)
+                let change = try XCTUnwrap(layer.animation(forKey: PillLook.fadeKey))
+                XCTAssertEqual(change.duration, 0.18)
             }
-            XCTAssertTrue(layerTree(pill.view.look).dropFirst().allSatisfy { ($0.animationKeys() ?? []).isEmpty })
             RunLoop.main.run(until: Date(timeIntervalSinceNow: wait))
             controller.apply(.activity(.idle))
             try assertOnlyOne(controller, pill: false)
@@ -208,6 +206,7 @@ final class DictationPillTests: XCTestCase {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
             XCTAssertFalse(pill.panel.isVisible, "nothing left on screen (R-18)")
             XCTAssertNil(pill.goes)
+            XCTAssertTrue(layerTree(pill.view.look).allSatisfy { ($0.animationKeys() ?? []).isEmpty })
         }
         // Hidden mid-recording, and shown again.
         controller.apply(.activity(.listening, pill: held))
@@ -223,6 +222,175 @@ final class DictationPillTests: XCTestCase {
         controller.apply(.show(true))
         XCTAssertFalse(pill.panel.isVisible)
         try assertOnlyOne(controller, pill: false)
+    }
+
+    /// #1435 AC-2: every part sets out from Hyper's visor and eyes and ends as the pill, in the
+    /// design's time and curve; the way back is the same from the other end.
+    func testTheVisorBecomesThePill() throws {
+        let look = PillLayer()
+        look.draw(size: held.size, handsFree: false)
+        let spot = VisorSpot(.base)
+        // Hyper's visor in his cell: 35.2 by 24 pt, its middle at (48, 47.2).
+        XCTAssertEqual(spot.centre.x, 48, accuracy: 0.001)
+        XCTAssertEqual(spot.centre.y, 47.2, accuracy: 0.001)
+        XCTAssertEqual(spot.eyes.map(\.x), [-7.2, 7.2])
+        XCTAssertEqual(spot.eyeHeight, 8.8, accuracy: 0.001)
+        XCTAssertNotEqual(VisorSpot(.working).tilt, 0, "he leans while he works")
+        let capsule = look.capsule
+        look.change(open: true, spot: spot)
+        let size = try XCTUnwrap(capsule.animation(forKey: "visor.bounds.size") as? CAKeyframeAnimation)
+        XCTAssertTrue(size.isAdditive)
+        XCTAssertEqual(size.duration, 0.18)
+        let steps = try XCTUnwrap(size.values as? [NSValue]).map(\.sizeValue)
+        XCTAssertEqual(try XCTUnwrap(steps.first).width, 35.2 - 120, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(steps.first).height, -8, accuracy: 0.001)
+        XCTAssertEqual(steps.last, .zero)
+        let times = try XCTUnwrap(size.keyTimes).map(\.doubleValue)
+        XCTAssertEqual(times, times.sorted())
+        XCTAssertEqual([times.first, times.last], [0, 1])
+        // The two bars beside the middle one are the eyes.
+        XCTAssertEqual(look.bars.indices.filter { look.bars[$0].animation(forKey: "visor.bounds.size") != nil }, [4, 6])
+        XCTAssertEqual(capsule.bounds.size, held.size, "the layer itself is the finished pill at once")
+        look.change(open: false, spot: spot)
+        let back = try XCTUnwrap(capsule.animation(forKey: "visor.bounds.size") as? CAKeyframeAnimation)
+        XCTAssertEqual(try XCTUnwrap(back.values?.last as? NSValue).sizeValue.height, -8, accuracy: 0.001)
+    }
+
+    /// #1435 AC-3: cut short, it goes on from how open it is on screen, and keeps its bars.
+    func testAChangeGoesOnFromWhatShows() throws {
+        let look = PillLayer()
+        look.draw(size: held.size, handsFree: false)
+        look.change(open: true, spot: VisorSpot(.base))
+        // The capsule is 27.2 pt high on screen: 0.4 of the way.
+        let shown = CALayer()
+        shown.bounds.size.height = 27.2
+        look.capsuleShown = { shown }
+        XCTAssertEqual(look.openShown, 0.4, accuracy: 0.001)
+        look.change(open: false, spot: VisorSpot(.base))
+        let back = try XCTUnwrap(look.capsule.animation(forKey: "visor.bounds.size") as? CAKeyframeAnimation)
+        XCTAssertEqual(try XCTUnwrap(back.values?.first as? NSValue).sizeValue.height, -8 * 0.6, accuracy: 0.001)
+        // Never drawn yet: from where it set out, not whole.
+        look.capsuleShown = { nil }
+        XCTAssertEqual(look.openShown, 0.4, accuracy: 0.001)
+
+        let controller = makeController()
+        let pill = try XCTUnwrap(controller.pill)
+        controller.apply(.activity(.listening, pill: held))
+        controller.apply(.level(1))
+        let tall = pill.view.look.bars[5].bounds.height
+        pill.view.look.capsuleShown = { shown }
+        controller.apply(.activity(.idle))
+        controller.apply(.activity(.listening, pill: held))
+        XCTAssertEqual(pill.view.look.bars[5].bounds.height, tall, "no jump to silence")
+    }
+
+    /// #1435 AC-5: with Reduce motion only opacity changes, in 120 ms, and hands-free comes at once.
+    func testReduceMotionIsThePlainFade() throws {
+        let controller = makeController()
+        controller.view.reduceMotion = { true }
+        let pill = try XCTUnwrap(controller.pill)
+        controller.apply(.activity(.listening, pill: held))
+        for layer in [pill.view.look, controller.view.drawing] {
+            XCTAssertEqual(layer.animationKeys(), [PillLook.fadeKey])
+            let fade = try XCTUnwrap(layer.animation(forKey: PillLook.fadeKey) as? CABasicAnimation)
+            XCTAssertEqual(fade.keyPath, "opacity")
+            XCTAssertEqual(fade.duration, 0.12)
+        }
+        controller.apply(.activity(.handsFree, pill: free))
+        XCTAssertTrue(layerTree(pill.view.look).dropFirst().allSatisfy { ($0.animationKeys() ?? []).isEmpty })
+        controller.apply(.activity(.idle))
+        XCTAssertTrue(layerTree(pill.view.look).dropFirst().allSatisfy { ($0.animationKeys() ?? []).isEmpty })
+        controller.apply(.activity(.listening, pill: held))
+        controller.apply(.activity(.idle))
+        XCTAssertEqual(try XCTUnwrap(pill.goes).fireDate.timeIntervalSinceNow, 0.12, accuracy: 0.05)
+    }
+
+    /// #1435 AC-4: held to hands-free opens the last 20 pt from the old middle; beside a window, where
+    /// both are 96 pt, nothing grows.
+    func testHandsFreeOpensTheRest() throws {
+        let controller = makeController()
+        let look = try XCTUnwrap(controller.pill).view.look
+        let edge = NSRect(x: -44, y: 32, width: 140, height: 32)
+        controller.apply(.activity(.listening, pill: NSRect(x: -24, y: 32, width: 120, height: 32)))
+        controller.apply(.activity(.handsFree, pill: edge))
+        func first(_ layer: CALayer, _ key: String) throws -> NSValue {
+            let animation = try XCTUnwrap(layer.animation(forKey: key) as? CAKeyframeAnimation)
+            return try XCTUnwrap(animation.values?.first as? NSValue)
+        }
+        XCTAssertEqual(try first(look.capsule, "visorFree.bounds.size").sizeValue, NSSize(width: -20, height: 0))
+        let body = try XCTUnwrap(look.capsule.superlayer)
+        XCTAssertEqual(try first(body, "visorFree.position").pointValue, NSPoint(x: 10, y: 0), "its right end stays")
+        controller.apply(.activity(.idle))
+        controller.pill?.due()
+        let narrow = NSRect(x: 0, y: 32, width: 96, height: 32)
+        controller.apply(.activity(.listening, pill: narrow))
+        controller.apply(.activity(.handsFree, pill: narrow))
+        XCTAssertEqual(try first(look.capsule, "visorFree.bounds.size").sizeValue, .zero)
+    }
+
+    /// #1435 AC-4: ✕ and ✓ take a press at their final place with their change just begun.
+    func testButtonsActFromTheFirstFrame() throws {
+        for (point, kind) in [(cancel, BubbleEventKind.cancel), (finish, .finish)] {
+            let controller = makeController()
+            let pill = try XCTUnwrap(controller.pill)
+            controller.apply(.activity(.listening, pill: held))
+            controller.apply(.activity(.handsFree, pill: free))
+            events = []
+            click(pill, point)
+            XCTAssertEqual(kinds, [kind])
+        }
+    }
+
+    /// #1435 AC-6.
+    func testBarsRiseAtOnceAndFallSoftly() {
+        let look = PillLayer()
+        look.draw(size: held.size, handsFree: false)
+        look.setLevel(1)
+        XCTAssertEqual(look.bars[5].bounds.height, 3 + 17 * 0.9, accuracy: 0.001)
+        look.setLevel(0)
+        XCTAssertEqual(look.bars[5].bounds.height, 3 + 17 * 0.63, accuracy: 0.001)
+        XCTAssertGreaterThan(look.bars[4].bounds.height, look.bars[5].bounds.height, "the last level runs outwards")
+        XCTAssertEqual(look.bars[4].bounds.height, look.bars[6].bounds.height)
+    }
+
+    /// #1435 AC-7: from the last seconds, the eyes' two bars come back in the digits' place.
+    func testTheWayBackFromTheDigits() throws {
+        let controller = makeController()
+        let look = try XCTUnwrap(controller.pill).view.look
+        controller.apply(.activity(.listening, pill: held))
+        controller.apply(.countdown(3))
+        XCTAssertTrue(look.bars.allSatisfy(\.isHidden))
+        controller.apply(.activity(.working))
+        XCTAssertEqual(look.bars.indices.filter { !look.bars[$0].isHidden }, [4, 6])
+        XCTAssertNotNil(look.bars[4].animation(forKey: "visor.opacity"))
+        controller.apply(.activity(.listening, pill: held))
+        XCTAssertTrue(look.bars.allSatisfy { !$0.isHidden }, "a new recording has its bars")
+    }
+
+    /// #1435 AC-8: once it is in, nothing runs while it listens.
+    func testNothingRunsOnceItIsIn() throws {
+        let controller = makeController()
+        let pill = try XCTUnwrap(controller.pill)
+        controller.apply(.activity(.listening, pill: held))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.5))
+        controller.apply(.level(0.8))
+        for layer in [pill.view.look, controller.view.drawing] {
+            XCTAssertTrue(layerTree(layer).allSatisfy { ($0.animationKeys() ?? []).isEmpty })
+        }
+        XCTAssertNil(pill.goes)
+    }
+
+    /// #1435 AC-9, #1659: a level changes the bars' heights and nothing else of the bubble.
+    func testALevelTouchesOnlyTheBars() throws {
+        let controller = makeController()
+        let look = try XCTUnwrap(controller.pill).view.look
+        controller.apply(.activity(.listening, pill: held))
+        let (drawn, places) = (controller.view.draws, look.bars.map(\.position))
+        controller.apply(.level(0.8))
+        controller.apply(.level(0.2))
+        XCTAssertEqual(controller.view.draws, drawn)
+        XCTAssertEqual(look.levelsDrawn, 2)
+        XCTAssertEqual(look.bars.map(\.position), places)
     }
 
     /// AC-10, R-9: a fade cut short goes on from the opacity on screen, not from either end.
