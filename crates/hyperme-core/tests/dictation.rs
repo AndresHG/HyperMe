@@ -876,10 +876,10 @@ async fn timing_logs_the_first_sample_before_the_first_frame() {
 }
 
 /// #1224 AC-10: the microphone starts on the key-down alone; the press time comes after it and
-/// only labels the trace. The press of a hands-free lock never replaces the first one, and a
+/// labels the trace. The press of a hands-free lock never replaces the first one, and a
 /// start with no key (the ask box's microphone) has no wait and no first sample.
 #[tokio::test(start_paused = true)]
-async fn the_press_time_only_labels_the_trace() {
+async fn the_microphone_never_waits_for_the_press_time() {
     let log = Log::new();
     let speech = FakeSpeech::new(&log, "please send the quarterly numbers to the team");
     let cleanup = FakeCleanup::new(&log, "Please send the quarterly numbers to the team.");
@@ -1387,6 +1387,47 @@ async fn a_saved_dictionary_reaches_the_speech_terms_before_the_session_opens() 
     );
 }
 
+/// R-5: the hold counts from the key's own press when the engine took it late, so a real dictation
+/// is never cut to a tap. A stamp on another clock is not believed: a tap stays a tap.
+#[tokio::test(start_paused = true)]
+async fn a_press_taken_late_still_counts_from_the_key() {
+    for (stamped_ago, words_kept) in [(200, true), (6_000, false)] {
+        let log = Log::new();
+        let speech = FakeSpeech::new(&log, "said on a busy Mac");
+        let cleanup = FakeCleanup::new(&log, "Said on a busy Mac.");
+        let mut h = Harness::start(&log, speech, cleanup, settings());
+        let now = || tokio::time::Instant::now().into_std();
+        let stamp = now().checked_sub(ms(stamped_ago)).unwrap();
+        h.send(Event::KeyDown).await;
+        h.send(Event::PressedAt(stamp)).await;
+        h.until(&Status::Recording).await;
+        h.frames(0, 5).await;
+        tokio::time::sleep(ms(100)).await;
+        h.send(Event::KeyUpAt(now())).await;
+        let seen = h.until(&Status::Idle).await;
+        assert_eq!(!seen.contains(&Status::Cancelled), words_kept, "{seen:?}");
+        assert_eq!(log.pasted().len(), usize::from(words_kept));
+    }
+}
+
+/// R-5, #167 AC-2: the double-tap window counts from the release too. After a tap read a second late,
+/// the next press is a dictation of its own, and never locks the microphone open.
+#[tokio::test(start_paused = true)]
+async fn a_tap_read_late_does_not_lock_on_the_next_press() {
+    let log = Log::new();
+    let speech = FakeSpeech::new(&log, "never heard");
+    let mut h = Harness::start(&log, speech, FakeCleanup::new(&log, "x"), settings());
+    let up = tokio::time::Instant::now().into_std() + ms(100);
+    h.send(Event::KeyDown).await;
+    h.until(&Status::Recording).await;
+    tokio::time::sleep(ms(1000)).await;
+    h.send(Event::KeyUpAt(up)).await;
+    tokio::time::sleep(ms(200)).await;
+    h.send(Event::KeyDown).await;
+    let seen = h.until(&Status::Recording).await;
+    assert_eq!(seen, [Status::Cancelled, Status::Idle, Status::Recording]);
+}
+
 // ---- Hands-free (#167): double-tap to lock, tap again to stop ----
 
 /// Taps the hotkey, then presses it again `gap` after the release.
@@ -1394,7 +1435,8 @@ async fn double_tap(h: &mut Harness, gap: u64) {
     h.send(Event::KeyDown).await;
     h.until(&Status::Recording).await;
     tokio::time::sleep(ms(100)).await;
-    h.send(Event::KeyUp).await;
+    h.send(Event::KeyUpAt(tokio::time::Instant::now().into_std()))
+        .await;
     tokio::time::sleep(ms(gap)).await;
     h.send(Event::KeyDown).await;
 }

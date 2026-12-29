@@ -853,7 +853,7 @@ async fn press_keys(events: mpsc::Sender<Event>, presses: Vec<(Duration, Duratio
         let _ = events.try_send(Event::KeyDown);
         let _ = events.try_send(Event::PressedAt(pressed));
         tokio::time::sleep(hold).await;
-        let _ = events.try_send(Event::KeyUp);
+        let _ = events.try_send(Event::KeyUpAt(std::time::Instant::now()));
     }
 }
 
@@ -6699,7 +6699,8 @@ mod tests {
             command_key_event(Event::KeyDown),
             (Event::CommandKeyDown, true)
         );
-        assert_eq!(command_key_event(Event::KeyUp), (Event::KeyUp, false));
+        let up = Event::KeyUpAt(std::time::Instant::now());
+        assert_eq!(command_key_event(up.clone()), (up, false));
         // #1224 AC-10: the command key's press time reaches the engine as the dictation key's.
         let pressed = Event::PressedAt(std::time::Instant::now());
         assert_eq!(command_key_event(pressed.clone()), (pressed, false));
