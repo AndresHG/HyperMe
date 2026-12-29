@@ -5201,6 +5201,11 @@ test('knowledge-forget', async ({ page }) => {
   // The rest scrolls under the buttons, so each is looked at by itself.
   expect(await layoutProblems(page, '#forget > :not(.foot), #forget > :not(.foot)')).toEqual([]);
   expect(await layoutProblems(page, '#forget > .foot')).toEqual([]);
+  // At its end the buttons cover nothing.
+  const scrolled = (end) => page.locator('.sheet:has(#forget)').evaluate((s, end) => { s.scrollTop = end ? s.scrollHeight : 0; return s.scrollTop; }, end);
+  expect(await scrolled(true)).toBeGreaterThan(0);
+  expect(await layoutProblems(page, '.sheet:has(#forget)')).toEqual([]);
+  await scrolled(false);
   await sheet.getByRole('button', { name: 'Show all: The whole question and its answer' }).click();
   await expect(sheet).toContainText('Two weeks before.');
 
