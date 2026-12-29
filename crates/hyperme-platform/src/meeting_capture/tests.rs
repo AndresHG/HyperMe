@@ -237,6 +237,11 @@ impl Rig {
     /// Asks for a side and waits until its stream is there, as the `stream`th asked for.
     fn open(&mut self, side: Side, stream: usize) {
         self.capture.open(&self.session, side);
+        self.is_heard(side, stream);
+    }
+
+    /// Waits until a side is listened to on the `stream`th stream asked for.
+    fn is_heard(&self, side: Side, stream: usize) {
         wait("the stream opens", || {
             let state = self.capture.0.state();
             let opened = state
@@ -282,7 +287,82 @@ impl Rig {
     fn samples(&self, side: Side) -> usize {
         self.sound(side).iter().map(|(_, pcm)| pcm.len()).sum()
     }
+
+    /// Says these parts on a stream, from `at` ms on, and gives when the last one ends.
+    fn say_parts(&self, stream: usize, mut at: u64, parts: &[Part]) -> u64 {
+        for part in parts {
+            at += part.hole;
+            for _ in 0..part.blocks {
+                let began = (part.says != Says::Untimed).then_some(ms(at));
+                let value = match part.says {
+                    Says::Zeros => 0.0,
+                    Says::Faint => 1e-6,
+                    Says::Sound | Says::Untimed => (at - 9_000) as f32 / 20_000.0,
+                };
+                // One with no moment comes late, so when it came is no break either.
+                let came = at + if began.is_some() { 10 } else { 40 };
+                self.mac.say_late(stream, ms(came), began, ms(10), value);
+                at += 10;
+            }
+        }
+        at
+    }
+
+    /// How many streams were begun, once the keeper has judged all that a stream has said.
+    fn starts(&self, stream: usize) -> u64 {
+        self.mac.is_taken(stream);
+        self.capture.0.state().last
+    }
+
+    /// So many blocks of 10 ms of a side are handed on, each sample of sound at the moment that
+    /// [`Rig::say_parts`] put in it, as near as the files ask for.
+    fn has_in_place(&self, side: Side, blocks: u64) {
+        let samples = blocks as usize * 160;
+        wait("it is handed on", || self.samples(side) >= samples);
+        assert_eq!(self.samples(side), samples);
+        let sound = self.sound(side);
+        assert!(sound.windows(2).all(|two| two[0].0 <= two[1].0 + SLACK));
+        for (from, pcm) in sound {
+            for (i, sample) in pcm.into_iter().enumerate().filter(|(_, s)| *s != 0) {
+                let said = f64::from(sample) / f64::from(i16::MAX) * 20_000.0 + 9_000.0;
+                let is = (from + length_of(i as u64)).as_secs_f64() * 1000.0;
+                assert!((is - said).abs() < 61.0, "said at {said}, is at {is}");
+            }
+        }
+    }
 }
+
+#[derive(Clone, Copy, PartialEq)]
+enum Says {
+    /// Each block says its own moment, so that it can be found where it ends up.
+    Sound,
+    Zeros,
+    /// Sound too faint for the files, where it is zeros.
+    Faint,
+    /// Sound, and the system does not say when it was captured.
+    Untimed,
+}
+
+/// Blocks of 10 ms that follow on from each other, after a hole of so many ms.
+#[derive(Clone, Copy)]
+struct Part {
+    hole: u64,
+    blocks: u64,
+    says: Says,
+}
+
+const fn sound(hole: u64, blocks: u64) -> Part {
+    let says = Says::Sound;
+    Part { hole, blocks, says }
+}
+
+const fn zeros(hole: u64, blocks: u64) -> Part {
+    let says = Says::Zeros;
+    Part { hole, blocks, says }
+}
+
+/// A stream that dies: sound, a break, and only zeros for half a second.
+const DIES: [Part; 2] = [sound(0, 30), zeros(27, 50)];
 
 /// AC-9, R-7, R-16: after the end a stream gives sound while its start still waits. It counts as
 /// open from that block on and the recorder is told to look, it is closed once the start returns,
@@ -759,7 +839,7 @@ fn a_side_comes_back_at_another_rate_and_at_the_right_moment() {
 fn a_hole_makes_a_new_piece() {
     let flow = Flow::default();
     let (feed, ear) = queue(DEVICE, &flow);
-    let mut listening = Listening::new(ear, flow);
+    let mut listening = Listening::new(ear, flow, Side::Them);
     for came in [100, 205, 400] {
         feed.put(ms(came), None, &[0.5; 4800], 1);
     }
@@ -832,5 +912,284 @@ fn with_no_moment_of_capture_more_is_silent() {
         wait("all of it is handed on", || rig.samples(Side::Me) == 28_800);
         // Silent from 20.2 s to 21.5 s.
         assert_eq!(rig.loud(Side::Me), (Some(3200), 8000));
+    }
+}
+
+/// AC-36, R-30: the call's stream gives only zeros after a break. With half a second of them it is
+/// opened again, and not one block before. No side is told as lost, the microphone goes on, and what
+/// is handed on, with none of those zeros, is at its own moment.
+#[test]
+fn a_call_that_dies_after_a_break_is_opened_again() {
+    let mut cases = vec![
+        // Another break while the zeros run, and one before they do, which counts from there.
+        (80, vec![sound(0, 80), zeros(27, 30), zeros(27, 20)]),
+        (
+            120,
+            vec![sound(0, 50), sound(27, 40), sound(27, 30), zeros(0, 50)],
+        ),
+    ];
+    for hole in [12, 27, 53, 170] {
+        let before = vec![sound(0, 50), zeros(0, 1), zeros(hole, 50)];
+        let with = vec![sound(0, 50), zeros(hole, 50)];
+        let after = vec![sound(0, 50), sound(hole, 50), zeros(0, 50)];
+        cases.extend([(51, before), (50, with), (100, after)]);
+    }
+    for (kept, mut parts) in cases {
+        let mut rig = Rig::new();
+        rig.open(Side::Me, 0);
+        rig.open(Side::Them, 1);
+        parts.last_mut().unwrap().blocks -= 1;
+        let end = rig.say_parts(1, 10_000, &parts);
+        assert_eq!(rig.starts(1), 2, "not yet");
+        rig.say_parts(1, end, &[zeros(0, 1)]);
+        rig.is_heard(Side::Them, 2);
+        wait("the old one closes", || rig.mac.is_closed(1));
+
+        rig.say_parts(2, end + 200, &[sound(0, 20)]);
+        rig.has_in_place(Side::Them, kept + 20);
+        assert_eq!(rig.starts(2), 3);
+        assert_eq!(rig.count(Side::Them, &What::Lost), 0);
+        assert_eq!(rig.count(Side::Me, &What::Lost), 0);
+        assert!(!rig.mac.is_closed(0) && rig.capture.is_open());
+    }
+}
+
+/// AC-36, R-30: a stream that lives is left alone and all of it is handed on, whether the keeper
+/// reads each block as it comes or all of them late. The microphone's side always is.
+#[test]
+fn a_side_that_lives_is_not_opened_again() {
+    let untimed = Part {
+        hole: 0,
+        blocks: 1,
+        says: Says::Untimed,
+    };
+    let faint = Part {
+        hole: 27,
+        blocks: 80,
+        says: Says::Faint,
+    };
+    let cases = [
+        (Side::Them, vec![sound(0, 50), sound(27, 80)]),
+        (Side::Them, vec![sound(0, 50), faint]),
+        (Side::Them, vec![zeros(0, 60), zeros(27, 30), sound(0, 20)]),
+        (Side::Them, vec![zeros(0, 60), zeros(27, 40), sound(0, 20)]),
+        (Side::Them, vec![sound(0, 50), zeros(0, 80)]),
+        // From the first block on, and after breaks no longer than the smallest.
+        (Side::Them, vec![zeros(0, 80)]),
+        (Side::Them, vec![untimed, zeros(0, 80)]),
+        (Side::Them, vec![sound(0, 50), zeros(5, 80)]),
+        // The zeros begin too long after the break.
+        (Side::Them, vec![sound(0, 20), sound(27, 51), zeros(0, 80)]),
+        (Side::Them, vec![sound(0, 50), untimed, zeros(0, 80)]),
+        (Side::Me, DIES.to_vec()),
+    ];
+    for (side, parts) in cases {
+        for late in [false, true] {
+            let mut rig = Rig::new();
+            rig.open(side, 0);
+            let keeper_waits = late.then(|| rig.capture.0.state());
+            let end = rig.say_parts(0, 10_000, &parts);
+            drop(keeper_waits);
+            rig.mac.at(ms(end + 1000));
+            rig.has_in_place(side, parts.iter().map(|part| part.blocks).sum());
+            assert_eq!(rig.starts(0), 1);
+            assert_eq!(rig.count(side, &What::Lost), 0);
+        }
+    }
+}
+
+/// AC-36, R-30: a keeper that comes late to a stream that seemed dead and speaks again leaves it.
+#[test]
+fn a_call_that_speaks_again_before_it_is_judged_is_left_alone() {
+    let mut rig = Rig::new();
+    rig.open(Side::Them, 0);
+    let keeper_waits = rig.capture.0.state();
+    rig.say_parts(0, 10_000, &DIES);
+    rig.say_parts(0, 10_827, &[sound(0, 20)]);
+    drop(keeper_waits);
+    rig.has_in_place(Side::Them, 100);
+    assert_eq!(rig.starts(0), 1);
+}
+
+/// AC-36, R-30: at most one new stream every 2 seconds. One that dies sooner waits for its time,
+/// and is left alone if it speaks before.
+#[test]
+fn a_call_that_dies_again_at_once_waits_for_its_turn() {
+    for speaks in [false, true] {
+        let mut rig = Rig::new();
+        rig.open(Side::Them, 0);
+        rig.say_parts(0, 10_000, &DIES);
+        rig.is_heard(Side::Them, 1);
+        let end = rig.say_parts(1, 11_000, &DIES);
+        rig.mac.at(ms(11_999));
+        rig.say_parts(1, end, &[zeros(0, 1)]);
+        assert_eq!(rig.starts(1), 2, "not yet");
+        if speaks {
+            rig.say_parts(1, end + 10, &[sound(0, 1)]);
+            rig.mac.is_taken(1);
+            rig.mac.at(ms(12_000));
+            rig.say_parts(1, end + 20, &[sound(0, 1)]);
+            rig.has_in_place(Side::Them, 30 + 30 + 51 + 2);
+            assert_eq!(rig.starts(1), 2);
+        } else {
+            rig.mac.at(ms(12_000));
+            rig.is_heard(Side::Them, 2);
+            rig.has_in_place(Side::Them, 30 + 30);
+        }
+        assert_eq!(rig.count(Side::Them, &What::Lost), 0);
+    }
+}
+
+/// AC-36, R-7, R-30: streams that do not close never pile up. With one of them the side that dies is
+/// lost, with two nothing is opened, so there are three at most. Once they close it is heard again.
+#[test]
+fn a_call_whose_streams_do_not_close_has_three_at_most() {
+    let mut rig = Rig::new();
+    rig.mac.script().clings = true;
+    rig.open(Side::Them, 0);
+    rig.say_parts(0, 10_000, &DIES);
+    rig.is_heard(Side::Them, 1);
+    rig.mac.at(ms(13_000));
+    rig.say_parts(1, 13_000, &DIES);
+    wait("it is lost", || rig.count(Side::Them, &What::Lost) == 1);
+    assert_eq!(rig.starts(1), 2);
+    let ask = |rig: &mut Rig| rig.capture.open(&rig.session, Side::Them);
+    for _ in 0..3 {
+        ask(&mut rig);
+        assert_eq!(rig.starts(1), 2);
+    }
+
+    rig.mac.script().clings = false;
+    wait("they close", || rig.capture.0.state().streams.is_empty());
+    rig.open(Side::Them, 2);
+    // One that is there and stuck is replaced, until two do not close.
+    rig.mac.script().clings = true;
+    rig.open(Side::Them, 3);
+    rig.open(Side::Them, 4);
+    ask(&mut rig);
+    assert_eq!(rig.starts(4), 5);
+    assert_eq!(rig.capture.0.state().streams.len(), 3);
+    rig.mac.script().clings = false;
+}
+
+/// AC-36, R-30: when the new stream does not open, the side is lost like any other.
+#[test]
+fn a_dead_call_that_does_not_open_again_is_lost() {
+    let mut rig = Rig::new();
+    rig.open(Side::Them, 0);
+    rig.mac.script().breaks = true;
+    rig.say_parts(0, 10_000, &DIES);
+    wait("it is lost", || rig.count(Side::Them, &What::Lost) == 1);
+    rig.asked(2);
+}
+
+/// AC-9, R-16, R-30: the meeting closes while the new stream of a dead call is being opened. None is
+/// left.
+#[test]
+fn a_dead_call_being_opened_again_is_closed_with_the_meeting() {
+    let mut rig = Rig::new();
+    rig.open(Side::Them, 0);
+    rig.mac.waits_for(Side::Them);
+    rig.say_parts(0, 10_000, &DIES);
+    rig.asked(2);
+    rig.capture.close(rig.session);
+    rig.mac.answer();
+    wait("both close", || {
+        rig.mac.is_closed(0) && rig.mac.is_closed(1) && !rig.capture.is_open()
+    });
+}
+
+/// AC-36, R-16, R-30: opening a dead call again is no sign of life of the recorder's, and forgets no
+/// wrong rate of before.
+#[test]
+fn a_dead_call_opened_again_changes_nothing_else() {
+    let mut rig = Rig::new();
+    rig.open(Side::Them, 0);
+    for call in rig.capture.0.state().calls.values_mut() {
+        call.wrong.entry(Side::Them).or_default().times = 2;
+    }
+    rig.mac.at(ms(10_900));
+    rig.say_parts(0, 10_000, &DIES);
+    rig.is_heard(Side::Them, 1);
+    for call in rig.capture.0.state().calls.values() {
+        assert_eq!(call.wrong[&Side::Them].times, 2);
+    }
+
+    rig.mac.at(ms(10_001) + DEADLINE);
+    wait("it closes", || rig.mac.is_closed(1));
+}
+
+/// AC-36, R-30: a stream on trial for its rate is not opened again before that is known.
+#[test]
+fn a_dead_call_on_trial_waits_for_its_rate() {
+    let mut rig = Rig::new();
+    rig.open(Side::Them, 0);
+    for call in rig.capture.0.state().calls.values_mut() {
+        call.sides.get_mut(&Side::Them).unwrap().on_trial = true;
+    }
+    let end = rig.say_parts(0, 10_000, &DIES);
+    let end = rig.say_parts(0, end, &[zeros(0, 80)]);
+    assert_eq!(rig.starts(0), 1);
+    rig.say_parts(0, end, &[zeros(0, 60)]);
+    rig.is_heard(Side::Them, 1);
+}
+
+/// AC-36, 6.5, R-30: a stream that ends while it seems dead, with few zeros or with enough of them,
+/// is lost once and not opened again. So is one that says twice its rate, whose blocks are all
+/// apart.
+#[test]
+fn a_silent_call_that_ends_is_only_lost() {
+    for blocks in [30, 60] {
+        let mut rig = Rig::new();
+        rig.open(Side::Them, 0);
+        let keeper_waits = rig.capture.0.state();
+        rig.say_parts(0, 10_000, &[sound(0, 50), zeros(27, blocks)]);
+        rig.mac.end(0);
+        drop(keeper_waits);
+        wait("it is lost", || rig.count(Side::Them, &What::Lost) == 1);
+        assert_eq!(rig.starts(0), 1);
+        rig.has_in_place(Side::Them, 50 + blocks);
+    }
+
+    let mut rig = Rig::new();
+    rig.open(Side::Them, 0);
+    for block in 1..=301 {
+        rig.mac.say(0, ms(10_000 + block * 20), ms(10), 0.0);
+        rig.mac.is_taken(0);
+    }
+    wait("it is lost", || rig.count(Side::Them, &What::Lost) == 1);
+    let state = rig.capture.0.state();
+    assert_eq!(state.last, 1);
+    assert_eq!(
+        state.calls.values().next().unwrap().wrong[&Side::Them].times,
+        1
+    );
+}
+
+/// AC-36, R-30: the log's line of a dead stream, which the live checks look for. What was not heard
+/// counts from the zeros or from the break, whichever came first.
+#[test]
+fn the_log_says_when_a_dead_call_is_opened_again() {
+    // Zeros from the 90th ms on, from the break, and from 100 ms after it.
+    for (before, after, not_heard) in [(10, 0, 910), (0, 0, 900), (0, 100, 900)] {
+        let flow = Flow::default();
+        let (feed, ear) = queue(1000, &flow);
+        let mut listening = Listening::new(ear, flow, Side::Them);
+        let say = |came: u64, frames: u64, value: f32| {
+            let data = vec![value; frames as usize];
+            feed.put(ms(came), Some(ms(came - frames)), &data, 1);
+        };
+        say(50, 50, 0.5);
+        say(100 - before, 50 - before, 0.5);
+        say(100, before, 0.0);
+        say(127 + after, after, 0.5);
+        say(627 + after, 500, 0.0);
+        listening.pieces(None);
+        let died = listening.watch.as_mut().and_then(Watch::died).unwrap();
+        let line = format!(
+            "meeting: the others' recording went silent after a break of 27 ms at 100, opening it \
+             again at 1000, {not_heard} ms not heard so far"
+        );
+        assert_eq!(died.line(ms(1000)), line);
     }
 }

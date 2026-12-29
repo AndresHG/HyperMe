@@ -136,6 +136,10 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   it has ended after all. A stream whose rate is 5% off for 6 seconds is lost; after three, one a minute is tried. The tap's
   device no longer has `TapAutoStart`, so what slice 0 measured of system sound has to be measured again. By hand, on a Mac:
   `cargo run --release -p hyperme-platform --example meeting_capture`, which opens nothing without its flag.
+  macOS may stop giving the others' sound without saying so: after a break of more than 5 ms, only zeros. After half a second of them the capture opens
+  that recording again by itself, within 2 s of the loss or a little more when it dies again at once (at most one every 2 s). The sign does not show it, and
+  a loss under 1 s is not told on the page. While an earlier one has not closed the side is told as lost instead, and with two of those none is opened. Known limits:
+  a recording riddled with silences and no break, and a new one that is dead from the start.
 - `crates/hyperme-platform/src/meeting_capture/dictating.rs`: a dictation beside a meeting (R-22, R-23). `Beside` goes around the
   dictation's microphone and writes down when it records; `Heard` goes around its output and does not mute it while a meeting is recorded.
   Both are put in place in `runtime.rs` (`wire`) and only hand on with Meetings off. A key-down sets numbers and takes no lock; a dictation
