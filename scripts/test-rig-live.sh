@@ -3801,9 +3801,9 @@ expect 0 "#1364: a pill that came or went is no moment without it" moments_are "
 expect 0 "#1364: nor is a list that could not be read" moments_are "120 " on unread
 # shellcheck disable=SC2329 # called by the functions under test
 live_says() ( # <list> <function of rig-live.sh>, with no web sheet in the pill's page
-  work="$scratch/live-says" pid=77 list=$1
+  work="$scratch/live-says" pid=77 kept_list=$1
   mkdir -p "$work"
-  rw() { cat "$scratch/$list.tsv"; }
+  rw() { cat "$scratch/$kept_list.tsv"; }
   js() { echo false; }
   eval "$(from_live native_panel_gone; live_line native_panel_window; live_line sheet_closed; live_line pill_on; live_line pill_off)"
   if [ "$2" = pill_off ]; then pill_off "$work/now.tsv"; else "$2"; fi
