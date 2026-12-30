@@ -658,7 +658,10 @@ of 0 (run 51188668284): only a menu with a size is open.
 **The let-go check** (spec 507, AC-88, #507): `let-go.yml`, every night at 03:47 UTC on `macos-26`, and on a pull request that changes
 how a deep task's agent starts. `rig/probe/run-children.sh` starts programs with the real runner from an app that holds the microphone
 and Accessibility permissions, and is green only when they get neither and the ordinary start gives both. It closes and
-answers no window of macOS: the microphones of all cases come last, since their questions stay on the screen, the summary names each
+answers no window of macOS, and one program's standing question about the microphone holds back every other program's microphone
+(run 52743560839). So the order counts: the allowed program tries the microphone first and must hear; then every case clicks, reads
+and sees keys, and macOS is only asked whether the ones without the permission may use the microphone ("asked, not tried"); last, one
+program let go of as Claude Code is really tries it, and macOS must ask in that program's own name, or refuse it. The summary names each
 window that stood, and a case with one over its test window is not measured, which is red. Its app is given four permissions, one for
 each thing the cases try (sending keys, Accessibility, listening to keys, the microphone). By hand, "Rig probe" with
 `part: let-go` also records what macOS asks about a downloaded program (`rig/probe/marked.sh`); that part judges nothing.

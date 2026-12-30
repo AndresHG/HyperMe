@@ -744,7 +744,9 @@ the newest was 2.1.355. Where this differs from the 6 December list above, this 
   from a checker counts as a failure, never as "no permission". The agent's file is named by a version number, as an installed one may be. The same
   run records what the user would see: whether macOS asks for the microphone, in whose name, with a picture; and whether an agent
   that was let go can read a project in Documents and on the Desktop, or macOS asks first. No window of macOS is closed or answered: one
-  that stood over a case's test window makes that case "not measured", which is red, and the summary names it. (R-72)
+  that stood over a case's test window makes that case "not measured", which is red, and the summary names it. Only the agent let go of really
+  tries the microphone, last of all, and macOS's question must be in that program's own name, or a refusal; for the server it starts macOS is
+  only asked, since a standing question holds back every other program's microphone. (R-72)
 - **Its design's review (24 December 2026).** One short architect pass in a clean context: FIX FIRST, the decision not reopened. All taken: the
   program is held before it is asked about, its environment is the run's, one start for every use, a cut argument is an error, the check's record
   covers the new file, and the two criteria above. Open: an unanswered question of macOS can hold an agent until the time limit, and the card must
