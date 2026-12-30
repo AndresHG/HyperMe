@@ -230,7 +230,11 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   step itself against a stand-in).
 - A pull request in draft starts no Mac job, hosted or on the owner's Mac (#1240, 22 December
   2026: hosted Macs were short, 19 jobs cancelled that day without one). Its Linux jobs and scans
-  run, and its `CI gate` is always red: it says the Mac jobs have not run. "Ready for review"
+  run, and its `CI gate` is never green: grey (skipped) when all of them passed, red when one
+  failed or was cancelled. Grey is not a pass, though GitHub and the exit code of `gh pr checks`
+  count it as one: `gh pr checks <n> --json name,bucket --jq '.[] | select(.name == "CI gate").bucket'`
+  must print `pass`. A red gate names a Mac job GitHub gave no machine as "not run: no Mac", apart
+  from what failed. "Ready for review"
   starts the full set on that head; re-running the draft's run does not, because a re-run keeps
   the old event, and it would cancel the ready run of that workflow: only CI has a gate that shows
   it. Work that is still being pushed to stays in draft; a label or a run by hand

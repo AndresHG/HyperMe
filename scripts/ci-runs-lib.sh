@@ -13,14 +13,15 @@ RERUN_WORKFLOWS="app-start.yml ci.yml e2e.yml let-go.yml live.yml pages-look.yml
 # job_kinds: reads a run attempt's jobs as GitHub lists them (pages as separate objects) on
 # stdin and prints one line per job: its kind, a tab, its name. Kinds: `unrun` (a Mac job, a
 # `macos` label, cancelled with no runner and no step), `ok` (passed, skipped or neutral), `gate`
-# (the CI gate failed: it judges the jobs it needs) or `other`. Any tab or line break in a name
+# (the CI gate failed, or was skipped, as a draft's is: grey is never `ok`; it judges the jobs it
+# needs) or `other`. Any tab or line break in a name
 # is made a space, so that no name can pass for a line of its own.
 job_kinds() {
   jq -r -s '.[].jobs[]
-    | (if (.conclusion == "success" or .conclusion == "skipped" or .conclusion == "neutral") then "ok"
+    | (if (.name == "CI gate" and any(.conclusion; . == "failure" or . == "skipped" or . == "neutral")) then "gate"
+       elif (.conclusion == "success" or .conclusion == "skipped" or .conclusion == "neutral") then "ok"
        elif (.conclusion == "cancelled" and ((.runner_name // "") == "") and ((.steps // []) | length) == 0
              and any(.labels[]?; test("macos"))) then "unrun"
-       elif (.name == "CI gate" and .conclusion == "failure") then "gate"
        else "other" end) + "\t" + (.name | gsub("[\t\n\r]"; " "))'
 }
 

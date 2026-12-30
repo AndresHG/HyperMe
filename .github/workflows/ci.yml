@@ -94,8 +94,8 @@ jobs:
       # Every test script below runs through the ledger's recorder, which keeps its output and
       # exit code as a report for this run (issue 764) and ends with the script's own exit code.
       - run: sh scripts/rig-ledger.sh --ci-folder scripts-linux
-      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/measure-questions.sh scripts/sample-lib.sh scripts/budget-nightly.sh scripts/test-budget-nightly.sh scripts/gate-391.sh scripts/test-gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/ci-gate.sh scripts/test-ci-gate.sh scripts/ci-swift.sh scripts/test-ci-swift.sh scripts/ci-app.sh scripts/test-ci-app.sh scripts/ci-mac-runner.sh scripts/test-ci-mac-runner.sh scripts/ci-display.sh scripts/test-ci-concurrency.sh scripts/runner-setup.sh scripts/runner-job-started.sh scripts/runner-job-completed.sh scripts/runner-clean-own-crates.sh scripts/test-runner-setup.sh scripts/ci-master-mac.sh scripts/test-ci-master-mac.sh scripts/ci-master-code.sh scripts/test-ci-master-code.sh scripts/ci-quarantine.sh scripts/test-ci-quarantine.sh scripts/ci-build-reads.sh scripts/test-ci-build-reads.sh scripts/test-ci-rerun-cancelled.sh scripts/test-master-checks.sh scripts/test-ci-wiring.sh scripts/test-e2e-workflow.sh scripts/offline-guard.sh scripts/test-offline-guard.sh scripts/check-structure.sh scripts/test-check-structure.sh rig/probe/run-permissions.sh rig/probe/run-driver.sh rig/probe/guard.sh rig/probe/grant.sh rig/probe/test-guard.sh rig/probe/verdict.sh rig/probe/test-verdict.sh rig/probe/test-reader.sh rig/probe/meet/run-meet.sh rig/probe/meet/run-updates.sh rig/probe/meet/run-browsers.sh rig/probe/meet/run-breaks.sh rig/probe/meet/lib.sh rig/probe/run-children.sh rig/probe/marked.sh rig/probe/children-verdict.sh rig/probe/test-children-verdict.sh rig/probe/run-claude-code.sh rig/probe/run-burst.sh rig/probe/record-lib.sh rig/probe/claude-code-verdict.sh rig/probe/test-claude-code-verdict.sh
-      - run: shellcheck -x scripts/rig-app-start.sh scripts/ci-runs-lib.sh scripts/ci-rerun-cancelled.sh scripts/master-checks.sh scripts/ci-wiring.sh
+      - run: shellcheck scripts/clean-builds.sh scripts/test-clean-builds.sh scripts/measure-commands.sh scripts/measure-questions.sh scripts/sample-lib.sh scripts/budget-nightly.sh scripts/test-budget-nightly.sh scripts/gate-391.sh scripts/test-gate-391.sh scripts/signing.sh scripts/test-signing.sh scripts/ci-docs-only.sh scripts/test-ci-docs-only.sh scripts/test-ci-gate.sh scripts/ci-swift.sh scripts/test-ci-swift.sh scripts/ci-app.sh scripts/test-ci-app.sh scripts/ci-mac-runner.sh scripts/test-ci-mac-runner.sh scripts/ci-display.sh scripts/test-ci-concurrency.sh scripts/runner-setup.sh scripts/runner-job-started.sh scripts/runner-job-completed.sh scripts/runner-clean-own-crates.sh scripts/test-runner-setup.sh scripts/ci-master-mac.sh scripts/test-ci-master-mac.sh scripts/ci-master-code.sh scripts/test-ci-master-code.sh scripts/ci-quarantine.sh scripts/test-ci-quarantine.sh scripts/ci-build-reads.sh scripts/test-ci-build-reads.sh scripts/test-ci-rerun-cancelled.sh scripts/test-master-checks.sh scripts/test-ci-wiring.sh scripts/test-e2e-workflow.sh scripts/offline-guard.sh scripts/test-offline-guard.sh scripts/check-structure.sh scripts/test-check-structure.sh rig/probe/run-permissions.sh rig/probe/run-driver.sh rig/probe/guard.sh rig/probe/grant.sh rig/probe/test-guard.sh rig/probe/verdict.sh rig/probe/test-verdict.sh rig/probe/test-reader.sh rig/probe/meet/run-meet.sh rig/probe/meet/run-updates.sh rig/probe/meet/run-browsers.sh rig/probe/meet/run-breaks.sh rig/probe/meet/lib.sh rig/probe/run-children.sh rig/probe/marked.sh rig/probe/children-verdict.sh rig/probe/test-children-verdict.sh rig/probe/run-claude-code.sh rig/probe/run-burst.sh rig/probe/record-lib.sh rig/probe/claude-code-verdict.sh rig/probe/test-claude-code-verdict.sh
+      - run: shellcheck -x scripts/rig-app-start.sh scripts/ci-gate.sh scripts/ci-runs-lib.sh scripts/ci-rerun-cancelled.sh scripts/master-checks.sh scripts/ci-wiring.sh
       - run: sh scripts/rig-ledger.sh --record-shell scripts/test-signing.sh --runner scripts-linux
       - run: sh scripts/rig-ledger.sh --record-shell rig/probe/test-guard.sh --runner scripts-linux
       - run: sh scripts/rig-ledger.sh --record-shell scripts/test-ci-docs-only.sh --runner scripts-linux
@@ -827,21 +827,51 @@ jobs:
     if: needs.plan.outputs.code == 'true' && needs.plan.outputs.mac == 'true' && needs.plan.outputs.app == 'true'
     uses: ./.github/workflows/app-start.yml
 
-  # The one check that says whether this run is good to merge on: it always runs, and passes only
-  # when every job above either passed or was skipped because the change is documentation only.
-  # A failed, cancelled or wrongly skipped job fails it (issue 672). The Security workflow's
-  # checks (secret scan, licences) are separate, never skipped, and count on their own.
-  # Never green for a pull request in draft: its Mac jobs have not run (issue 1240).
-  gate:
-    name: CI gate
-    if: always()
+  # A draft's own answer: `grey` is true only when the pull request is a draft and every check it
+  # runs passed (scripts/ci-gate.sh --grey). On that word alone the gate below is skipped, which
+  # GitHub shows grey: not red, and never green.
+  draft-gate:
+    name: Draft checks
+    if: always() && github.event.pull_request.draft == true
     needs: [plan, mac-runner, lint-workflows, swift-tokens, scripts, pages, rust-linux, rust-macos, swift-macos, swift-macos-hosted, swift-renders-hosted, app-start]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      grey: ${{ steps.grey.outputs.grey }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: grey
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+        run: sh scripts/ci-gate.sh --grey >> "$GITHUB_OUTPUT"
+
+  # The one check that says whether this run is good to merge on: it passes only when every job
+  # above either passed or was skipped because the change is documentation only.
+  # A failed, cancelled or wrongly skipped job fails it (issue 672). The Security workflow's
+  # checks (secret scan, licences) are separate, never skipped, and count on their own.
+  # Never green for a pull request in draft: its Mac jobs have not run (issue 1240). It always runs,
+  # but for a draft whose checks all passed, where it is skipped (grey). Grey is not a pass: merge
+  # only on this check's own green. GitHub counts a skipped check as passed, so do not make this
+  # one a required check on the strength of its colour.
+  gate:
+    name: CI gate
+    if: always() && needs.draft-gate.outputs.grey != 'true'
+    needs: [draft-gate, plan, mac-runner, lint-workflows, swift-tokens, scripts, pages, rust-linux, rust-macos, swift-macos, swift-macos-hosted, swift-renders-hosted, app-start]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # actions: read lets a red gate say which Mac jobs got no machine.
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - env:
           NEEDS: ${{ toJSON(needs) }}
           # true, false, or empty when the run is no pull request's (issue 1240).
           DRAFT: ${{ github.event.pull_request.draft }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: sh scripts/ci-gate.sh

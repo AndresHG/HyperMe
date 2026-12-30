@@ -150,6 +150,22 @@ job "CI gate" failure "GitHub Actions 5" 4 ubuntu-latest; jobs 921 1
 answer 921
 expect 0 "" "1240 a draft's skipped Mac jobs are not re-run" "no Mac job cancelled before a runner took it"
 
+# A draft whose checks passed ends with its gate skipped (grey), and its run `success`: no re-run, and
+# job_kinds, which this script, master-checks.sh and version-gate.sh read, never calls that gate `ok`.
+fresh; run 923 1 completed .github/workflows/ci.yml feature/one owner/name success; newest 923; green_rest
+job "Rust (macOS)" skipped "" 0 macos-26
+job "Draft checks" success "GitHub Actions 5" 4 ubuntu-latest
+job "CI gate" skipped "" 0 ubuntu-latest; jobs 923 1
+answer 923
+expect 0 "" "a draft's grey gate is not re-run" "no Mac job cancelled before a runner took it"
+before=$failures
+for c in success:ok skipped:gate neutral:gate failure:gate cancelled:other; do
+  got=$(printf '{"jobs":[{"name":"CI gate","conclusion":"%s","runner_name":"r","steps":[],"labels":["ubuntu-latest"]}]}' "${c%:*}" \
+    | sh -c '. "$1"; job_kinds' sh "$(dirname "$script")/ci-runs-lib.sh")
+  [ "$got" = "${c#*:}	CI gate" ] || fail "the kind of a ${c%:*} CI gate: expected '${c#*:}', got '$got'"
+done
+case_end "only a CI gate that passed is ok" "$before"
+
 # T-2 AC-7: a second cancel is not re-run; the workflow fails and names the job.
 fresh; run 902 2; newest 902; green_rest
 job "Native bubble (Swift, macOS)" cancelled "" 0 macos-latest
