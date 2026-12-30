@@ -127,6 +127,49 @@ watch void "nothing was done on purpose at the end but the lookup" "$work/kept" 
 expect void "the watch saw nothing" network_word "$work/empty" "$work/kept"
 expect void "there was no watch" network_word "$work/nothing" "$work/nothing"
 
+# The made-up burst before the judged recording: could tcpdump have lost packets here, and did it?
+burst_lines() { # how many, port, seconds from the first to the last, [interface], [time of the first]
+  LC_ALL=C awk -v n="$1" -v port="$2" -v long="$3" -v on="${4:-en0}" -v from="${5:-43200}" 'BEGIN {
+    for (i = 0; i < n; i++) {
+      t = from + (n > 1 ? long * i / (n - 1) : 0)
+      if (t >= 86400) t -= 86400
+      printf "%02d:%02d:%09.6f (%s, proc perl5.34:61, svc BE, out) IP 10.0.0.2.5000 > 203.0.113.1.%d: UDP, length 1400\n", t / 3600, t % 3600 / 60, t % 60, on, port
+    }
+  }'
+}
+said() { printf '%s packets captured\n%s packets received by filter\n%s packets dropped by kernel\n' "$1" "$2" "$3"; }
+said 13000 13005 0 > "$work/burst-kept"
+burst_lines 13000 9001 0.4 > "$work/burst"
+expect holds "a whole burst came through and nothing was lost" burst_word "$work/burst" "$work/burst-kept"
+expect "13000 packets in 0.40 s on en0; 13000 packets captured, 13005 packets received by filter, 0 packets dropped by kernel" \
+  "its numbers are said" burst_says "$work/burst" "$work/burst-kept"
+said 13000 14059 1059 > "$work/burst-lost"
+expect void "some of it was lost" burst_word "$work/burst" "$work/burst-lost"
+expect void "tcpdump did not say what it lost" burst_word "$work/burst" "$work/empty"
+said 13000 900 0 > "$work/burst-few"
+expect void "tcpdump received fewer than were sent" burst_word "$work/burst" "$work/burst-few"
+burst_lines 12000 9001 0.4 > "$work/burst"
+expect void "a smaller burst than the one that lost packets" burst_word "$work/burst" "$work/burst-kept"
+burst_lines 13000 9001 0.9 > "$work/burst"
+expect void "a slower one" burst_word "$work/burst" "$work/burst-kept"
+{ cat "$work/burst"; burst_lines 13000 9002 0.3; } > "$work/burst-again"
+expect holds "a second try was fast enough" burst_word "$work/burst-again" "$work/burst-kept"
+expect void "two tries lost some between them" burst_word "$work/burst-again" "$work/burst-lost"
+{ burst_lines 7000 9001 0.1; burst_lines 7000 9002 0.1; } > "$work/burst"
+expect void "two halves are no burst" burst_word "$work/burst" "$work/burst-kept"
+{ burst_lines 7000 9001 0.1; burst_lines 7000 9001 0.1 en1; } > "$work/burst"
+expect void "one packet seen on two interfaces counts once" burst_word "$work/burst" "$work/burst-kept"
+burst_lines 13000 9001 0.4 lo0 > "$work/burst"
+expect void "one that stayed on this Mac" burst_word "$work/burst" "$work/burst-kept"
+burst_lines 13000 9001 0.4 en0 86399.8 > "$work/burst"
+expect holds "one over midnight" burst_word "$work/burst" "$work/burst-kept"
+burst_lines 13000 9001 0.9 en0 86399.8 > "$work/burst"
+expect void "a slower one over midnight" burst_word "$work/burst" "$work/burst-kept"
+expect void "nothing was sent" burst_word "$work/empty" "$work/burst-kept"
+expect "no burst was seen; tcpdump said nothing" "nothing at all is said too" burst_says "$work/nothing" "$work/nothing"
+# To this machine itself, where nobody listens.
+expect 50 "it sends as many as it is asked for" burst 127.0.0.1 9001 50
+
 # The run of 27 December 2026 sent its last one to the proxy, which was the first one's address: whichever
 # way Claude Code takes, it ends at the one place that is looked for.
 expect "ANTHROPIC_BASE_URL=http://192.0.2.7:9 HTTP_PROXY=http://192.0.2.7:9 HTTPS_PROXY=http://192.0.2.7:9" \

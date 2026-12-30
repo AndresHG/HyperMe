@@ -108,17 +108,23 @@ on_purpose() {
 
 # The watch, as capture_start in scripts/rig-e2e-lib.sh does it: every packet with the program that
 # sent it, on every interface but this Mac's own, whose traffic made it lose some there. Only
-# tcpdump is root. It writes its own number, since sudo passes on no signal from this script.
+# tcpdump is root. It writes its own number, since sudo passes on no signal from this script. Its buffer
+# (-B, in KiB) holds a whole burst of verdict.sh's, should tcpdump be late: without it macOS gives 512.
 watch=""
-watch_starts() { # [the interfaces]
+recorded=""
+record_starts() { # the files' name [the interfaces]
   local nets
+  recorded="$1"
   nets="$(ifconfig -lu | tr ' ' '\n' | grep -v '^lo0$' | paste -sd, -)"
   case "$nets" in "" | *,*,*,*,*,*,*,*,*) nets=all ;; esac
-  nets="${1:-$nets}"
+  nets="${2:-$nets}"
   # shellcheck disable=SC2024 # the files are the runner's own
-  sudo sh -c 'echo $$ > "$1"; exec tcpdump -i "pktap,$2" -k -n -l -U -s 1024' watch "$out/tcpdump.pid" "$nets" \
-    > "$out/network.txt" 2> "$out/network-errors.txt" &
+  sudo sh -c 'echo $$ > "$1"; exec tcpdump -i "pktap,$2" -k -n -l -U -s 1024 -B 16384' watch "$out/tcpdump.pid" "$nets" \
+    > "$out/$recorded.txt" 2> "$out/$recorded-errors.txt" &
   watch=$!
+}
+watch_starts() { # [the interfaces]
+  record_starts network "$@"
   # And every program there is, with what started it, so that a sender can be told whose it was.
   touch "$out/looking"
   while [ -e "$out/looking" ]; do
@@ -131,14 +137,21 @@ watch_starts() { # [the interfaces]
   sleep 3
 }
 watch_ends() {
-  local number
+  local number before=0 now
   rm -f "$out/looking"
   number="$(cat "$out/tcpdump.pid" 2> /dev/null)"
   [ -n "$watch" ] && [ -n "$number" ] || return 0
+  # What waits in the buffer is written first: until fewer than 50 lines come in a second.
+  for _ in $(seq 1 30); do
+    now="$(wc -l < "$out/$recorded.txt")"
+    [ $((now - before)) -lt 50 ] && break
+    before="$now"
+    sleep 1
+  done
   sudo kill -TERM "$number" 2> /dev/null
   # Its last words are what it lost. Whether it still runs cannot be asked: it is root's.
   for _ in $(seq 1 40); do
-    grep -q 'dropped by kernel' "$out/network-errors.txt" && break
+    grep -q 'dropped by kernel' "$out/$recorded-errors.txt" && break
     sleep 0.5
   done
   sudo kill -KILL "$number" 2> /dev/null
@@ -164,6 +177,27 @@ checked() {
   perl -MTime::HiRes=time -e 'printf "%.1f\n", time - shift' "$began" > "$out/$name-seconds.txt"
   largest < "$out/$name-trace.txt" > "$out/$name-sizes.txt"
 }
+
+echo "== a burst, of which tcpdump must lose nothing"
+record_starts burst
+sleep 3
+for port in 9001 9002 9003; do
+  burst "$burst_to" "$port" "$burst_packets" > /dev/null
+  sleep 2
+done
+watch_ends
+burst_found="$(burst_says "$out/burst.txt" "$out/burst-errors.txt")"
+if [ "$(burst_word "$out/burst.txt" "$out/burst-errors.txt")" != holds ]; then
+  {
+    echo "# The real Claude Code against the check (issue 507)"
+    printf '\nStopped before Claude Code was started: the recording of a made-up burst does not show that tcpdump loses nothing here.\n'
+    printf '\nThe burst: %s. Needed: %s packets in %s s, and 0 dropped.\n' "$burst_found" "$burst_least" "$burst_seconds"
+    printf '\nVerdict: **void**\n'
+  } > "$summary"
+  echo "::$stop::"
+  echo "the verdict: void, before Claude Code was started"
+  exit 1
+fi
 
 echo "== the watch, and what it must see"
 watch_starts
@@ -248,6 +282,7 @@ verdict="$(whole_word < "$out/judged.txt")"
   echo
   cat "$out/who-pays.md"
   echo
+  echo "The burst before it all, recorded apart: $burst_found."
   echo "The name looked up on purpose was seen $(of_claude "$out/network.txt" | grep -cF "$control_name") times."
   for name in contract contract-by-script; do
     echo "The largest sizes of requests, $name: $(paste -sd, "$out/$name-sizes.txt" | grep . || echo "not measured")."

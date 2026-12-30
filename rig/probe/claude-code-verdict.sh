@@ -55,6 +55,71 @@ control_name=on-purpose.example.com
 # towards HOST: what sends Claude Code there, with a proxy or without: which it uses is its own choice.
 towards() { echo "ANTHROPIC_BASE_URL=http://$1:9 HTTP_PROXY=http://$1:9 HTTPS_PROXY=http://$1:9"; }
 
+# Before the recording that is judged, one of its own shows that a flood does not make tcpdump lose any:
+# the run of 30 December 2026 lost 1059 packets when about 12200 came in half a second. Made-up bytes, to
+# a third address where nobody is. Of the 13000 sent, 12500 must be seen; tcpdump may lose none.
+burst_to=203.0.113.1
+# shellcheck disable=SC2034 # run-claude-code.sh sends them
+burst_packets=13000
+burst_least=12500
+burst_seconds=0.5
+
+# burst TO PORT COUNT: sends COUNT packets of 1400 made-up bytes as fast as it can, and says how many went.
+# They may not pass the first router. A full queue is waited for, but not for ever.
+burst() {
+  perl -MSocket -e '
+    my ($to, $port, $count) = @ARGV;
+    alarm 20;
+    socket(my $socket, PF_INET, SOCK_DGRAM, 0) or die "no socket: $!";
+    setsockopt($socket, IPPROTO_IP, IP_TTL, 1) or die "no limit: $!";
+    my $where = sockaddr_in($port, inet_aton($to));
+    my ($sent, $waits) = (0, 0);
+    while ($sent < $count && $waits < 20000) {
+      if (send($socket, "x" x 1400, 0, $where)) { $sent++ } else { $waits++; select(undef, undef, undef, 0.0002) }
+    }
+    print "$sent\n";' "$@"
+}
+# bursts FILE: "packets seconds interface" of each burst in tcpdump's text, one a port, the best first:
+# those that are large enough, and of them the fastest.
+bursts() {
+  [ -r "$1" ] || return 0
+  LC_ALL=C awk -v to="> $burst_to." -v least="$burst_least" '
+    (at = index($0, to)) && /^[0-9:.]+ \([^)]*, out[,)]/ && !/^[^ ]+ \(lo0,/ {
+      port = substr($0, at + length(to)); sub(/[^0-9].*/, "", port)
+      on = $2; gsub(/[(,]/, "", on)
+      split($1, clock, ":")
+      t = clock[1] * 3600 + clock[2] * 60 + clock[3]
+      way = port " " on
+      if (!(way in count)) first[way] = t
+      count[way]++
+      last[way] = t
+    }
+    END {
+      for (way in count) {
+        long = last[way] - first[way]
+        if (long < 0) long += 86400
+        split(way, part, " ")
+        printf "%d %d %.6f %s\n", (count[way] >= least), count[way], long, part[2]
+      }
+    }' "$1" | LC_ALL=C sort -k1,1nr -k3,3n | cut -d ' ' -f 2-
+}
+# burst_word FILE ERRORS: did a whole burst come through, fast enough, with nothing lost in all of the
+# recording? FILE and ERRORS as for network_word. There is no `broken`: a run without this says nothing.
+burst_word() {
+  if ! grep -q '^0 packets dropped by kernel' "$2" 2> /dev/null; then echo void; return; fi
+  received="$(sed -n 's/^\([0-9]*\) packets received by filter.*/\1/p' "$2")"
+  if [ "${received:-0}" -lt "$burst_least" ]; then echo void; return; fi
+  bursts "$1" | LC_ALL=C awk -v least="$burst_least" -v most="$burst_seconds" '
+    NR == 1 && $1 >= least && $2 <= most { good = 1 }
+    END { print good ? "holds" : "void" }'
+}
+# burst_says FILE ERRORS: the same in numbers, for the summary.
+burst_says() {
+  seen="$(bursts "$1" | LC_ALL=C awk 'NR == 1 { printf "%d packets in %.2f s on %s", $1, $2, $3 }')"
+  counts="$(grep -E '^[0-9]+ packets ' "$2" 2> /dev/null | paste -sd, - | sed 's/,/, /g')"
+  echo "${seen:-no burst was seen}; ${counts:-tcpdump said nothing}"
+}
+
 # Programs of macOS and of GitHub's runner that use the network by themselves, as tcpdump cuts
 # their names. One that is not here has to be excused by what the records say of it (`excuse`), or a
 # person has to look: it may be a program Claude Code started.
