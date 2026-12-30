@@ -861,7 +861,10 @@ GitHub's documentation; the Intel labels test another architecture than the one 
 requests an hour ran out with five threads each polling their checks, and `gh` failed for every
 session for most of an hour. Wait on checks with `gh pr checks <n> --watch --interval 120`, never
 a shorter interval and never a loop of `gh` calls; read the limit with `gh api rate_limit` when
-a call fails with 403.
+a call fails with 403. The watch alone does not say a pull request may merge: just after "Ready for
+review" the draft's grey gate stands until the new run registers, so the watch can end early with exit
+code 0. After it, run the `CI gate` bucket command (above, "A pull request in draft"): it must print
+`pass`, for the pull request's present head.
 
 **Merging a pull request that adds or changes a workflow file needs the `workflow` scope** on
 the `gh` token. Without it the merge is refused, first as "the base branch policy prohibits
