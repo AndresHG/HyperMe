@@ -11729,7 +11729,7 @@ meet_sign_gone() { meet_windows && ! meet_sign_row > /dev/null; }
 meet_card_on_screen() {
   meet_windows && awk -F'\t' -v pid="$pid" '$2 == pid && $4 == 25 && $5 == 1 && $8 >= 300 { found = 1 } END { exit !found }' "$work/panel/meet-windows.tsv"
 }
-meet_sign_read() { [ -n "${RIG_READER:-}" ] && "$RIG_READER" tree "$pid" --window "$MEET_SIGN" > "$work/panel/sign.jsonl" 2>&1; }
+meet_sign_read() { mkdir -p "$work/panel" && [ -n "${RIG_READER:-}" ] && "$RIG_READER" tree "$pid" --window "$MEET_SIGN" > "$work/panel/sign.jsonl" 2>&1; }
 # meet_sign_seconds: the time the sign says it has recorded for; nothing when it does not say so.
 meet_sign_seconds() {
   meet_sign_read || return 1
