@@ -397,12 +397,18 @@ rust_step "the version, a component, a comment and the build cache pass" "      
 fresh
 printf '    - uses: dtolnay/rust-toolchain@stable\n' >> "$work/root/.github/actions/swift-bubble/action.yml"
 fails "1336 AC-1 an action of this repository on stable" "swift-bubble/action.yml installs Rust with 'dtolnay/rust-toolchain@stable'"
-for file in rust-toolchain.toml rust-toolchain spikes/one/rust-toolchain.toml; do
+for file in rust-toolchain.toml rust-toolchain spikes/one/rust-toolchain.toml app/src-tauri/rust-toolchain.toml rig/probe/mic/rust-toolchain; do
   fresh
-  mkdir -p "$work/root/spikes/one"
+  mkdir -p "$work/root/$(dirname "$file")"
   : > "$work/root/$file"
   fails "1336 AC-1 a $file, which cargo would follow instead" "$file would choose the Rust version instead of the workflows"
 done
+fresh
+for dir in target/package/one app/web/node_modules/one .claude/worktrees/one; do
+  mkdir -p "$work/root/$dir"
+  : > "$work/root/$dir/rust-toolchain.toml"
+done
+if out=$(sh "$repo/scripts/ci-wiring.sh" --root "$work/root" 2>&1); then ok "1336 AC-1 build output, packages and other worktrees are not read"; else not_ok "1336 AC-1 build output, packages and other worktrees are not read: $out"; fi
 if awk '/package-ecosystem: github-actions/ { on = 1 } on' "$repo/.github/dependabot.yml" | grep -qF 'dependency-name: dtolnay/rust-toolchain'; then
   ok "1336 AC-2 Dependabot does not raise the version"
 else

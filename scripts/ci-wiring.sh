@@ -205,7 +205,11 @@ rust_gaps() {
       text = File.read(f, encoding: "UTF-8")
       walk.call(f.sub(%r{.*/\.github/(workflows|actions)/}, ""), YAML.respond_to?(:unsafe_load) ? YAML.unsafe_load(text) : YAML.load(text))
     end
-    Dir.glob(["#{root}/rust-toolchain{,.toml}", "#{root}/spikes/*/rust-toolchain{,.toml}"]).sort.each do |f|
+    # Anywhere, since cargo reads the nearest one; not in build output, packages or other worktrees.
+    require "find"
+    Find.find(root) do |f|
+      Find.prune if File.directory?(f) && %w[.git .claude target node_modules].include?(File.basename(f))
+      next unless %w[rust-toolchain rust-toolchain.toml].include?(File.basename(f))
       puts "#{f.sub("#{root}/", "")} would choose the Rust version instead of the workflows"
     end' "$root" "$rust"
 }
