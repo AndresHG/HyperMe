@@ -256,10 +256,10 @@ newest_traced() { [ -n "$(outcome_of_newest)" ]; }
 native_panel_window() { awk -F'\t' -v pid="$pid" '$2 == pid && $5 == 1 && $10 == "Quick panel" { print $1 }' "$1" 2> /dev/null | head -1; }
 # shellcheck disable=SC2329 # called by sheet_open
 native_panel_shown() { [ -n "$(rw list 2> /dev/null | awk -F'\t' -v pid="$pid" '$2 == pid && $5 == 1 && $10 == "Quick panel"')" ]; }
-# native_panel_gone: it is not on screen, and did not come or go as the list was read.
+# native_panel_gone: a list was read; it is not on screen, and did not come or go as that was read.
 native_panel_gone() {
   rw list > "$work/native-panel.tsv" 2> /dev/null
-  [ -z "$(native_panel_window "$work/native-panel.tsv")" ] && ! untold "$work/native-panel.tsv" "$pid" "Quick panel"
+  [ -s "$work/native-panel.tsv" ] && [ -z "$(native_panel_window "$work/native-panel.tsv")" ] && ! untold "$work/native-panel.tsv" "$pid" "Quick panel"
 }
 # shellcheck disable=SC2329 # called through until_n
 sheet_open() { [ "$(js pill "return !!document.getElementById('sheet')")" = true ] || native_panel_shown; }
@@ -1203,7 +1203,7 @@ hold_ms = 40000"; then
     i=$((i + 1))
     rw list > "$countdown/windows.tsv" 2> /dev/null
     if ! n=$("$dictation_drawn" "$countdown/windows.tsv" "$pid"); then
-      if [ "$look" = black ]; then printf '%s\t-\t-\t\n' "$(now_ms)" >> "$countdown/captures.tsv"; fi
+      if [ "$look" = black ] && pill_gone "$countdown/windows.tsv" "$pid"; then printf '%s\t-\t-\t\n' "$(now_ms)" >> "$countdown/captures.tsv"; fi
     elif screencapture -x -o -l "$n" "$countdown/$i.png" 2> /dev/null; then
       size=$(awk -F'\t' -v n="$n" '$1 == n { print $8 "\t" $9 }' "$countdown/windows.tsv")
       printf '%s\t%s\n' "$(now_ms)" "$size" >> "$countdown/captures.tsv"
@@ -3311,7 +3311,7 @@ pill_on() { rw list > "$1" 2> /dev/null; dictation_window "$1" "$pid" > /dev/nul
 # shellcheck disable=SC2329 # called through until_n
 pill_free() { pill_on "$1" && [ "$(frame_of "$1" "$pid" "Dictation pill" | cut -d' ' -f3)" = 140 ]; }
 # shellcheck disable=SC2329 # called through until_n
-pill_off() { ! pill_on "$1" && ! untold "$1" "$pid" "Dictation pill"; }
+pill_off() { rw list > "$1" 2> /dev/null; pill_gone "$1" "$pid"; }
 # hands_free <list>: a hands-free dictation, its pill in that list; ended by Escape without one.
 hands_free() {
   speak 80 2

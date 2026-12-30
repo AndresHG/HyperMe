@@ -3768,6 +3768,71 @@ expect 0 "#1364: and is not called behind Hyper" says_is "0 dictation pills on s
 status_is 1 "#1364: one that is going is not gone" changed good_held 'cp held.tsv after.tsv; came_or_went after.tsv "Dictation pill"' black held
 status_is 1 "#1364: a Hyper that came or went has no order either" changed good_held 'came_or_went held.tsv ""' black held
 status_is 1 "#1364: a second pill that came or went is red" changed good_held 'cp held.tsv t; came_or_went t "Dictation pill"; tail -1 t >> held.tsv; rm t' black held
+# What rig-live.sh itself writes and answers from such a list, by its own lines.
+live_line() { grep "^$1() {.*}\$" "$root/scripts/rig-live.sh"; }
+pill_list on.tsv 452 120 quick
+pill_list off.tsv - 0
+cp "$bp/on.tsv" "$bp/untold.tsv"
+came_or_went untold.tsv "Dictation pill"
+came_or_went untold.tsv "Quick panel"
+cp "$bp"/{on,off,untold}.tsv "$scratch"
+: > "$scratch/unread.tsv"
+# shellcheck disable=SC2016,SC2329 # the script's own text; what it calls
+moments_are() ( # <the sizes run 2d keeps> <list…>: its loop, over those lists
+  want=$1
+  shift
+  lists=("$@") countdown="$scratch/moments" look=black dictation_drawn=dictation_window pid=77 i=0 shots=() ends=$#
+  rm -rf "$countdown"
+  mkdir -p "$countdown"
+  : > "$countdown/captures.tsv"
+  echo 0 > "$countdown/turn"
+  now_ms() { cat "$countdown/turn"; }
+  rw() { local t; t=$(now_ms); echo $((t + 1)) > "$countdown/turn"; cat "$scratch/${lists[$t]}.tsv"; }
+  screencapture() { :; }
+  sleep() { :; }
+  loop=$(sed -n '/^  while \[ "\$(now_ms)" -lt "\$ends" \]; do$/,/^  done$/p' "$root/scripts/rig-live.sh")
+  [ -n "$loop" ] || { echo "no loop of run 2d"; return 1; }
+  eval "$loop"
+  kept=$(cut -f2 "$countdown/captures.tsv" | tr '\n' ' ')
+  [ "$kept" = "$want" ] || { echo "kept: $kept"; return 1; }
+)
+expect 0 "#1364: run 2d keeps the pill, and a moment without it" moments_are "120 - " on off
+expect 0 "#1364: a pill that came or went is no moment without it" moments_are "120 " on untold
+expect 0 "#1364: nor is a list that could not be read" moments_are "120 " on unread
+# shellcheck disable=SC2329 # called by the functions under test
+live_says() ( # <list> <function of rig-live.sh>, with no web sheet in the pill's page
+  work="$scratch/live-says" pid=77 list=$1
+  mkdir -p "$work"
+  rw() { cat "$scratch/$list.tsv"; }
+  js() { echo false; }
+  eval "$(from_live native_panel_gone; live_line native_panel_window; live_line sheet_closed; live_line pill_on; live_line pill_off)"
+  if [ "$2" = pill_off ]; then pill_off "$work/now.tsv"; else "$2"; fi
+)
+for f in pill_off native_panel_gone sheet_closed; do
+  expect 0 "#1364: $f: gone from the list is gone" live_says off "$f"
+  expect 1 "#1364: $f: on screen is not" live_says on "$f"
+  expect 1 "#1364: $f: come or gone as the list was read is not" live_says untold "$f"
+  expect 1 "#1364: $f: a list not read is not" live_says unread "$f"
+done
+hidden_is() ( # <what the meeting run keeps of Hyper> <list>
+  work="$scratch/hidden-is" pid=77
+  d=$work
+  rm -rf "$work"
+  mkdir -p "$work"
+  cp "$scratch/$2.tsv" "$work/windows.tsv"
+  branch=$(sed -n '/^    there=0$/,/echo hidden/p' "$root/scripts/rig-live.sh")
+  [ -n "$branch" ] || { echo "no lines on a hidden Hyper"; return 1; }
+  eval "$branch"
+  [ "$(cat "$d/hyper" 2> /dev/null)" = "$1" ]
+)
+grep -v '^41' "$scratch/off.tsv" > "$scratch/hyper-off.tsv"
+cp "$scratch/off.tsv" "$bp/hyper-untold.tsv"
+came_or_went hyper-untold.tsv ""
+cp "$bp/hyper-untold.tsv" "$scratch"
+expect 0 "#1364: a Hyper off the list is hidden" hidden_is hidden hyper-off
+expect 0 "#1364: one on screen is not" hidden_is "" off
+expect 0 "#1364: one that came or went is not" hidden_is "" hyper-untold
+expect 0 "#1364: nor one in a list not read" hidden_is "" unread
 status_is 1 "#1364: a words pill that came or went is red" changed good_held 'pill_list held.tsv 452 120 "39\t77\thyperme\t25\t1\t452\t640\t120\t32\tTauri App"; came_or_went held.tsv "Tauri App"' black held
 status_is 1 "1364 AC-2: no pill is red" changed good_held 'pill_list held.tsv - 0' black held
 status_is 1 "1364 AC-2: a pill of another width is red" changed good_held 'pill_list held.tsv 442 140' black held

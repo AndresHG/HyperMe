@@ -2375,6 +2375,9 @@ dictation_window() {
   [ -n "$found" ] && [ "$(echo "$found" | grep -c .)" -eq 1 ] || return 1
   echo "$found"
 }
+# pill_gone <windows> <pid>: a list was read and has no pill on screen, nor one that came or went as
+# it was read (`?`): not finding the pill's window is not enough to write that it is gone.
+pill_gone() { [ -s "$1" ] && ! awk -F'\t' -v pid="$2" '$2 == pid && $5 ~ /^[1?]$/ && $10 == "Dictation pill" { found = 1 } END { exit !found }' "$1"; }
 # frame_of <windows> <pid> <name>: that window's "x y w h" on screen; fails without it.
 frame_of() { awk -F'\t' -v pid="$2" -v name="$3" '$2 == pid && $5 == 1 && $10 == name { print $6, $7, $8, $9; found = 1; exit } END { exit !found }' "$1" 2> /dev/null; }
 # rows_beside_pill <windows> <pid>: Hyper's height, and the pill's top and bottom in it, in points.

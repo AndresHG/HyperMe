@@ -75,7 +75,6 @@ func merged(ordered: [[String: Any]], all: [[String: Any]]) -> [([String: Any], 
     }
     return told + others
 }
-// WINDOW-LIST end
 
 func list() {
     // Only the on-screen list comes front to back; `.optionAll` has no order, and read as one it said
@@ -102,6 +101,7 @@ func list() {
         print([String(number), String(pid), owner, String(layer), onScreen, String(x), String(y), String(w), String(h), name].joined(separator: "\t"))
     }
 }
+// WINDOW-LIST end
 
 func pointer() {
     guard let at = CGEvent(source: nil)?.location else { print("pointer unknown"); return }

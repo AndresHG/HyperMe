@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # #1364: the window list tool asks the window server twice, and a window that comes or goes between
 # the two answers gets no place in the order. This compiles only the lines between the WINDOW-LIST
-# marks of scripts/rig-windows.swift, with made-up windows, so it reads no screen and runs on any
-# Mac. Called by scripts/test-rig-guards.sh.
+# marks of scripts/rig-windows.swift, with a made-up window server in place of the real one, so it
+# reads no screen and runs on any Mac. Called by scripts/test-rig-guards.sh.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
 scratch=$(mktemp -d)
@@ -10,9 +10,12 @@ trap 'rm -rf "$scratch"' EXIT
 {
   echo 'import CoreGraphics'
   echo 'import Foundation'
-  sed -n '/^\/\/ WINDOW-LIST begin$/,/^\/\/ WINDOW-LIST end$/p' "${1:-$here/../../scripts/rig-windows.swift}"
+  sed -n '/^\/\/ WINDOW-LIST begin$/,/^\/\/ WINDOW-LIST end$/p' "${1:-$here/../../scripts/rig-windows.swift}" \
+    | sed 's/CGWindowListCopyWindowInfo/madeUpWindows/g'
 } > "$scratch/main.swift"
-grep -q '^func merged' "$scratch/main.swift" || { echo "no WINDOW-LIST lines in the window list tool" >&2; exit 1; }
+for name in merged list; do
+  grep -q "^func $name(" "$scratch/main.swift" || { echo "no $name() between the WINDOW-LIST marks" >&2; exit 1; }
+done
 cat >> "$scratch/main.swift" <<'SWIFT'
 func window(_ number: Int, _ on: Bool) -> [String: Any] {
     var one: [String: Any] = [kCGWindowNumber as String: number]
@@ -37,7 +40,15 @@ check("the pill came up between them: no order",
 check("a window hidden between them: no order",
       told([51, 41, 9], [(9, true), (51, false), (41, true)]), ["41 1", "9 1", "51 ?"])
 check("a window closed between them: no order", told([51, 41, 9], [(9, true), (41, true)]), ["41 1", "9 1", "51 ?"])
-exit(bad == 0 ? 0 : 1)
+if bad > 0 { exit(1) }
+// list() itself, as `rig-windows list` runs it: the pill came up between its two calls.
+func madeUpWindows(_ option: CGWindowListOption, _ relative: CGWindowID) -> CFArray? {
+    (option.contains(.optionOnScreenOnly) ? [window(41, true), window(9, true)]
+        : [window(9, true), window(51, true), window(30, false), window(41, true)]) as CFArray
+}
+list()
 SWIFT
 swiftc "$scratch/main.swift" -o "$scratch/list"
-"$scratch/list"
+got=$("$scratch/list") || { echo "$got"; exit 1; }
+got=$(cut -f1,5 <<< "$got" | tr '\t\n' ' ,')
+[ "$got" = "41 1,9 1,51 ?,30 0," ] || { echo "wrong: list printed $got"; exit 1; }
