@@ -13,9 +13,9 @@ on:
   workflow_dispatch:
     inputs:
       part:
-        description: "Which probe to run: slice 5's, the meetings', let-go.yml's check and a downloaded program, or the real Claude Code against the contract check (both issue 507)"
+        description: "Which probe to run: slice 5's, the meetings', let-go.yml's check and a downloaded program, the real Claude Code against the contract check, or only the made-up burst before it (all issue 507)"
         type: choice
-        options: [app, meetings, let-go, claude-code]
+        options: [app, meetings, let-go, claude-code, burst]
         default: app
 
 permissions:
@@ -146,6 +146,17 @@ jobs:
           name: rig-probe-claude-code
           path: ${{ runner.temp }}/claude-code/public/
           retention-days: 7
+
+  # Issue 507: only the burst that comes before the real Claude Code, recorded and judged in the same way. Its
+  # numbers go to the log and the run's page; nothing is uploaded.
+  burst:
+    name: Probe the made-up burst (macos-26)
+    if: inputs.part == 'burst'
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash rig/probe/run-burst.sh "$RUNNER_TEMP/burst"
 
   permissions:
     name: Probe permissions (macos-26)

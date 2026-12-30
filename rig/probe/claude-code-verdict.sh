@@ -57,27 +57,42 @@ towards() { echo "ANTHROPIC_BASE_URL=http://$1:9 HTTP_PROXY=http://$1:9 HTTPS_PR
 
 # Before the recording that is judged, one of its own shows that a flood does not make tcpdump lose any:
 # the run of 30 December 2026 lost 1059 packets when about 12200 came in half a second. Made-up bytes, to
-# a third address where nobody is. Of the 13000 sent, 12500 must be seen; tcpdump may lose none.
+# a third address where nobody is. Of the 13000 sent, 12500 must be seen; tcpdump may lose none. Its buffer
+# holds them all: 13000 of at most 1100 bytes are 14.3 MB, and -B 16384 (KiB) is 16.8 MB.
 burst_to=203.0.113.1
-# shellcheck disable=SC2034 # run-claude-code.sh sends them
+# shellcheck disable=SC2034 # record-lib.sh sends them
 burst_packets=13000
 burst_least=12500
 burst_seconds=0.5
 
-# burst TO PORT COUNT: sends COUNT packets of 1400 made-up bytes as fast as it can, and says how many went.
+# burst TO PORT COUNT: two senders at once, each with a socket of its own, send COUNT packets of 1400 made-up
+# bytes between them as fast as they can. Says how many went, and fails when that is not all of them: also
+# when the second one, which is waited for, ended early. One alone needed 0.54 s for the 13000 on GitHub's
+# Mac (run 52722263988). More than 13000 would only take longer: a burst is timed from its first packet to its last.
 # They may not pass the first router. A full queue is waited for, but not for ever.
 burst() {
   perl -MSocket -e '
     my ($to, $port, $count) = @ARGV;
-    alarm 20;
-    socket(my $socket, PF_INET, SOCK_DGRAM, 0) or die "no socket: $!";
-    setsockopt($socket, IPPROTO_IP, IP_TTL, 1) or die "no limit: $!";
-    my $where = sockaddr_in($port, inet_aton($to));
-    my ($sent, $waits) = (0, 0);
-    while ($sent < $count && $waits < 20000) {
-      if (send($socket, "x" x 1400, 0, $where)) { $sent++ } else { $waits++; select(undef, undef, undef, 0.0002) }
+    sub sends {
+      my $count = shift;
+      alarm 20;
+      socket(my $socket, PF_INET, SOCK_DGRAM, 0) or warn("no socket: $!\n"), return 0;
+      setsockopt($socket, IPPROTO_IP, IP_TTL, 1) or warn("no limit: $!\n"), return 0;
+      my $where = sockaddr_in($port, inet_aton($to));
+      my ($sent, $waits) = (0, 0);
+      while ($sent < $count && $waits < 20000) {
+        if (send($socket, "x" x 1400, 0, $where)) { $sent++ } else { $waits++; select(undef, undef, undef, 0.0002) }
+      }
+      return $sent;
     }
-    print "$sent\n";' "$@"
+    my $half = int($count / 2);
+    my $second = open(my $says, "-|") // die "no second sender: $!\n";
+    if (!$second) { print sends($half), "\n"; exit }
+    my $sent = sends($count - $half);
+    $sent += <$says> // 0;
+    my $ended = close($says);
+    print "$sent\n";
+    exit($ended && $sent == $count ? 0 : 1);' "$@"
 }
 # bursts FILE: "packets seconds interface" of each burst in tcpdump's text, one a port, the best first:
 # those that are large enough, and of them the fastest.
