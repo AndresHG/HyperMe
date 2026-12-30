@@ -40,10 +40,10 @@ SIZE = round(lost.PIECE_S * RATE)
 MOST_S = lost.MOST_MS / 1000
 TAU = 2 * math.pi
 # HyperMe holds back the microphone's last 200 ms (LEAD in meeting_capture/dictating.rs), and Stop drops them, so the
-# user's file is that much shorter. Each file may be 50 ms off its place.
-LEAD_S, APART_S = 0.2, 0.1
-# From the last sound to the file closed, while macOS lets go of the streams, and by how much the clocks may differ.
-CLOSING_S = 3
+# user's file is that much shorter. Each file may be 50 ms off its place, and their clocks go apart by some more.
+LEAD_S, APART_S = 0.2, 0.15
+# From the last sound to the file closed: Stop closes the files without waiting for macOS to let go of the streams.
+CLOSING_S = 1
 # How far the call's file may move against the clock on the way: 50 ms on each side of its place.
 MOVED_S = 0.1
 # The least time cut out that counts, as in the app's rule for a break; and how well two readings of the pitch agree.
@@ -86,6 +86,7 @@ class Tone:
         if len(self.made) < 2:
             raise NotMeasured("the tone's program did not say what it made")
         self.hz, self.rise = head[0]["from"], head[0]["rise"]
+        self.changed = [r["t"] + head[0]["zero"] + shift for r in said if r["ev"] == "restarted"]
         # The tone's own second at a second of the file is that less this, while it never stands still.
         self.late = statistics.median(at - own for at, own in self.made)
         # How much faster than the clock it plays: two clocks are never the same.
@@ -185,7 +186,18 @@ def judged(samples, tone, first, last, out, found):
     def good(h):
         return h and THERE * usual <= abs(h[0]) <= usual / THERE and h[1] < strange
 
-    away, hidden, i = [], [], 0
+    away, hidden = [], []
+    # What a hole leaves of a piece is judged by the piece's length of sound on that side of it. Between two holes there
+    # is always as much (CRUMB_S), and what does not show the tone is missing.
+    for a, b in out:
+        for edge, side in ((a, -1), (b, 1)):
+            i = round(edge * RATE)
+            begins = i - SIZE if side < 0 else i
+            piece = samples[max(begins, round(first * RATE)):min(begins + SIZE, round(last * RATE))]
+            rest = i % SIZE if side < 0 else -i % SIZE
+            if rest and len(piece) >= lost.CUT_S * RATE and not good(wave_in(piece, tone.pitch(edge))):
+                away.append((edge - rest / RATE, edge) if side < 0 else (edge, edge + rest / RATE))
+    i = 0
     while i < len(heard):
         if heard[i] is None or good(heard[i]):
             i += 1
@@ -298,6 +310,8 @@ def judge(them, me, started, closed, tone_log, app_log, clock, app_clock, minute
     first = out[0][1] if out and out[0][0] == 0 else 0.0
     last = min(end, tone.made[-1][0])
     found["heard"] = {"from": round(first, 2), "to": round(last, 2)}
+    if any(at < end for at in tone.changed):
+        why.append("the Mac's output changed, and the tone ended there")
     if tone.made[0][0] > 0:
         why.append("the tone began after the recording")
     elif first > lost.START_S:

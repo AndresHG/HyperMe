@@ -1,7 +1,7 @@
 // Issue 1630: the quiet tone of the sitting's 20 minutes. Its pitch rises slowly, so any piece of a recording of it says
 // which moment it is (rig/live/candidate.py). Started by rig/live/candidate-tone.sh. It has no microphone and no recording.
 //   Tone look LOG    says whether the output is the Mac's own speakers, and starts nothing
-//   Tone play LOG    plays until it is ended, its parent has gone, or 1700 s
+//   Tone play LOG    plays until it is ended, its parent has gone, the output changes, or 1700 s
 import AVFoundation
 import CoreAudio
 import Foundation
@@ -52,7 +52,8 @@ let tone = AVAudioSourceNode(format: format) { _, _, count, list in
 func end() -> Never { engine.stop(); say("end"); exit(0) }
 engine.attach(tone); engine.connect(tone, to: engine.mainMixerNode, format: format)
 NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { _ in
-    say("restarted"); try? engine.start()
+    // Never again on another output: it would play on headphones, or on the speakers of a screen.
+    say("restarted"); end()
 }
 do { try engine.start() } catch { say("not_measured", ["why": "the tone did not start"]); exit(3) }
 say("tone", ["zero": Double(begun) / 1e9, "from": from, "rise": rise])

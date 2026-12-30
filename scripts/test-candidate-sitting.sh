@@ -20,7 +20,8 @@ def spans(name): return [tuple(map(float, x.split("-"))) for x in env(name, "").
 rate, secs = 16000, float(env("SECS", 60))
 random.seed(1)
 holes, loud, faint, noise = spans("HOLES"), spans("LOUD"), spans("FAINT"), spans("NOISE")
-other = spans("OTHER")
+# TORN: noise, with 6 ms of zeros every 57.
+other, torn = spans("OTHER"), spans("TORN")
 # <at>:<seconds> cut out, and nothing put in its place; <at>:-<seconds> comes twice.
 cuts = [tuple(map(float, x.split(":"))) for x in env("CUTS", "").split()]
 def turns(own): return 400 * own + .3 * own * own
@@ -31,11 +32,11 @@ begun = float(env("TONE_BEGINS", -5))
 def own(t): return (t - begun - sum(max(0, min(b, t) - a) for a, b in still)) * (1 + float(env("FAST", 0)))
 def them(i):
     t = i / rate
-    if within(holes, t): return 0
+    if within(holes, t) or (within(torn, t) and t % .057 < .006): return 0
     s = 328 * math.sin(2 * math.pi * (turns(own(t + sum(c for at, c in cuts if t >= at))) % 1))
     if within(other, t): s = 328 * math.sin(2 * math.pi * 1000 * t)
     if within(faint, t): s = random.choice((-2, 1, 2))
-    if within(noise, t): s = random.uniform(-900, 900)
+    if within(noise + torn, t): s = random.uniform(-900, 900)
     if within(loud, t): s += 9000 * math.sin(2 * math.pi * 1000 * t)
     return round(s) or (1 if within(faint, t) else 0)
 mine, every = spans("ME_HOLES"), float(env("ME_EVERY", 0))
@@ -49,6 +50,7 @@ with open(f"{d}/tone.jsonl", "w") as f:
     f.write(json.dumps({"ev": "tone", "t": .1, "zero": 100.0 + begun, "from": 400.0, "rise": .6}) + "\n")
     for n in range(1, int(stop - begun)):
         f.write(json.dumps({"ev": "made", "t": n, "frames": round(own(begun + n) * 48000)}) + "\n")
+    if env("RESTARTED"): f.write(json.dumps({"ev": "restarted", "t": float(env("RESTARTED")) - begun}) + "\n")
 # HyperMe's clock is at 7100 when the meeting begins.
 with open(f"{d}/warnings.log", "w") as f:
     f.write("900000\tWARN\thyperme::x\tmeetings: the red sign is not on the screen; red icon: true\n")
@@ -113,7 +115,9 @@ says '(.call | length) == 1 and (.wrong | length) >= 1' "  each says it"
 reads "NOT WHOLE" "5 s cut out of the call, with another end put on" CUTS=20:5
 reads "NOT WHOLE" "2 s of the call that come twice" CUTS=20:-2
 reads "NOT WHOLE" "a hole that is filled with too little" HOLES=20-20.08 CUTS=20.08:0.05
-reads "NOT WHOLE" "files that end 5 s before the clock" CLOSED=1065.2
+reads "NOT WHOLE" "files that end 2.9 s before the clock" CLOSED=1062.9
+reads "NOT WHOLE" "files that end 1.1 s before the clock" CLOSED=1061.1
+reads WHOLE "files that end 0.9 s before the clock" CLOSED=1060.9
 reads "NOT MEASURED" "breaks over 1 % in all" "HOLES=10-10.09 15-15.09 20-20.09 25-25.09 30-30.09 35-35.09 40-40.09"
 reads REPAIRED "a death that HyperMe repaired" HOLES=20-20.5 SWAPS=20:27:20.4
 says '.repaired == [[20.0, 20.5]] and (.lines | length) == 1 and .missing.of_it_repaired == 0.5' "  told, with its line and how much was lost"
@@ -132,10 +136,16 @@ reads "NOT WHOLE" "a stretch that is not zeros and has no tone" FAINT=20-21
 reads "NOT WHOLE" "another tone in the tone's place for 5 s" OTHER=20-25
 reads "NOT WHOLE" "a loud tone in the tone's place for 5 s" OTHER=20-25 LOUD=20-25
 reads "NOT WHOLE" "a noise in the tone's place for 5 s" NOISE=20-25
+reads "NOT WHOLE" "a noise for 8 s, torn by zeros in every piece" TORN=20-28
+reads "NOT WHOLE" "a noise for 0.3 s, torn in the same way" TORN=20-20.3
+reads WHOLE "two breaks off the pieces' edges" "HOLES=20.013-20.108 30.047-30.142"
+says '.small.ms >= 189 and .small.ms <= 192' "  are no longer than they are"
 reads "NOT WHOLE" "another tone in the tone's place for 0.3 s" OTHER=20-20.3
 reads "NOT MEASURED" "a hole that the tone's own program made" HOLES=20-20.5 TONE_STILL=20-20.5
 reads "NOT WHOLE" "another hole is not the tone's for that" "HOLES=20-20.5 40-40.5" TONE_STILL=20-20.5
 reads "NOT MEASURED" "a tone that ended early" TONE_ENDS=40
+reads "NOT MEASURED" "an output changed on the way" RESTARTED=30
+reads WHOLE "an output changed after the recording" RESTARTED=65
 reads "NOT MEASURED" "no count of the tone" -- ': > tone.jsonl'
 reads WHOLE "a loud sound of the Mac beside the tone" LOUD=20-24
 says '.other_sound > 3.8 and .other_sound < 4.2 and .missing.seconds == 0' "  told, and nothing is missing under it"
@@ -149,11 +159,11 @@ reads WHOLE "the user's side with one break of 90 ms" ME_HOLES=20-20.09
 says '.me_zeros.count == 1 and .me_zeros.ms == 90' "  told"
 reads WHOLE "the user's side that begins after 1 s" ME_HOLES=0-1
 reads "NOT WHOLE" "a user's side that never was" ME_HOLES=0-60
-# HyperMe holds back the microphone's last 200 ms, so 0.2 s less is as it should be, 0.1 s either way.
-reads WHOLE "the user's file 0.11 s shorter" ME_LESS=0.11
-reads WHOLE "the user's file 0.29 s shorter" ME_LESS=0.29
-reads "NOT WHOLE" "the user's file 0.09 s shorter" ME_LESS=0.09
-reads "NOT WHOLE" "the user's file 0.31 s shorter" ME_LESS=0.31
+# HyperMe holds back the microphone's last 200 ms, so 0.2 s less is as it should be, 0.15 s either way.
+reads WHOLE "the user's file 0.06 s shorter" ME_LESS=0.06
+reads WHOLE "the user's file 0.34 s shorter" ME_LESS=0.34
+reads "NOT WHOLE" "the user's file 0.04 s shorter" ME_LESS=0.04
+reads "NOT WHOLE" "the user's file 0.36 s shorter" ME_LESS=0.36
 reads "NOT WHOLE" "the user's file 0.2 s longer" ME_LESS=-0.2
 reads "NOT MEASURED" "both files cut at one place" ME_LESS=0 CLOSED=1090
 reads "NOT WHOLE" "a second without the sign" SIGN=30
