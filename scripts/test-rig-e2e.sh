@@ -2488,12 +2488,21 @@ wavs() { # <seconds of me> <seconds of them>
   head -c $(($1 * 32000 + 44)) /dev/zero > "$(meet_folder m1)/me.wav"
   head -c $(($2 * 32000 + 44)) /dev/zero > "$(meet_folder m1)/them.wav"
 }
+# Run 52734418370: `meetdisk` is the first start of its part, so no test before had made the folder that
+# the sign is read into, and the reader never ran.
+said=$(
+  setup sign > /dev/null
+  RIG_READER=reader
+  reader() { echo '{"label":"Recording. 0:07"}'; }
+  meet_sign_read
+  cat "$work/panel/sign.jsonl"
+)
+if [ "$said" = '{"label":"Recording. 0:07"}' ]; then pass "AC-36: the sign is read in a run's empty folder"; else fail "AC-36: the sign is read in a run's empty folder (got: '$said')"; fi
 side_lost() { # <app>
   (
     app=$1
     setup "lost-$1" > /dev/null
     own_clock
-    mkdir -p "$work/panel"
     : > "$work/gaps"
     : > "$work/text"
     RIG_READER=reader
