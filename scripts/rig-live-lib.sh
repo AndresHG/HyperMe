@@ -811,11 +811,12 @@ key_filter_verdict() {
   [ -r "$1" ] || { echo "#1559: the key filter's rounds were not made"; return 1; }
   awk -F'\t' '
     function arrival(   s) {
-      if ($6 == "never") s = ": never came in 3 s"
+      if ($6 == "never") s = "neither reported by the filter nor seen behind it in 3 s"
       else if ($6 == "filter" || $6 == "behind") {
-        s = sprintf(": came %s %s", $7 > 300 ? $7 " ms late," : "in " $7 " ms,", $6 == "filter" ? "taken by the filter" : "behind the filters")
+        s = sprintf("came %s ms after its post, %s", $7, $6 == "filter" ? "taken by the filter" : "behind the filters")
         if ($8 > 300 && $7 <= 300) s = s ", its report read at " $8 " ms"
       }
+      if (s != "") s = ": " ($1 == "again" ? "its second press " : "") s
       return s ($9 == "yes" ? "; the helper may have dropped the filter" : "")
     }
     NR == 1 || NF < 3 { next }
