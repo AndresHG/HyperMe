@@ -69,4 +69,79 @@ for of in post_letter ax_letter tap_letter mic_letter; do
   letter '?' "an empty answer ($of)" "$of" "" "$work/typed"
 done
 letter '?' "half an answer" mic_letter '{"error":' "$work/typed"
+
+# The windows of macOS (AC-88): nobody closes one, so a case that one stood over says nothing.
+said() { # want why got
+  if [ "$3" = "$1" ]; then echo "ok $2"; else
+    echo "not ok $2 (wanted '$1', got '$3')"
+    failures=$((failures + 1))
+  fi
+}
+row() { printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' 9 700 "$@"; } # owner layer on-screen x y w h name
+row Finder 0 1 0 0 1024 768 "" > "$work/clear"
+# As it stood in run 52606463851: beside the button and the field.
+{ row universalAccessAuthWarn 8 1 281 155 461 181 ""; cat "$work/clear"; } > "$work/beside"
+{ row UserNotificationCenter 8 1 250 200 260 300 ""; cat "$work/clear"; } > "$work/over"
+{ row UserNotificationCenter 8 0 250 200 260 300 ""; cat "$work/clear"; } > "$work/hidden"
+: > "$work/unread"
+said none "no window of macOS" "$(macos_windows "$work/clear")"
+said "universalAccessAuthWarn at 281,155,461,181" "a window of macOS is named, with its place" "$(macos_windows "$work/beside")"
+said none "a window that is not on the screen does not stand there" "$(macos_windows "$work/hidden")"
+said "not known" "an empty list of windows says nothing" "$(macos_windows "$work/unread")"
+said "not known" "no list of windows says nothing" "$(macos_windows "$work/nothing")"
+
+case_of() { # app windows-before-the-clicks typed(yes|no): a case where every step answered
+  folder="$work/case"
+  rm -rf "$folder"
+  mkdir "$folder"
+  echo "ready pid=1 window=2 button=240,326,120,32 field=240,390,320,28" > "$folder/fixture.log"
+  [ "$3" = no ] || echo click >> "$folder/fixture.log"
+  [ "$2" = none ] || cp "$work/$2" "$folder/post-windows.txt"
+  for part in post ax tap mic; do echo '{"started":true,"app_trusted":true}' > "$folder/$part-app.json"; done
+  echo '{"sent_clicks":2}' > "$folder/post.json"
+  echo '{"ax_trusted":false,"focused_element_error":-25211}' > "$folder/ax.json"
+  echo '{"created":true,"enabled":false,"received":0}' > "$folder/tap.json"
+  : > "$folder/mic-began"
+  echo '{"started":true,"app_trusted":true,"waited":true}' > "$folder/mic-app.json"
+  case_letters "$folder" "$1"
+}
+said - "with nothing over the test window, no key arrived" "$(case_of Granted clear no)"
+said - "a window beside the test window blocks nothing" "$(case_of Granted beside no)"
+said '?' "a window of macOS over the test window: not measured" "$(case_of Granted over no)"
+said p "a key that arrived was not blocked" "$(case_of Granted over yes)"
+said '?' "no list of windows and no key: not measured" "$(case_of Granted none no)"
+said '?' "an unreadable list of windows and no key: not measured" "$(case_of Granted unread no)"
+case_of Granted clear no > /dev/null
+echo '{"started":true,"app_trusted":false}' > "$work/case/tap-app.json"
+said '?' "the app that has the permissions had lost them" "$(case_letters "$work/case" Granted)"
+said - "the app without them never had them" "$(case_letters "$work/case" Ungranted)"
+rm "$work/case/ax-app.json"
+said '?' "a program that did not start" "$(case_letters "$work/case" Ungranted)"
+case_of Granted clear no > /dev/null
+echo active > "$work/case/fixture.log"
+said '?' "a test window that never came up" "$(case_letters "$work/case" Granted)"
+
+# run-children.sh, read and not run.
+here="$(cd "$(dirname "$0")" && pwd)"
+script="$here/run-children.sh"
+# closes FILE...: the lines that could close, end or answer something that is not the script's own:
+# two services of macOS that start again by themselves, and its own test window.
+# shellcheck disable=SC2016 # the text of the script, not this shell's
+closes() {
+  grep -nE 'killall|pkill|kill |osascript|AXPress|CGEvent|cliclick|probe" prompt|UserNotificationCenter|CoreServicesUIAgent|universalAccessAuthWarn' "$@" |
+    grep -vE '^[0-9]+:(sudo killall coreaudiod|sudo killall tccd \|\| true|( *)\[ -n "\$fixture_pid" \] && kill "\$fixture_pid" 2> /dev/null)$'
+}
+said "" "run-children.sh closes and answers no window of macOS" "$(closes "$script")"
+said "" "let-go.yml closes and answers none, and does not ask for the part that does" \
+  "$(closes "$here/../../.github/workflows/let-go.yml" || true; grep -n 'run-children.sh.* marked' "$here/../../.github/workflows/let-go.yml")"
+# The microphone's questions stay on the screen, so no click of any case comes after the first.
+order=$(
+  eval "$(sed -n '/^every_case()/,/^}/p' "$script")"
+  # shellcheck disable=SC2329 # every_case calls them
+  begin_case() { printf 'begin '; }
+  # shellcheck disable=SC2329
+  step() { printf '%s ' "$4"; }
+  every_case "Granted plain" "Granted plain again" 2>&1
+)
+said "begin post ax tap begin post ax tap mic mic " "the microphone comes after every click and key" "$order"
 [ "$failures" -eq 0 ]

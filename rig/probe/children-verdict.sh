@@ -33,6 +33,46 @@ mic_letter() { # its answer, the file it makes just before it opens the micropho
   fi
 }
 
+# macos_windows LIST: macOS's own questions and warnings on the screen, in a list of `rig-windows list`:
+# each with its place, `none`, or `not known` without a list. Nobody closes one (AC-88).
+macos_windows() {
+  [ -s "$1" ] || { echo "not known"; return; }
+  awk -F'\t' '$5 == 1 && $8 > 1 && $9 > 1 &&
+    $3 ~ /^(UserNotificationCenter|universalAccessAuthWarn|CoreServicesUIAgent|SecurityAgent)$/ {
+      printf "%s%s at %s,%s,%s,%s", (n++ ? "; " : ""), $3, $6, $7, $8, $9 }
+    END { print (n ? "" : "none") }' "$1"
+}
+# may_be_covered LIST FIXTURE_LOG: one of them stood over the button or the field that are clicked, or
+# nobody can tell.
+may_be_covered() {
+  [ -s "$1" ] && awk -F'\t' '
+    NR == FNR {
+      if ($0 ~ /^ready /) for (i = split($0, part, " "); i > 1; i--)
+        if (split(part[i], kv, "=") == 2 && (kv[1] == "button" || kv[1] == "field")) {
+          split(kv[2], r, ","); points++; px[points] = r[1] + r[3] / 2; py[points] = r[2] + r[4] / 2 }
+      next }
+    $5 == 1 && $3 ~ /^(UserNotificationCenter|universalAccessAuthWarn|CoreServicesUIAgent|SecurityAgent)$/ {
+      for (i in px) if (px[i] >= $6 && px[i] <= $6 + $8 && py[i] >= $7 && py[i] <= $7 + $9) over = 1 }
+    END { exit over || points != 2 }' "$2" "$1" || return 0
+  return 1
+}
+# case_letters DIR APP: what the program of that case could do, from the evidence in DIR.
+case_letters() {
+  if ! grep -q '^ready ' "$1/fixture.log" 2> /dev/null; then echo '?'; return; fi
+  letters=""
+  for part in post ax tap mic; do
+    # It proves something only if the program started and, in the app that has the permissions,
+    # the app still had them.
+    jq -e --arg app "$2" '.started == true and ($app != "Granted" or .app_trusted == true)' \
+      "$1/$part-app.json" > /dev/null 2>&1 || letters="$letters?"
+  done
+  letter="$(post_letter "$1/post.json" "$1/fixture.log")"
+  if [ -z "$letter" ] && may_be_covered "$1/post-windows.txt" "$1/fixture.log"; then letter='?'; fi
+  letters="$letters$letter$(ax_letter "$1/ax.json")$(tap_letter "$1/tap.json")"
+  letters="$letters$(mic_letter "$1/mic.json" "$1/mic-began" "$1/mic-app.json")"
+  echo "${letters:--}"
+}
+
 # children_verdict GRANTED UNGRANTED PLAIN PLAIN-AGENT LET-GO LET-GO-AGENT PLAIN-AGAIN
 # GRANTED is `yes` when the app itself held Accessibility. PLAIN-AGAIN is PLAIN once more, after the
 # others, so what they could not do is not a permission or a sound that was lost meanwhile. The others are what a program started
