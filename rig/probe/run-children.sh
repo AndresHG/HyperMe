@@ -15,7 +15,8 @@
 # ordinary start passes the permissions on, so the check could have failed, and the runner's does
 # not. What the user would see is recorded beside it: a prompt, and a project's own folder.
 #
-# macOS's questions and warnings stay where they are: nothing here closes, answers or hides one. Each
+# macOS's questions and warnings stay where they are: without `marked`, which let-go.yml never asks for
+# and which does press and close macOS's own, nothing here closes, answers or hides one. Each
 # case's click, reading and keys come before any case's microphone, whose questions stay on the screen;
 # a case with one over its test window is not measured, which is red, and the summary names what stood.
 set -uo pipefail
