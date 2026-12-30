@@ -88,6 +88,10 @@ const SHORTEST_COUNTED: Duration = Duration::from_secs(30);
 /// microphone hands its sound over a little after it was said, and not evenly.
 const TAP_SLACK: Duration = Duration::from_millis(200);
 
+/// A key event's stamp this old when it is read is taken to be on another clock: no time rather
+/// than a wrong one. Another clock is off by the Mac's uptime or its sleep, so by far more.
+pub const OLDEST_STAMP: Duration = Duration::from_secs(5);
+
 /// How long the audio that waits may take to go out: after the release, on top of the length
 /// recorded (#1481), where it covers opening the session too, up to 35 s and as much for the
 /// fallback; on a Retry, on top of twice the length and from the open session (#1511).
@@ -140,14 +144,18 @@ enum Hold {
 pub enum Event {
     /// The dictation hotkey went down.
     KeyDown,
-    /// The dictation hotkey went up.
+    /// The dictation hotkey went up, at a time nobody took (the ask box's microphone): now.
     KeyUp,
+    /// The dictation hotkey went up, and when (R-5): by the system's own stamp, or when the listener
+    /// read it if it has none to believe. That can only be late, which keeps a dictation.
+    KeyUpAt(std::time::Instant),
     /// The optional command key went down (spec 27, R-1, R-26): a dictation like `KeyDown`'s,
-    /// routed as a command without the name. Its key-up is a plain `KeyUp`.
+    /// routed as a command without the name. Its key-up is the dictation key's.
     CommandKeyDown,
     /// When the key of the key-down just sent was pressed, by the system's own stamp on it
-    /// (#1224 AC-10). Sent after that key-down, so the microphone never waits for it; it only
-    /// labels the trace. A start with no key (the ask box's microphone) sends none.
+    /// (#1224 AC-10). Sent after that key-down, so the microphone never waits for it; it
+    /// labels the trace and can only make a hold longer (R-5). A start with no key (the ask box's
+    /// microphone) sends none.
     PressedAt(std::time::Instant),
     /// Esc, or the pill's ✕: cancel (R-6).
     Esc,
@@ -617,9 +625,12 @@ where
                 Event::Retry(None) => self.retry(&mut events).await,
                 Event::Undo(id) => self.undo(id, &mut events).await,
                 Event::Retry(Some(id)) => self.retry_by_id(id, &mut events).await,
-                Event::KeyUp | Event::PressedAt(_) | Event::Esc | Event::Stop | Event::Audio(_) => {
-                    continue;
-                }
+                Event::KeyUp
+                | Event::KeyUpAt(_)
+                | Event::PressedAt(_)
+                | Event::Esc
+                | Event::Stop
+                | Event::Audio(_) => continue,
             };
             let _ = self.status.send(Status::Idle);
             if flow == Flow::Closed {
@@ -829,6 +840,8 @@ where
         // Spec 235, R-1: the audio's length, counted here so it is known without a history.
         let mut samples: u64 = 0;
         let mut hold = Hold::Held;
+        // When the key went down: earlier than `start` on a Mac out of breath.
+        let mut pressed = start;
         // #1485: the microphone is stopped, and the sound and keys that waited are being taken.
         let mut over = false;
         // Why the speech session failed, told once that sound is kept.
@@ -900,18 +913,26 @@ where
                     }
                     // R-5: a tap waits for a second key-down that locks recording (#167
                     // AC-1); without one it is cancelled when the window ends (AC-2).
-                    Some(Event::KeyUp) => match hold {
-                        Hold::Held if start.elapsed() < settings.min_hold => {
-                            let sound = (settings.double_tap + TAP_SLACK).as_millis() as u64
-                                * u64::from(CAPTURE_RATE)
-                                / 1000;
-                            hold =
-                                Hold::Tapped(Instant::now() + settings.double_tap, samples + sound);
+                    // Both count from when the key went up, not from now: this loop may read it late.
+                    Some(event @ (Event::KeyUp | Event::KeyUpAt(_))) => {
+                        let up = match event {
+                            Event::KeyUpAt(at) => Instant::from_std(at),
+                            _ => Instant::now(),
+                        };
+                        match hold {
+                            Hold::Held
+                                if up.saturating_duration_since(pressed) < settings.min_hold =>
+                            {
+                                let sound = (settings.double_tap + TAP_SLACK).as_millis() as u64
+                                    * u64::from(CAPTURE_RATE)
+                                    / 1000;
+                                hold = Hold::Tapped(up + settings.double_tap, samples + sound);
+                            }
+                            Hold::Held => break,
+                            // AC-3: the key is not held in hands-free.
+                            Hold::Tapped(..) | Hold::Locked => {}
                         }
-                        Hold::Held => break,
-                        // AC-3: the key is not held in hands-free.
-                        Hold::Tapped(..) | Hold::Locked => {}
-                    },
+                    }
                     Some(Event::KeyDown | Event::CommandKeyDown) => match hold {
                         Hold::Tapped(..) => {
                             hold = Hold::Locked;
@@ -925,6 +946,9 @@ where
                     Some(Event::PressedAt(at)) => {
                         if let Some(wait) = start.into_std().checked_duration_since(at) {
                             trace.press_wait(wait);
+                            if wait < OLDEST_STAMP {
+                                pressed = Instant::from_std(at);
+                            }
                         }
                     }
                     // AC-4, AC-7.
@@ -1914,6 +1938,7 @@ async fn wait<T>(
                 Some(Event::KeyDown | Event::CommandKeyDown) => emit(Status::StillWorking),
                 Some(
                     Event::KeyUp
+                    | Event::KeyUpAt(_)
                     | Event::PressedAt(_)
                     | Event::Stop
                     | Event::Audio(_)
