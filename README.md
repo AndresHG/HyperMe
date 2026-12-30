@@ -127,8 +127,8 @@ The full list, by version, is in the [changelog](CHANGELOG.md).
 ## Not there yet
 
 - **In meetings**: the call's event and guests, meetings in a room, correcting the text, and search.
-- **Agents**, Hyper's own and full hand-off of a task to your own Claude Code or Codex: planned for
-  0.5.
+- **Agents**: Hyper's own is planned for 0.5; the web, any connector, tickets, and full hand-off of a
+  task to your own Claude Code or Codex for 0.5.1.
 - **Memory** ("Hyper, remember …"), with people, companies and projects. Telling it something, and
   seeing, correcting and forgetting what it knows: planned for 0.5, before the agent. Answering from
   it, learning from mail and meetings, and preparing meetings: 0.6.
@@ -236,7 +236,8 @@ One minor version per phase; each version's list and gate are in
 | **0.3.1 to 0.3.4** | Fixes, dictations up to 5 minutes, AssemblyAI for speech, a model of their own for commands | ✅ Released, the last on 23 December 2026 |
 | **0.3.5** | The quick panel as a native Mac panel, and fixes to pasting and to a stuck network | ✅ Released 25 December 2026 |
 | **0.4** | Meetings: transcribed on your Mac, with live text, notes and proposed to-dos; reply drafts handed to your own Claude Code, read-only; reminders by voice | 🟡 Being finished |
-| **0.5** | The core of the memory: tell it something, and see, correct or forget what it knows, in a folder on your Mac. Then agents: Hyper's own, and full hand-off to your own Claude Code or Codex | ⚪ Planned |
+| **0.5** | The core of the memory: tell it something, and see, correct or forget what it knows, in a folder on your Mac. Then Hyper's own agent | ⚪ Planned |
+| **0.5.1** | The agent goes further: the web, any connector, tickets, mail attachments after asking, and hand-off to your own Claude Code or Codex | ⚪ Planned |
 | **0.6** | What uses the memory: answers from it, learning from mail and meetings, and preparing meetings | ⚪ Planned |
 | **1.0** | All of the above, stable | ⚪ Planned |
 | **After 1.0** | Linux and Windows, local speech models, Microsoft 365, spoken answers, a wake word | ⚪ Ideas |

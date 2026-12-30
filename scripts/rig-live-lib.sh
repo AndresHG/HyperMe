@@ -805,11 +805,22 @@ warm_verdict() { # <port> <model> <after_fn> <after_command>
 # key that ends HyperMe's key filter, no Escape leaked or swallowed after it (`after`), and a filter
 # made at once behind another takes its own (`again`). A round left out (the filter went early, a
 # press not taken) proves nothing: at least 40 of 48, and 6 of 8 of each Escape round, must count.
+# An Escape round that was not clean says what came of its press in the 3 s after its result; whatever
+# came, it is red.
 key_filter_verdict() {
   [ -r "$1" ] || { echo "#1559: the key filter's rounds were not made"; return 1; }
   awk -F'\t' '
+    function arrival(   s) {
+      if ($6 == "never") s = "neither reported by the filter nor seen behind it in 3 s"
+      else if ($6 == "filter" || $6 == "behind") {
+        s = sprintf("came %s ms after its post, %s", $7, $6 == "filter" ? "taken by the filter" : "behind the filters")
+        if ($8 > 300 && $7 <= 300) s = s ", its report read at " $8 " ms"
+      }
+      if (s != "") s = ": " ($1 == "again" ? "its second press " : "") s
+      return s ($9 == "yes" ? "; the helper may have dropped the filter" : "")
+    }
     NR == 1 || NF < 3 { next }
-    $1 == "after" || $1 == "again" { if ($3 == "clean") clean[$1]++; else if ($3 ~ /^left out/) out++; else bad = bad sprintf("; Escape %s, %s (%s)", $1, $3, $4); next }
+    $1 == "after" || $1 == "again" { if ($3 == "clean") clean[$1]++; else if ($3 ~ /^left out/) out++; else bad = bad sprintf("; Escape %s, %s (%s)%s", $1, $3, $4, arrival()); next }
     $3 == "taken" { taken++; if ($5 + 0 > slow) slow = $5 + 0; next }
     $3 == "lost" { lost++; by[$1]++; next }
     { out++ }
@@ -2096,14 +2107,16 @@ panel_key_holds_paste_verdict() {
 # (layer 20, over every app) takes a click only on its tiles, and the pointer's takes none: both
 # are passed over. A list cannot tell a window that lets clicks through: HyperMe's empty pill
 # (layer 25, 120x32) is named for a click that reaches the panel under it. Prints "none" when no window holds
-# it, and "unknown" when the point is not two numbers (Hyper's centre can be a half point). A click on the wallpaper lands on the Dock's or Finder's desktop windows (red live nights of
+# it, and "unknown" when the point is not two numbers (Hyper's centre can be a half point) or a
+# window that came or went as the list was read (`?`) holds it. A click on the wallpaper lands on the Dock's or Finder's desktop windows (red live nights of
 # 21 December 2026: something clicked the wallpaper and macOS revealed the desktop).
 window_at() {
   case "$2:$3" in *[!0-9.:-]* | :* | *:) echo unknown; return ;; esac
   [ -r "$1" ] || { echo none; return; }
-  awk -F'\t' -v x="$2" -v y="$3" '$5 == 1 && !($3 == "Dock" && $4 == 20) && !($3 == "Window Server" && $10 == "Cursor") && x >= $6 && x < $6 + $8 && y >= $7 && y < $7 + $9 {
-    printf "%s (%s) layer %s '"'"'%s'"'"'\n", $3, $2, $4, $10; found = 1; exit
-  } END { if (!found) print "none" }' "$1" 2> /dev/null || echo none
+  awk -F'\t' -v x="$2" -v y="$3" '$5 ~ /^[1?]$/ && !($3 == "Dock" && $4 == 20) && !($3 == "Window Server" && $10 == "Cursor") && x >= $6 && x < $6 + $8 && y >= $7 && y < $7 + $9 {
+    if ($5 == "?") { untold = 1; exit }
+    if (!found++) top = sprintf("%s (%s) layer %s '"'"'%s'"'"'", $3, $2, $4, $10)
+  } END { print untold ? "unknown" : found ? top : "none" }' "$1" 2> /dev/null || echo none
 }
 
 # keep_missing_panel <app start> <name>: after a click on Hyper that opened no panel (#1221), what
@@ -2362,6 +2375,9 @@ dictation_window() {
   [ -n "$found" ] && [ "$(echo "$found" | grep -c .)" -eq 1 ] || return 1
   echo "$found"
 }
+# pill_gone <windows> <pid>: a list was read and has no pill on screen, nor one that came or went as
+# it was read (`?`): not finding the pill's window is not enough to write that it is gone.
+pill_gone() { [ -s "$1" ] && ! awk -F'\t' -v pid="$2" '$2 == pid && $5 ~ /^[1?]$/ && $10 == "Dictation pill" { found = 1 } END { exit !found }' "$1"; }
 # frame_of <windows> <pid> <name>: that window's "x y w h" on screen; fails without it.
 frame_of() { awk -F'\t' -v pid="$2" -v name="$3" '$2 == pid && $5 == 1 && $10 == name { print $6, $7, $8, $9; found = 1; exit } END { exit !found }' "$1" 2> /dev/null; }
 # rows_beside_pill <windows> <pid>: Hyper's height, and the pill's top and bottom in it, in points.
@@ -2395,6 +2411,7 @@ pill_across() {
   local x y w h hyper n
   n=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $10 == "Dictation pill"' "$1" 2> /dev/null | grep -c .)
   if [ "$n" != 1 ]; then echo "$(basename "$1"): $n dictation pills on screen, not one"; return 1; fi
+  if untold "$1" "$2" "Dictation pill"; then echo "$(basename "$1"): a dictation pill came or went as the list was read"; return 1; fi
   read -r x y w h <<< "$(frame_of "$1" "$2" "Dictation pill")"
   if [ "$w $h" != "$3 32" ]; then echo "$(basename "$1"): the pill is $w by $h, not $3 by 32"; return 1; fi
   hyper=$(bubble_centre "$1" "$2") || { echo "$(basename "$1"): no Hyper on screen"; return 1; }
@@ -2407,6 +2424,7 @@ pill_across() {
 # no_pill <windows> <pid>: the pill is gone and Hyper is there.
 no_pill() {
   if [ -n "$(frame_of "$1" "$2" "Dictation pill")" ]; then echo "$(basename "$1"): the pill is still on screen"; return 1; fi
+  if untold "$1" "$2" "Dictation pill"; then echo "$(basename "$1"): the pill came or went as the list was read"; return 1; fi
   bubble_centre "$1" "$2" > /dev/null || { echo "$(basename "$1"): no Hyper on screen"; return 1; }
 }
 # no_press <folder>: the fixture's presses were kept, and there were none.
@@ -2454,7 +2472,7 @@ pill_held_verdict() {
   else
     bad=1
   fi
-  if [ "$(panel_windows "$d/held.tsv" "$pid" | grep -c .)" -gt "$(panel_windows "$d/before.tsv" "$pid" 2> /dev/null | grep -c .)" ]; then
+  if [ "$(panel_windows "$d/held.tsv" "$pid" | grep -c .)" -gt "$(panel_windows "$d/before.tsv" "$pid" 2> /dev/null | grep -c '[0-9]')" ]; then
     echo "another window of HyperMe's came with the pill"
     bad=1
   fi
@@ -2473,7 +2491,7 @@ pill_buttons_verdict() {
   for step in finish cancel; do
     pill_across "$d/$step/free.tsv" "$pid" 140 || bad=1
     pill_across "$d/$step/middle.tsv" "$pid" 140 || { echo "$step: a click between the buttons did something"; bad=1; }
-    if [ -n "$(frame_of "$d/$step/middle.tsv" "$pid" "Quick panel")" ]; then echo "$step: a click between the buttons opened the panel"; bad=1; fi
+    if [ -n "$(frame_of "$d/$step/middle.tsv" "$pid" "Quick panel")" ] || untold "$d/$step/middle.tsv" "$pid" "Quick panel"; then echo "$step: a click between the buttons opened the panel"; bad=1; fi
     if [ "$(cat "$d/$step/clicked" 2> /dev/null)" != yes ]; then echo "$step: its button was not clicked: no point of it outside Hyper's cell"; bad=1; continue; fi
     no_pill "$d/$step/after.tsv" "$pid" || bad=1
     no_press "$d/$step" || bad=1
@@ -2534,7 +2552,7 @@ pill_beside_panel_verdict() {
   if [ -n "$pill" ] && [ -n "$panel" ] && echo "$pill $panel" | awk '{ exit !($1 < $5 + $7 && $5 < $1 + $3 && $2 < $6 + $8 && $6 < $2 + $4) }'; then echo "the pill ($pill) and the panel ($panel) overlap"; bad=1; fi
   if [ "$(cat "$d/box/said.txt" 2> /dev/null)" != "$text" ]; then echo "the box holds '$(cat "$d/box/said.txt" 2> /dev/null)', not the dictated words"; bad=1; fi
   pill_across "$d/click/clicked.tsv" "$pid" 96 || { echo "the dictation did not go on after a click on its pill"; bad=1; }
-  if [ -n "$(frame_of "$d/click/clicked.tsv" "$pid" "Quick panel")" ]; then echo "a click on the pill left the panel open"; bad=1; fi
+  if [ -n "$(frame_of "$d/click/clicked.tsv" "$pid" "Quick panel")" ] || untold "$d/click/clicked.tsv" "$pid" "Quick panel"; then echo "a click on the pill left the panel open"; bad=1; fi
   if [ "$(cat "$d/click/clip.txt" 2> /dev/null)" != "$text" ]; then echo "the clipboard holds '$(cat "$d/click/clip.txt" 2> /dev/null)', not the dictated words"; bad=1; fi
   if ! [ -r "$d/click/said.txt" ] || [ -n "$(cat "$d/click/said.txt")" ]; then echo "the box, open again, does not read empty: '$(cat "$d/click/said.txt" 2> /dev/null)'"; bad=1; fi
   for step in box click; do
@@ -2576,7 +2594,7 @@ pill_keeps_focus_verdict() {
   pill_across "$d/held.tsv" "$pid" 120 || bad=1
   if [ "$(cat "$d/clicked" 2> /dev/null)" != yes ]; then echo "the pill was not clicked: no point of it outside Hyper's cell"; bad=1; fi
   pill_across "$d/clicked.tsv" "$pid" 120 || bad=1
-  if [ -n "$(frame_of "$d/clicked.tsv" "$pid" "Quick panel")" ]; then echo "a click on the pill opened the panel"; bad=1; fi
+  if [ -n "$(frame_of "$d/clicked.tsv" "$pid" "Quick panel")" ] || untold "$d/clicked.tsv" "$pid" "Quick panel"; then echo "a click on the pill opened the panel"; bad=1; fi
   pill_across "$d/free.tsv" "$pid" 140 || bad=1
   no_press "$d" || bad=1
   same_focus "$d" held before || bad=1
@@ -2731,10 +2749,11 @@ secure_verdict() {
 # The bubble's centre in global points, from a window list (`swift scripts/rig-windows.swift list`:
 # number, pid, owner, layer, on screen, x, y, width, height, name), by the rule
 # scripts/rig-app-start.sh checks it with: a window of the app's pid, on screen, above normal
-# windows, square, 64 to 128 points. Prints nothing, and fails, unless exactly one matches.
+# windows, square, 64 to 128 points. Prints nothing, and fails, unless exactly one matches. One that
+# came or went as the list was read (`?`) is neither there nor gone: status 2.
 bubble_centre() {
   local found
-  found=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $4 > 0 && $8 == $9 && $8 >= 64 && $8 <= 128 { print $6 + $8 / 2, $7 + $9 / 2 }' "$1")
+  found=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 ~ /^[1?]$/ && $4 > 0 && $8 == $9 && $8 >= 64 && $8 <= 128 { if ($5 == "?") exit 1; print $6 + $8 / 2, $7 + $9 / 2 }' "$1") || return 2
   [ -n "$found" ] && [ "$(echo "$found" | grep -c .)" -eq 1 ] || return 1
   echo "$found"
 }
@@ -2755,14 +2774,16 @@ bubble_still() {
 # normal windows, the black dictation pill of spec 1364 apart). Each prints nothing, and fails, unless exactly one window matches.
 bubble_window() {
   local found
-  found=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $4 > 0 && $8 == $9 && $8 >= 64 && $8 <= 128 { print $1 }' "$1")
+  found=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 ~ /^[1?]$/ && $4 > 0 && $8 == $9 && $8 >= 64 && $8 <= 128 { if ($5 == "?") exit 1; print $1 }' "$1") || return 1
   [ -n "$found" ] && [ "$(echo "$found" | grep -c .)" -eq 1 ] || return 1
   echo "$found"
 }
-panel_windows() { awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $4 > 0 && $8 != $9 && $10 != "Dictation pill" { print $1 }' "$1"; }
+# panel_windows prints `?` for one that came or went as the list was read.
+panel_windows() { awk -F'\t' -v pid="$2" '$2 == pid && $5 ~ /^[1?]$/ && $4 > 0 && $8 != $9 && $10 != "Dictation pill" { print ($5 == 1 ? $1 : "?") }' "$1"; }
 panel_window() {
   local found
   found=$(panel_windows "$1" "$2")
+  case "$found" in *\?*) return 1 ;; esac
   [ -n "$found" ] && [ "$(echo "$found" | grep -c .)" -eq 1 ] || return 1
   echo "$found"
 }
@@ -3019,10 +3040,10 @@ memory_total() {
 
 # needs_retry <checks> <report> <quarantined>: status 0 when a check the retry runs again is red
 # (not ok, not measured or not reported once), leaving out the quarantined checks and the three the
-# retry leaves out: a red soak gains nothing from a second try (review 2 of PR 962).
+# retry leaves out: a red soak gains nothing from a second try (review 2 of PR 962), nor does a crash file.
 needs_retry() {
   local tap=$2 failures=0
-  ! live_verdict "$1" "$3 $RETRY_LEAVES_OUT" > /dev/null 2>&1
+  ! live_verdict "$1" "$3 $RETRY_LEAVES_OUT crash_files" > /dev/null 2>&1
 }
 
 # with_lock <report of --lock> <the night's report>: the lock's own line goes into the night's, before its
@@ -3031,7 +3052,22 @@ with_lock() {
   local line
   line=$(grep -E '^(not )?ok sleep_ends_a_meeting( # SKIP .*)?$' "$1" 2> /dev/null)
   [ "$(printf '%s\n' "$line" | grep -c .)" = 1 ] || line="not ok sleep_ends_a_meeting"
-  { grep -v '^# exit ' "$2"; echo "$line"; grep '^# exit ' "$2"; } > "$2.new" && mv "$2.new" "$2"
+  # A try cut short by its step's limit has no exit line.
+  { grep -v '^# exit ' "$2"; echo "$line"; grep '^# exit ' "$2" || true; } > "$2.new" && mv "$2.new" "$2"
+}
+
+# red_by_hand <report> <unreliable> <quarantined>: on a run started by hand no retry turns a red into a pass:
+# each unreliable check is `not ok` in the report again, with the reason, and is named on stdout. A quarantined
+# one is left as it is (R-10); so is an awaiting one, whose `ok` is red already and whose `not ok` would not be.
+red_by_hand() {
+  local t left why="red at the first try and ok on the retry: red on a run started by hand"
+  left=" $(echo "$3" | tr '\n' ' ') $(awaiting_names live 2> /dev/null | tr '\n' ' ') "
+  while read -r t; do
+    if [ -z "$t" ] || [[ "$left" == *" $t "* ]] || ! grep -qx "ok $t" "$1"; then continue; fi
+    awk -v t="$t" -v why="$why" '$0 == "ok " t { print "not ok " t; print "#   " why; next } /^# exit / { $0 = "# exit 1" } { print }' "$1" > "$1.new" \
+      && mv "$1.new" "$1"
+    echo "::error::live::$t was $why"
+  done < "$2"
 }
 
 # judged_quarantine <no soak: true|false> <quarantined>: the checks a verdict leaves out. A hand
@@ -3050,6 +3086,13 @@ crash_files() {
     find "$1" -path '*/logs/crashes/*' -type f 2> /dev/null
     find "$2" -newer "$3" \( -iname 'hyperme*' -o -iname 'com.apple.WebKit.*' \) 2> /dev/null
   } | grep -c . || true
+}
+
+# no_crash_files <count>: a line of its own when there are any, or when they could not be counted: for the part
+# that has no soak, whose verdict counts those of its own job (design 9.3). On no list, like the lock's.
+no_crash_files() {
+  if ! is_count "$1"; then not_ok crash_files "the crash files could not be counted ('$1')"
+  elif [ "$1" -gt 0 ]; then not_ok crash_files "$1 crash files during the run"; fi
 }
 
 # The checks the retry leaves out (design 9), each reported as not measured, never ok: a red soak
@@ -3087,11 +3130,37 @@ live_ask_only() {
   [ "$seen" != " " ] || { echo "no check was named"; return 1; }
   live_only=$seen
 }
+# The night's two parts, each on a Mac of its own, so that each has room for its own retry (design 9.3).
+run_part=""
+# live_part <list> <part>: the lines of that part's checks.
+live_part() { awk -v want="$2" '/^# == part [a-z]+$/ { part = $4; next } part == want && /^live::/' "$1"; }
+# live_part_of_start <start>: the part whose checks stand on it. Run 1 is made in both.
+live_part_of_start() {
+  case "$1" in
+    open-ms-* | run3 | real-streams | real-streams-killed | real-freeze) echo long ;;
+    *) echo desk ;;
+  esac
+}
+# live_ask_part <list> <part> <new list> <new awaiting list>: a run of that part's checks only. What the other
+# part awaits is no fault of this one; a name of no check at all stays, and is red.
+live_ask_part() {
+  local others
+  live_part "$1" "$2" > "$3"
+  [ -s "$3" ] || { echo "no check of $1 is in a part '$2'"; return 1; }
+  run_part=$2
+  live_only=" $(live_names "$3" | tr '\n' ' ')"
+  others=" $(live_names "$1" | grep -vxF "$(live_names "$3")" | tr '\n' ' ')"
+  if [ -r "$AWAITING" ]; then
+    awk -v others="$others" '{ name = $1; sub(/^live::/, "", name) } !(name != $1 && index(others, " " name " "))' "$AWAITING" > "$4"
+    AWAITING=$4
+  fi
+}
 # check_wanted <check>, start_wanted <start>: whether this run is to report it, or to make it.
 check_wanted() { [ -z "$live_only" ] || [[ "$live_only" == *" $1 "* ]]; }
 start_wanted() {
   local t
   if [ -z "$live_only" ] || [ "$1" = run1 ]; then return 0; fi
+  if [ -n "$run_part" ]; then [ "$(live_part_of_start "$1")" = "$run_part" ]; return; fi
   for t in $live_only; do
     [[ " $(live_starts_of "$t") " == *" $1 "* ]] && return 0
   done
@@ -3203,6 +3272,8 @@ merge_reports() { # <checks> <first> <retry> [no soak: true|false]
       esac
     fi
   done
+  # A crash file at the first try stays: the retry's own run says nothing of it.
+  if grep -qx "not ok crash_files" "$2" 2> /dev/null; then echo "not ok crash_files"; bad=1; fi
   # #1221: how the click in a start ended, on each try: a retry never takes a stuck one away.
   sed -n 's/^#   #1221: /#   #1221, first try: /p' "$2" 2> /dev/null
   sed -n 's/^#   #1221: /#   #1221, retry: /p' "$3" 2> /dev/null

@@ -588,6 +588,9 @@ The checks of Claude Code (spec 507-check-it) add about 19 tests to `deep`, so `
 part: about 20, 28 and 25 minutes of tests in the first three by that run, and 6 in the fourth before
 those tests, whose time is not measured yet. `rebuildmorning` (#1429 with the morning card
 up, about 3 minutes, not measured yet) went to part 1, the shortest of the first three.
+On a green run of 29 December 2026 the four jobs took 28, 35, 30 and 14 minutes. So `meetdisk` (spec 1293,
+AC-36: a lost side and a full disk, about 3 minutes, not measured yet) is in part 4 and not beside `meetings`. Its
+sound goes to a disk image of 1.2 GB that `rig-e2e.sh` makes for that start and takes away at the next one and on every exit.
 
 What read the whole run is read in each part: its Google record, its Keychain count, its packets and
 the tools the app started. The first part's check is `the_first_half_saw_nothing_forbidden`, the
@@ -654,7 +657,13 @@ of 0 (run 51188668284): only a menu with a size is open.
 
 **The let-go check** (spec 507, AC-88, #507): `let-go.yml`, every night at 03:47 UTC on `macos-26`, and on a pull request that changes
 how a deep task's agent starts. `rig/probe/run-children.sh` starts programs with the real runner from an app that holds the microphone
-and Accessibility permissions, and is green only when they get neither and the ordinary start gives both. By hand, "Rig probe" with
+and Accessibility permissions, and is green only when they get neither and the ordinary start gives both. It closes and
+answers no window of macOS, and one program's standing question about the microphone holds back every other program's microphone
+(run 52743560839). So the order counts: the allowed program tries the microphone first and must hear; then every case clicks, reads
+and sees keys, and macOS is only asked whether the ones without the permission may use the microphone ("asked, not tried"); last, one
+program let go of as Claude Code is really tries it, and macOS must ask in that program's own name, or refuse it. The summary names each
+window that stood, and a case with one over its test window is not measured, which is red. Its app is given four permissions, one for
+each thing the cases try (sending keys, Accessibility, listening to keys, the microphone). By hand, "Rig probe" with
 `part: let-go` also records what macOS asks about a downloaded program (`rig/probe/marked.sh`); that part judges nothing.
 
 **The live job** (spec 671 slices 8a and 8b, T-7): the workflow `live.yml`, every night at 03:00 UTC
@@ -689,7 +698,10 @@ on a shared runner) and the budget report on the run's own traces, which must me
 (`live::budgets`; the value is said, not red). The bubble, the pill and the answer card are
 captured and compared with `rig/look/` (`live::native_look`). A red first try runs once more
 without the soak; a check red then ok is "unreliable" (the run stays green and the check goes in
-the tracking issue), red twice is a red night. `live-report.yml`, the only part that may write
+the tracking issue), red twice is a red night. On a run started by hand that check is red: no retry makes a red one pass.
+Since 30 December 2026 the list is in two parts, each on a Mac of its own with its own retry (`desk`, and `long`: the soak, the
+panel's opening times, the meetings with real streams and the lock, last); a last job makes one word and one report of both
+([design.md 9.3](../../specs/671-test-rig/design.md)). A new check goes under its part's heading in `rig/live-checks.txt`. `live-report.yml`, the only part that may write
 (issues), opens, adds to or closes "Nightly rig is red" for scheduled runs of `master`; R-3 and the
 morning report read `live.yml` from `scripts/nightly-jobs.txt`, red until its first night. A
 quarantined live check is a line `live live <check> …` in `.config/quarantine.txt`. It
@@ -756,7 +768,8 @@ red, so the version gate's R-1 can read its live steps (issue 1156).
   "Restart HyperMe" and chooses the menu's Install; each must leave one HyperMe running, in a new
   process. The setting's restart must also run the old copy's `RunEvent::Exit` before the new one
   starts, read from `runs.txt` (`rig::note_run`), and keep a dictation in progress with its sound
-  (#1465); for that the step gives the installed copy its permissions (`rig/probe/grant.sh`). The link, folder, report and relaunch checks call the command, not the button. Its update is signed with a key
+  (#1465); for that the step gives the installed copy the microphone and listening to keys, nothing else (`rig/probe/grant.sh`, whose callers'
+  lists `rig/probe/test-guard.sh` holds). The link, folder, report and relaunch checks call the command, not the button. Its update is signed with a key
   made in the run: a rig build asks a loopback address for updates (`tauri.rig.json`), never the
   release's, and the job puts that key's public half in place of the release's.
 - **What is on top comes from the on-screen window list only** (#1244): macOS gives that one front

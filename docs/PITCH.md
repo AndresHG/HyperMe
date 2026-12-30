@@ -64,7 +64,7 @@ such launches score far higher ([RESEARCH.md](RESEARCH.md) section 1.4):
 | What you can do | What works in 0.4 | What comes |
 | --- | --- | --- |
 | **Write by speaking** | Dictation in any app, in English and Spanish, up to 5 minutes. The personal dictionary learns names and spellings from your corrections | |
-| **Say it and it happens**, on the same key | "Hyper, …": to-dos, short answers, edits of the text you select, tickets in GitHub and Linear, calendar events, draft replies to mail | 0.5: Hyper as an agent. A ready command goes first; if there is none, Hyper works it out with what you have connected; if the task is big, it proposes handing it to your own Claude Code. After 1.0: spoken answers, and "Hyper" with no key |
+| **Say it and it happens**, on the same key | "Hyper, …": to-dos, short answers, edits of the text you select, tickets in GitHub and Linear, calendar events, draft replies to mail | 0.5: Hyper as an agent. A ready command goes first; if there is none, Hyper works it out with what you have connected. 0.5.1: if the task is big, it proposes handing it to your own Claude Code. After 1.0: spoken answers, and "Hyper" with no key |
 | **Start the day knowing what waits** | A morning card with your day and the mail that waits for you; a card 2 minutes before a meeting and 10 minutes before a to-do with a time | 0.6: a card that prepares the next meeting with what Hyper knows |
 | **Leave a meeting with the work written down** | A call you agreed to transcribe becomes text on your Mac and, when you ask, a summary, decisions and proposed to-dos. Needs macOS 26 | Later: tickets from an open item, the call's event and guests, meetings in a room |
 | **Ask what was agreed, and with whom** | Nothing yet: it knows your words, not facts, people or projects | 0.5: the core of a knowledge base in a folder on your Mac, with people, companies and projects: tell it something, and see, correct or forget what it knows. 0.6: ask it, and it learns from mail and meetings |
@@ -157,7 +157,7 @@ release or an enforced rule backs it; the evidence names it.
 | "A meeting's sound never leaves your Mac" | **Earned by design, once 0.4 is released.** Its text does leave if a service writes the notes; say both | Settings > Meetings and Settings > Privacy; a break is a vulnerability (`SECURITY.md`) |
 | "It knows your work" | **Not earned**, but for words: the dictionary learns names and spellings from your corrections (0.1). Always written as what comes | The knowledge base: its core in 0.5, answers and learning from mail and meetings in 0.6 |
 | "Hands a reply's draft to your own Claude Code" | **Partly, once 0.4 is released.** One kind of task, off by default, after a check on that Mac | [CHANGELOG](../CHANGELOG.md), [spec 507](../specs/507-deep-runs-trial/spec.md) |
-| "Ask for anything", "hands big tasks to Claude Code" | Not earned: not built | 0.5 |
+| "Ask for anything", "hands big tasks to Claude Code" | Not earned: not built | 0.5 for the agent, 0.5.1 for the hand-off |
 
 ## Name
 
