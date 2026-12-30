@@ -1216,3 +1216,92 @@ fn the_log_says_when_a_dead_call_is_opened_again() {
          again at 601100, 1100 ms not heard so far"
     );
 }
+
+/// R-7, R-16: the meeting closes before the thread of a new stream has begun. The system is not
+/// asked at all: each ask may show the microphone's sign, or the system's question.
+#[test]
+fn a_start_that_is_closed_before_its_thread_runs_asks_for_nothing() {
+    let rig = Rig::new();
+    let shared = &rig.capture.0;
+    let meeting = rig.session.meeting();
+    let new = shared.state().begin(meeting, Side::Me, false);
+    shared.state().calls.remove(&meeting);
+    let owner = Owner {
+        shared: Arc::clone(shared),
+        meeting,
+        side: new.side,
+        number: new.number,
+        flow: new.flow,
+    };
+    owner.run();
+    assert_eq!(rig.mac.script().asked, 0);
+}
+
+/// AC-36, R-30: a dead call is to be opened again and no thread can start. The side is lost, which
+/// the recorder is told, and the keeper does not wait for ever for a lock that it holds itself.
+#[test]
+fn a_dead_call_that_gets_no_thread_is_lost() {
+    // No thread starts with a stack this large. It is set for a process, so this one is alone.
+    const STACK: &str = "RUST_MIN_STACK";
+    const TOO_LARGE: &str = "1152921504606846976";
+    if std::env::var(STACK).as_deref() != Ok(TOO_LARGE) {
+        let name = std::thread::current().name().unwrap().to_owned();
+        let alone = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name, "--test-threads=1"])
+            .env(STACK, TOO_LARGE)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&alone.stdout);
+        assert!(alone.status.success(), "{said}");
+        assert!(said.contains("1 passed"), "{said}");
+        return;
+    }
+    assert!(std::thread::Builder::new().spawn(|| ()).is_err());
+
+    let mac = Fake::default();
+    mac.at(ms(1800));
+    let heard: Arc<Mutex<Vec<News>>> = Arc::default();
+    let news = Arc::clone(&heard);
+    // Not a `Capture`: dropping one takes the lock too, so a failure would hang.
+    let shared = Arc::new(Shared {
+        devices: mac.clone(),
+        dictating: Dictating::default(),
+        tell: Box::new(move |said| news.lock().unwrap().push(said)),
+        every: Duration::from_millis(1),
+        state: Mutex::default(),
+        changed: Condvar::new(),
+    });
+    let meeting = session().meeting();
+    // A call whose stream broke off for 27 ms and has given only zeros since.
+    let flow = shared.state().begin(meeting, Side::Them, false).flow;
+    let (feed, ear) = queue(1000, &flow);
+    for came in [1000, 1100]
+        .into_iter()
+        .chain((0..6).map(|b| 1227 + b * 100))
+    {
+        feed.put(ms(came), Some(ms(came - 100)), &[0.0; 100], 1);
+    }
+    {
+        let mut state = shared.state();
+        // Its own thread is not part of this.
+        state.streams.clear();
+        state.keeper = true;
+        let call = state.calls.get_mut(&meeting).unwrap();
+        call.lease.renew(ms(1800));
+        call.sides.get_mut(&Side::Them).unwrap().listening =
+            Some(Listening::new(ear, flow, Side::Them));
+    }
+    let keeper = Keeper {
+        shared: Arc::clone(&shared),
+        done: false,
+    };
+    let small = std::thread::Builder::new().stack_size(1 << 20);
+    let runs = small.spawn(move || keeper.run()).unwrap();
+    wait("the keeper goes on", || runs.is_finished());
+    let state = shared.state();
+    assert_eq!(state.last, 2, "it was to be opened again");
+    assert!(state.streams.is_empty() && !state.keeper);
+    assert_eq!(mac.script().asked, 0);
+    let heard = heard.lock().unwrap();
+    assert_eq!(heard.last().unwrap().what, What::Lost);
+}
