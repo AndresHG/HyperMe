@@ -2473,6 +2473,239 @@ for case in "well|ok" "forgets|Cloud was not saved" "silent|a limit that is met 
   said=$(meet_choices "${case%%|*}")
   if [ "$said" = "${case#*|}" ]; then pass "#1502: meeting settings, app '${case%%|*}'"; else fail "#1502: meeting settings, app '${case%%|*}' (it said: '$said')"; fi
 done
+# Spec 1293, AC-36: the tests of a lost side and of a full disk, each with a stand-in for the app on a
+# clock of its own, in seconds, that every look at the sign moves by one. `app` is what it does wrong.
+own_clock() {
+  echo 1000 > "$work/now"
+  meet_clock() { cat "$work/now"; }
+  passes() { echo $(($(cat "$work/now") + $1)) > "$work/now"; }
+  sleep() { case $1 in [1-9]*) passes "$1" ;; esac; }
+  meet_report() { if [ -z "$2" ]; then echo ok; else echo "$2"; fi; }
+}
+# Two files of sound for that many seconds, the second one's own.
+wavs() { # <seconds of me> <seconds of them>
+  mkdir -p "$(meet_folder m1)"
+  head -c $(($1 * 32000 + 44)) /dev/zero > "$(meet_folder m1)/me.wav"
+  head -c $(($2 * 32000 + 44)) /dev/zero > "$(meet_folder m1)/them.wav"
+}
+side_lost() { # <app>
+  (
+    app=$1
+    setup "lost-$1" > /dev/null
+    own_clock
+    mkdir -p "$work/panel"
+    : > "$work/gaps"
+    : > "$work/text"
+    RIG_READER=reader
+    rig_get() { echo '{}'; }
+    meet_begin() { meet_clock > "$work/began"; echo m1; }
+    meet_recording() { [ "$app" != ends ]; }
+    back() { # <side>: it is written down that it was lost
+      local side=$1 from to
+      [ -e "$work/lost.$1" ] || return 0
+      from=$((($(cat "$work/lost.$1") - $(cat "$work/began")) * 1000))
+      to=$((($(meet_clock) - $(cat "$work/began")) * 1000))
+      rm "$work/lost.$1"
+      case $app in
+        unwritten) return ;;
+        point) to=$from ;;
+        swapped) if [ "$side" = me ]; then side=them; else side=me; fi ;;
+      esac
+      echo "$side|$from|$to" >> "$work/gaps"
+    }
+    meet() {
+      case $1 in
+        silent/them) touch "$work/zeros" ;;
+        say/them) rm -f "$work/zeros"; echo "Others: $2" >> "$work/text" ;;
+        say/me) echo "Me: $2" >> "$work/text" ;;
+        lose/them) meet_clock > "$work/lost.them" ;;
+        stuck/me) meet_clock > "$work/lost.me" ;;
+        starts/now) back them; back me ;;
+      esac
+    }
+    lost_for() { [ -e "$work/lost.$1" ] && echo $(($(meet_clock) - $(cat "$work/lost.$1"))); }
+    reader() {
+      local says="" long
+      passes 1
+      if [ "$app" = blind ]; then return; fi
+      if [ -e "$work/zeros" ] || [ "$app" = sticky ]; then says="I can't hear the others yet"; fi
+      long=$(lost_for them)
+      if [ -n "$long" ]; then
+        case $app in
+          vague) says="I can't hear the others yet" ;;
+          slow) if [ "$long" -ge 14 ]; then says="I can't hear the others"; fi ;;
+          hasty) if [ "$long" -le 2 ]; then says="I can't hear the others"; fi ;;
+          *) says="I can't hear the others" ;;
+        esac
+      fi
+      long=$(lost_for me)
+      if [ -n "$long" ] && [ "$long" -ge 4 ] && [ "$app" != mute ]; then says="I can't hear you"; fi
+      if [ "$app" = never ]; then says=""; fi
+      jq -cn --arg l "Recording. 0:07${says:+ · $says}" '{label: $l}'
+    }
+    meet_stop() {
+      local long
+      meet_clock > "$work/ended"
+      long=$(($(cat "$work/ended") - $(cat "$work/began")))
+      if [ "$app" = short ]; then wavs "$long" $((long - 6)); else wavs "$long" "$long"; fi
+    }
+    task_db() {
+      case $1 in
+        *"FROM meeting_gap"*) cat "$work/gaps" ;;
+        *started_ms*) echo $(($(cat "$work/began") * 1000)) ;;
+        *ended_ms*) echo $(($(cat "$work/ended") * 1000)) ;;
+      esac
+    }
+    meet_text() { if [ "$app" = forgets ]; then head -1 "$work/text"; else cat "$work/text"; fi; }
+    page_has() {
+      local all
+      all=$(awk -F'|' '{ who = $1 == "me" ? "Your side" : "The others\047 side"
+        printf "%s was not recorded from %d:%02d to %d:%02d.\n", who, $2 / 60000, $2 / 1000 % 60, $3 / 60000, $3 / 1000 % 60 }' "$work/gaps")
+      [ "$app" != unsaid ] && grep -qxF -e "$2" <<< "$all"
+    }
+    meeting_side_lost
+  )
+}
+for case in "well|ok" "never|with nothing but zeros from the others the sign says ''" \
+  "blind|with nothing but zeros from the others the sign says '?'" \
+  "sticky|the others sounded, and the sign still says 'I can't hear the others yet'" \
+  "vague|the others' stream ended, and after * the sign says 'I can't hear the others yet'" \
+  "slow|the others' stream ended, and after * the sign says 'I can't hear the others'" \
+  "hasty|nothing came back, and the sign says ''" \
+  "mute|the microphone gives nothing more, and after * the sign says ''" \
+  "ends|a lost side ended the recording*" "unwritten|two gaps were to be written down*" \
+  "point|the gap of 'them' is written as*" "swapped|the gap of 'them' is written as 'me*" \
+  "short|them.wav has * bytes for * ms" "forgets|the page shows as said*" \
+  "unsaid|the page does not say 'The others' side was not recorded from *"; do
+  said=$(side_lost "${case%%|*}")
+  # shellcheck disable=SC2053 # a pattern
+  if [[ $said == ${case#*|} ]]; then pass "AC-36: a lost side, app '${case%%|*}'"; else fail "AC-36: a lost side, app '${case%%|*}' (it said: '$said')"; fi
+done
+disk_full() { # <app>
+  (
+    app=$1
+    setup "full-$1" > /dev/null
+    own_clock
+    mkdir -p "$work/meet-disk" "$(meet_folder)"
+    echo 0 > "$work/asked"
+    echo 0 > "$work/rows"
+    echo Waiting > "$work/state"
+    meet_disk_small() { [ "$app" != nowhere ]; }
+    # What fills the disk is written as its size, a line each.
+    head() { if [ "$1 ${3:-}" = "-c /dev/zero" ] && [ "$2" -gt 9000000 ]; then echo "$2"; else command head "$@"; fi; }
+    meet_disk_free() { cat "$work/meet-disk/ballast" 2> /dev/null | awk '{ n += $1 } END { printf "%d\n", 1240000000 - n }'; }
+    ends() { # <state> <title>
+      local long
+      rm "$work/recording"
+      echo "$1" > "$work/state"
+      [ "$app" = silent ] || echo "$2 $MEET_NO_ROOM" | tr '[:upper:]' '[:lower:]' > "$work/alert"
+      [ "$app" = endless ] || meet_clock > "$work/ended"
+      long=$(($(meet_clock) - $(cat "$work/began")))
+      if [ "$app" = short ]; then wavs $((long - 5)) "$long"; else wavs "$long" "$long"; fi
+    }
+    looks() { # as the app does each second
+      local limit=300000000
+      case $app in strict) limit=1000000000 ;; careless) limit=0 ;; esac
+      [ -e "$work/recording" ] && [ "$(meet_disk_free)" -lt "$limit" ] || return 0
+      if [ "$app" = wrong ]; then ends "Closed(Fault(NotWritten))" "Recording stopped"; else ends "Closed(Fault(DiskFull))" "Recording stopped"; fi
+    }
+    rig_get() {
+      looks
+      jq -cn --arg s "$(cat "$work/state")" --argjson r "$([ -e "$work/recording" ] && echo true || echo false)" --argjson a "$(cat "$work/asked")" \
+        '{state: $s, recording: $r, open: $r, meeting: (if $r then "m1" else null end), asked: $a, expired: 0}'
+    }
+    meet() { case $1 in say/them) echo "Others: $2" >> "$work/text" ;; say/me) echo "Me: $2" >> "$work/text" ;; esac; }
+    meet_ask() { true; }
+    meet_answer() {
+      local limit=1000000000
+      if [ "$app" = greedy ]; then limit=300000000; fi
+      if [ "$(meet_disk_free)" -lt "$limit" ]; then
+        [ "$app" = mute ] || echo "nothing was recorded $MEET_NO_ROOM" | tr '[:upper:]' '[:lower:]' > "$work/alert"
+        if [ "$app" = leaves ]; then echo 1 > "$work/rows"; fi
+        return
+      fi
+      meet_clock > "$work/began"
+      touch "$work/recording"
+      echo Recording > "$work/state"
+      echo 2 > "$work/asked"
+    }
+    page_has() { grep -qF -e "$(tr '[:upper:]' '[:lower:]' <<< "$2")" "$work/alert" 2> /dev/null; }
+    clear_pill() { : > "$work/alert"; }
+    meet_sign_gone() { [ ! -e "$work/recording" ]; }
+    task_db() {
+      case $1 in
+        *"count(*) FROM meeting"*) cat "$work/rows" ;;
+        *started_ms*) echo $(($(cat "$work/began") * 1000)) ;;
+        *ended_ms*) [ ! -e "$work/ended" ] || echo $(($(cat "$work/ended") * 1000)) ;;
+      esac
+    }
+    meet_open() { true; }
+    meet_text() { if [ "$app" = forgets ]; then head -1 "$work/text"; else cat "$work/text"; fi; }
+    meeting_disk_full
+    [ ! -e "$work/meet-disk/ballast" ] || echo "the disk is left full"
+  )
+}
+for case in "well|ok" "nowhere|the sound does not go to the small disk, so nothing is filled" \
+  "greedy|with 900 MB left it does not say that nothing was recorded*" \
+  "mute|with 900 MB left it does not say that nothing was recorded*" \
+  "leaves|with 900 MB left: there are 1 meetings, not 0" "strict|it stopped with 600 MB left*" \
+  "careless|it goes on with 250 MB left*" "wrong|it did not end for the disk*" \
+  "silent|it does not say why it stopped" "endless|its end is ''*" \
+  "short|me.wav has * bytes for * ms" "forgets|the page shows as said*"; do
+  said=$(disk_full "${case%%|*}")
+  # shellcheck disable=SC2053 # a pattern
+  if [[ $said == ${case#*|} ]]; then pass "AC-36: a full disk, app '${case%%|*}'"; else fail "AC-36: a full disk, app '${case%%|*}' (it said: '$said')"; fi
+done
+# The small disk, with a stand-in for hdiutil: made, and taken away whatever went wrong. A disk that is
+# mounted has a file in it here, which must never be deleted by its path.
+small_disk() { # <what hdiutil fails at> <commands>
+  (
+    fails=$1
+    setup "disk-$RANDOM" > /dev/null
+    say() { echo "$1" >> "$work/said"; }
+    hdiutil() {
+      echo "$*" >> "$work/hdiutil"
+      case "$fails $*" in "$1 $1 "*) return 1 ;; "busy detach "*-force) ;; "busy detach "* | "stuck detach "*) return 1 ;; esac
+      case $1 in
+        create) touch "${*: -1}" ;;
+        attach) echo data > "$work/meet-disk/on-it" ;;
+        detach) rm -rf "$work/meet-disk/on-it" "$work/meet-disk/meetings" ;;
+      esac
+    }
+    export RUNNER_ENVIRONMENT=github-hosted
+    eval "$2"
+    echo "$(cut -d' ' -f1 "$work/hdiutil" 2> /dev/null | command paste -sd' ' -)|$(find "$work" -maxdepth 1 -name 'meet-disk*' ! -name '*.txt' | sed 's|.*/||' | sort | command paste -sd' ' -)|$(cat "$work/said" 2> /dev/null)"
+  )
+}
+# shellcheck disable=SC2016 # run inside small_disk
+{
+made='meet_disk_make "$work/data" || echo "not made"'
+while IFS='#' read -r what fails run want; do
+  said=$(small_disk "$fails" "$run")
+  # shellcheck disable=SC2053 # a pattern
+  if [[ $said == $want ]]; then pass "AC-36: the small disk, $what"; else fail "AC-36: the small disk, $what (got: '$said')"; fi
+done << CASES
+made, and the sound goes to it#none#$made; [ "\$(readlink "\$work/data/meetings")" = "\$work/meet-disk/meetings" ] || echo "no link"#create attach|meet-disk meet-disk.sparseimage|
+taken away#none#$made; meet_disk_gone; meet_disk_gone#create attach detach||
+one that cannot be created#create#$made#not made*create detach||*was not made*
+one that cannot be attached#attach#$made#not made*create attach detach||*was not made*
+one that is busy is forced#busy#$made; meet_disk_gone#create attach detach detach||
+one that stays is said, and nothing on it deleted#stuck#$made; meet_disk_gone; [ -e "\$work/meet-disk/on-it" ] || echo deleted#create attach detach detach|meet-disk|*still there*
+none on a person's Mac#none#RUNNER_ENVIRONMENT=; $made#not made*||*no small disk outside*
+CASES
+}
+if [ "$(grep -cxF "trap 'stop; meet_disk_gone; capture_stop' EXIT" "$root/scripts/rig-e2e.sh")" = 1 ] \
+  && [ "$(grep -cx '  meet_disk_gone' "$root/scripts/rig-e2e.sh")" = 2 ]; then
+  pass "AC-36: the small disk goes at the next start, at the end and on any other exit"
+else
+  fail "AC-36: the small disk goes at the next start, at the end and on any other exit"
+fi
+# On any other disk than the small one nothing is written.
+if (setup nofill > /dev/null; mkdir -p "$(meet_folder)" "$work/meet-disk"; ! meet_disk_leave 1000 && [ ! -e "$work/meet-disk/ballast" ]); then
+  pass "AC-36: a disk that is not the small one is not filled"
+else
+  fail "AC-36: a disk that is not the small one is not filled"
+fi
 # PR 1091's run 50417365391: after automatic_config the config names the cleanup stand-in's port
 # twice, and the end check read `auto`'s Keychain count as none. The rig's reads still reach it.
 auto_url=$(
