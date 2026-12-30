@@ -2107,14 +2107,16 @@ panel_key_holds_paste_verdict() {
 # (layer 20, over every app) takes a click only on its tiles, and the pointer's takes none: both
 # are passed over. A list cannot tell a window that lets clicks through: HyperMe's empty pill
 # (layer 25, 120x32) is named for a click that reaches the panel under it. Prints "none" when no window holds
-# it, and "unknown" when the point is not two numbers (Hyper's centre can be a half point). A click on the wallpaper lands on the Dock's or Finder's desktop windows (red live nights of
+# it, and "unknown" when the point is not two numbers (Hyper's centre can be a half point) or a
+# window that came or went as the list was read (`?`) holds it. A click on the wallpaper lands on the Dock's or Finder's desktop windows (red live nights of
 # 21 December 2026: something clicked the wallpaper and macOS revealed the desktop).
 window_at() {
   case "$2:$3" in *[!0-9.:-]* | :* | *:) echo unknown; return ;; esac
   [ -r "$1" ] || { echo none; return; }
-  awk -F'\t' -v x="$2" -v y="$3" '$5 == 1 && !($3 == "Dock" && $4 == 20) && !($3 == "Window Server" && $10 == "Cursor") && x >= $6 && x < $6 + $8 && y >= $7 && y < $7 + $9 {
-    printf "%s (%s) layer %s '"'"'%s'"'"'\n", $3, $2, $4, $10; found = 1; exit
-  } END { if (!found) print "none" }' "$1" 2> /dev/null || echo none
+  awk -F'\t' -v x="$2" -v y="$3" '$5 ~ /^[1?]$/ && !($3 == "Dock" && $4 == 20) && !($3 == "Window Server" && $10 == "Cursor") && x >= $6 && x < $6 + $8 && y >= $7 && y < $7 + $9 {
+    if ($5 == "?") { untold = 1; exit }
+    if (!found++) top = sprintf("%s (%s) layer %s '"'"'%s'"'"'", $3, $2, $4, $10)
+  } END { print untold ? "unknown" : found ? top : "none" }' "$1" 2> /dev/null || echo none
 }
 
 # keep_missing_panel <app start> <name>: after a click on Hyper that opened no panel (#1221), what
@@ -2406,6 +2408,7 @@ pill_across() {
   local x y w h hyper n
   n=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $10 == "Dictation pill"' "$1" 2> /dev/null | grep -c .)
   if [ "$n" != 1 ]; then echo "$(basename "$1"): $n dictation pills on screen, not one"; return 1; fi
+  if untold "$1" "$2" "Dictation pill"; then echo "$(basename "$1"): a dictation pill came or went as the list was read"; return 1; fi
   read -r x y w h <<< "$(frame_of "$1" "$2" "Dictation pill")"
   if [ "$w $h" != "$3 32" ]; then echo "$(basename "$1"): the pill is $w by $h, not $3 by 32"; return 1; fi
   hyper=$(bubble_centre "$1" "$2") || { echo "$(basename "$1"): no Hyper on screen"; return 1; }
@@ -2418,6 +2421,7 @@ pill_across() {
 # no_pill <windows> <pid>: the pill is gone and Hyper is there.
 no_pill() {
   if [ -n "$(frame_of "$1" "$2" "Dictation pill")" ]; then echo "$(basename "$1"): the pill is still on screen"; return 1; fi
+  if untold "$1" "$2" "Dictation pill"; then echo "$(basename "$1"): the pill came or went as the list was read"; return 1; fi
   bubble_centre "$1" "$2" > /dev/null || { echo "$(basename "$1"): no Hyper on screen"; return 1; }
 }
 # no_press <folder>: the fixture's presses were kept, and there were none.
@@ -2465,7 +2469,7 @@ pill_held_verdict() {
   else
     bad=1
   fi
-  if [ "$(panel_windows "$d/held.tsv" "$pid" | grep -c .)" -gt "$(panel_windows "$d/before.tsv" "$pid" 2> /dev/null | grep -c .)" ]; then
+  if [ "$(panel_windows "$d/held.tsv" "$pid" | grep -c .)" -gt "$(panel_windows "$d/before.tsv" "$pid" 2> /dev/null | grep -c '[0-9]')" ]; then
     echo "another window of HyperMe's came with the pill"
     bad=1
   fi
@@ -2484,7 +2488,7 @@ pill_buttons_verdict() {
   for step in finish cancel; do
     pill_across "$d/$step/free.tsv" "$pid" 140 || bad=1
     pill_across "$d/$step/middle.tsv" "$pid" 140 || { echo "$step: a click between the buttons did something"; bad=1; }
-    if [ -n "$(frame_of "$d/$step/middle.tsv" "$pid" "Quick panel")" ]; then echo "$step: a click between the buttons opened the panel"; bad=1; fi
+    if [ -n "$(frame_of "$d/$step/middle.tsv" "$pid" "Quick panel")" ] || untold "$d/$step/middle.tsv" "$pid" "Quick panel"; then echo "$step: a click between the buttons opened the panel"; bad=1; fi
     if [ "$(cat "$d/$step/clicked" 2> /dev/null)" != yes ]; then echo "$step: its button was not clicked: no point of it outside Hyper's cell"; bad=1; continue; fi
     no_pill "$d/$step/after.tsv" "$pid" || bad=1
     no_press "$d/$step" || bad=1
@@ -2545,7 +2549,7 @@ pill_beside_panel_verdict() {
   if [ -n "$pill" ] && [ -n "$panel" ] && echo "$pill $panel" | awk '{ exit !($1 < $5 + $7 && $5 < $1 + $3 && $2 < $6 + $8 && $6 < $2 + $4) }'; then echo "the pill ($pill) and the panel ($panel) overlap"; bad=1; fi
   if [ "$(cat "$d/box/said.txt" 2> /dev/null)" != "$text" ]; then echo "the box holds '$(cat "$d/box/said.txt" 2> /dev/null)', not the dictated words"; bad=1; fi
   pill_across "$d/click/clicked.tsv" "$pid" 96 || { echo "the dictation did not go on after a click on its pill"; bad=1; }
-  if [ -n "$(frame_of "$d/click/clicked.tsv" "$pid" "Quick panel")" ]; then echo "a click on the pill left the panel open"; bad=1; fi
+  if [ -n "$(frame_of "$d/click/clicked.tsv" "$pid" "Quick panel")" ] || untold "$d/click/clicked.tsv" "$pid" "Quick panel"; then echo "a click on the pill left the panel open"; bad=1; fi
   if [ "$(cat "$d/click/clip.txt" 2> /dev/null)" != "$text" ]; then echo "the clipboard holds '$(cat "$d/click/clip.txt" 2> /dev/null)', not the dictated words"; bad=1; fi
   if ! [ -r "$d/click/said.txt" ] || [ -n "$(cat "$d/click/said.txt")" ]; then echo "the box, open again, does not read empty: '$(cat "$d/click/said.txt" 2> /dev/null)'"; bad=1; fi
   for step in box click; do
@@ -2587,7 +2591,7 @@ pill_keeps_focus_verdict() {
   pill_across "$d/held.tsv" "$pid" 120 || bad=1
   if [ "$(cat "$d/clicked" 2> /dev/null)" != yes ]; then echo "the pill was not clicked: no point of it outside Hyper's cell"; bad=1; fi
   pill_across "$d/clicked.tsv" "$pid" 120 || bad=1
-  if [ -n "$(frame_of "$d/clicked.tsv" "$pid" "Quick panel")" ]; then echo "a click on the pill opened the panel"; bad=1; fi
+  if [ -n "$(frame_of "$d/clicked.tsv" "$pid" "Quick panel")" ] || untold "$d/clicked.tsv" "$pid" "Quick panel"; then echo "a click on the pill opened the panel"; bad=1; fi
   pill_across "$d/free.tsv" "$pid" 140 || bad=1
   no_press "$d" || bad=1
   same_focus "$d" held before || bad=1
@@ -2742,10 +2746,11 @@ secure_verdict() {
 # The bubble's centre in global points, from a window list (`swift scripts/rig-windows.swift list`:
 # number, pid, owner, layer, on screen, x, y, width, height, name), by the rule
 # scripts/rig-app-start.sh checks it with: a window of the app's pid, on screen, above normal
-# windows, square, 64 to 128 points. Prints nothing, and fails, unless exactly one matches.
+# windows, square, 64 to 128 points. Prints nothing, and fails, unless exactly one matches. One that
+# came or went as the list was read (`?`) is neither there nor gone: status 2.
 bubble_centre() {
   local found
-  found=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $4 > 0 && $8 == $9 && $8 >= 64 && $8 <= 128 { print $6 + $8 / 2, $7 + $9 / 2 }' "$1")
+  found=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 ~ /^[1?]$/ && $4 > 0 && $8 == $9 && $8 >= 64 && $8 <= 128 { if ($5 == "?") exit 1; print $6 + $8 / 2, $7 + $9 / 2 }' "$1") || return 2
   [ -n "$found" ] && [ "$(echo "$found" | grep -c .)" -eq 1 ] || return 1
   echo "$found"
 }
@@ -2766,14 +2771,16 @@ bubble_still() {
 # normal windows, the black dictation pill of spec 1364 apart). Each prints nothing, and fails, unless exactly one window matches.
 bubble_window() {
   local found
-  found=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $4 > 0 && $8 == $9 && $8 >= 64 && $8 <= 128 { print $1 }' "$1")
+  found=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 ~ /^[1?]$/ && $4 > 0 && $8 == $9 && $8 >= 64 && $8 <= 128 { if ($5 == "?") exit 1; print $1 }' "$1") || return 1
   [ -n "$found" ] && [ "$(echo "$found" | grep -c .)" -eq 1 ] || return 1
   echo "$found"
 }
-panel_windows() { awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $4 > 0 && $8 != $9 && $10 != "Dictation pill" { print $1 }' "$1"; }
+# panel_windows prints `?` for one that came or went as the list was read.
+panel_windows() { awk -F'\t' -v pid="$2" '$2 == pid && $5 ~ /^[1?]$/ && $4 > 0 && $8 != $9 && $10 != "Dictation pill" { print ($5 == 1 ? $1 : "?") }' "$1"; }
 panel_window() {
   local found
   found=$(panel_windows "$1" "$2")
+  case "$found" in *\?*) return 1 ;; esac
   [ -n "$found" ] && [ "$(echo "$found" | grep -c .)" -eq 1 ] || return 1
   echo "$found"
 }

@@ -178,8 +178,9 @@ live_look() {
   shown=$(rw list 2> /dev/null | live_warnings)
   echo "$1 $(live_asking "$asked" "$shown")" >> "${2:-$live_dir/looks.txt}"
 }
-# live_warnings: of a window list, how many are macOS's own about a permission; nothing without a list.
-live_warnings() { awk -F'\t' '($3 == "UserNotificationCenter" || $3 == "universalAccessAuthWarn") && $5 == 1 && $8 > 1 && $9 > 1 { n++ } END { if (NR) print n + 0 }'; }
+# live_warnings: of a window list, how many are macOS's own about a permission, one that came or went as
+# the list was read (`?`) too; nothing without a list.
+live_warnings() { awk -F'\t' '($3 == "UserNotificationCenter" || $3 == "universalAccessAuthWarn") && $5 ~ /^[1?]$/ && $8 > 1 && $9 > 1 { n++ } END { if (NR) print n + 0 }'; }
 live_asking() { # <questions> <warnings>
   case "$1:$2" in
     0:0) echo none ;;

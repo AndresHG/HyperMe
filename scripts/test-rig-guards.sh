@@ -144,6 +144,13 @@ else
   not_ok "#1221: the gesture helper waits for a late press and release, and says when one is never taken ($(head -c 200 "$scratch/wait.out"))"
 fi
 
+# #1364: how the window list tool joins the window server's two answers, with made-up windows.
+if bash "$root/rig/fixture/test-window-list.sh" > "$scratch/list.out" 2>&1; then
+  ok "#1364: a window that comes or goes as the list is read gets no place in its order"
+else
+  not_ok "#1364: a window that comes or goes as the list is read gets no place in its order ($(head -c 200 "$scratch/list.out"))"
+fi
+
 # Spec 1049, slice 0: the quick panel spike's job script (it starts a rig build and runs the
 # gesture helper), the spike (it posts a drag and keys) and its idle programs (they open a window).
 # Called with no arguments, and the spike with none either: past a broken guard each stops at its

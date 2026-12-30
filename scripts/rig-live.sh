@@ -256,10 +256,15 @@ newest_traced() { [ -n "$(outcome_of_newest)" ]; }
 native_panel_window() { awk -F'\t' -v pid="$pid" '$2 == pid && $5 == 1 && $10 == "Quick panel" { print $1 }' "$1" 2> /dev/null | head -1; }
 # shellcheck disable=SC2329 # called by sheet_open
 native_panel_shown() { [ -n "$(rw list 2> /dev/null | awk -F'\t' -v pid="$pid" '$2 == pid && $5 == 1 && $10 == "Quick panel"')" ]; }
+# native_panel_gone: it is not on screen, and did not come or go as the list was read.
+native_panel_gone() {
+  rw list > "$work/native-panel.tsv" 2> /dev/null
+  [ -z "$(native_panel_window "$work/native-panel.tsv")" ] && ! untold "$work/native-panel.tsv" "$pid" "Quick panel"
+}
 # shellcheck disable=SC2329 # called through until_n
 sheet_open() { [ "$(js pill "return !!document.getElementById('sheet')")" = true ] || native_panel_shown; }
 # shellcheck disable=SC2329
-sheet_closed() { ! sheet_open; }
+sheet_closed() { [ "$(js pill "return !!document.getElementById('sheet')")" != true ] && native_panel_gone; }
 # The answer card, by its answer: the morning card (spec 92) rises on its own in a fresh data
 # folder and is another card (the second trial run, 11 December 2026).
 # The answer as a JSON string literal, so any quote in it stays text in the page's script.
@@ -2020,7 +2025,7 @@ title = \"Water the plants\""; then
       if [ $((${hyper_at%% *} - ${home_at%% *})) -ge 30 ]; then
         if until_n 3 panel_read; then
           click_outside "$d"
-        elif ! native_panel_shown; then
+        elif native_panel_gone; then
           echo yes > "$d/dragged-shut"
         else
           rm -f "$d/opened.jsonl"
@@ -2058,8 +2063,8 @@ title = \"Water the plants\""; then
         "$gesture" key escape hid
         wait "$click"
         sleep 1
-        window=no
-        native_panel_shown && window=yes
+        window=untold
+        if native_panel_gone; then window=no; elif [ -n "$(native_panel_window "$work/native-panel.tsv")" ]; then window=yes; fi
         echo "$n window=$window rust=$(rig_get /rig/panel-selection | jq -r '.open' 2> /dev/null) hyper=$(rig_get /rig/panel-log | jq -r '[.[] | select(.what == "hyper_side")] | last.open' 2> /dev/null)" >> "$d/rounds.txt"
       done
       close_panel
@@ -2831,7 +2836,9 @@ if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app meeting-sign "
   if id=$(meet_begin) && [ -n "$id" ]; then
     front
     rw list > "$work/windows.tsv" 2> /dev/null
-    if [ -s "$work/windows.tsv" ] && ! bubble_centre "$work/windows.tsv" "$pid" > /dev/null; then echo hidden > "$d/hyper"; fi
+    there=0
+    bubble_centre "$work/windows.tsv" "$pid" > /dev/null || there=$?
+    if [ -s "$work/windows.tsv" ] && [ "$there" = 1 ]; then echo hidden > "$d/hyper"; fi
     task_db "SELECT started_ms FROM meeting" > "$d/started-ms"
     sign_seen window
     front
@@ -3304,7 +3311,7 @@ pill_on() { rw list > "$1" 2> /dev/null; dictation_window "$1" "$pid" > /dev/nul
 # shellcheck disable=SC2329 # called through until_n
 pill_free() { pill_on "$1" && [ "$(frame_of "$1" "$pid" "Dictation pill" | cut -d' ' -f3)" = 140 ]; }
 # shellcheck disable=SC2329 # called through until_n
-pill_off() { ! pill_on "$1"; }
+pill_off() { ! pill_on "$1" && ! untold "$1" "$pid" "Dictation pill"; }
 # hands_free <list>: a hands-free dictation, its pill in that list; ended by Escape without one.
 hands_free() {
   speak 80 2

@@ -2,9 +2,10 @@
 // Reads only; posts nothing.
 //
 //   swift scripts/rig-windows.swift list
-//       One line per window, tab-separated: number, owner pid, owner name, layer, on screen (1 or
-//       0), x, y, width, height (points), name; the windows on screen first, front to back, then
-//       the others. A window's name is visible only to a process
+//       One line per window, tab-separated: number, owner pid, owner name, layer, on screen (1, 0
+//       or ?), x, y, width, height (points), name; the windows on screen first, front to back, then
+//       the others. `?`: it came or went while the list was read, so it is neither on screen nor
+//       gone, and its line, with the others, says nothing of its order: read again. A window's name is visible only to a process
 //       allowed to record the screen: on a hosted runner the job's shell is (the image grants
 //       bash), so the names of the app's windows are read.
 //   rig-windows screens
@@ -54,6 +55,28 @@ import Foundation
 import ImageIO
 import Vision
 
+// WINDOW-LIST begin
+/// The ordered on-screen windows and all the windows, two answers taken one after the other, as one
+/// list. Only the ordered one says what is in front of what. A window the two do not agree on came or
+/// went between them: `?`, after the ordered ones, never among them (#1364: the pill came up between
+/// the two and was read as behind Hyper).
+func merged(ordered: [[String: Any]], all: [[String: Any]]) -> [([String: Any], String)] {
+    func number(_ window: [String: Any]) -> Int { window[kCGWindowNumber as String] as? Int ?? -1 }
+    func shown(_ window: [String: Any]) -> Bool { window[kCGWindowIsOnscreen as String] as? Bool ?? false }
+    let first = Set(ordered.map(number))
+    let second = Set(all.filter(shown).map(number))
+    var told: [([String: Any], String)] = []
+    var others: [([String: Any], String)] = []
+    for window in ordered {
+        if second.contains(number(window)) { told.append((window, "1")) } else { others.append((window, "?")) }
+    }
+    for window in all where !first.contains(number(window)) {
+        others.append((window, shown(window) ? "?" : "0"))
+    }
+    return told + others
+}
+// WINDOW-LIST end
+
 func list() {
     // Only the on-screen list comes front to back; `.optionAll` has no order, and read as one it said
     // Home was over a window that was over Home (#1244). So: the on-screen windows, then the rest.
@@ -62,14 +85,11 @@ func list() {
         FileHandle.standardError.write("the window server gave no list\n".data(using: .utf8)!)
         exit(1)
     }
-    let numbers = Set(shown.compactMap { $0[kCGWindowNumber as String] as? Int })
-    let windows = shown + all.filter { !numbers.contains($0[kCGWindowNumber as String] as? Int ?? -1) }
-    for window in windows {
+    for (window, onScreen) in merged(ordered: shown, all: all) {
         let number = window[kCGWindowNumber as String] as? Int ?? -1
         let pid = window[kCGWindowOwnerPID as String] as? Int ?? -1
         let owner = (window[kCGWindowOwnerName as String] as? String ?? "").replacingOccurrences(of: "\t", with: " ")
         let layer = window[kCGWindowLayer as String] as? Int ?? 0
-        let onScreen = (window[kCGWindowIsOnscreen as String] as? Bool ?? false) ? 1 : 0
         let name = (window[kCGWindowName as String] as? String ?? "").replacingOccurrences(of: "\t", with: " ")
         var x = 0, y = 0, w = 0, h = 0
         if let bounds = window[kCGWindowBounds as String] as? [String: Any],
@@ -79,7 +99,7 @@ func list() {
             w = Int(rect.width)
             h = Int(rect.height)
         }
-        print([String(number), String(pid), owner, String(layer), String(onScreen), String(x), String(y), String(w), String(h), name].joined(separator: "\t"))
+        print([String(number), String(pid), owner, String(layer), onScreen, String(x), String(y), String(w), String(h), name].joined(separator: "\t"))
     }
 }
 

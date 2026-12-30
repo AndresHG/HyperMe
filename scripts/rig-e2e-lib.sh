@@ -2052,6 +2052,12 @@ tools_verdict() {
   case "$text" in *"$(date +%Y)-"*) ;; *) echo "the report has no date" ;; esac
   if [ -s "$3" ]; then echo "other tools ran: $(sort -u "$3" | tr '\n' ' ')"; fi
 }
+# untold <windows> <pid> [<name>]: the window server's list has a window of that process, of that name
+# when one is given, marked `?`: it came or went while the list was read (scripts/rig-windows.swift).
+# It is not on screen and not gone: a check that needs it reads again within its limit, or fails.
+untold() {
+  awk -F'\t' -v pid="$2" -v name="${3:-}" '$2 == pid && $5 == "?" && (name == "" || $10 == name) { found = 1 } END { exit !found }' "$1" 2> /dev/null
+}
 # window_of <app> [<window>]: `pid x y width height` of that app's first window on screen, or of its
 # window of that name; fails with none.
 window_of() {
@@ -2900,10 +2906,10 @@ panel_tabs_show_the_seed() {
 panel_hidden_verdict() {
   local focused hyper bad=0
   focused=$(jq -rs '[.[] | select(.role == "AXTextField" and .focused == true)] | length' "$1" 2> /dev/null)
-  hyper=$(awk -F'\t' -v pid="$pid" '$2 == pid && $5 == 1 && $4 > 0 && $8 == $9 && $8 >= 64 && $8 <= 128' "$2" 2> /dev/null | grep -c .)
+  hyper=$(awk -F'\t' -v pid="$pid" '$2 == pid && $5 ~ /^[1?]$/ && $4 > 0 && $8 == $9 && $8 >= 64 && $8 <= 128' "$2" 2> /dev/null | grep -c .)
   if [ "${focused:-0}" -lt 1 ]; then echo "no text field in the panel has the cursor"; bad=1; fi
   if [ ! -s "$2" ]; then echo "no window list to look for Hyper in"; bad=1; fi
-  if [ "${hyper:-0}" -ne 0 ]; then echo "Hyper's window is on screen"; bad=1; fi
+  if [ "${hyper:-0}" -ne 0 ]; then echo "Hyper's window is on screen, or came or went as the list was read"; bad=1; fi
   return "$bad"
 }
 
@@ -4232,7 +4238,7 @@ panel_frame_verdict() {
   at=$(awk -F'\t' -v pid="$pid" -v x="$2" -v y="$3" -v w="$4" -v h="$5" -v t="$PANEL_TITLE" '
     function d(a, b) { return a > b ? a - b : b - a }
     $2 == pid && $5 == 1 && $10 != t && d($6, x) <= 2 && d($7, y) <= 2 && d($8, w) <= 2 && d($9, h) <= 2' "$1" 2> /dev/null | grep -c .)
-  panels=$(awk -F'\t' -v pid="$pid" -v t="$PANEL_TITLE" '$2 == pid && $5 == 1 && $10 == t' "$1" 2> /dev/null | grep -c .)
+  panels=$(awk -F'\t' -v pid="$pid" -v t="$PANEL_TITLE" '$2 == pid && $5 ~ /^[1?]$/ && $10 == t' "$1" 2> /dev/null | grep -c .)
   if [ ! -s "$1" ]; then echo "no window list to look for the Draft panel in"; bad=1
   elif [ "${at:-0}" -lt 1 ]; then echo "no window of the app on screen at the panel's frame ($2 $3 $4 $5)"; bad=1; fi
   if [ "${panels:-0}" -ne 0 ]; then echo "the panel's window is still on screen"; bad=1; fi
@@ -11718,13 +11724,14 @@ MEET_SIGN="Meeting sign"
 MEET_SIGN_ABOVE=100
 MEET_SIGN_LEVEL=20
 meet_windows() { mkdir -p "$work/panel" && rw list > "$work/panel/meet-windows.tsv" 2> /dev/null && [ -s "$work/panel/meet-windows.tsv" ]; }
-# meet_sign_row: `number x y width height` of the sign in the list last read; fails with none on screen.
+# meet_sign_row [?]: `number x y width height` of the sign in the list last read; fails with none on
+# screen, or with `?` none that came or went as the list was read (scripts/rig-windows.swift).
 meet_sign_row() {
-  awk -F'\t' -v pid="$pid" -v name="$MEET_SIGN" -v level="$MEET_SIGN_LEVEL" -v above="$MEET_SIGN_ABOVE" \
-    '$2 == pid && $5 == 1 && ($10 == name || $4 == level || $4 == above) { print $1, $6, $7, $8, $9; found = 1; exit } END { exit !found }' "$work/panel/meet-windows.tsv"
+  awk -F'\t' -v pid="$pid" -v on="${1:-1}" -v name="$MEET_SIGN" -v level="$MEET_SIGN_LEVEL" -v above="$MEET_SIGN_ABOVE" \
+    '$2 == pid && $5 == on && ($10 == name || $4 == level || $4 == above) { print $1, $6, $7, $8, $9; found = 1; exit } END { exit !found }' "$work/panel/meet-windows.tsv"
 }
 meet_sign_up() { meet_windows && meet_sign_row > /dev/null; }
-meet_sign_gone() { meet_windows && ! meet_sign_row > /dev/null; }
+meet_sign_gone() { meet_windows && ! meet_sign_row > /dev/null && ! meet_sign_row "?" > /dev/null; }
 # The pill's panel, at the size of a card (runtime.rs, place_card): on the screen, at its level.
 meet_card_on_screen() {
   meet_windows && awk -F'\t' -v pid="$pid" '$2 == pid && $4 == 25 && $5 == 1 && $8 >= 300 { found = 1 } END { exit !found }' "$work/panel/meet-windows.tsv"

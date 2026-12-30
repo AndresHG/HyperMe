@@ -234,6 +234,12 @@ expect 1 "a bubble off screen is no bubble (no click is posted)" bubble_centre "
 printf '2\t77\tHyperMe\t25\t1\t652\t880\t96\t96\t\n4\t77\tHyperMe\t25\t1\t10\t10\t96\t96\t\n' > "$scratch/windows.tsv"
 expect 1 "two candidates are no bubble (no click is posted at a guess)" bubble_centre "$scratch/windows.tsv" 77
 
+printf '2\t77\tHyperMe\t25\t1\t652\t880\t96\t96\t\n4\t77\tHyperMe\t25\t?\t10\t10\t96\t96\t\n' > "$scratch/windows.tsv"
+expect 1 "#1364: nor with one of them come or gone as the list was read" bubble_centre "$scratch/windows.tsv" 77
+tail -1 "$scratch/windows.tsv" > "$scratch/first.tsv"
+status_of_centre() { bubble_centre "$scratch/first.tsv" 77; [ $? = 2 ]; }
+expect 0 "#1364: a bubble that came or went is not hidden: status 2" status_of_centre
+
 # #1221: a click on Hyper goes where Hyper is at rest, read twice: the same centre in both lists.
 printf '2\t77\tHyperMe\t19\t1\t464\t600\t96\t96\t\n' > "$scratch/first.tsv"
 cp "$scratch/first.tsv" "$scratch/second.tsv"
@@ -2418,6 +2424,7 @@ warnings_are() { [ "$(printf '%b' "$1" | live_warnings)" = "$2" ]; }
 expect 0 "#1630: a window of macOS's question counts" warnings_are '9\t4\tUserNotificationCenter\t8\t1\t380\t118\t260\t208\t\n8\t5\tFinder\t0\t1\t0\t0\t9\t9\t\n' 1
 expect 0 "#1630: so does its Accessibility window (#855)" warnings_are '9\t4\tuniversalAccessAuthWarn\t8\t1\t380\t118\t260\t208\tKeystroke Receiving\n' 1
 expect 0 "#1630: one that is off the screen does not" warnings_are '9\t4\tUserNotificationCenter\t8\t0\t380\t118\t260\t208\t\n' 0
+expect 0 "#1364: one that came or went as the list was read does" warnings_are '9\t4\tUserNotificationCenter\t8\t?\t380\t118\t260\t208\t\n' 1
 expect 0 "#1630: no window list gives no number" warnings_are '' ''
 # live_launch: what `open` is told, with nothing started.
 # shellcheck disable=SC2329 # called by live_launch
@@ -3746,6 +3753,22 @@ good_held() {
   put hyper-after.txt 90
 }
 status_is 0 "1364 AC-2: one pill over Hyper, then Hyper alone" changed good_held : black held
+# Run 52764586838, focus/held.tsv: the pill came up between the window server's two answers and was
+# printed last, after the wallpaper, as if on screen behind Hyper. Such a window is `?` now, after the
+# others: not on screen, not gone, in no order. <file> <name>: that window of a good list, so.
+came_or_went() { awk -F'\t' -v OFS='\t' -v n="$2" '$2 == 77 && $10 == n { $5 = "?"; late = late $0 "\n"; next } { print } END { printf "%s", late }' "$bp/$1" > "$bp/s" && mv "$bp/s" "$bp/$1"; }
+says_is() { # <what it says> <cmd...>
+  local want=$1 said
+  shift
+  said=$("$@")
+  case "$said" in *"$want"*) ;; *) echo "$said"; return 1 ;; esac
+}
+status_is 1 "#1364: a pill that came as the list was read is red, not in order" changed good_held 'came_or_went held.tsv "Dictation pill"' black held
+expect 0 "#1364: and is not called behind Hyper" says_is "0 dictation pills on screen" changed good_held 'came_or_went held.tsv "Dictation pill"' black held
+status_is 1 "#1364: one that is going is not gone" changed good_held 'cp held.tsv after.tsv; came_or_went after.tsv "Dictation pill"' black held
+status_is 1 "#1364: a Hyper that came or went has no order either" changed good_held 'came_or_went held.tsv ""' black held
+status_is 1 "#1364: a second pill that came or went is red" changed good_held 'cp held.tsv t; came_or_went t "Dictation pill"; tail -1 t >> held.tsv; rm t' black held
+status_is 1 "#1364: a words pill that came or went is red" changed good_held 'pill_list held.tsv 452 120 "39\t77\thyperme\t25\t1\t452\t640\t120\t32\tTauri App"; came_or_went held.tsv "Tauri App"' black held
 status_is 1 "1364 AC-2: no pill is red" changed good_held 'pill_list held.tsv - 0' black held
 status_is 1 "1364 AC-2: a pill of another width is red" changed good_held 'pill_list held.tsv 442 140' black held
 status_is 1 "1364 AC-2: a pill off Hyper's middle is red" changed good_held 'pill_list held.tsv 440 120' black held
@@ -3779,6 +3802,7 @@ status_is 0 "1364 AC-3: ✓ pastes once and ✕ nothing" buttons :
 status_is 1 "1364 AC-3: a hands-free pill of 120 pt is red" buttons 'pill_list finish/free.tsv 452 120'
 status_is 1 "1364 AC-3: a click between the buttons that ends it is red" buttons 'pill_list cancel/middle.tsv - 0'
 status_is 1 "1364 AC-3: one that opens the panel is red" buttons 'pill_list finish/middle.tsv 442 140 "60\t77\thyperme\t25\t1\t302\t60\t420\t500\tQuick panel"'
+status_is 1 "#1364: so is a panel that came or went" buttons 'pill_list finish/middle.tsv 442 140 "60\t77\thyperme\t25\t1\t302\t60\t420\t500\tQuick panel"; came_or_went finish/middle.tsv "Quick panel"'
 status_is 1 "1364 AC-3: words pasted twice are red" buttons 'put finish/value.txt "The words.The words."'
 status_is 1 "1364 AC-3: words pasted by ✕ are red" buttons 'put cancel/value.txt "The words."'
 status_is 1 "1364 AC-3: a dictation done by ✕ is red" buttons 'put cancel/done.txt 1'
@@ -3833,6 +3857,7 @@ status_is 1 "1364 AC-8: words that miss the box are red" beside 'put box/said.tx
 status_is 1 "1364 AC-8: words in the fixture are red" beside 'put box/value.txt "The words."'
 status_is 1 "1364 AC-8: a click that ends the dictation is red" beside 'hyper_x=916 pill_list click/clicked.tsv - 0'
 status_is 1 "1364 AC-8: a panel left open is red" beside 'hyper_x=916 pill_list click/clicked.tsv 916 96 quick'
+status_is 1 "#1364: one that came or went is not closed" beside 'hyper_x=916 pill_list click/clicked.tsv 916 96 quick; came_or_went click/clicked.tsv "Quick panel"'
 status_is 1 "1364 AC-8: words not on the clipboard are red" beside 'put click/clip.txt "before"'
 status_is 1 "1364 AC-8: words in the closed box are red" beside 'put click/said.txt "The words."'
 status_is 3 "1364 AC-8: a box never reached is not measured" beside 'rm box/before.tsv'
@@ -3875,6 +3900,7 @@ status_is 1 "1364 AC-11: and hands-free" focus_kept 'pill_state free 9,0'
 status_is 1 "1364 AC-11: a keyboard lost is red" focus_kept 'pill_state held 3,2 0'
 status_is 1 "1364 AC-11: a press that came through is red" focus_kept 'put presses.txt "mousedown at=458,617"'
 status_is 1 "1364 AC-11: a click that ends the dictation is red" focus_kept 'pill_list clicked.tsv - 0'
+status_is 1 "#1364: a panel that came or went at the click is red" focus_kept 'pill_list clicked.tsv 452 120 quick; came_or_went clicked.tsv "Quick panel"'
 status_is 1 "1364 AC-11: a pill not clicked is red" focus_kept 'rm clicked'
 
 good_full() {
@@ -3885,6 +3911,8 @@ full() { changed good_full "$1" black full_screen 1024; }
 status_is 0 "1364 AC-15: the pill over a full-screen window and after a change of Space" full :
 status_is 1 "1364 AC-15: no pill over the full screen is red" full 'fixture_at="0\t0\t1024\t768" pill_list full.tsv - 0'
 status_is 1 "1364 AC-15: a pill behind the window is red" full 'sort -n full.tsv > s; mv s full.tsv'
+# shellcheck disable=SC2016 # awk's own fields, in the folder changed evals in
+status_is 1 "#1364: a full-screen window that came or went has no order" full 'awk -F"\t" -v OFS="\t" "\$3 == \"fixture\" { \$5 = \"?\" } { print }" full.tsv > s; mv s full.tsv'
 status_is 1 "1364 AC-15: a pill lost with the Space is red" full 'pill_list space.tsv - 0'
 status_is 3 "1364 AC-15: a fixture that never filled the screen is not measured" full 'pill_list full.tsv 452 120'
 status_is 3 "1364 AC-15: one that never left it is not measured" full 'cp full.tsv space.tsv'
@@ -4702,6 +4730,11 @@ printf '%s\n' \
   "$(printf '75\t77\thyperme\t0\t1\t304\t40\t720\t480\tHyperMe')" > "$scratch/ordered.tsv"
 through_the_dock() { [ "$(window_at "$scratch/ordered.tsv" 500 344)" = "fixture (9) layer 0 'Rig live fixture'" ]; }
 expect 0 "#1244: a click passes the pointer's window and the Dock's full-screen one" through_the_dock
+# #1364: Home came up between the two answers: it holds the point, and nothing says it is behind.
+{ grep -v HyperMe "$scratch/ordered.tsv"; printf '75\t77\thyperme\t0\t?\t304\t40\t720\t480\tHyperMe\n'; } > "$scratch/untold.tsv"
+nothing_told() { [ "$(window_at "$scratch/untold.tsv" "$1" 344)" = "$2" ]; }
+expect 0 "#1364: under a window that came or went nothing is told" nothing_told 500 unknown
+expect 0 "#1364: beside it the window there is" nothing_told 250 "fixture (9) layer 0 'Rig live fixture'"
 expect 0 "#1244: a front to back list is in order" windows_in_order "$scratch/ordered.tsv"
 # The red retry's own lines: Hyper (19) and the pill (25) after two windows at 0.
 printf '%s\n' \

@@ -573,6 +573,7 @@ hidden_case() { # <want 0|1> <case> <field focused: true|false> <hyper on screen
 hidden_case 0 "AC-10b: the box has the cursor and Hyper is not on screen" true 0
 hidden_case 1 "AC-10b: a box without the cursor is red" false 0
 hidden_case 1 "AC-10b: Hyper on screen is red" true 1
+hidden_case 1 "#1364: a Hyper that came or went as the list was read is red" true "?"
 no_list() { (setup hidden > /dev/null && pid=1 && printf '{"role":"AXTextField","focused":true}\n' > "$work/tree.jsonl" && : > "$work/w.tsv" && panel_hidden_verdict "$work/tree.jsonl" "$work/w.tsv") > /dev/null 2>&1; }
 if no_list; then fail "AC-10b: no window list is red"; else pass "AC-10b: no window list is red"; fi
 
@@ -830,6 +831,7 @@ frame_case 0 "AC-8: the Draft panel at the panel's frame, the panel gone" "$hype
 frame_case 1 "AC-8: the Draft panel elsewhere is red" "$hyper"'9\t4242\thyperme\t25\t1\t560\t300\t420\t520\tHyperMe\n'
 frame_case 1 "AC-8: the Draft panel at another size is red" "$hyper"'9\t4242\thyperme\t25\t1\t500\t300\t420\t300\tHyperMe\n'
 frame_case 1 "AC-8: the panel still on screen is red" "$hyper"'9\t4242\thyperme\t25\t1\t500\t300\t420\t520\tHyperMe\n8\t4242\thyperme\t25\t1\t500\t300\t420\t520\tQuick panel\n'
+frame_case 1 "#1364: a panel that came or went as the list was read is red" "$hyper"'9\t4242\thyperme\t25\t1\t500\t300\t420\t520\tHyperMe\n8\t4242\thyperme\t25\t?\t500\t300\t420\t520\tQuick panel\n'
 frame_case 1 "AC-8: the panel's own window does not stand for the Draft panel" '8\t4242\thyperme\t25\t1\t500\t300\t420\t520\tQuick panel\n'
 frame_case 1 "AC-8: another app's window at the frame is red" '9\t999\tother\t0\t1\t500\t300\t420\t520\tHyperMe\n'
 frame_case 1 "AC-8: a window off screen at the frame is red" '9\t4242\thyperme\t25\t0\t500\t300\t420\t520\tHyperMe\n'
@@ -2295,6 +2297,8 @@ meet_says_of 0 "the sign on the screen is found" : sign_up
 meet_says_of 1 "a sign that is not on the screen is not found" 'on=0' sign_up
 meet_says_of 0 "a sign that went is gone" 'on=0' sign_gone
 meet_says_of 1 "a sign that stays is seen" : sign_gone
+meet_says_of 1 "#1364: a sign that came or went as the list was read is not gone" 'on="?"' sign_gone
+meet_says_of 1 "#1364: nor is it on the screen" 'on="?"' sign_up
 meet_says_of 1 "a sign that stays is seen in a list without names" 'name=""' sign_gone
 meet_says_of 1 "a sign beside Hyper that stays is seen in it too" 'name="" level=20' sign_gone
 meet_says_of 1 "windows that cannot be read prove nothing" 'on=unread' sign_gone

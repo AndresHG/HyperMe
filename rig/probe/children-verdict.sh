@@ -37,11 +37,12 @@ mic_letter() { # its answer, the file it makes just before it opens the micropho
   fi
 }
 
-# macos_windows LIST: macOS's own questions and warnings on the screen, in a list of `rig-windows list`:
+# macos_windows LIST: macOS's own questions and warnings on the screen, in a list of `rig-windows list`
+# (one that came or went as it was read, `?`, too):
 # each with its place, `none`, or `not known` without a list. Nobody closes one (AC-88).
 macos_windows() {
   [ -s "$1" ] || { echo "not known"; return; }
-  awk -F'\t' '$5 == 1 && $8 > 1 && $9 > 1 &&
+  awk -F'\t' '$5 ~ /^[1?]$/ && $8 > 1 && $9 > 1 &&
     $3 ~ /^(UserNotificationCenter|universalAccessAuthWarn|CoreServicesUIAgent|SecurityAgent)$/ {
       printf "%s%s at %s,%s,%s,%s", (n++ ? "; " : ""), $3, $6, $7, $8, $9 }
     END { print (n ? "" : "none") }' "$1"
@@ -55,7 +56,7 @@ may_be_covered() {
         if (split(part[i], kv, "=") == 2 && (kv[1] == "button" || kv[1] == "field")) {
           split(kv[2], r, ","); points++; px[points] = r[1] + r[3] / 2; py[points] = r[2] + r[4] / 2 }
       next }
-    $5 == 1 && $3 ~ /^(UserNotificationCenter|universalAccessAuthWarn|CoreServicesUIAgent|SecurityAgent)$/ {
+    $5 ~ /^[1?]$/ && $3 ~ /^(UserNotificationCenter|universalAccessAuthWarn|CoreServicesUIAgent|SecurityAgent)$/ {
       for (i in px) if (px[i] >= $6 && px[i] <= $6 + $8 && py[i] >= $7 && py[i] <= $7 + $9) over = 1 }
     END { exit over || points != 2 }' "$2" "$1" || return 0
   return 1
