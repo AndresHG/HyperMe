@@ -14,11 +14,14 @@
 # RIG_BINARY is a build with `--features rig`. Without it the binary's cases are "not ok": a
 # check that was expected and did not run counts as failed (R-8).
 set -u
+# Nothing here reaches this Mac's windows, clipboard, keys or other apps.
+# shellcheck source=scripts/offline-guard.sh
+. "$(dirname "$0")/offline-guard.sh"
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 failures=0
 scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT
+trap 'rm -rf "$scratch" "$offline_dir"' EXIT
 
 ok() { echo "ok $1"; }
 not_ok() {
@@ -139,6 +142,20 @@ if bash "$root/rig/fixture/test-button-wait.sh" > "$scratch/wait.out" 2>&1; then
   ok "#1221: the gesture helper waits for a late press and release, and says when one is never taken"
 else
   not_ok "#1221: the gesture helper waits for a late press and release, and says when one is never taken ($(head -c 200 "$scratch/wait.out"))"
+fi
+
+# #1364: how the window list tool joins the window server's two answers, with made-up windows.
+if bash "$root/rig/fixture/test-window-list.sh" > "$scratch/list.out" 2>&1; then
+  ok "#1364: a window that comes or goes as the list is read gets no place in its order"
+else
+  not_ok "#1364: a window that comes or goes as the list is read gets no place in its order ($(head -c 200 "$scratch/list.out"))"
+fi
+
+# #1364: how the frame sampler waits for its tick, with a made-up clock and a made-up late timer.
+if bash "$root/rig/fixture/test-exact-wait.sh" > "$scratch/exact.out" 2>&1; then
+  ok "#1364: the frame sampler wakes at its tick though the timer is late, and skips the ticks it missed"
+else
+  not_ok "#1364: the frame sampler wakes at its tick though the timer is late, and skips the ticks it missed ($(head -c 200 "$scratch/exact.out"))"
 fi
 
 # Spec 1049, slice 0: the quick panel spike's job script (it starts a rig build and runs the

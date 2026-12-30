@@ -6,6 +6,11 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - not yet released
+
+HyperMe can turn a call into text and notes, with your yes, and the sound never leaves your Mac. It
+also reminds you by voice, and can hand a reply's draft to your own Claude Code.
+
 ### Added
 
 - Esc after you release the key can be undone: for 3 seconds the pill says "Cancelled · Undo", and a
@@ -14,8 +19,9 @@ All notable changes to HyperMe are recorded here. The format follows
 - Meetings: HyperMe can turn a call into text and notes. When a call starts in Chrome or Brave it
   asks "Transcribe?"; for any other call, press **Start meeting** in the menu. Nothing is recorded
   without your yes, and a red sign shows while it records. It stops 30 seconds after the call ends,
-  unless you press Keep going, and when the Mac sleeps or locks. The sound becomes text on your Mac,
-  never leaves it, and is deleted after 30 days, or sooner if you choose so in Settings → Meetings;
+  unless you press Keep going, and when the Mac sleeps or locks. What is said after the call ends is
+  then deleted, and up to the last 2 seconds before its end can be missing too. The sound becomes text
+  on your Mac, never leaves it, and is deleted after 30 days, or sooner if you choose so in Settings → Meetings;
   sound that could not be read stays until you delete the meeting.
   Text and notes stay until you delete the meeting. The text goes to a service only if you press
   **Make notes** for it, on the meeting's page: your cleanup provider, or another one that you
@@ -27,9 +33,37 @@ All notable changes to HyperMe are recorded here. The format follows
   and the others say, from the start of the recording; open the red sign to see the last words. It is made
   on your Mac only while you look, and is not kept: the text after the call is read again from the
   sound (#1293).
+- Deep tasks, off by default: on a reply's card, **Deep task** gives the mail to your own Claude Code,
+  on the account it is signed in with; it looks things up and writes a new draft. To turn it on, open
+  Settings → Deep tasks, press **Check it**, add a folder and use the switch. The check tries your
+  Claude Code on an invented project, to see that it only reads; HyperMe itself answers it, on your
+  Mac, in place of the real model. HyperMe checks again by itself at the first deep task after Claude
+  Code was updated or HyperMe was opened. In a deep task HyperMe allows Claude Code to read the folder
+  you choose on its card and the web, and refuses files named like secrets, changes to files, commands,
+  and tools whose name says that they send or change something. The draft is saved only when you press
+  Enter. The tool servers you added to Claude Code for all projects start
+  with it; the folder's own start only after your yes, asked again if their settings change. HyperMe
+  can't see what any of them really do. A tool HyperMe doesn't know runs only if it says it only reads
+  and you allow it. Up to the last three messages of the thread, your name, your words and what it
+  reads go to Anthropic; web searches, the addresses it opens and what it asks a tool server can leave
+  your Mac too. Claude Code also keeps the conversation on your Mac. Before it starts, its card says
+  whether Claude Code reports a plan or a key; if it then reports the other kind, HyperMe stops it
+  before it gets the mail. HyperMe can't tell one plan, or one key, from another (#507).
+- "Hyper, remind me to call Ana on Thursday" adds a to-do that comes back then, and "remind me of the
+  budget in half an hour" does the same with one you have, in English or Spanish. If two fit, Hyper
+  asks which. After an alert, "remind me of it tomorrow" is enough (#1291).
+- Settings → General → Alerts: how long before its time a to-do alerts, or not at all; whether
+  meetings alert as in Google Calendar and 2 minutes before, only 2 minutes before, or not at all; and
+  the hour meant by a day with no hour. A reminder you asked for always comes (#1291).
+- **Pause alerts for 1 hour**, in Hyper's menu. What comes meanwhile shows when the hour ends, or when
+  you press **Resume alerts** (#1291).
 
 ### Changed
 
+- While you dictate, Hyper is now a black pill in its own place: a red dot, and white bars that follow
+  your voice. Hands-free it is a little wider, with ✕ to cancel and ✓ to finish; beside a card or the
+  quick panel it is narrower. With Hyper hidden, the pill at the bottom of the screen is as before
+  (#1364).
 - A to-do with a time now alerts twice: ten minutes before, as until now, and again at its time if you
   did not answer the first alert. A to-do you set with less than ten minutes left alerts at its time; it
   used to say nothing. If the Mac was asleep or HyperMe was closed at that time, the alert comes when it
@@ -59,13 +93,17 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ### Fixed
 
-- Words that HyperMe removes from its files are now overwritten; they could still be read there. This
-  covers a dictionary word you remove, a to-do you take back with Undo, the old title of one you
-  rename, and the copies of your calendar and mail that HyperMe replaces or that go when you disconnect
-  an account. What was removed before goes too, usually about a minute after the first start. Some
-  words stay: a to-do you finish or drop keeps its words in the file; a word HyperMe learned by itself
-  and you removed, or a suggestion you dismissed, stays in the list of words not to learn again; and in
-  rare cases a copy stays until its space is used again (#1429, #1438, #1442).
+- Settings > Privacy now says that your commands are kept, with what HyperMe understood, and that
+  AssemblyAI, if you use it for speech, gets words from your dictionary. Both were already so (#231,
+  #1043).
+- Some words that HyperMe removes from its files are now overwritten; they could still be read
+  there. These are a dictionary word you remove, a to-do you take back with Undo, the old title of
+  one you rename, and the copies of your calendar and mail that HyperMe replaces or that go when you
+  disconnect an account. For dictations, chats and commands, see Known limits. What was removed
+  before goes too, usually about a minute after the first start. Some words stay: a to-do you finish
+  or drop keeps its words in the file; a word HyperMe learned by itself and you removed, or a
+  suggestion you dismissed, stays in the list of words not to learn again; and in rare cases a copy
+  stays until its space is used again (#1429, #1438, #1442).
 - With a proxy set in the environment (`HTTP_PROXY`), text for a model or a connector on this Mac went
   to the proxy first. It now goes straight to the server on this Mac; signing in to such a connector
   still uses the proxy (#1407, #1452).
@@ -95,11 +133,16 @@ All notable changes to HyperMe are recorded here. The format follows
 
 - With History off, a dictation cancelled while a card or the quick panel is open cannot be undone
   (#1616).
-- A deep task checks each web search and address for keys and refuses the ones it recognises, but it
-  can miss some, above all a key that is short, has no known format or is written in an unusual way, so
-  a key it comes across could still leave in an address or a search.
+- Words of a deleted dictation, chat or command can stay for a while in a file on your Mac, also when
+  HyperMe deletes it because its days are over.
+- If the Mac stalls just as you let go, a very short tap can count as a dictation.
+- A deep task checks each web search and address for keys and refuses the ones it recognises, but it can
+  miss some, so a key it comes across could still leave in an address or a search. It also looks there
+  for text copied from what the task has read, and can miss some of that too.
 - If you go back to 0.3.5 after opening 0.4.0, your to-dos don't show there. They are not lost: they
   are back when you open 0.4.0 again.
+- If you end a meeting in the same instant the call ends, a moment said after the hang-up can stay in
+  it; about 2 seconds at most (#1293).
 - HyperMe does not notice that nobody is speaking: a call left open and empty is recorded until you
   press Stop, or until it asks "Still in the meeting?", after two hours at most (#1293).
 - HyperMe does not download Apple's speech model. If your Mac lacks the one for the call's language,

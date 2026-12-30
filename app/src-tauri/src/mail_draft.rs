@@ -2337,6 +2337,7 @@ mod tests {
         let told = Told {
             projects: vec![],
             chosen: 0,
+            asked: hyperme_core::deep::claude::SignIn::Unknown,
             sign_in: hyperme_core::deep::claude::SignIn::Unknown,
             servers: vec![],
         };

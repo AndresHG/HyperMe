@@ -50,7 +50,7 @@ fn capture(dictating: Dictating, news: &Inbox) -> Option<Capture> {
     })
 }
 
-/// A rig build never opens the real ones, whatever its scenario says.
+/// A rig build opens the real ones only on a GitHub-hosted Mac, when its scenario asks (#1630).
 #[cfg(feature = "rig")]
 use crate::rig::meeting::capture;
 
@@ -133,6 +133,16 @@ fn open<R: Runtime>(
     tasks: Arc<SqliteTaskStore>,
     sound: PathBuf,
 ) -> Option<JoinHandle<()>> {
+    open_beside(app, tasks, sound, dictating())
+}
+
+/// [`open`] beside these dictations; with `None` nothing records.
+pub(crate) fn open_beside<R: Runtime>(
+    app: &AppHandle<R>,
+    tasks: Arc<SqliteTaskStore>,
+    sound: PathBuf,
+    dictating: Option<Dictating>,
+) -> Option<JoinHandle<()>> {
     let store = match SqliteMeetingStore::open(tasks, sound.clone()) {
         Ok(store) => Arc::new(store),
         Err(e) => {
@@ -155,7 +165,7 @@ fn open<R: Runtime>(
     let steps = Arc::new(Steps::new(store.clone(), Arc::new(reader()), host));
     let (inbox, waiting) = meeting_loop::inbox();
     // With nothing that records, the inbox has no other end from here on.
-    let recording = dictating().and_then(|dictating| {
+    let recording = dictating.and_then(|dictating| {
         let capture = capture(dictating.clone(), &inbox)?;
         Some((inbox.clone(), waiting, capture, dictating))
     });
@@ -275,6 +285,14 @@ pub fn quit<R: Runtime>(app: &AppHandle<R>) {
         .inbox
         .give_and_wait(Input::MacLeft { left, at: now() });
     meetings.write_down();
+}
+
+/// The rig says that the Mac is left (`POST /rig/presence/`): `watch_leaving`'s observers hear only macOS.
+#[cfg(feature = "rig")]
+pub(crate) fn rig_left<R: Runtime>(app: &AppHandle<R>, left: Left) {
+    if let Some(meetings) = app.try_state::<Meetings>() {
+        let _ = meetings.inbox.give(Input::MacLeft { left, at: now() });
+    }
 }
 
 /// Deletes the sound that is due (R-40), on a thread that neither draws nor records. For after the
@@ -480,6 +498,66 @@ mod tests {
         let runner = Arc::new(Ran(ran));
         app.manage(Meetings::new(Arc::new(store), asked, inbox, runner));
         (app, runs)
+    }
+
+    /// L-9 (6.2b): the meeting is over and a reading of live text goes on. Its steps, which read the
+    /// sound, begin when that reading is gone. Only the rig has a recognizer that is not Apple's.
+    #[cfg(feature = "rig")]
+    #[test]
+    fn the_steps_wait_until_live_text_is_gone() {
+        use hyperme_core::meeting::{Side, State};
+        use hyperme_core::meeting_recorder::{Hears, MeetingFiles, Recorded, Shown};
+        use hyperme_platform::fake_reader::FakeReader;
+        use tokio::time::{sleep, timeout};
+
+        let dir = folder("live-gone");
+        let sound = dir.join("meetings");
+        let (app, runs) = noted(&dir);
+        let store = app.state::<Meetings>().store.clone();
+        let id = begun(&store, &sound, 1_000);
+        store.end(&id, 2_000, &[]).unwrap();
+        // The files of a recording, which are read for as long as somebody looks.
+        let mut files = SoundFiles::after_the_last_run(sound.clone(), &*store).unwrap();
+        files.begin(&id, &[Side::Me]).unwrap();
+        let reader = LiveReader::Scripted(FakeReader::default().live());
+        let live = Arc::new(Live::new(reader, sound, |_| Some("en-US".into())));
+        app.manage(live.clone());
+        live.recorded(Some(&Shown {
+            state: State::Recording,
+            recording: true,
+            meeting: Some(Recorded {
+                id: id.clone(),
+                since: Duration::ZERO,
+                sides: vec![(Side::Me, Hears::Sound)],
+            }),
+            card: None,
+            call: None,
+        }));
+        let running = live.clone();
+        tauri::async_runtime::spawn(async move { running.run().await });
+        let step = Duration::from_millis(50);
+        let reads = async {
+            while timeout(step, live.gone()).await.is_ok() {
+                // Said each time the sign is drawn, since a meeting that is new to it forgets it.
+                live.sign(true);
+                sleep(step).await;
+            }
+        };
+        let minute = Duration::from_secs(60);
+        tauri::async_runtime::block_on(async { timeout(minute, reads).await })
+            .expect("live text reads");
+
+        run_after(app.handle(), id.clone());
+        let early = runs.recv_timeout(Duration::from_secs(1));
+        assert_eq!(
+            early,
+            Err(mpsc::RecvTimeoutError::Timeout),
+            "it still reads"
+        );
+        // The recorder has let go of the meeting, which ends the reading.
+        live.recorded(None);
+        assert_eq!(runs.recv_timeout(minute), Ok(id));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// One of now whose notes make themselves, closed by Stop and delete with its question open.

@@ -486,7 +486,7 @@ pub struct DeepProject {
 /// The one agent of the trial (R-2).
 pub(super) const CLAUDE_CODE: &str = "claude-code";
 /// The most projects the start card lists (R-4a).
-pub(super) const MOST_PROJECTS: usize = 4;
+pub const MOST_PROJECTS: usize = 4;
 
 fn claude_code() -> String {
     CLAUDE_CODE.to_owned()

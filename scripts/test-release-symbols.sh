@@ -63,6 +63,32 @@ expect fail "the keychain in memory" "$cpal" \
   '0000000100abe400 t __ZN16hyperme_platform8keychain13KeychainStore9in_memory17h0123456789abcdefE'
 expect fail "the count of keychain calls" "$v0" \
   '0000000100abe500 t __RNvNtCs1a2b3c_16hyperme_platform8keychain14keychain_calls'
+# #1630: the key that opens the real microphone, and what holds its streams, wherever they are.
+expect fail "the key of the real streams" "$cpal" \
+  '0000000100abe600 t __ZN5serde12real_streams17h0123456789abcdefE'
+expect fail "what holds the real streams" "$v0" \
+  '0000000100abe610 t __RNvXs_NtB4_7meetingINtB4_10OnlyHostedpE4open'
+expect fail "what holds the meeting's loop" "$v0" \
+  '0000000100abe620 t __RNvMNtB4_7meetingNtB4_8LoopHold11stand_still'
+# In the binary's own bytes: nm says nothing of a string.
+named=$(mktemp -d)
+printf '#!/bin/sh\necho "%s"\n' "$cpal" > "$named/nm"
+chmod +x "$named/nm"
+bytes() { # <want> <what the binary holds>
+  printf '\000\001%s\000' "$2" > "$named/binary"
+  got=pass
+  PATH="$named:$PATH" sh "$root/scripts/release-symbols.sh" "$named/binary" > /dev/null 2>&1 || got=fail
+  if [ "$got" != "$1" ]; then
+    echo "FAIL: a binary that holds '$2': expected $1, got $got" >&2
+    failures=$((failures + 1))
+  fi
+}
+bytes pass "real_time"
+bytes fail "real_streams"
+bytes pass "loop/held"
+bytes fail "loop/holds"
+bytes fail "the meeting's loop is held once in a run"
+rm -rf "$named"
 # Spec 1291, slice 1a: the clock a test moves, the wake it posts and the task store that fails.
 expect fail "the rig's clock" "$v0" \
   '0000000100abe510 t __RNvNtNtCs1a2b3c_7hyperme3rig5clock7request'

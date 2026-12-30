@@ -3,6 +3,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use hyperme_core::meeting::Left;
 use hyperme_core::schedule::Zone;
 use hyperme_core::scheduler::{Clock, PresenceEvent};
 use hyperme_platform::presence::MacClock;
@@ -124,7 +125,8 @@ static KEPT: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(None);
 ///   works again with what it held. 202, `{"task_store_fails": …}`; 400 for any other state, 503
 ///   while the app has no store.
 /// - `POST /rig/presence/<event>` (slice 2c): `asleep`, `woke`, `locked`, `unlocked`,
-///   `displays-off` and `displays-on` go on the presence stream as if macOS had sent them;
+///   `displays-off` and `displays-on` go on the presence stream as if macOS had sent them, and the
+///   first and `locked` end a meeting that is recorded, as macOS's own do (spec 1293, R-12);
 ///   `nobody`, `pointer` and `key` are what [`input`] reads: nobody at the Mac, or the first touch
 ///   of somebody. 202, `{"presence": <event>}`; 400 for any other word, 503 before the stream runs.
 /// - `POST /rig/untouched/<s>` (AC-11): the card on screen was last touched that many seconds
@@ -167,8 +169,16 @@ pub(super) fn request(
         match presence(event) {
             None => return Some(bad("no such presence event")),
             Some(Ok(event)) => {
+                let left = match event {
+                    PresenceEvent::Asleep => Some(Left::Asleep),
+                    PresenceEvent::Locked => Some(Left::Locked),
+                    _ => None,
+                };
                 if !hyperme_platform::presence::rig_event(event) {
                     return Some(not_yet());
+                }
+                if let (Some(app), Some(left)) = (app, left) {
+                    crate::meetings::rig_left(app, left);
                 }
             }
             Some(Err(hands)) => *HANDS.lock().unwrap_or_else(|p| p.into_inner()) = hands,

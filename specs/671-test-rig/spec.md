@@ -192,7 +192,9 @@ that have never passed, and it has no end date: its slice ends it.
 
 - **R-27** A rig build shall take a scenario: its own folders for data and logs, an empty secret
   store, a replay or real microphone, scripted providers and scripted key presses. With no
-  scenario it behaves as a test copy does today.
+  scenario it behaves as a test copy does today. Meetings are recorded from made-up streams, or,
+  with `real_streams` in the scenario, from macOS's own, which ask at every opening whether this is
+  a GitHub-hosted Mac and open nothing on any other (#1630).
 - **R-28** Before layer 5 or 6 is designed in detail, a probe shall record what a runner allows
   (section 7.6). Each later slice is built on what the probe found, not on what was read.
 - **R-29** The nightly live job shall be switched on only after the owner's yes.

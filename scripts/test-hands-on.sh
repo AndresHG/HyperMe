@@ -13,6 +13,9 @@
 #
 #   sh scripts/test-hands-on.sh
 set -eu
+# Nothing here reaches this Mac's windows, clipboard, keys or other apps.
+# shellcheck source=scripts/offline-guard.sh
+. "$(dirname "$0")/offline-guard.sh"
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 ho="$root/scripts/hands-on.sh"
@@ -20,7 +23,7 @@ W=$(mktemp -d)
 W=$(cd "$W" && pwd -P)
 TABLE="$W/2000-01-01-hands-on-9.9.9.md"   # report's --out: a name of the results pattern
 inrepo="$root/target/hands-on-test-$$"
-trap 'rm -rf "$W" "$inrepo" "$inrepo.txt" "$root/docs/results/Ann said hello"' EXIT INT TERM
+trap 'rm -rf "$W" "$inrepo" "$inrepo.txt" "$root/docs/results/Ann said hello" "$offline_dir"' EXIT INT TERM
 failures=0
 
 C=1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa   # the commit of the dev app under test

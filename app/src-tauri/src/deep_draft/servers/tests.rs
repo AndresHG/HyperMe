@@ -279,6 +279,7 @@ async fn an_answer_is_for_the_chosen_project_alone() {
     let mut told = Told {
         projects: vec![project(), project()],
         chosen: 0,
+        asked: hyperme_core::deep::claude::SignIn::Plan,
         sign_in: hyperme_core::deep::claude::SignIn::Plan,
         servers: vec![first, second],
     };

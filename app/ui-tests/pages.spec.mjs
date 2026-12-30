@@ -553,6 +553,76 @@ test('settings-privacy-providers', async ({ page }) => {
   await expect(providers).toHaveScreenshot('settings-privacy-providers.png');
 });
 
+// #1043: AssemblyAI is the one speech provider that also gets the dictionary's words. Its
+// row says so, as the main provider or the fallback; the others get the audio alone.
+test('settings-privacy-dictionary-words', async ({ page }) => {
+  await page.addInitScript(() => {
+    const speech = { role: 'speech', name: 'Speechmatics', model: 'melia-1', fallback_for: null, on_this_mac: false };
+    const words = { ...speech, name: 'AssemblyAI', model: 'assemblyai-stt-3-7-realtime', fallback_for: 'Speechmatics' };
+    window.__mockSettingsPatch = { destinations: [speech, words] };
+  });
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('privacy'));
+  const providers = page.locator('#privacy [data-words^="providers speech"]');
+  await expect(providers.getByText('Your audio goes to Speechmatics', { exact: true })).toBeVisible();
+  await expect(providers.getByText('Your audio and words from your dictionary go to AssemblyAI', { exact: true })).toBeVisible();
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+  await expect(providers).toHaveScreenshot('settings-privacy-dictionary-words.png');
+});
+
+// #231: the log of commands follows the dictations' switch and days, not the size limit (spec 27, R-28;
+// the store's `cleanup_commands`), and holds the tool's arguments: a ticket's body can carry selected
+// text. With History off, rows kept before go at 30 days. The page says so beside the dictations.
+test('settings-privacy-commands-kept', async ({ page }) => {
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('privacy'));
+  const kept = page.locator('#privacy [data-words^="history dictation audio"]');
+  await expect(kept).toContainText(
+    "Your commands are kept on this Mac too, with what HyperMe understood, such as a ticket's text, for the time set in “Keep for”. If you turn this off, the ones already kept stay for up to 30 days.",
+  );
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+  await expect(kept).toHaveScreenshot('settings-privacy-commands-kept.png');
+});
+
+// #1578: Privacy names the service that writes the notes of a meeting, and says what it gets. With the
+// notes off, as HyperMe comes, it says who gets the text if Make notes is pressed.
+test('settings-privacy-meetings', async ({ page }) => {
+  await page.addInitScript(() => {
+    const groq = { name: 'Groq', model: 'openai/gpt-oss-20b', fallback_for: null, on_this_mac: false };
+    const speech = { ...groq, role: 'speech', name: 'Speechmatics', model: 'melia-1' };
+    window.__mockSettingsPatch = { destinations: [speech, { ...groq, role: 'cleanup' }, { ...groq, role: 'commands' }] };
+  });
+  await openMeetingSettings(page, { notes_go_to: 'Anthropic', who_reads: 'After the call, the full text goes to Anthropic, which writes the notes.' });
+  await page.evaluate(() => window.openSettings('privacy'));
+  const providers = page.locator('#privacy [data-words^="providers speech"]');
+  await expect(providers.locator('.row')).toHaveCount(4);
+  const line = page.locator('#privacy-meetings');
+  await expect(line).toContainText('Anthropic');
+  await expect(line).toContainText('After the call, the full text goes to Anthropic, which writes the notes.');
+  await expect(line).toContainText("If a service writes a meeting's notes, it gets the meeting's text, never its sound.");
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+  await expect(providers).toHaveScreenshot('settings-privacy-meetings.png');
+});
+
+test('settings-privacy-meetings-off', async ({ page }) => {
+  const who_reads = 'No service gets the text unless you press Make notes. Then Groq does.';
+  await openMeetingSettings(page, { cleanup: 'off', by_itself: false, notes_go_to: '', who_reads });
+  await page.evaluate(() => window.openSettings('privacy'));
+  const line = page.locator('#privacy-meetings');
+  await expect(line).toContainText('Meeting notes');
+  await expect(line).toContainText(`${who_reads} If a service writes a meeting's notes, it gets the meeting's text, never its sound.`);
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+  await expect(line).toHaveScreenshot('settings-privacy-meetings-off.png');
+});
+
+// A Mac too old for Meetings sends nothing of one.
+test('settings-privacy-no-meetings', async ({ page }) => {
+  await openMeetingSettings(page, { too_old: true, notes_go_to: '' });
+  await page.evaluate(() => window.openSettings('privacy'));
+  await expect(page.locator('#privacy')).toContainText('Audio and text go only to the providers listed here');
+  await expect(page.locator('#privacy-meetings')).toHaveCount(0);
+});
+
 // #1567 AC-4: Privacy says what a command and a question to Hyper send, as the code does today: a
 // command takes any selected text, whatever its words. A question may go to the commands provider
 // first, as a command does; the answer's provider gets no selection, but the chat's earlier
@@ -9114,6 +9184,28 @@ test('pill-draft-panel-restored-edit', async ({ page }) => {
   await expect(hint).toHaveCSS('opacity', '0');
 });
 
+// Spec 507-check-it AC-18: the card while Claude Code is checked before a deep task: it says why, warns of
+// macOS's question, and offers Stop and no Start.
+test('pill-deep-checking', async ({ page }) => {
+  await open(page, 'pill.html', { width: 420, height: 520 });
+  const checking = (serial, lines) => page.evaluate((c) => window.__mockEmit('card', c), draftPanel({
+    serial, step: 'notice', title: 'Checking Claude Code first', main: null, draft: null, working: 'deep', lines,
+  }));
+  const panel = page.locator('#draft-panel');
+  for (const [name, serial, lines] of [
+    ['opened', 7, ['HyperMe checks it once each time it opens.']],
+    ['updated', 8, ['It was updated.', 'If macOS asks, press Open.']],
+  ]) {
+    await checking(serial, lines);
+    for (const line of lines) await expect(panel).toContainText(line);
+    await expect(panel.getByRole('button', { name: 'Stop' })).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Start' })).toHaveCount(0);
+    await settled(page);
+    expect(await layoutProblems(page)).toEqual([]);
+    await expect(page).toHaveScreenshot(`pill-deep-checking-${name}.png`);
+  }
+});
+
 // Spec 507 slice 5: a deep draft in the draft panel. AC-1: Deep task shows only when Rust offers
 // it. AC-3: the start card. AC-44, AC-45: the running card's lines change in place, its button
 // stops the run. AC-42 (R-32): the result's lists under ⌘K are plain text, never a link, with what to
@@ -9250,6 +9342,12 @@ test('pill-deep-draft', async ({ page }) => {
   await settled(page);
   expect(await layoutProblems(page)).toEqual([]);
   await expect(page).toHaveScreenshot('pill-deep-draft-sign-in.png');
+  // Longer since it says what may have left: whole here, and below as the note of the quick draft.
+  const secret = 'A search showed a file that may hold secrets. What it showed may already have gone to Anthropic. Nothing was saved.';
+  await emit({ ...start, serial: 12, main: 'Retry', tone: 'failed', title: 'HyperMe stopped the deep task', lines: [secret] });
+  await expect(panel.locator('.state-line')).toHaveText(secret);
+  expect(await panel.locator('.state-line').evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  expect(await layoutProblems(page)).toEqual([]);
   await emit({ ...start, serial: 13, step: 'notice', main: null, title: 'Reply to Alex', lines: ['This mail needs no reply', 'Claude Code says: A receipt for an order.', 'Searched · receipt formats'] });
   await holdsKeys(page, 'esc Close');
   await settled(page);
@@ -9289,9 +9387,8 @@ test('pill-deep-draft', async ({ page }) => {
   await expect(page).toHaveScreenshot('pill-deep-draft-stopped.png');
   // The longest reason is read whole. A draft that came back holds no keys (R-45), so the image has no
   // hint; the note leaves room for one all the same.
-  const reason = `No draft from the deep task. ${signIn}`;
-  await emit(draftPanel({ serial: 17, second: 'Deep task', note: reason }, { restored: true }));
-  for (const keys of [null, 'held']) {
+  for (const [reason, keys] of [`No draft from the deep task. ${signIn}`, `HyperMe stopped the deep task. ${secret}`].flatMap((reason) => [[reason, null], [reason, 'held']])) {
+    await emit(draftPanel({ serial: reason.includes(secret) ? 18 : 17, second: 'Deep task', note: reason }, { restored: true }));
     await page.evaluate((keys) => window.__mockEmit('card-keys', keys), keys);
     await expect(panel.locator('.note')).toHaveText(reason);
     expect(await panel.locator('.note').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
@@ -9300,6 +9397,7 @@ test('pill-deep-draft', async ({ page }) => {
     expect(await layoutProblems(page)).toEqual([]);
     if (keys) continue;
     await expect(panel.locator('.hint')).toBeHidden();
+    if (reason.includes(secret)) continue;
     await expect(page).toHaveScreenshot('pill-deep-draft-reason.png');
   }
 });
@@ -9314,7 +9412,7 @@ test('pill-deep-ask', async ({ page }) => {
   const line = (text, marked = [], words = []) => ({ text, marked, words });
   const shaped = 'Asked by the agent; the mail it read may have shaped this';
   const claims = "own says this tool only reads. HyperMe can't check that";
-  const onward = 'This program may send it on';
+  const onward = "This may leave your Mac. HyperMe can't see where it goes";
   const asks = (serial, ask, lines = [shaped]) => draftPanel({
     serial, step: 'notice', title: 'The agent asks · Deep task · Sample', main: null, draft: null, working: 'deep', lines,
     ask: { id: serial * 10, held: false, question: null, call: null, servers: null, ...ask },

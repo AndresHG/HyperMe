@@ -4,7 +4,7 @@
 import { getContext, setContext } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { closeSettings, sheet } from '../home/settings.svelte';
-import { commands, type ConnectorsView, type MeetingSettings, type Role, type SettingsView } from '../lib/ipc';
+import { commands, type ConnectorsView, type DeepTasks, type MeetingSettings, type Role, type SettingsView } from '../lib/ipc';
 
 /** A state line: its words and its colour class (`ok`, `bad`, `warn`, or none). */
 export interface Mark {
@@ -24,6 +24,9 @@ export class Settings {
   connectors = $state<ConnectorsView | null>(null);
   /** The meetings' choices (#1502); null until the app has said them. */
   meetings = $state<MeetingSettings | null>(null);
+  /** Deep tasks (specs/507-check-it); null until the app has said them. */
+  deep = $state<DeepTasks | null>(null);
+  #deepAsked = 0;
   error = $state('');
   /** A saved setting needs a restart. */
   banner = $state(false);
@@ -67,6 +70,18 @@ export class Settings {
     }
     // After the view, whose answer clears the error line; a new model changes who reads.
     await this.refreshMeetings();
+    await this.refreshDeep();
+  }
+
+  /** Two answers may cross: what was asked last is what shows. */
+  async refreshDeep() {
+    const asked = ++this.#deepAsked;
+    try {
+      const deep = await commands.deepTasksView();
+      if (asked === this.#deepAsked) this.deep = deep;
+    } catch (e) {
+      this.fail(e);
+    }
   }
 
   /** Leaves the error line of a save that was refused. */

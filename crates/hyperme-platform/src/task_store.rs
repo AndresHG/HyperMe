@@ -1127,13 +1127,14 @@ impl SqliteTaskStore {
         self.fails.store(on, std::sync::atomic::Ordering::SeqCst);
     }
 
-    /// The one way to the database: every read and write goes through here.
+    /// The one way to the database: every read and write goes through here, and a wait for it holds
+    /// up no other task ([`crate::store_lock`]).
     pub(crate) fn db(&self) -> MutexGuard<'_, Connection> {
         #[cfg(feature = "rig")]
         if self.fails.load(std::sync::atomic::Ordering::SeqCst) {
             return RIG_BROKEN.lock().unwrap_or_else(|e| e.into_inner());
         }
-        self.db.lock().unwrap_or_else(|e| e.into_inner())
+        crate::store_lock::lock(&self.db)
     }
 
     /// "Ready": open, and no blocker still open.

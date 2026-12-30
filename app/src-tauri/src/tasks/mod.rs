@@ -30,6 +30,8 @@ mod runner;
 mod server;
 mod sheet;
 #[cfg(test)]
+pub(crate) mod store_wait_tests;
+#[cfg(test)]
 mod tests;
 mod today;
 
@@ -547,9 +549,8 @@ static READS: std::sync::Mutex<Reads> = std::sync::Mutex::new(Reads {
 });
 
 fn lock_reads() -> std::sync::MutexGuard<'static, Reads> {
-    READS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    // A look keeps it while it writes to the store, and Home and the quick panel may both show Today.
+    hyperme_platform::store_lock::lock(&READS)
 }
 
 /// How many times Today was looked at, how many reads of it began, and the newest read that set
@@ -690,10 +691,24 @@ pub(crate) fn morning_due(app: &tauri::AppHandle) -> bool {
     let (Ok(tasks), Ok(config)) = (tasks_on(app), config(app)) else {
         return false;
     };
-    let now = AppClock.now();
-    let (today, _) = today_of(&AppClock, &tasks.rules(), now);
-    hyperme_core::schedule::on_presence(&config.tasks.morning(), now, &AppClock)
-        && tasks.store.morning_at(today) == Ok(None)
+    morning_waits(
+        &tasks.store,
+        &config.tasks.morning(),
+        &tasks.rules(),
+        &AppClock,
+    )
+}
+
+/// [`morning_due`] by `clock`. From its time on it reads the store each time it is asked.
+fn morning_waits(
+    store: &SqliteTaskStore,
+    morning: &hyperme_core::schedule::Schedule,
+    rules: &DayRules,
+    clock: &dyn hyperme_core::alerts::PlanTime,
+) -> bool {
+    let now = clock.plan_now();
+    let (today, _) = today_of(clock, rules, now);
+    hyperme_core::schedule::on_presence(morning, now, clock) && store.morning_at(today) == Ok(None)
 }
 
 /// A row of Settings' Alerts group changed: the next moments, and the next day put off to, follow

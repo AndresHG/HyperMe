@@ -105,7 +105,11 @@ mod gate391;
 // Spec 391, slices 1 and 1a: the native Swift bubble's host. Its pure part uses the platform
 // crate, which the app links on macOS only.
 #[cfg(target_os = "macos")]
+mod deep_check;
+#[cfg(target_os = "macos")]
 mod deep_draft;
+#[cfg(target_os = "macos")]
+mod deep_page;
 #[cfg(target_os = "macos")]
 mod event_card;
 #[cfg(target_os = "macos")]
@@ -357,7 +361,10 @@ fn main() {
             #[cfg(target_os = "macos")]
             runtime::start(app.handle(), menu);
             #[cfg(target_os = "macos")]
-            deep_draft::launch(app.handle());
+            {
+                deep_draft::launch(app.handle());
+                deep_page::follow(app.handle());
+            }
             // After start, which installs the log.
             #[cfg(target_os = "macos")]
             {
@@ -365,6 +372,9 @@ fn main() {
                 if limit_raised {
                     tracing::info!("config.toml: dictation.max_length_s raised from 120 to 300");
                 }
+                // Spec 1364, section 8: the live checks read this line and assert that look.
+                let black = hyperme_platform::native_bubble::macos::black_pill();
+                tracing::info!("dictation look: {}", if black { "black" } else { "glass" });
             }
             #[cfg(target_os = "macos")]
             if native_bubble::mac::waiting() {
@@ -1788,7 +1798,7 @@ mod tests {
         assert!(read.contains("go_on = || mail_draft::may_draft_now(app, &target.account)"));
         assert!(read.contains("WhileAllowed::new(&caller, &go_on)"));
         let words = deep.find("let words = target.chat.as_ref().map(");
-        assert!(words.is_some() && deep.contains("drive(spec, words, &project"));
+        assert!(words.is_some() && deep.contains("drive(start, words, &project"));
     }
 
     /// Spec 577 AC-7 (R-8, R-8a): the command step is taken to replace its card only through

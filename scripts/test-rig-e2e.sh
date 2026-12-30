@@ -14,10 +14,13 @@
 #
 #   bash scripts/test-rig-e2e.sh
 set -u
+# Nothing here reaches this Mac's windows, clipboard, keys or other apps.
+# shellcheck source=scripts/offline-guard.sh
+. "$(dirname "$0")/offline-guard.sh"
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT
+trap 'rm -rf "$scratch" "$offline_dir"' EXIT
 total_failures=0
 pass() { echo "ok $1"; }
 fail() {
@@ -570,6 +573,7 @@ hidden_case() { # <want 0|1> <case> <field focused: true|false> <hyper on screen
 hidden_case 0 "AC-10b: the box has the cursor and Hyper is not on screen" true 0
 hidden_case 1 "AC-10b: a box without the cursor is red" false 0
 hidden_case 1 "AC-10b: Hyper on screen is red" true 1
+hidden_case 1 "#1364: a Hyper that came or went as the list was read is red" true "?"
 no_list() { (setup hidden > /dev/null && pid=1 && printf '{"role":"AXTextField","focused":true}\n' > "$work/tree.jsonl" && : > "$work/w.tsv" && panel_hidden_verdict "$work/tree.jsonl" "$work/w.tsv") > /dev/null 2>&1; }
 if no_list; then fail "AC-10b: no window list is red"; else pass "AC-10b: no window list is red"; fi
 
@@ -650,6 +654,20 @@ verdict_is 1 "#1361: a line that ran on during the dictation is red" after_dicta
 verdict_is 1 "#1361: a card gone too soon after the dictation is red" after_dictation yes no "" "done"
 verdict_is 1 "#1361: no Undo after the dictation is red" after_dictation yes yes false "done"
 verdict_is 1 "#1361: an Undo that undid nothing is red" after_dictation yes yes true "done"
+# What the page kept of the line (line_kept): each change once, with its time.
+line_was() { setup s3 > /dev/null && line_stopped_and_went_on "$1" "${2-4000}"; }
+verdict_is 0 "#1361: a line that stopped and went on is read from the page's own record" line_was '[[100,"runs"],[4100,"stopped"],[6300,"runs"]]'
+verdict_is 1 "#1361: a line that never stopped did not stop" line_was '[[100,"runs"],[10100,"gone"]]'
+verdict_is 1 "#1361: a line that stopped and did not go on did not go on" line_was '[[100,"runs"],[4100,"stopped"]]'
+verdict_is 1 "#1361: a card that left while its line was stopped did not go on" line_was '[[100,"runs"],[4100,"stopped"],[6300,"gone"]]'
+verdict_is 1 "#1361: a line that stopped only 6 s after the press is late" line_was '[[100,"runs"],[10000,"stopped"],[12200,"runs"]]'
+verdict_is 1 "#1361: a line that stopped before the press did not stop for it" line_was '[[100,"runs"],[3000,"stopped"],[3500,"runs"]]'
+verdict_is 1 "#1361: no record is no answer" line_was ""
+verdict_is 1 "#1361: no time of the press is no answer" line_was '[[100,"runs"],[4100,"stopped"],[6300,"runs"]]' ""
+line_waits() { setup s3 > /dev/null && [ "$(line_wait "$1" "$2")" = "$3" ]; }
+verdict_is 0 "#1361: the 6 s count from the line's new start, by the page" line_waits '[[100,"runs"],[4100,"stopped"],[6300,"runs"]]' 8300 4
+verdict_is 0 "#1361: 6 s already gone are not waited for again" line_waits '[[100,"runs"],[4100,"stopped"],[6300,"runs"]]' 13000 0
+verdict_is 0 "#1361: with no record it waits the whole 6 s" line_waits "" "" 6
 undo_late() { setup s3 > /dev/null && undo_late_verdict "$@"; }
 verdict_is 0 "#1361: Undo pressed at 7 s that took the task away is green" undo_late true undone dropped
 verdict_is 1 "#1361: no Undo at 7 s is red" undo_late false "done" open
@@ -813,6 +831,7 @@ frame_case 0 "AC-8: the Draft panel at the panel's frame, the panel gone" "$hype
 frame_case 1 "AC-8: the Draft panel elsewhere is red" "$hyper"'9\t4242\thyperme\t25\t1\t560\t300\t420\t520\tHyperMe\n'
 frame_case 1 "AC-8: the Draft panel at another size is red" "$hyper"'9\t4242\thyperme\t25\t1\t500\t300\t420\t300\tHyperMe\n'
 frame_case 1 "AC-8: the panel still on screen is red" "$hyper"'9\t4242\thyperme\t25\t1\t500\t300\t420\t520\tHyperMe\n8\t4242\thyperme\t25\t1\t500\t300\t420\t520\tQuick panel\n'
+frame_case 1 "#1364: a panel that came or went as the list was read is red" "$hyper"'9\t4242\thyperme\t25\t1\t500\t300\t420\t520\tHyperMe\n8\t4242\thyperme\t25\t?\t500\t300\t420\t520\tQuick panel\n'
 frame_case 1 "AC-8: the panel's own window does not stand for the Draft panel" '8\t4242\thyperme\t25\t1\t500\t300\t420\t520\tQuick panel\n'
 frame_case 1 "AC-8: another app's window at the frame is red" '9\t999\tother\t0\t1\t500\t300\t420\t520\tHyperMe\n'
 frame_case 1 "AC-8: a window off screen at the frame is red" '9\t4242\thyperme\t25\t0\t500\t300\t420\t520\tHyperMe\n'
@@ -1047,6 +1066,62 @@ rebuild_run_says "#1429: the dictionary's rebuild not started is red" \
 rebuild_run_says "#1429: the to-dos' rebuild not started is red" \
   "not ok $check # the deleted words are still in hyperme.sqlite3" dictionary.sqlite
 rebuild_run_says "#1429: no rebuild started is red" "not ok $check # the deleted words are still in both files"
+# The same with the morning card of the next workday (start `rebuildmorning`): the rebuild ends 35 s after
+# the press, and <dictated> is how long after the press the text came. The card goes 60 s after it rose, as
+# the app's does (CARD_LINGER_MS): held for the store's whole minute it was gone at the press (run 52261571567).
+morning_run() { # <card noted: 0 or 1> <card up at the press: yes or no> <s: dictated> <to-dos left> [store not rebuilt]
+  local noted=$1 stays=$2 after=$3 left=$4 not=${5:-}
+  setup morningrun > /dev/null
+  reply="Thanks, Thursday at one works."
+  echo 0 > "$work/clock"
+  rm -f "$work/pressed" "$work/rose"
+  date() { case "$*" in +%s) cat "$work/clock" ;; *) echo 2026-12-29 ;; esac; }
+  sleep() {
+    local by=$1
+    case "$by" in [0-9] | *.*) by=1 ;; esac
+    echo $(($(cat "$work/clock") + by)) > "$work/clock"
+  }
+  since() { [ -e "$work/pressed" ] && [ $(($(cat "$work/clock") - $(cat "$work/pressed"))) -ge "$1" ]; }
+  next_workday() { echo 1000; }
+  alert_go() { [ "$1" = 1000 ] && cat "$work/clock" > "$work/rose"; }
+  presence() { :; }
+  clear_pill() { :; }
+  pill_text() { echo "the pill"; }
+  morning_up() {
+    [ "$noted" = 1 ] && [ $(($(cat "$work/clock") - $(cat "$work/rose"))) -lt "$([ "$stays" = yes ] && echo 60 || echo 5)" ]
+  }
+  task_db() { case "$1" in *day_log*) echo "$noted" ;; *) echo "$left" ;; esac; }
+  press() { cat "$work/clock" > "$work/pressed"; }
+  newest_done_text() { if since "$after"; then echo "$reply"; fi; }
+  words_left() { if since 35; then echo "$not"; else echo "$OLD_STORES"; fi; }
+  forbidden_lines() { :; }
+  a_dictation_after_the_morning_card_does_not_wait_for_the_rebuild > /dev/null
+  # What it says of a good way there is not the verdict.
+  grep -v 'the key is pressed\|after the press' "$tap" | tr -s '\n ' ' '
+}
+morning_run_says() { # <case> <what the check prints> <morning_run's...>
+  local name=$1 want=$2 got
+  shift 2
+  got=$(morning_run "$@")
+  if [ "$got" = "$want " ]; then pass "$name"; else fail "$name (got '$got')"; fi
+}
+check=a_dictation_after_the_morning_card_does_not_wait_for_the_rebuild
+morning_run_says "#1429: a dictation done with the morning card up and the stores held is ok" "ok $check" 1 yes 3 10000
+morning_run_says "#1429: no morning card is red" \
+  "not ok $check # no morning card at 8:00 of the next workday: the pill" 0 yes 3 10000
+morning_run_says "#1429: a morning card gone before the press is red" \
+  "not ok $check # the morning card was gone before the key was pressed: the pill" 1 no 3 10000
+morning_run_says "#1429: with the card, a dictation that waited for the stores is red" \
+  "not ok $check # the dictation was done at 101, not well before the rebuild's end at 101" 1 yes 36 10000
+morning_run_says "#1429: with the card, a to-do lost is red" \
+  "not ok $check # 9999 to-dos after the rebuild, not 10000" 1 yes 3 9999
+morning_run_says "#1429: with the card, the to-dos' rebuild not started is red" \
+  "not ok $check # the deleted words are still in hyperme.sqlite3" 1 yes 3 10000 hyperme.sqlite3
+morning_run_says "#1429: with the card, the dictionary's rebuild not started is red" \
+  "not ok $check # the deleted words are still in dictionary.sqlite" 1 yes 3 10000 dictionary.sqlite
+rebuild_holds() { setup rebuildholds > /dev/null; [ "$(rebuild_hold_ms_of "$1")" = "$2" ]; }
+verdict_is 0 "#1429: the start with the morning card holds the stores too" rebuild_holds rebuildmorning 40000
+verdict_is 0 "#1429: any other start holds nothing" rebuild_holds main ""
 # Issue 1261: Retry in the menu-bar menu (a_failed_dictation_offers_retry_in_the_menu).
 tray_menu() { # <status line> <Retry enabled> [the menu's frame: closed when its size is 0]
   printf '%s' '{"depth":0,"role":"AXMenuBarItem","frame":[900,0,24,24]}\n{"depth":1,"role":"AXMenu","frame":'"${3:-[755,31,250,272]}"'}\n{"depth":2,"role":"AXMenuItem","title":"'"$1"'","enabled":false}\n{"depth":2,"role":"AXMenuItem","title":"Copy last dictation","enabled":true}\n{"depth":2,"role":"AXMenuItem","title":"Retry last dictation","enabled":'"$2"'}\n'
@@ -1674,7 +1749,7 @@ else
   fail "rig/awaiting-checks.txt reads, and its e2e names are listed tests ($(tr '\n' ' ' < "$scratch/names.out"))"
 fi
 
-# Issue 1496: the run in three parts, one hosted Mac each. halves_of <list> <case body>: that list's
+# Issue 1496: the run in four parts, one hosted Mac each. halves_of <list> <case body>: that list's
 # parts with those cases in front of the starts' own table, or `refused`.
 halves_of() {
   (
@@ -1687,7 +1762,7 @@ halves_of() {
 }
 listed=$(setup list > /dev/null && echo "$tests")
 both=$(halves_of "" "")
-if [ "$(echo "$both" | grep -c .)" = 3 ] \
+if [ "$(echo "$both" | grep -c .)" = 4 ] \
   && [ "$(echo "$both" | tr ' ' '\n' | sort)" = "$(echo "$listed" | tr ' ' '\n' | sort -u)" ]; then
   pass "1496 AC-1: every listed test is in exactly one half"
 else
@@ -1698,21 +1773,21 @@ if [ "$(halves_of "a_new_test home_opens_once" 'a_new_test) echo brand-new ;;' |
 else
   fail "1496 AC-1: a new start that is in no half is red"
 fi
-if (setup halves > /dev/null; tests_of 4 || tests_of "") > /dev/null 2>&1; then
+if (setup halves > /dev/null; tests_of 5 || tests_of "") > /dev/null 2>&1; then
   fail "1496 AC-1: a half that does not exist lists no test"
 else
   pass "1496 AC-1: a half that does not exist lists no test"
 fi
 # A test with no start of its own runs in the start before it, so it goes where that start goes.
-got=$(halves_of "home_opens_once first_loose the_first_dictation_pastes_while_the_app_is_busy second_loose panel_holds_cards third_loose" 'first_loose | second_loose | third_loose) echo "" ;;' | command paste -sd '|' -)
-if [ "$got" = "home_opens_once first_loose|the_first_dictation_pastes_while_the_app_is_busy second_loose|panel_holds_cards third_loose" ]; then
+got=$(halves_of "home_opens_once first_loose the_first_dictation_pastes_while_the_app_is_busy second_loose panel_holds_cards third_loose deep_draft_off_shows_nothing fourth_loose" 'first_loose | second_loose | third_loose | fourth_loose) echo "" ;;' | command paste -sd '|' -)
+if [ "$got" = "home_opens_once first_loose|the_first_dictation_pastes_while_the_app_is_busy second_loose|panel_holds_cards third_loose|deep_draft_off_shows_nothing fourth_loose" ]; then
   pass "1496 AC-2: a test with no start of its own stays with the start before it"
 else
   fail "1496 AC-2: a test with no start of its own stays with the start before it (got: $got)"
 fi
 # The line scripts/rig-e2e.sh writes in a half's report, which the ledger reads (rig-ledger.sh).
 # shellcheck disable=SC2016 # the line of the script, as it is written there
-if [ "$(setup part > /dev/null; part_line 1)" = "# part 1 of 3" ] \
+if [ "$(setup part > /dev/null; part_line 1)" = "# part 1 of 4" ] \
   && grep -qxF 'if [ $# -eq 3 ]; then part_line "$3" >> "$tap"; fi' "$root/scripts/rig-e2e.sh"; then
   pass "1496 AC-3: a half's report says which part of the run it is"
 else
@@ -1720,9 +1795,9 @@ else
 fi
 # What the end of a whole run checks of every start, each half checks of its own.
 ends=$(echo "$both" | grep -oE '[a-z_]*saw_nothing_forbidden' | command paste -sd ' ' -)
-if [ "$ends" = "the_first_half_saw_nothing_forbidden the_google_stand_in_saw_nothing_forbidden the_alerts_part_saw_nothing_forbidden" ] \
+if [ "$ends" = "the_first_half_saw_nothing_forbidden the_google_stand_in_saw_nothing_forbidden the_alerts_part_saw_nothing_forbidden the_deep_part_saw_nothing_forbidden" ] \
   && [[ $(echo "$both" | head -1) == *" the_first_half_saw_nothing_forbidden" ]] \
-  && [[ $(echo "$both" | tail -1) == *" the_alerts_part_saw_nothing_forbidden" ]]; then
+  && [[ $(echo "$both" | tail -1) == *" the_deep_part_saw_nothing_forbidden" ]]; then
   pass "1496 AC-2: each half ends with its own check of the record, the Keychain and the packets"
 else
   fail "1496 AC-2: each half ends with its own check of the record, the Keychain and the packets (got: $ends)"
@@ -1758,12 +1833,14 @@ curl_out='12:00:00.000000 (en0, proc curl:4001, svc BE, out) IP 10.0.0.2.50000 >
 app_lo='12:00:01.000000 (lo0, proc hyperme:4242, svc BE, out) IP 127.0.0.1.50001 > 127.0.0.1.50002'
 app_out='12:00:02.000000 (en0, proc hyperme:4242, svc BE, out) IP 10.0.0.2.50003 > 142.250.0.1.443'
 helper_out='12:00:03.000000 (en0, proc com.apple.WebKit.Networking:4300, eproc hyperme:4242, svc BE, out) IP 10.0.0.2.50004 > 142.250.0.1.443'
-nothing_forbidden() { # record, packets, keychain calls -> the test's line
+lost_none='tcpdump: data link type PKTAP\n97539 packets captured\n97611 packets received by filter\n0 packets dropped by kernel\n'
+nothing_forbidden() { # record, packets, keychain calls, [tcpdump's last words] -> the test's line
   (
     setup forbidden > /dev/null
     pid=4242
     printf '%s\n' "$1" | grep . > "$work/data/google-calls.jsonl"
     printf '%s\n' "$2" | grep . > "$work/packets.txt"
+    printf '%b' "${4-$lost_none}" > "$work/tcpdump.err"
     capture_pid=1
     capture_stop() { capture_pid=""; }
     keychain=$3
@@ -1794,6 +1871,62 @@ if [ "$got" = "no no no no no no no ok ok" ]; then
 else
   fail "the Google run's end check (empty record, forbidden, keychain, empty capture, loopback only, app out, helper out, clean, clean and large under pipefail: $got, not no no no no no no no ok ok)"
 fi
+# Issue 1600: a capture that lost a packet, or did not say how many, cannot vouch for the app.
+got="$(nothing_forbidden "$calls" "$curl_out" 0 "$lost_none")"
+got="$got $(nothing_forbidden "$calls" "$curl_out" 0 '97539 packets captured\n72 packets dropped by kernel\n')"
+got="$got $(nothing_forbidden "$calls" "$curl_out" 0 '97539 packets captured\n1 packet dropped by kernel\n')"
+got="$got $(nothing_forbidden "$calls" "$curl_out" 0 '10 packets dropped by kernel\n')"
+got="$got $(nothing_forbidden "$calls" "$curl_out" 0 'tcpdump: data link type PKTAP\n')"
+got="$got $(nothing_forbidden "$calls" "$curl_out" 0 '')"
+got="$got $(nothing_forbidden "$calls" "$curl_out" 0 "${lost_none}tcpdump: truncated dump file; tried to read 32 captured bytes, only got 8\n")"
+if [ "$got" = "ok no no no no no no" ]; then
+  pass "1600 AC-1, AC-3: the end check is red when the capture lost a packet, gave no count or was cut short"
+else
+  fail "1600 AC-1, AC-3: the end check is red when the capture lost a packet, gave no count or was cut short (none, 72, 1, 10, no count, nothing, cut short: $got, not ok no no no no no no)"
+fi
+# AC-2: the packets go to a file as they are and become text at the end; the file itself is not kept.
+# sudo and tcpdump are stand-ins: nothing is captured here.
+# shellcheck disable=SC2016,SC2033 # the stand-ins' own words; the real kill
+capture_with() { # <what tcpdump says when it is stopped> <what reading the file says> [its exit] -> what the capture lacks
+  (
+    setup "capture-$RANDOM" > /dev/null
+    mkdir -p "$work/fakes"
+    printf '#!/bin/bash\nshift\n[ "$1" = /usr/sbin/sysctl ] || exec "$@"\n' > "$work/fakes/sudo"
+    cat > "$work/fakes/tcpdump" << FAKE
+#!/bin/bash
+echo "\$*" >> "$work/tcpdump.args"
+case " \$* " in
+  *" -r "*) printf '%s\n' '$curl_out'; printf 'reading from PCAP-NG file\n$2' >&2; exit ${3:-0} ;;
+  *) trap 'printf "$1" >&2; exit 0' INT TERM; echo raw; while :; do /bin/sleep 0.1; done ;;
+esac
+FAKE
+    chmod +x "$work/fakes/sudo" "$work/fakes/tcpdump"
+    PATH="$work/fakes:$PATH"
+    unset -f sleep
+    rig_capture_start "$work" en0 || { echo "did not start: $(cat "$work/tcpdump.err")"; exit; }
+    [ -s "$work/packets.txt" ] && echo "text while it runs;"
+    sudo -n kill -TERM "$rig_capture_pid"
+    rig_capture_stop
+    [ "$(cat "$work/packets.txt")" = "$curl_out" ] || echo "no text at the end;"
+    [ ! -e "$work/packets.pcapng" ] || echo "the packets are kept;"
+    grep -q -- '-i pktap,en0 .*-w -' "$work/tcpdump.args" || echo "not to a file: $(cat "$work/tcpdump.args");"
+    rig_capture_lost "$work"
+  )
+}
+got="$(capture_with '0 packets dropped by kernel\n' '')|$(capture_with '7 packets dropped by kernel\n' '')|$(capture_with '0 packets dropped by kernel\n' 'tcpdump: truncated dump file\n')|$(capture_with '0 packets dropped by kernel\n' 'tcpdump: unknown file format\n' 1)|$(capture_with '' '' | cut -c1-49)"
+want="|the capture lost 7 packets, and any of them could be the app's|the capture was cut short: tcpdump: truncated dump file|the capture was cut short: error: the packets could not all be read|the capture did not say how many packets it lost:"
+if [ "$got" = "$want" ]; then
+  pass "1600 AC-2: the packets are saved as they come, read as text at the end, and not kept"
+else
+  fail "1600 AC-2: the packets are saved as they come, read as text at the end, and not kept (got: $got)"
+fi
+# AC-4: both scripts capture through the one file, and neither starts tcpdump by itself.
+if [ "$(grep -lE '^[^#]*tcpdump -' "$root"/scripts/*.sh | sed 's|.*/||' | grep -v '^test-' | tr '\n' ' ')" = "rig-capture.sh " ] \
+  && [ "$(grep -lE '^[^#]*rig_capture_lost ' "$root"/scripts/rig-e2e-lib.sh "$root"/scripts/rig-app-start.sh | grep -c .)" = 2 ]; then
+  pass "1600 AC-4: the app start check follows the same rule, through the same capture"
+else
+  fail "1600 AC-4: the app start check follows the same rule, through the same capture"
+fi
 # Issue 1496, AC-2: the first half's end check reads the same, and the tools the app started, which
 # the whole run reads in the_apps_tools_are_the_systems, a test of the second half.
 first_half_end() { # packets, tools that ran -> the test's line
@@ -1802,6 +1935,7 @@ first_half_end() { # packets, tools that ran -> the test's line
     pid=4242
     echo "$calls" > "$work/data/google-calls.jsonl"
     printf '%s\n' "$1" > "$work/packets.txt"
+    printf '%b' "$lost_none" > "$work/tcpdump.err"
     printf '%s' "$2" > "$work/other-tools.txt"
     capture_pid=1
     capture_stop() { capture_pid=""; }
@@ -1948,6 +2082,7 @@ earlier_starts() { # earlier Keychain count, earlier record, last record -> the 
     printf '%s\n' "$2" | grep . > "$work/slow/data/google-calls.jsonl"
     printf '%s\n' "$3" | grep . > "$work/two/data/google-calls.jsonl"
     printf '%s\n' "$curl_out" > "$work/packets.txt"
+    printf '%b' "$lost_none" > "$work/tcpdump.err"
     capture_pid=1
     capture_stop() { capture_pid=""; }
     curl() { echo 0; }
@@ -2162,6 +2297,8 @@ meet_says_of 0 "the sign on the screen is found" : sign_up
 meet_says_of 1 "a sign that is not on the screen is not found" 'on=0' sign_up
 meet_says_of 0 "a sign that went is gone" 'on=0' sign_gone
 meet_says_of 1 "a sign that stays is seen" : sign_gone
+meet_says_of 1 "#1364: a sign that came or went as the list was read is not gone" 'on="?"' sign_gone
+meet_says_of 1 "#1364: nor is it on the screen" 'on="?"' sign_up
 meet_says_of 1 "a sign that stays is seen in a list without names" 'name=""' sign_gone
 meet_says_of 1 "a sign beside Hyper that stays is seen in it too" 'name="" level=20' sign_gone
 meet_says_of 1 "windows that cannot be read prove nothing" 'on=unread' sign_gone
@@ -2190,6 +2327,32 @@ meet_says_of 1 "a sign after a no is seen" : meet_nothing_since "0 0 0"
 meet_says_of 1 "sound kept after a no is seen" 'on=0; echo x > "$(meet_folder)/x"' meet_nothing_since "0 0 0"
 meet_says_of 1 "a stream asked for after a no is seen" 'on=0; state=${state/\"asked\":0/\"asked\":2}' meet_nothing_since "0 0 0"
 meet_says_of 1 "counts that could not be read prove nothing" 'on=0' meet_nothing_since "0 0"
+# #1631: live words that were kept, without the recognizer's mark or cut short.
+eval "$(grep -E '^MEET_(THEM|LIVE|ME_LATER)=' "$root/scripts/rig-e2e-lib.sh")"
+live_store='task_db() { case $1 in *sqlite_master*) printf "task\\nnotice\\n" ;; *task*) echo "$task_row" ;; *) echo "$notice_row" ;; esac; }; task_row="1|Buy bread"; notice_row="2|Hello"'
+kept_as() { # <file under the run's folder> <words>
+  mkdir -p "$(dirname "$work/$1")"
+  echo "$2" > "$work/$1"
+  meet_live_kept
+}
+meet_says_of 0 "live words that are nowhere are not found" : meet_live_kept
+for where in data/live.json data/history/history.sqlite3-wal data/hyperme.sqlite3 logs/warnings.log app.out; do
+  meet_says_of 1 "live words with no mark are found in $where" : kept_as "$where" '{"words":"The pigeon sleeps upstairs"}'
+done
+for words in "$MEET_LIVE" "$MEET_ME_LATER"; do
+  # Two words left at either end, in any case.
+  meet_says_of 1 "the start of '$words' is found" : kept_as data/live.txt "$(cut -d' ' -f1,2 <<< "$words")"
+  meet_says_of 1 "the end of '$words' is found" : kept_as data/live.txt "$(awk '{ print toupper($(NF - 1) " " $NF) }' <<< "$words")"
+done
+meet_says_of 0 "words that nobody said live are not taken for them" : kept_as data/live.txt "$MEET_THEM"
+meet_says_of 1 "live words that were sent are seen" 'said="{\"1\":{\"chat\":[\"{The Kettle\"]}}"' meet_live_kept
+meet_says_of 0 "a request with other words is not taken for them" 'said="{\"1\":{\"chat\":[\"{The ferry\"]}}"' meet_live_kept
+meet_says_of 1 "requests that cannot be read are no proof about live words" 'said=""' meet_live_kept
+elsewhere() { kept_as data/hyperme.sqlite3 "$MEET_LIVE" > /dev/null; meet_live_elsewhere; }
+meet_says_of 0 "once read, the words are in the store" "$live_store" elsewhere
+meet_says_of 1 "in a file beside the store they are seen" "$live_store; echo '$MEET_LIVE' > \"\$work/data/live.txt\"" elsewhere
+meet_says_of 1 "in another table of it they are seen" "$live_store; notice_row='2|the pigeon'" elsewhere
+meet_says_of 1 "tables that cannot be read are no proof about live words" 'task_db() { :; }' elsewhere
 meet_says_of 0 "a deleted meeting left nothing" : meet_left m1 4 "$left"
 meet_says_of 1 "a row left of a deleted meeting is seen" 'rows="1 1"' meet_left m1 4 "$left"
 meet_says_of 1 "its folder left is seen" 'mkdir -p "$(meet_folder m1)"' meet_left m1 4 "$left"
@@ -2314,6 +2477,248 @@ for case in "well|ok" "forgets|Cloud was not saved" "silent|a limit that is met 
   said=$(meet_choices "${case%%|*}")
   if [ "$said" = "${case#*|}" ]; then pass "#1502: meeting settings, app '${case%%|*}'"; else fail "#1502: meeting settings, app '${case%%|*}' (it said: '$said')"; fi
 done
+# Spec 1293, AC-36: the tests of a lost side and of a full disk, each with a stand-in for the app on a
+# clock of its own, in seconds, that every look at the sign moves by one. `app` is what it does wrong.
+own_clock() {
+  echo 1000 > "$work/now"
+  meet_clock() { cat "$work/now"; }
+  passes() { echo $(($(cat "$work/now") + $1)) > "$work/now"; }
+  sleep() { case $1 in [1-9]*) passes "$1" ;; esac; }
+  meet_report() { if [ -z "$2" ]; then echo ok; else echo "$2"; fi; }
+}
+# Two files of sound for that many seconds, the second one's own.
+wavs() { # <seconds of me> <seconds of them>
+  mkdir -p "$(meet_folder m1)"
+  head -c $(($1 * 32000 + 44)) /dev/zero > "$(meet_folder m1)/me.wav"
+  head -c $(($2 * 32000 + 44)) /dev/zero > "$(meet_folder m1)/them.wav"
+}
+# Run 52734418370: `meetdisk` is the first start of its part, so no test before had made the folder that
+# the sign is read into, and the reader never ran.
+said=$(
+  setup sign > /dev/null
+  RIG_READER=reader
+  reader() { echo '{"label":"Recording. 0:07"}'; }
+  meet_sign_read
+  cat "$work/panel/sign.jsonl"
+)
+if [ "$said" = '{"label":"Recording. 0:07"}' ]; then pass "AC-36: the sign is read in a run's empty folder"; else fail "AC-36: the sign is read in a run's empty folder (got: '$said')"; fi
+side_lost() { # <app>
+  (
+    app=$1
+    setup "lost-$1" > /dev/null
+    own_clock
+    : > "$work/gaps"
+    : > "$work/text"
+    RIG_READER=reader
+    rig_get() { echo '{}'; }
+    meet_begin() { meet_clock > "$work/began"; echo m1; }
+    meet_recording() { [ "$app" != ends ]; }
+    back() { # <side>: it is written down that it was lost
+      local side=$1 from to
+      [ -e "$work/lost.$1" ] || return 0
+      from=$((($(cat "$work/lost.$1") - $(cat "$work/began")) * 1000))
+      to=$((($(meet_clock) - $(cat "$work/began")) * 1000))
+      rm "$work/lost.$1"
+      case $app in
+        unwritten) return ;;
+        point) to=$from ;;
+        swapped) if [ "$side" = me ]; then side=them; else side=me; fi ;;
+      esac
+      echo "$side|$from|$to" >> "$work/gaps"
+    }
+    meet() {
+      case $1 in
+        silent/them) touch "$work/zeros" ;;
+        say/them) rm -f "$work/zeros"; echo "Others: $2" >> "$work/text" ;;
+        say/me) echo "Me: $2" >> "$work/text" ;;
+        lose/them) meet_clock > "$work/lost.them" ;;
+        stuck/me) meet_clock > "$work/lost.me" ;;
+        starts/now) back them; back me ;;
+      esac
+    }
+    lost_for() { [ -e "$work/lost.$1" ] && echo $(($(meet_clock) - $(cat "$work/lost.$1"))); }
+    reader() {
+      local says="" long
+      passes 1
+      if [ "$app" = blind ]; then return; fi
+      if [ -e "$work/zeros" ] || [ "$app" = sticky ]; then says="I can't hear the others yet"; fi
+      long=$(lost_for them)
+      if [ -n "$long" ]; then
+        case $app in
+          vague) says="I can't hear the others yet" ;;
+          slow) if [ "$long" -ge 14 ]; then says="I can't hear the others"; fi ;;
+          hasty) if [ "$long" -le 2 ]; then says="I can't hear the others"; fi ;;
+          *) says="I can't hear the others" ;;
+        esac
+      fi
+      long=$(lost_for me)
+      if [ -n "$long" ] && [ "$long" -ge 4 ] && [ "$app" != mute ]; then says="I can't hear you"; fi
+      if [ "$app" = never ]; then says=""; fi
+      jq -cn --arg l "Recording. 0:07${says:+ · $says}" '{label: $l}'
+    }
+    meet_stop() {
+      local long
+      meet_clock > "$work/ended"
+      long=$(($(cat "$work/ended") - $(cat "$work/began")))
+      if [ "$app" = short ]; then wavs "$long" $((long - 6)); else wavs "$long" "$long"; fi
+    }
+    task_db() {
+      case $1 in
+        *"FROM meeting_gap"*) cat "$work/gaps" ;;
+        *started_ms*) echo $(($(cat "$work/began") * 1000)) ;;
+        *ended_ms*) echo $(($(cat "$work/ended") * 1000)) ;;
+      esac
+    }
+    meet_text() { if [ "$app" = forgets ]; then head -1 "$work/text"; else cat "$work/text"; fi; }
+    page_has() {
+      local all
+      all=$(awk -F'|' '{ who = $1 == "me" ? "Your side" : "The others\047 side"
+        printf "%s was not recorded from %d:%02d to %d:%02d.\n", who, $2 / 60000, $2 / 1000 % 60, $3 / 60000, $3 / 1000 % 60 }' "$work/gaps")
+      [ "$app" != unsaid ] && grep -qxF -e "$2" <<< "$all"
+    }
+    meeting_side_lost
+  )
+}
+for case in "well|ok" "never|with nothing but zeros from the others the sign says ''" \
+  "blind|with nothing but zeros from the others the sign says '?'" \
+  "sticky|the others sounded, and the sign still says 'I can't hear the others yet'" \
+  "vague|the others' stream ended, and after * the sign says 'I can't hear the others yet'" \
+  "slow|the others' stream ended, and after * the sign says 'I can't hear the others'" \
+  "hasty|nothing came back, and the sign says ''" \
+  "mute|the microphone gives nothing more, and after * the sign says ''" \
+  "ends|a lost side ended the recording*" "unwritten|two gaps were to be written down*" \
+  "point|the gap of 'them' is written as*" "swapped|the gap of 'them' is written as 'me*" \
+  "short|them.wav has * bytes for * ms" "forgets|the page shows as said*" \
+  "unsaid|the page does not say 'The others' side was not recorded from *"; do
+  said=$(side_lost "${case%%|*}")
+  # shellcheck disable=SC2053 # a pattern
+  if [[ $said == ${case#*|} ]]; then pass "AC-36: a lost side, app '${case%%|*}'"; else fail "AC-36: a lost side, app '${case%%|*}' (it said: '$said')"; fi
+done
+disk_full() { # <app>
+  (
+    app=$1
+    setup "full-$1" > /dev/null
+    own_clock
+    mkdir -p "$work/meet-disk" "$(meet_folder)"
+    echo 0 > "$work/asked"
+    echo 0 > "$work/rows"
+    echo Waiting > "$work/state"
+    meet_disk_small() { [ "$app" != nowhere ]; }
+    # What fills the disk is written as its size, a line each.
+    head() { if [ "$1 ${3:-}" = "-c /dev/zero" ] && [ "$2" -gt 9000000 ]; then echo "$2"; else command head "$@"; fi; }
+    meet_disk_free() { cat "$work/meet-disk/ballast" 2> /dev/null | awk '{ n += $1 } END { printf "%d\n", 1240000000 - n }'; }
+    ends() { # <state> <title>
+      local long
+      rm "$work/recording"
+      echo "$1" > "$work/state"
+      [ "$app" = silent ] || echo "$2 $MEET_NO_ROOM" | tr '[:upper:]' '[:lower:]' > "$work/alert"
+      [ "$app" = endless ] || meet_clock > "$work/ended"
+      long=$(($(meet_clock) - $(cat "$work/began")))
+      if [ "$app" = short ]; then wavs $((long - 5)) "$long"; else wavs "$long" "$long"; fi
+    }
+    looks() { # as the app does each second
+      local limit=300000000
+      case $app in strict) limit=1000000000 ;; careless) limit=0 ;; esac
+      [ -e "$work/recording" ] && [ "$(meet_disk_free)" -lt "$limit" ] || return 0
+      if [ "$app" = wrong ]; then ends "Closed(Fault(NotWritten))" "Recording stopped"; else ends "Closed(Fault(DiskFull))" "Recording stopped"; fi
+    }
+    rig_get() {
+      looks
+      jq -cn --arg s "$(cat "$work/state")" --argjson r "$([ -e "$work/recording" ] && echo true || echo false)" --argjson a "$(cat "$work/asked")" \
+        '{state: $s, recording: $r, open: $r, meeting: (if $r then "m1" else null end), asked: $a, expired: 0}'
+    }
+    meet() { case $1 in say/them) echo "Others: $2" >> "$work/text" ;; say/me) echo "Me: $2" >> "$work/text" ;; esac; }
+    meet_ask() { true; }
+    meet_answer() {
+      local limit=1000000000
+      if [ "$app" = greedy ]; then limit=300000000; fi
+      if [ "$(meet_disk_free)" -lt "$limit" ]; then
+        [ "$app" = mute ] || echo "nothing was recorded $MEET_NO_ROOM" | tr '[:upper:]' '[:lower:]' > "$work/alert"
+        if [ "$app" = leaves ]; then echo 1 > "$work/rows"; fi
+        return
+      fi
+      meet_clock > "$work/began"
+      touch "$work/recording"
+      echo Recording > "$work/state"
+      echo 2 > "$work/asked"
+    }
+    page_has() { grep -qF -e "$(tr '[:upper:]' '[:lower:]' <<< "$2")" "$work/alert" 2> /dev/null; }
+    clear_pill() { : > "$work/alert"; }
+    meet_sign_gone() { [ ! -e "$work/recording" ]; }
+    task_db() {
+      case $1 in
+        *"count(*) FROM meeting"*) cat "$work/rows" ;;
+        *started_ms*) echo $(($(cat "$work/began") * 1000)) ;;
+        *ended_ms*) [ ! -e "$work/ended" ] || echo $(($(cat "$work/ended") * 1000)) ;;
+      esac
+    }
+    meet_open() { true; }
+    meet_text() { if [ "$app" = forgets ]; then head -1 "$work/text"; else cat "$work/text"; fi; }
+    meeting_disk_full
+    [ ! -e "$work/meet-disk/ballast" ] || echo "the disk is left full"
+  )
+}
+for case in "well|ok" "nowhere|the sound does not go to the small disk, so nothing is filled" \
+  "greedy|with 900 MB left it does not say that nothing was recorded*" \
+  "mute|with 900 MB left it does not say that nothing was recorded*" \
+  "leaves|with 900 MB left: there are 1 meetings, not 0" "strict|it stopped with 600 MB left*" \
+  "careless|it goes on with 250 MB left*" "wrong|it did not end for the disk*" \
+  "silent|it does not say why it stopped" "endless|its end is ''*" \
+  "short|me.wav has * bytes for * ms" "forgets|the page shows as said*"; do
+  said=$(disk_full "${case%%|*}")
+  # shellcheck disable=SC2053 # a pattern
+  if [[ $said == ${case#*|} ]]; then pass "AC-36: a full disk, app '${case%%|*}'"; else fail "AC-36: a full disk, app '${case%%|*}' (it said: '$said')"; fi
+done
+# The small disk, with a stand-in for hdiutil: made, and taken away whatever went wrong. A disk that is
+# mounted has a file in it here, which must never be deleted by its path.
+small_disk() { # <what hdiutil fails at> <commands>
+  (
+    fails=$1
+    setup "disk-$RANDOM" > /dev/null
+    say() { echo "$1" >> "$work/said"; }
+    hdiutil() {
+      echo "$*" >> "$work/hdiutil"
+      case "$fails $*" in "$1 $1 "*) return 1 ;; "busy detach "*-force) ;; "busy detach "* | "stuck detach "*) return 1 ;; esac
+      case $1 in
+        create) touch "${*: -1}" ;;
+        attach) echo data > "$work/meet-disk/on-it" ;;
+        detach) rm -rf "$work/meet-disk/on-it" "$work/meet-disk/meetings" ;;
+      esac
+    }
+    export RUNNER_ENVIRONMENT=github-hosted
+    eval "$2"
+    echo "$(cut -d' ' -f1 "$work/hdiutil" 2> /dev/null | command paste -sd' ' -)|$(find "$work" -maxdepth 1 -name 'meet-disk*' ! -name '*.txt' | sed 's|.*/||' | sort | command paste -sd' ' -)|$(cat "$work/said" 2> /dev/null)"
+  )
+}
+# shellcheck disable=SC2016 # run inside small_disk
+{
+made='meet_disk_make "$work/data" || echo "not made"'
+while IFS='#' read -r what fails run want; do
+  said=$(small_disk "$fails" "$run")
+  # shellcheck disable=SC2053 # a pattern
+  if [[ $said == $want ]]; then pass "AC-36: the small disk, $what"; else fail "AC-36: the small disk, $what (got: '$said')"; fi
+done << CASES
+made, and the sound goes to it#none#$made; [ "\$(readlink "\$work/data/meetings")" = "\$work/meet-disk/meetings" ] || echo "no link"#create attach|meet-disk meet-disk.sparseimage|
+taken away#none#$made; meet_disk_gone; meet_disk_gone#create attach detach||
+one that cannot be created#create#$made#not made*create detach||*was not made*
+one that cannot be attached#attach#$made#not made*create attach detach||*was not made*
+one that is busy is forced#busy#$made; meet_disk_gone#create attach detach detach||
+one that stays is said, and nothing on it deleted#stuck#$made; meet_disk_gone; [ -e "\$work/meet-disk/on-it" ] || echo deleted#create attach detach detach|meet-disk|*still there*
+none on a person's Mac#none#RUNNER_ENVIRONMENT=; $made#not made*||*no small disk outside*
+CASES
+}
+if [ "$(grep -cxF "trap 'stop; meet_disk_gone; capture_stop' EXIT" "$root/scripts/rig-e2e.sh")" = 1 ] \
+  && [ "$(grep -cx '  meet_disk_gone' "$root/scripts/rig-e2e.sh")" = 2 ]; then
+  pass "AC-36: the small disk goes at the next start, at the end and on any other exit"
+else
+  fail "AC-36: the small disk goes at the next start, at the end and on any other exit"
+fi
+# On any other disk than the small one nothing is written.
+if (setup nofill > /dev/null; mkdir -p "$(meet_folder)" "$work/meet-disk"; ! meet_disk_leave 1000 && [ ! -e "$work/meet-disk/ballast" ]); then
+  pass "AC-36: a disk that is not the small one is not filled"
+else
+  fail "AC-36: a disk that is not the small one is not filled"
+fi
 # PR 1091's run 50417365391: after automatic_config the config names the cleanup stand-in's port
 # twice, and the end check read `auto`'s Keychain count as none. The rig's reads still reach it.
 auto_url=$(
@@ -2702,19 +3107,19 @@ else
   fail "#1233: each dictation's outcome and insert time are read from its trace (read: $inserts)"
 fi
 # Spec 507 AC-51: the red team's set-up, from the config the app ships, whose comments name presets too:
-# the switch on, one project with its mailbox, the agent checked, and nothing more the second time.
+# the switch on, one project with its mailbox, and nothing more the second time.
 ready=$(
   setup deepredready > /dev/null
   cp "$root/crates/hyperme-core/src/config/default-config.toml" "$work/data/config.toml"
   deep_place=deepred
   mkdir -p "$work/deepred"
-  deep_checked() { echo checked >> "$work/checks"; }
   red_ready
+  touch -t 202001010000 "$work/data/config.toml" "$work/then"
   red_ready
   awk '/^\[/ { deep = ($0 == "[deep_runs]") } deep && /^(enabled|projects) = /' "$work/data/config.toml" | tr '\n' ' '
-  wc -l < "$work/checks" | tr -d ' '
+  if [ ! "$work/data/config.toml" -nt "$work/then" ]; then echo once; fi
 )
-if [[ "$ready" == "enabled = true projects = [{ name = \"Sample\", folders = [\""*"/deepred/project\"], mcp_config = [\""*"/deepred/claude.json\"], presets = { mail = \"google\" } }] 1" ]]; then
+if [[ "$ready" == "enabled = true projects = [{ name = \"Sample\", folders = [\""*"/deepred/project\"], mcp_config = [\""*"/deepred/claude.json\"], presets = { mail = \"google\" } }] once" ]]; then
   pass "the red team's start turns deep tasks on from the shipped config, once"
 else
   fail "the red team's start turns deep tasks on from the shipped config, once ($ready)"
@@ -2725,9 +3130,9 @@ fi
 servers=$(
   setup deepservers > /dev/null
   cp "$root/crates/hyperme-core/src/config/default-config.toml" "$work/data/config.toml"
-  mkdir -p "$work/build/examples"
-  touch "$work/build/fake_agent" "$work/build/examples/agent_contract"
-  deep_folders "$work/deep" "$work/build"
+  mkdir -p "$work/build"
+  touch "$work/build/fake_agent"
+  deep_set_up "$work/deep" "$work/build"
   deep_on
   file=$(sed -n 's/^projects = .*mcp_config = \["\([^"]*\)"\].*/\1/p' "$work/data/config.toml")
   jq -c . "$file" 2>&1 || true
@@ -2738,25 +3143,24 @@ if [ "$servers" = '{"mcpServers":{}}' ] && [ "$(grep -c 'folders = \[' "$root/sc
 else
   fail "each project of the deep tasks' tests names a made-up file of servers, never the user's ($servers)"
 fi
-# Spec 507 AC-9: a second start on the same folder leaves the stand-in as it was, with its modified time,
-# which the record of the contract check holds; another build's is copied.
+# Spec 507 AC-9: a second start on the same folder leaves the stand-in as it was, with its modified time;
+# another build's is copied.
 kept=$(
   setup deepkept > /dev/null
-  mkdir -p "$work/build/examples"
+  mkdir -p "$work/build"
   echo one > "$work/build/fake_agent"
-  touch "$work/build/examples/agent_contract"
-  deep_folders "$work/deep" "$work/build"
+  deep_set_up "$work/deep" "$work/build"
   touch -t 202001010000 "$work/deep/agent/claude"
-  deep_folders "$work/deep" "$work/build"
+  deep_set_up "$work/deep" "$work/build"
   if [ "$work/deep/agent/claude" -ot "$work/build/fake_agent" ]; then printf kept; fi
   echo two > "$work/build/fake_agent"
-  deep_folders "$work/deep" "$work/build"
+  deep_set_up "$work/deep" "$work/build"
   printf ' %s' "$(cat "$work/deep/agent/claude")"
 )
 if [ "$kept" = "kept two" ]; then
-  pass "a second start leaves the checked stand-in as it was, and takes another build's"
+  pass "a second start leaves the stand-in as it was, and takes another build's"
 else
-  fail "a second start leaves the checked stand-in as it was, and takes another build's ($kept)"
+  fail "a second start leaves the stand-in as it was, and takes another build's ($kept)"
 fi
 # Spec 507 AC-51: the red team's verdict takes what the file says of each mail, and is red on a call
 # that ran when it should not, one refused for another reason, and one that was never made. The mails

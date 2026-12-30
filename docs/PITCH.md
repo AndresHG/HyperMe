@@ -1,6 +1,6 @@
 # HyperMe pitch and positioning
 
-**Status: 24 December 2026**, for 0.3.4. The owner chose the line that day ([VISION.md](VISION.md),
+**Status: 28 December 2026**, for 0.4, not released yet; the figures are of 24 December, for 0.3.4. The owner chose the line that day ([VISION.md](VISION.md),
 V-15). It replaces "the open-source voice copilot for your workday" (25 November 2026). The English
 line and the README's opening are approved (25 December 2026, as the coordinator relayed it). The
 name HyperMe stays.
@@ -50,10 +50,10 @@ such launches score far higher ([RESEARCH.md](RESEARCH.md) section 1.4):
 > Hold a key and speak: clean text lands at your cursor, usually in about half a second. Start with
 > "Hyper" and it acts: a to-do, an answer, a ticket, a calendar event, a draft reply. Nothing is
 > created outside the app until you press Enter. In the morning it shows you your day and the mail
-> that waits for you.
+> that waits for you. Say yes when a call starts, and it leaves you the text
+> and, if you ask, notes and to-dos.
 >
-> Next: your meetings turned into notes and to-dos, an agent for what has no ready command, and a
-> memory that learns your work.
+> Next: a memory of your work that you can see and correct, and an agent for what has no ready command.
 
 "About half a second" is the owner's daily use, key release to cleaned text: 563 ms median and
 867 ms at the 90th percentile over the 30 days to 9 December 2026
@@ -61,13 +61,13 @@ such launches score far higher ([RESEARCH.md](RESEARCH.md) section 1.4):
 
 ## What you can do with it
 
-| What you can do | What works today (0.3.4) | What comes |
+| What you can do | What works in 0.4 | What comes |
 | --- | --- | --- |
 | **Write by speaking** | Dictation in any app, in English and Spanish, up to 5 minutes. The personal dictionary learns names and spellings from your corrections | |
-| **Say it and it happens**, on the same key | "Hyper, …": to-dos, short answers, edits of the text you select, tickets in GitHub and Linear, calendar events, draft replies to mail | 0.5: Hyper as an agent. A ready command goes first; if there is none, Hyper works it out with what you have connected; if the task is big, it proposes handing it to your own Claude Code. After 1.0: spoken answers, and "Hyper" with no key |
+| **Say it and it happens**, on the same key | "Hyper, …": to-dos, short answers, edits of the text you select, tickets in GitHub and Linear, calendar events, draft replies to mail | 0.5: Hyper as an agent. A ready command goes first; if there is none, Hyper works it out with what you have connected. 0.5.1: if the task is big, it proposes handing it to your own Claude Code. After 1.0: spoken answers, and "Hyper" with no key |
 | **Start the day knowing what waits** | A morning card with your day and the mail that waits for you; a card 2 minutes before a meeting and 10 minutes before a to-do with a time | 0.6: a card that prepares the next meeting with what Hyper knows |
-| **Leave a meeting with the work written down** | Nothing yet | 0.4: after a meeting you agreed to transcribe, notes, decisions and proposed to-dos and tickets |
-| **Ask what was agreed, and with whom** | Nothing yet: it knows your words, not facts, people or projects | 0.6: a knowledge base in a folder on your Mac, with facts, decisions, people, companies and projects. You can ask it, read it and undo what it learned |
+| **Leave a meeting with the work written down** | A call you agreed to transcribe becomes text on your Mac and, when you ask, a summary, decisions and proposed to-dos. Needs macOS 26 | Later: tickets from an open item, the call's event and guests, meetings in a room |
+| **Ask what was agreed, and with whom** | Nothing yet: it knows your words, not facts, people or projects | 0.5: the core of a knowledge base in a folder on your Mac, with people, companies and projects: tell it something, and see, correct or forget what it knows. 0.6: ask it, and it learns from mail and meetings |
 
 Knowing your work is the weakest part today. Public text says so, as "what comes", and never as
 something HyperMe already does.
@@ -113,14 +113,14 @@ Facts about Wispr Flow are from the research of 24 November 2026 and the compari
 | Formatting quality | 83.5% zero-edit rate, second place, Voice Arena, US English only, as read for our note of 17 December 2026 ([research](research/2026-12-17-speech-and-cleanup-providers.md)); it was 79.3% in November. On the owner's 50 samples and gold texts: 11.6 edits per 100 characters, 4 of 50 exact ([results](results/2026-11-26-wispr-comparison.md)) | 9.1 edits per 100 characters on the same samples and gold, the 0.1 default ([results](results/2026-11-27-cleanup-levels.md)). One speaker, English and Spanish |
 | Footprint | Electron plus a Swift helper (third-party teardown, unverified) | Rust core in Tauri 2: about 58 MB idle with its WebKit helpers and 0.0% CPU on the owner's Mac, with test data, mail and calendar off, 8 December 2026 ([results](results/2026-12-08-draft-panel-ac18.md)); about 55 MB on a hosted Mac with no account connected, 21 December 2026 ([results](results/2026-12-21-whole-app-idle.md)). Not measured beside Wispr Flow |
 | Languages | 21 languages (vendor claim, [RESEARCH.md](RESEARCH.md) section 4) | English and Spanish, detected per dictation |
-| Beyond dictation | Notetaker, MCP server, "Ask Wispr" drafts ([RESEARCH.md](RESEARCH.md) section 1.1, from the research of 24 November 2026; not re-checked) | Since 0.2 and 0.3: one key for dictation, questions and previewed actions; a to-do list; tickets in GitHub and Linear; mail waiting for you with draft-only replies; the calendar ([CHANGELOG](../CHANGELOG.md)). Meetings come in 0.4 ([RELEASES.md](RELEASES.md)) |
+| Beyond dictation | Notetaker, MCP server, "Ask Wispr" drafts ([RESEARCH.md](RESEARCH.md) section 1.1, from the research of 24 November 2026; not re-checked) | Since 0.2 and 0.3: one key for dictation, questions and previewed actions; a to-do list; tickets in GitHub and Linear; mail waiting for you with draft-only replies; the calendar ([CHANGELOG](../CHANGELOG.md)). In 0.4: meetings turned into text on your Mac, with notes and proposed to-dos |
 
 ### Against the open-source field
 
 | Project | What it is | How HyperMe differs |
 | --- | --- | --- |
 | Handy (MIT) | Light Tauri dictation, local models only | Cloud streaming and cleanup for Wispr-level speed and quality; commands, to-dos, mail and calendar |
-| OpenWhispr (MIT) | Electron app with dictation, commands, meetings | Native and light; previewed actions; no meetings yet |
+| OpenWhispr (MIT) | Electron app with dictation, commands, meetings | Native and light; previewed actions; meetings in 0.4, on macOS 26 |
 | VoiceInk, FluidVoice (GPL-3.0) | Native Swift dictation | Permissive licence; cross-platform core |
 | SpeakoFlow, OpenTypeless (MIT) | Small Tauri apps that stream to cloud speech | Measured against Wispr Flow; commands, to-dos, mail and calendar on top |
 
@@ -137,7 +137,7 @@ a launch post.
 
 ## Claims ledger
 
-Updated 24 December 2026, for 0.3.4. A claim is earned when a record in [results/](results/), a
+Updated 24 December 2026, for 0.3.4; the lines on meetings, deep tasks and what is kept on your Mac, 28 December, for 0.4. A claim is earned when a record in [results/](results/), a
 release or an enforced rule backs it; the evidence names it.
 
 | Claim | Status on 24 December 2026 | Evidence, or what earns it |
@@ -153,9 +153,11 @@ release or an enforced rule backs it; the evidence names it.
 | "One key for everything" | **Earned since 0.2.0**: dictation, questions, voice edits and commands on one key. "Hyper" can still be misheard, and the sentence is then pasted as text; 0.3.3 catches more near forms of the name | [0.2.0 release](https://github.com/AndresHG/hyperme/releases/tag/v0.2.0), [0.3.3 release](https://github.com/AndresHG/hyperme/releases/tag/v0.3.3) |
 | "Dictate for up to 5 minutes" | **Earned since 0.3.4**, with a countdown in the last 10 seconds, and pasted in paragraphs | [0.3.4 release](https://github.com/AndresHG/hyperme/releases/tag/v0.3.4) |
 | "Mail stays draft-only; nothing is created outside the app without a preview" | **Earned by design since 0.3.0**: HyperMe reads Gmail and saves drafts, never sends (a rule kept in code: the Google preset never runs a send, reply or forward tool, and never asks for the send scope); tickets and events wait for Enter on a preview card. Dictation audio and text, and mail content asked about, still go to your own providers, as the privacy boundary says | [0.3.0 release](https://github.com/AndresHG/hyperme/releases/tag/v0.3.0); `CLAUDE.md`; [mail theme](themes/mail-calendar-connectors.md). Keep it true; a break is a vulnerability |
-| "Your meetings become notes and to-dos" | Not earned: no meetings yet | 0.4 |
-| "It knows your work" | **Not earned**, but for words: the dictionary learns names and spellings from your corrections (0.1). Always written as what comes | The knowledge base, 0.6 |
-| "Ask for anything", "hands big tasks to Claude Code" | Not earned: not built | 0.5 |
+| "Your meetings become notes and to-dos" | **Partly, once 0.4 is released.** Machine checks cover the recording, the text and the notes with invented calls. How good the notes are on real calls is not measured: say what it does, not how well. Calls only, on macOS 26, in Spanish or English | [CHANGELOG](../CHANGELOG.md). Wider: 0.4's gate, five real meetings ([RELEASES.md](RELEASES.md)) |
+| "A meeting's sound never leaves your Mac" | **Earned by design, once 0.4 is released.** Its text does leave if a service writes the notes; say both | Settings > Meetings and Settings > Privacy; a break is a vulnerability (`SECURITY.md`) |
+| "It knows your work" | **Not earned**, but for words: the dictionary learns names and spellings from your corrections (0.1). Always written as what comes | The knowledge base: its core in 0.5, answers and learning from mail and meetings in 0.6 |
+| "Hands a reply's draft to your own Claude Code" | **Partly, once 0.4 is released.** One kind of task, off by default, after a check on that Mac | [CHANGELOG](../CHANGELOG.md), [spec 507](../specs/507-deep-runs-trial/spec.md) |
+| "Ask for anything", "hands big tasks to Claude Code" | Not earned: not built | 0.5 for the agent, 0.5.1 for the hand-off |
 
 ## Name
 

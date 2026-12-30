@@ -133,7 +133,8 @@ every 20 to 60 s while awake, and what clears the amber mark.
   lines for each part and then "…"; cut words are whole in its tooltip and its accessibility label.
 - R-26. The bubble shall open inside the usable area, on the side the pill opens. While Hyper is dragged it goes along at a fixed
   distance, and at the drop it is placed again. If Hyper is hidden or its screen goes away, today's card takes over with
-  the time that was left.
+  the time that was left. *Amended by spec 1364:* an open speech bubble counts as something open, so a dictation's pill is then
+  96 pt wide.
 - R-27. The mark shall appear when the bubble leaves unanswered, not beside it. The hover label shall not
   show while the bubble does.
 - R-28. When a meeting ends or a to-do is closed, its bubble shall leave; the minutes shall be right while it shows.
@@ -268,7 +269,7 @@ to end tests, and `live::full_screen_is_seen`, where the fixture really enters a
 the read at launch, `DisplaysOn` after a late build and on a screen change, awake sent to a bubble built late, and the reset by a dictation, a click, a
 right-click or a drag. `GET /rig/hyper` checks those that the rig can cause; a real lock, sleep and display change are a live check.
 
-- AC-1 (R-1, R-3, R-4): from every move and state, dictating leaves only the pill's layers in the same turn; a move asked for while dictating, dragged, hidden or locked is dropped; at-rest moves alone stop when rest is not allowed.
+- AC-1 (R-1, R-3, R-4): from every move and state, dictating leaves only the pill's window, with Hyper `covered` (*Amended by spec 1364*; it said "only the pill's layers"), in the same turn; a move asked for while dictating, dragged, hidden or locked is dropped; at-rest moves alone stop when rest is not allowed.
   [check: HyperMovesTests::testDictationEndsEverything, HyperMovesTests::testNothingPlaysWhenItMayNot]
 - AC-2 (R-1): the dictation key in the middle of a bell, asleep, and with a bubble showing records and pastes as usual. [check: live::dictation_during_a_move]
 - AC-3 (R-2): every pair of ranks gives R-2's result, two alerts included; work, then a bell, then typing again; work, dictation, typing again; typing, searching, typing.

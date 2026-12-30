@@ -9,6 +9,7 @@ on:
     paths:
       - scripts/idle-compare.sh
       - scripts/test-idle-compare.sh
+      - scripts/offline-guard.sh
       - scripts/panel-idle.sh
       - scripts/test-panel-idle.sh
       - scripts/sample-lib.sh

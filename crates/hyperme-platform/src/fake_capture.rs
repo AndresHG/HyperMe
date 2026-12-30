@@ -74,8 +74,8 @@ struct Streams {
     last: Option<MeetingNo>,
     /// The value of every sample of a side that does not say when it was made.
     flat: BTreeMap<Side, i16>,
-    /// The phrase a side says, and until when.
-    phrases: BTreeMap<Side, (i16, At)>,
+    /// The phrase a side says, since when and until when.
+    phrases: BTreeMap<Side, (i16, At, At)>,
     dictates: BTreeSet<Side>,
     waits: bool,
     clings: bool,
@@ -127,7 +127,7 @@ impl FakeCapture {
                 s.dictates.remove(&side);
             }
             Act::Says(side, value) => {
-                s.phrases.insert(side, (value, now + PHRASE));
+                s.phrases.insert(side, (value, now, now + PHRASE));
             }
             Act::Dictates(side) => {
                 s.dictates.insert(side);
@@ -176,6 +176,16 @@ impl FakeCapture {
         }
     }
 
+    /// As [`Act::Says`], at `at` and not at the streams' own time, which may be behind the clock: then
+    /// what is said after a hang-up would count as said before it. Answers the streams' own time, and
+    /// the stamp of the phrase's first sound.
+    pub fn says_at(&self, side: Side, value: i16, at: At) -> (At, At) {
+        let mut s = self.streams();
+        let since = at.max(s.now);
+        s.phrases.insert(side, (value, since, since + PHRASE));
+        (s.now, since)
+    }
+
     /// Time goes on to `to`, 100 ms at most: what the streams say of it.
     pub fn pass(&self, to: At) -> Vec<News> {
         let mut streams = self.streams();
@@ -187,7 +197,9 @@ impl FakeCapture {
                     continue;
                 }
                 let value = match (s.phrases.get(&side), s.flat.get(&side)) {
-                    (Some((phrase, until)), _) if from < *until => *phrase,
+                    (Some((phrase, since, until)), _) if (*since..*until).contains(&from) => {
+                        *phrase
+                    }
                     (_, Some(flat)) => *flat,
                     _ => said_at(side, from),
                 };

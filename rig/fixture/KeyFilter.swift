@@ -17,6 +17,9 @@
 // reach them whole. And `again`: a filter made at once behind the last one takes its Escape, 5 ms
 // later and once the last one is removed.
 //
+// A round of these two that is not clean goes on listening for up to 3 s after its result is settled,
+// and says in its last columns what came of the press it missed. Its result stays as it was.
+//
 // It posts input, so it refuses to run anywhere but a GitHub-hosted macOS runner (AC-27), with the
 // checks of rig/probe/guard.sh. It is not part of any product.
 import AppKit
@@ -56,6 +59,13 @@ final class Holder {
     let input = Pipe()
     let output = Pipe()
     var lines: [String] = []
+    /// What a filter said: the `make` it came from, and when the filter said it, its process printed it
+    /// and it was read here.
+    struct Said { let n: Int, what: String, took: UInt64, printed: UInt64, read: UInt64 }
+    private var log: [Said] = []
+    /// How often `make` was said, and when the last filter was about to be stored.
+    private(set) var makes = 0
+    private(set) var stored: UInt64 = 0
     var rest = Data()
     let lock = NSCondition()
     init(_ path: String) {
@@ -69,7 +79,13 @@ final class Holder {
             while let end = rest.firstIndex(of: 10) {
                 let line = String(decoding: rest[rest.startIndex..<end], as: UTF8.self)
                 rest = Data(rest[(end + 1)...])
-                lock.lock(); lines.append(line); lock.broadcast(); lock.unlock()
+                let cells = line.components(separatedBy: "\t")
+                lock.lock()
+                if cells.count == 4, let n = Int(cells[1]), let took = UInt64(cells[2]), let printed = UInt64(cells[3]) {
+                    log.append(Said(n: n, what: cells[0], took: took, printed: printed, read: now()))
+                }
+                if cells.count == 2, cells[0] == "made", let at = UInt64(cells[1]) { stored = at }
+                lines.append(cells[0]); lock.broadcast(); lock.unlock()
             }
         }
         do { try process.run() } catch { fail("could not start \(path): \(error)") }
@@ -91,6 +107,7 @@ final class Holder {
     }
     /// Holds Escape; what it said when it could not.
     func make() -> String? {
+        makes += 1
         say("make")
         let answer = hear(["made", "refused"]).last ?? ""
         return answer == "made" ? nil : answer
@@ -100,6 +117,15 @@ final class Holder {
         say("end")
         return hear(["gone"]).filter { $0 != "gone" }.joined(separator: "; ")
     }
+    /// What `end` would answer, with the filter left as it is.
+    func look() -> String {
+        say("look")
+        return hear(["looked"]).filter { $0 != "looked" }.joined(separator: "; ")
+    }
+    /// It said just this since `make`, and nothing else so far.
+    func saidOnly(_ line: String) -> Bool { lock.lock(); defer { lock.unlock() }; return lines == [line] }
+    /// The first Escape the filter of the `n`th `make` reported.
+    func escape(_ n: Int) -> Said? { lock.lock(); defer { lock.unlock() }; return log.first { $0.n == n && $0.what == TOOK } }
 }
 
 let source = CGEventSource(stateID: .hidSystemState)
@@ -125,6 +151,8 @@ func postMouse(_ type: CGEventType, _ at: CGPoint) {
 /// The Escapes that got past every filter, as the app in front would get them: "1 down", "2 up", …
 var seen: [String] = []
 let seenLock = NSLock()
+/// When each of them was last seen.
+var seenAt: [String: UInt64] = [:]
 func takeSeen() -> [String] { seenLock.lock(); defer { seen = []; seenLock.unlock() }; return seen }
 
 /// One round: what the system had of it 1 s later, what was said, and the ms it took to arrive.
@@ -165,36 +193,62 @@ func oneRound(_ kind: String, _ gap: UInt64, _ holder: Holder, _ at: CGPoint) ->
     return (result, more > 0 ? "let go by \(more) more" : "", wait)
 }
 
-/// Escape for the filter, then one 5 ms after it: what the app in front would get.
-func afterRound(_ holder: Holder) -> (String, String) {
-    if let refused = holder.make() { return ("left out: \(refused)", "") }
+/// What came of the press `mark`, posted at `posted`, in the 3 s after its round's result was settled: by
+/// the filter of the `n`th `make` or behind the filters, or never; the ms from its post until it was
+/// there and until the filter's report was read; and whether the helper may have dropped the filter.
+func arrival(_ holder: Holder, _ n: Int, _ mark: Int, _ posted: UInt64, _ raced: () -> Bool = { false }) -> [String] {
+    func behind() -> UInt64? { seenLock.lock(); defer { seenLock.unlock() }; return seenAt["\(mark) down"].flatMap { $0 >= posted ? $0 : nil } }
+    func ms(_ at: UInt64) -> String { String((at - posted) / 1_000_000) }
+    _ = until(3_000) { holder.escape(n).map { $0.took >= posted } ?? false || behind() != nil }
+    let race = raced() ? "yes" : "-"
+    if let said = holder.escape(n), said.took >= posted { return ["filter", ms(said.took), ms(said.read), race] }
+    if let at = behind() { return ["behind", ms(at), "-", race] }
+    return ["never", "-", "-", race]
+}
+
+/// Escape for the filter, then one 5 ms after it: what the app in front would get, and for a round that
+/// is not clean what came of the press it missed.
+func afterRound(_ holder: Holder) -> (String, String, [String]) {
+    if let refused = holder.make() { return ("left out: \(refused)", "", []) }
     usleep(100_000)
     _ = takeSeen()
+    let first = now()
     postKey(ESCAPE, true, mark: 1); usleep(60_000); postKey(ESCAPE, false, mark: 1)
     usleep(5_000)
+    let second = now()
     postKey(ESCAPE, true, mark: 2); usleep(20_000); postKey(ESCAPE, false, mark: 2)
     usleep(300_000)
     let got = takeSeen()
-    let said = holder.end()
-    if said != TOOK { return ("left out: the filter said '\(said)'", "") }
-    if got.contains(where: { $0.hasPrefix("1") }) { return ("leaked", got.joined(separator: ", ")) }
-    return (got == ["2 down", "2 up"] ? "clean" : "swallowed", got.joined(separator: ", "))
+    let all = got == ["2 down", "2 up"]
+    // A clean round ends its filter at once; any other is judged first, with the filter still there.
+    let clean = all && holder.saidOnly(TOOK)
+    let said = clean ? holder.end() : holder.look()
+    defer { if !clean { _ = holder.end() } }
+    if said != TOOK { return ("left out: the filter said '\(said)'", "", arrival(holder, holder.makes, 1, first)) }
+    if got.contains(where: { $0.hasPrefix("1") }) { return ("leaked", got.joined(separator: ", "), arrival(holder, holder.makes, 1, first)) }
+    return all ? ("clean", got.joined(separator: ", "), []) : ("swallowed", got.joined(separator: ", "), arrival(holder, holder.makes, 2, second))
 }
 
 /// A filter made at once behind one that Escape ended: it must take its own Escape `wait` ms later.
-func againRound(_ holder: Holder, _ wait: UInt32) -> (String, String) {
-    if let refused = holder.make() { return ("left out: \(refused)", "") }
+func againRound(_ holder: Holder, _ wait: UInt32) -> (String, String, [String]) {
+    if let refused = holder.make() { return ("left out: \(refused)", "", []) }
+    let one = holder.makes
     usleep(100_000)
     _ = takeSeen()
     postKey(ESCAPE, true, mark: 1); usleep(60_000); postKey(ESCAPE, false, mark: 1)
-    if let refused = holder.make() { return ("left out: \(refused)", "") }
+    if let refused = holder.make() { return ("left out: \(refused)", "", []) }
     usleep(wait * 1_000)
+    let second = now()
     postKey(ESCAPE, true, mark: 2); usleep(60_000); postKey(ESCAPE, false, mark: 2)
     usleep(300_000)
     let got = takeSeen()
-    let said = holder.end()
-    if !got.isEmpty { return ("leaked", got.joined(separator: ", ")) }
-    return (said == TOOK ? "clean" : "not taken", said)
+    let clean = got.isEmpty && holder.saidOnly(TOOK)
+    let said = clean ? holder.end() : holder.look()
+    defer { if !clean { _ = holder.end() } }
+    if got.isEmpty && said == TOOK { return ("clean", said, []) }
+    // The first filter's report, handled once the second one was stored, may have dropped the second.
+    let came = arrival(holder, holder.makes, 2, second) { holder.escape(one).map { $0.printed > holder.stored } ?? false }
+    return got.isEmpty ? ("not taken", said, came) : ("leaked", got.joined(separator: ", "), came)
 }
 
 func rounds(_ at: CGPoint) {
@@ -208,7 +262,7 @@ func rounds(_ at: CGPoint) {
         fail("cannot write \(args[1])")
     }
     func row(_ cells: [String]) { file.write(Data((cells.joined(separator: "\t") + "\n").utf8)) }
-    row(["kind", "gap us", "result", "said", "wait ms"])
+    row(["kind", "gap us", "result", "said", "wait ms", "came by", "came ms", "read ms", "helper race"])
     let holder = Holder(args[3])
     for _ in 0..<perGap {
         for gap in GAPS {
@@ -222,7 +276,7 @@ func rounds(_ at: CGPoint) {
     let callback: CGEventTapCallBack = { _, type, event, _ in
         let mark = event.getIntegerValueField(.eventSourceUserData)
         if event.getIntegerValueField(.keyboardEventKeycode) == Int64(ESCAPE), mark == 1 || mark == 2 {
-            seenLock.lock(); seen.append("\(mark) \(type == .keyDown ? "down" : "up")"); seenLock.unlock()
+            seenLock.lock(); let name = "\(mark) \(type == .keyDown ? "down" : "up")"; seen.append(name); seenAt[name] = now(); seenLock.unlock()
         }
         return Unmanaged.passUnretained(event)
     }
@@ -233,13 +287,13 @@ func rounds(_ at: CGPoint) {
     CGEvent.tapEnable(tap: port, enable: true)
     usleep(200_000)
     for _ in 0..<AFTER_ROUNDS {
-        let (result, said) = afterRound(holder)
-        row(["after", "-", result, said, "-"])
+        let (result, said, came) = afterRound(holder)
+        row(["after", "-", result, said, "-"] + came)
     }
     // The last filter is removed 300 ms after its key: an Escape before that, and one after.
     for i in 0..<AFTER_ROUNDS {
-        let (result, said) = againRound(holder, i % 2 == 0 ? 5 : 400)
-        row(["again", "-", result, said, "-"])
+        let (result, said, came) = againRound(holder, i % 2 == 0 ? 5 : 400)
+        row(["again", "-", result, said, "-"] + came)
     }
 }
 

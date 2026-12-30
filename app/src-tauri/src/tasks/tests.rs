@@ -9,7 +9,7 @@ use time::{Date, Month, SignedDuration, Time, UtcDateTime, UtcOffset};
 use super::*;
 
 /// Madrid in November, UTC+1, stopped at one moment.
-struct FixedClock(UtcDateTime);
+pub(super) struct FixedClock(pub(super) UtcDateTime);
 
 impl hyperme_core::schedule::Zone for FixedClock {
     fn offset_at(&self, _at: UtcDateTime) -> UtcOffset {
@@ -111,17 +111,17 @@ impl Syncer for FakeSyncer {
 }
 
 const THU: u8 = 26;
-const FRI: u8 = 27;
+pub(super) const FRI: u8 = 27;
 
 fn day(d: u8) -> Date {
     Date::from_calendar_date(2026, Month::November, d).unwrap()
 }
 
-fn local(d: u8, h: u8, m: u8) -> UtcDateTime {
+pub(super) fn local(d: u8, h: u8, m: u8) -> UtcDateTime {
     UtcDateTime::new(day(d), Time::from_hms(h, m, 0).unwrap()) - SignedDuration::hours(1)
 }
 
-fn store(name: &str) -> Arc<SqliteTaskStore> {
+pub(super) fn store(name: &str) -> Arc<SqliteTaskStore> {
     let dir = std::env::temp_dir().join(format!("hyperme-app-tasks-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(format!("{name}.sqlite3"));

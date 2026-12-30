@@ -59,8 +59,43 @@ fn the_start_card_says_what_a_run_is() {
         ..project()
     };
     let view = start_view(&[project], 0, &Ready::Yes(SignIn::Key));
-    assert_eq!(view.lines[1], "Up to $1.00 on your API key");
+    assert_eq!(view.lines[1], "Stops at about $1.00 on your API key");
     assert_eq!(view.lines.len(), 3);
+    let view = start_view(&[self::project()], 0, &Ready::Yes(SignIn::Unknown));
+    let paid = "Counts against your Claude account; stops at about $1.00";
+    assert_eq!(view.lines[1], paid);
+}
+
+/// AC-18b of spec 507-check-it (R-3a): a task that would use another account says which.
+#[test]
+fn another_account_is_said_by_name() {
+    use SignIn::{Key, Nobody, Plan, Unknown};
+    for (told, uses, words) in [
+        (
+            Key,
+            Plan,
+            "Claude Code would use your Claude plan, not your API key",
+        ),
+        (
+            Plan,
+            Key,
+            "Claude Code would use your API key, not your Claude plan",
+        ),
+        (Unknown, Plan, "Claude Code would use your Claude plan"),
+        (
+            Key,
+            Nobody,
+            "Claude Code has no account it can use for a deep task",
+        ),
+        (
+            Plan,
+            Unknown,
+            "HyperMe does not know which account Claude Code would use",
+        ),
+    ] {
+        let line = format!("{words}. Nothing was sent to it.");
+        assert_eq!(other_account(told, uses), line);
+    }
 }
 
 /// AC-65 (R-4a): with several projects the card lists them with the first chosen, a digit chooses
@@ -76,6 +111,7 @@ fn the_start_card_lists_the_projects() {
     let mut told = Told {
         projects: vec![named("One"), named("Two\u{202e}"), named("Three")],
         chosen: 0,
+        asked: SignIn::Plan,
         sign_in: SignIn::Plan,
         servers: vec![],
     };
@@ -116,10 +152,18 @@ fn a_start_card_that_cannot_start_takes_no_enter() {
     for (ready, words) in [
         (Ready::Missing, "Claude Code is not installed"),
         (
-            Ready::Unchecked(Some("2.1.360".to_owned())),
-            "Claude Code 2.1.360 is not checked yet",
+            Ready::Unchecked { updated: false },
+            "Claude Code is not checked yet",
         ),
-        (Ready::Unchecked(None), "Claude Code is not checked yet"),
+        (
+            Ready::Unchecked { updated: true },
+            "Claude Code was updated just now",
+        ),
+        (Ready::Checking, "Claude Code is being checked"),
+        (
+            Ready::Not(NotUsed::KeptShut),
+            "macOS did not open Claude Code",
+        ),
         (Ready::Yes(SignIn::Nobody), "Sign in to Claude Code first"),
     ] {
         let view = start_view(&[project()], 0, &ready);
@@ -128,6 +172,26 @@ fn a_start_card_that_cannot_start_takes_no_enter() {
         let card = crate::pill::Card::Command(view);
         assert_eq!(card.answer(CardKey::Return, 0), None);
     }
+}
+
+/// AC-9 of spec 507-check-it (R-17, R-18): the card says why it checks, can be stopped, and starts
+/// nothing on Enter.
+#[test]
+fn the_check_before_a_task_says_why() {
+    use hyperme_platform::card_keys::CardKey;
+    let view = checking_view(false, true);
+    assert_eq!(view.title, "Checking Claude Code first");
+    assert_eq!(
+        view.lines,
+        [
+            "HyperMe checks it once each time it opens.",
+            "If macOS asks, press Open."
+        ]
+    );
+    assert_eq!(view.working, Some(Working::Deep));
+    let card = crate::pill::Card::Command(view);
+    assert_eq!(card.answer(CardKey::Return, 0), None);
+    assert_eq!(checking_view(true, false).lines, ["It was updated."]);
 }
 
 /// AC-44, AC-45 (R-19): time and the last tool by name alone; what went to the web and what was
@@ -258,7 +322,7 @@ fn an_end_with_nothing_says_why() {
         ),
         (
             Failure::SecretShown,
-            "A search showed a file that may hold secrets.",
+            "A search showed a file that may hold secrets. What it showed may already have gone to Anthropic.",
         ),
     ] {
         let view = failure_view(failure, &project());

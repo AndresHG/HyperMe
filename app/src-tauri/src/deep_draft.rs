@@ -18,13 +18,14 @@ use hyperme_core::mail::deep::{DeepReply, marks, shown, shown_whole};
 use hyperme_core::mail::draft::ReadForReply;
 use hyperme_core::sync::ThreadMessage;
 
+use crate::deep_check::NotUsed;
 use crate::mail_draft::{self, DraftCard, Target, failed_view, notice};
 use crate::pill::{CommandView, DraftNote, DraftNotes, Working};
 use crate::voice_commands::{Said, Step as Command};
 
 #[cfg(test)]
 pub use app::tests::marked_runs;
-pub use app::{launch, main, pick, pressed, quit, with_servers};
+pub use app::{installed, launch, main, pick, pressed, quit, with_servers};
 pub use ask::{AskPress, Asking, Pressed};
 
 /// The second button of a quick Draft's card.
@@ -42,10 +43,6 @@ pub const STOPPED: &str = "Deep task stopped. Nothing was saved.";
 /// Said after a dictation that came before the start card (AC-63).
 const INTERRUPTED: &str = "The deep task didn't start, because you dictated first. Press Close to \
     go back to your draft, then Deep task to try again.";
-
-/// The line when macOS does not let go of Claude Code at its start (R-72).
-const NOT_LET_GO: &str =
-    "Deep tasks can't start safely on this version of macOS, so nothing was started.";
 
 /// The most lines the running card shows, newest first.
 const SHOWN_LINES: usize = 50;
@@ -183,6 +180,9 @@ pub struct Told {
     /// The config's, and which of them runs (R-4a).
     pub projects: Vec<DeepProject>,
     pub chosen: usize,
+    /// What Claude Code answered when it was asked who is signed in.
+    pub asked: SignIn,
+    /// Who pays, as the card says: that answer, or what an earlier start said instead.
     pub sign_in: SignIn,
     /// What each project configured, in the same order.
     pub servers: Vec<servers::Found>,
@@ -223,10 +223,14 @@ pub enum Ready {
     Yes(SignIn),
     /// Claude Code is in none of the known folders.
     Missing,
-    /// Not the program that passed the contract check: its version, when it says one.
-    Unchecked(Option<String>),
-    /// macOS would not let go of it (R-72).
-    NotLetGo,
+    /// No check of it counts now. `updated`: it is another file than the one that passed.
+    Unchecked {
+        updated: bool,
+    },
+    /// Its check runs, for the page.
+    Checking,
+    /// A check, a task or macOS spoke against it.
+    Not(NotUsed),
 }
 
 /// The start card (R-4), with several projects to choose from when there are (R-4a). Without a
@@ -243,23 +247,33 @@ pub fn start_view(projects: &[DeepProject], chosen: usize, ready: &Ready) -> Com
                     .to_owned(),
             );
         }
-        Ready::Unchecked(version) => {
-            let version = version.as_deref().map(|v| format!(" {v}"));
+        Ready::Unchecked { updated } => {
+            let why = match updated {
+                true => "was updated just now",
+                false => "is not checked yet",
+            };
             return refused(format!(
-                "Claude Code{} is not checked yet",
-                version.unwrap_or_default()
+                "Claude Code {why}. Press Deep task again to check it."
             ));
         }
-        Ready::NotLetGo => return refused(NOT_LET_GO.to_owned()),
+        Ready::Checking => {
+            return refused(
+                "Claude Code is being checked. Press Deep task again in a moment.".to_owned(),
+            );
+        }
+        Ready::Not(why) => return notice(&title, why.lines(), None),
         Ready::Yes(SignIn::Nobody) => {
             return refused(
                 "Sign in to Claude Code first: open Terminal and run claude once".into(),
             );
         }
         Ready::Yes(SignIn::Plan) => "Counts against your Claude plan".to_owned(),
-        Ready::Yes(SignIn::Key) => format!("Up to ${:.2} on your API key", project.budget_usd),
+        // Claude Code keeps this limit, and can go a little over it.
+        Ready::Yes(SignIn::Key) => {
+            format!("Stops at about ${:.2} on your API key", project.budget_usd)
+        }
         Ready::Yes(SignIn::Unknown) => format!(
-            "Counts against your Claude account, up to ${:.2}",
+            "Counts against your Claude account; stops at about ${:.2}",
             project.budget_usd
         ),
     };
@@ -283,6 +297,46 @@ pub fn start_view(projects: &[DeepProject], chosen: usize, ready: &Ready) -> Com
         chosen: several.then_some(chosen as u8 + 1),
         ..notice(&title, lines, Some("Start"))
     }
+}
+
+/// The card while Claude Code is checked before a deep task, and why (specs/507-check-it, R-18).
+/// `asks`: macOS may ask before it opens it (R-17).
+fn checking_view(updated: bool, asks: bool) -> CommandView {
+    let why = match updated {
+        true => "It was updated.",
+        false => "HyperMe checks it once each time it opens.",
+    };
+    let mut lines = vec![why.to_owned()];
+    if asks {
+        lines.push("If macOS asks, press Open.".to_owned());
+    }
+    CommandView {
+        working: Some(Working::Deep),
+        ..notice("Checking Claude Code first", lines, None)
+    }
+}
+
+/// How to go on when a task has no account to use. A key in Claude Code's settings opens it with no
+/// question, so to run it is not enough.
+const SIGN_IN_THERE: &str = "Open Terminal, run claude, type /login there and sign in";
+
+/// The line when a task would have used the account `uses`, and the card had said `told` (spec
+/// 507-check-it, R-3a).
+fn other_account(told: SignIn, uses: SignIn) -> String {
+    let name = |account| match account {
+        SignIn::Plan => Some("your Claude plan"),
+        SignIn::Key => Some("your API key"),
+        SignIn::Nobody | SignIn::Unknown => None,
+    };
+    let why = match (name(uses), name(told)) {
+        (Some(uses), Some(told)) => format!("Claude Code would use {uses}, not {told}"),
+        (Some(uses), None) => format!("Claude Code would use {uses}"),
+        (None, _) if uses == SignIn::Nobody => {
+            "Claude Code has no account it can use for a deep task".to_owned()
+        }
+        (None, _) => "HyperMe does not know which account Claude Code would use".to_owned(),
+    };
+    format!("{why}. Nothing was sent to it.")
 }
 
 fn title(project: &str) -> String {
@@ -508,7 +562,9 @@ pub fn failure_view(failure: Failure, project: &DeepProject) -> CommandView {
         ),
         Failure::SecretShown => (
             "HyperMe stopped the deep task",
-            "A search showed a file that may hold secrets. Nothing was saved.".to_owned(),
+            "A search showed a file that may hold secrets. What it showed may already have gone to \
+             Anthropic. Nothing was saved."
+                .to_owned(),
         ),
         Failure::Garbled => (
             "HyperMe stopped the deep task",
@@ -539,7 +595,8 @@ pub fn failure_view(failure: Failure, project: &DeepProject) -> CommandView {
         ),
         Failure::Limit => (
             "No draft from the deep task",
-            "Your plan's limit is reached. Use the quick draft for now. Nothing was saved."
+            "The limit of your plan or key is reached. Use the quick draft for now. Nothing was \
+             saved."
                 .to_owned(),
         ),
         Failure::Agent => (

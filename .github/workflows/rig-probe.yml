@@ -13,9 +13,9 @@ on:
   workflow_dispatch:
     inputs:
       part:
-        description: "Which probe to run: slice 5's, the meetings', or let-go.yml's check and a downloaded program (issue 507)"
+        description: "Which probe to run: slice 5's, the meetings', let-go.yml's check and a downloaded program, the real Claude Code against the contract check, or only the made-up burst before it (all issue 507)"
         type: choice
-        options: [app, meetings, let-go]
+        options: [app, meetings, let-go, claude-code, burst]
         default: app
 
 permissions:
@@ -83,6 +83,80 @@ jobs:
             ${{ runner.temp }}/let-go
             !${{ runner.temp }}/let-go/bin
           retention-days: 7
+
+  # Issue 507 (Check it, slice 0): the newest Claude Code against the contract check, with invented
+  # logins and a stand-in model. No secret, no account, nothing spent.
+  claude-code:
+    name: Probe the real Claude Code (macos-26)
+    if: inputs.part == 'claude-code'
+    runs-on: macos-26
+    timeout-minutes: 45
+    # Reads this repository and nothing else. No step here restores or saves a cache, so that no
+    # later build takes anything from this Mac.
+    permissions:
+      contents: read
+    # Of a run that did not pass, all but the rules, their results and the verdict goes up encrypted,
+    # for whoever holds the other half of this certificate, which was made for one run.
+    env:
+      RECORDS_FOR: |
+        -----BEGIN CERTIFICATE-----
+        MIID7DCCAlSgAwIBAgIUWwazAEOIUtLXa5QEj5/FhLwiymkwDQYJKoZIhvcNAQEL
+        BQAwFjEUMBIGA1UEAwwLcnVuLXJlY29yZHMwHhcNMjYxMjMwMDA0MTQxWhcNMjcw
+        MzMwMDA0MTQxWjAWMRQwEgYDVQQDDAtydW4tcmVjb3JkczCCAaIwDQYJKoZIhvcN
+        AQEBBQADggGPADCCAYoCggGBAJ+2+r+dRX2NrsPKVDMd5QZ1NmHX65Xim54s/MIg
+        hQDuFpD1Sfrnoq8ox+TIA4IO9FdirxhYjvVR/9rZd0OHaM3kWnOBXxk21oUVrhmJ
+        M/JmOpiyli+lk1XxUYVI3bXaxpaYV6s6bPU61/yWajOfu1nAqfGa2hJtFP3gKsyM
+        FcCe+k9fTKVsTlje7SMCBohnZ4qcNSrsDVS7v4f3ynNEfUnM2AelXBpWyytVVt3O
+        xSD+dutDDXiI9MmP4HjjYT/Fy3FqrFYDynyGihV1in5/KIJ4NfDn0o3tOwf7hqej
+        PxwslWOsTuIiEXoE1otKMfOizsvpK1s04/mVLcf6OeVGRwtDj0Qbi5DeoXJlSUwR
+        vnW2x0hSO8Eck86dA+GjxIaKtkDSSbX0v8xFUB2Q4XnTrvhgtF0Tq91QlTp1P17R
+        /kmfGXN6MfPkFDJTBJajCQsbK+Xzl09ocCEBkfl++rsLunQDaIIFCGmfUMaOT7B6
+        kB89u3C48/AtdZ3kbI7JyU/kpwIDAQABozIwMDAdBgNVHQ4EFgQUikckyQE5F/wk
+        g8iAqK9DVPuhNRgwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEA
+        j3PmwFMo5dAf1CQIBMsCp9mbXLMw3TasG4n3lfouzh+Sigf3NekPRgCb/kiCYIdU
+        eL8w0Y3oF8HkEs81qZfBfJLuW/ODxQXTHdS4wKUMn4OykNbYvMxR9XTgTVBKG4i7
+        gXiy+HbKUUdMJlev1AEVx4HBiFjTKlPLpqQrSXPPhS4AEstw+lvqDfyjLSkqurYR
+        zZzdIHQaGxS/JNBMrhSJyGHMg6VLU2dc0CHHc+1f5XZz5XLd5vjP+b0JLCT6883b
+        d6oC2xFGBwUmtt4HjMucfJE1wo2UxFQFuL2brJ62JHRUdeClJWy7zp8EkCnglfrw
+        1/El/FtNs7MDfiF9NO+m1u4jLNzXxcqk5hEtNJGqycEBg061OO3/dThjiQxCYHo6
+        549hHosYSJrOiSXdGU5PU6UVwxchopp7/a6Rfy4iYiks26I+NqFhTt7szR0nE5Ve
+        JnENyh2e1EHQq5tKeMwIWNkSSVeBmiMlyPSJahEznkS+11MfpthRZJFUXADJj4KJ
+        -----END CERTIFICATE-----
+    steps:
+      # The job's token does not stay on the disk of a Mac where another maker's program runs.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # llvm-tools: swift-rs needs its llvm-objcopy (as in ci.yml).
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools
+      # Tried before the run, which would be for nothing if its records could not be read.
+      - run: bash -c '. rig/probe/claude-code-verdict.sh && encrypted "$1" "$2"' tried rig/probe/guard.sh "$RUNNER_TEMP/tried"
+      - run: bash rig/probe/run-claude-code.sh "$RUNNER_TEMP/claude-code"
+      # An upload cannot be taken back: only what this step has looked at and copied goes up. It ends
+      # red when it leaves a file out for what it holds, and copies nothing when it cannot look.
+      - name: What may be made public
+        if: always()
+        run: bash -c '. rig/probe/claude-code-verdict.sh && made_public "$1"' made_public "$RUNNER_TEMP/claude-code"
+      # Never the program itself, nor the homes and folders it ran in.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rig-probe-claude-code
+          path: ${{ runner.temp }}/claude-code/public/
+          retention-days: 7
+
+  # Issue 507: only the burst that comes before the real Claude Code, recorded and judged in the same way. Its
+  # numbers go to the log and the run's page; nothing is uploaded.
+  burst:
+    name: Probe the made-up burst (macos-26)
+    if: inputs.part == 'burst'
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash rig/probe/run-burst.sh "$RUNNER_TEMP/burst"
 
   permissions:
     name: Probe permissions (macos-26)

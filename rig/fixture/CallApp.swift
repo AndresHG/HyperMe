@@ -6,9 +6,12 @@
 //   call-app <log.tsv> client <seconds>  is in macOS's list of sound processes that long, silent, and
 //                                        logs how many are in it after 5 s
 //   call-app <log.tsv> sound <seconds>   starts and stops silence on the default output, 0.1 s each
+//   call-app <log.tsv> hear <seconds>    writes what the default input gives to <log.tsv>.pcm, mono
+//                                        16-bit, and logs `hearing <rate> <first sample, Unix ms>`, and
+//                                        `lost <samples>` where macOS gave it a piece fewer
 //
 // The log has one line for each thing done: its name, a tab, and when, in milliseconds of the clock
-// the sensor uses (CLOCK_MONOTONIC_RAW). Nothing it hears is kept.
+// the sensor uses (CLOCK_MONOTONIC_RAW). Nothing it hears is kept but by `hear`, for the rig's own tone.
 //
 // It opens the microphone, so it refuses to run anywhere but a GitHub-hosted macOS runner (AC-27),
 // with the checks of rig/probe/guard.sh. It is not part of any product.
@@ -27,7 +30,7 @@ func fail(_ why: String) -> Never {
     exit(1)
 }
 let args = CommandLine.arguments
-guard args.count == 4, let seconds = Double(args[3]) else { fail("usage: call-app LOG.TSV mic|client|sound SECONDS") }
+guard args.count == 4, let seconds = Double(args[3]) else { fail("usage: call-app LOG.TSV mic|client|sound|hear SECONDS") }
 guard FileManager.default.createFile(atPath: args[1], contents: nil),
       let out = FileHandle(forWritingAtPath: args[1]) else { fail("cannot write \(args[1])") }
 func log(_ what: String) {
@@ -84,6 +87,29 @@ case "sound":
         log("stop")
         Thread.sleep(forTimeInterval: 0.1)
     }
+case "hear":
+    let format = engine.inputNode.outputFormat(forBus: 0)
+    let path = args[1] + ".pcm"
+    guard FileManager.default.createFile(atPath: path, contents: nil),
+          let sound = FileHandle(forWritingAtPath: path) else { fail("cannot write \(path)") }
+    var next: AVAudioFramePosition?
+    engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, when in
+        guard let samples = buffer.floatChannelData?[0] else { return }
+        if let next {
+            if when.sampleTime != next { log("lost \(when.sampleTime - next)") }
+        } else {
+            let ago = AVAudioTime.seconds(forHostTime: mach_absolute_time()) - AVAudioTime.seconds(forHostTime: when.hostTime)
+            log("hearing \(Int(format.sampleRate)) \(Int((Date().timeIntervalSince1970 - ago) * 1000))")
+        }
+        next = when.sampleTime + AVAudioFramePosition(buffer.frameLength)
+        var pcm = Data(capacity: Int(buffer.frameLength) * 2)
+        for i in 0 ..< Int(buffer.frameLength) {
+            withUnsafeBytes(of: Int16(max(-1, min(1, samples[i])) * 32767).littleEndian) { pcm.append(contentsOf: $0) }
+        }
+        sound.write(pcm)
+    }
+    start()
+    Thread.sleep(forTimeInterval: seconds)
 default:
     fail("no such thing to do: \(args[2])")
 }

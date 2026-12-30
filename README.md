@@ -35,13 +35,18 @@ your cursor in any app, in English or Spanish. Start with "Hyper" and it acts:
 In the morning it shows you your day and the mail that waits for your answer. Nothing is created
 outside the app until you press Enter, and mail is only ever a draft.
 
-**What comes next:** your meetings turned into notes and to-dos (0.4), an agent for what has no
-ready command (0.5), and a memory that learns your work (0.6). None of that is built into a release
-yet.
+From 0.4, when a call ends, HyperMe can also leave you its text and, if you ask, notes and to-dos. It
+records only if you said yes to "Transcribe?".
+
+**What comes next:** the core of a memory, and then an agent for what has no ready command (0.5); later,
+a memory that answers from what it knows and learns from your mail and meetings (0.6). None of it is
+in a release yet.
 
 > [!IMPORTANT]
-> **Early software.** This page describes HyperMe 0.3.5. It runs on Macs with Apple silicon only,
-> and the build is not notarised by Apple (see [Install](#install)). Expect rough edges, and please
+> **Early software.** This page describes HyperMe 0.4, which is not released yet. Until it is, the
+> download is 0.3.5, and [its own page](https://github.com/AndresHG/hyperme/blob/v0.3.5/README.md)
+> says what that one does and what it sends. HyperMe runs on Macs with Apple silicon only, and the
+> build is not notarised by Apple (see [Install](#install)). Expect rough edges, and please
 > [open an issue](https://github.com/AndresHG/hyperme/issues) when you find one.
 
 ## What it does
@@ -59,12 +64,23 @@ The full list, by version, is in the [changelog](CHANGELOG.md).
 - 🛟 **Kept on your Mac.** A dictation that fails keeps its audio, so you can retry it. History
   keeps audio and text for 30 days by default, under a size limit you set.
 
+**Meetings**, on macOS 26 or later
+
+- 📝 **A call turned into text and notes.** HyperMe asks "Transcribe?" when a call starts in Chrome or
+  Brave; for any other call, press **Start meeting** in the menu. Nothing is recorded without your
+  yes, and a red sign shows while it records. The text is made on your Mac, from both sides of the
+  call. **Make notes** gives a summary, decisions and open items; yours wait under your to-dos until
+  you accept them.
+- 🔴 **Live text** of the call, on your Mac, while you look at it.
+- 🛟 **The sound never leaves your Mac** and is deleted after 30 days by default. Text and notes stay
+  until you delete the meeting.
+
 **"Hyper, …" on the same key**
 
 - 💬 **Answers and edits.** Short answers on a card, and edits of the text you select. **Chat** in
   Home keeps longer threads.
-- ✅ **A to-do list** with due dates and tasks that wait on others, a morning card, and a reminder
-  shortly before a to-do with a time.
+- ✅ **A to-do list** with due dates and tasks that wait on others, a morning card, and alerts for a
+  to-do with a time. "Hyper, remind me …" sets one.
 - 🎫 **Tickets in GitHub and Linear**, after you sign in. You see the ticket before it is created.
   To show similar open issues, HyperMe searches that tracker with the ticket's title while the card
   is open.
@@ -76,6 +92,11 @@ The full list, by version, is in the [changelog](CHANGELOG.md).
 - ✉️ **Mail that waits for your answer**, newest first. **Reply** opens the thread in Gmail;
   **Draft** writes a reply you read before it is saved as a Gmail draft. **HyperMe never sends
   mail.** In Chat, ask about one thread or for its summary.
+- 🧭 **Deep task**, off by default: your own Claude Code looks things up and writes the reply's
+  draft. HyperMe first tests, on an invented project, that it only reads; what your own tool
+  servers do, HyperMe can't see. Claude Code can read the folder you choose and the web. The draft
+  is saved only when you press Enter; Claude Code keeps its own copy of the conversation on your
+  Mac.
 - 📅 **Calendar** in Home, by week and day, and new events by voice behind a preview card.
 
 **Keys, providers and privacy**
@@ -85,32 +106,37 @@ The full list, by version, is in the [changelog](CHANGELOG.md).
   cleanup. You pay them per use. Keys live in the macOS keychain, never in files or logs.
 - 🔌 **Connectors through MCP**: Google, GitHub, Linear, and any MCP server you add. On a server you
   add, tools that send or post start switched off.
-- 🔒 **A privacy boundary you can read.** Your audio goes to your speech provider. The transcript,
-  your dictionary and the app name go to your model provider. A command also sends the date,
-  time and time zone, the names of your connected accounts and any text you have selected. A
-  question may first go out as a command does, to tell what you are asking for; its answer uses the
-  earlier messages of that chat and, for your day or week, the titles and times of your to-dos and
-  meetings. An edit sends the text you selected. Mail and calendar content
-  goes to your model provider only when a summary, answer or draft you asked for needs it. If you set
-  a fallback provider, it gets the audio, or the text of a dictation, edit or command, when the first
-  one fails. Mail and Chat answers never go to a fallback. The full
-  list is in Settings > Privacy. Never password fields.
+- 🔒 **A privacy boundary you can read.** Your audio goes to your speech provider; AssemblyAI also
+  gets words from your dictionary. The transcript, your dictionary and the app name go to your
+  model provider. A command also sends the date, time and time zone, the names of your connected
+  accounts and, when your words seem to refer to it or you choose to include it, the text you have
+  selected. A question may first go out as a command does, to tell what you are asking for; its
+  answer uses the earlier messages of that chat and, for your day or week, the titles and times of
+  your to-dos and meetings. An edit sends the text you selected. Mail and calendar content goes to
+  your model provider only when a summary, answer or draft you asked for needs it. If you set a
+  fallback provider, it gets the audio, or the text of a dictation, edit or command, when the
+  first one fails. Mail and Chat answers never go to a fallback. A meeting's text goes to a
+  service only to write its notes: when you press **Make notes**, or after each call if you choose
+  that. A deep task gives the mail and what it reads to your own Claude Code and through it to
+  Anthropic, and its web searches, the addresses it opens and what it asks your tool servers can
+  leave your Mac too. The full list is in Settings > Privacy. HyperMe takes no dictation in a
+  field that macOS marks as a password field.
   **No telemetry**: **Report a problem** builds a bundle you read before you attach it to an issue
   yourself.
 
 ## Not there yet
 
-- **Meetings**, and handing a reply draft or a question to your own Claude Code or Codex,
-  read-only: planned for 0.4.
-- **Agents**, Hyper's own and full hand-off of a task to your own Claude Code or Codex: planned for
-  0.5.
-- **Memory** ("Hyper, remember …"), with people, companies and projects: planned for 0.6.
+- **In meetings**: the call's event and guests, meetings in a room, correcting the text, and search.
+- **Agents**: Hyper's own is planned for 0.5; the web, any connector, tickets, and full hand-off of a
+  task to your own Claude Code or Codex for 0.5.1.
+- **Memory** ("Hyper, remember …"), with people, companies and projects. Telling it something, and
+  seeing, correcting and forgetting what it knows: planned for 0.5, before the agent. Answering from
+  it, learning from mail and meetings, and preparing meetings: 0.6.
 - **Linux and Windows**, local speech models, Microsoft 365, spoken answers and a wake word: after
   1.0. There is no build for Intel Macs.
 - **A notarised build**: there is no Apple Developer account for now.
 - **Known issues**: "Hyper" at the start of a command is sometimes misheard, and the sentence is
-  then pasted as text. Opening the quick panel with ⌥Space also types a space into the app in front
-  ([#1493](https://github.com/AndresHG/hyperme/issues/1493)); a click on Hyper does not.
+  then pasted as text. Each version's known limits are in the [changelog](CHANGELOG.md).
 
 ## How it measures up
 
@@ -134,8 +160,8 @@ Wispr Flow on the same key presses.
 
 - **Open.** A small native app you can read, under MIT OR Apache-2.0.
 - **Yours.** Your keys and your choice of providers, with no subscription in between. History, with
-  its audio, is kept on your Mac; what you say goes to the providers you chose, and to GitHub,
-  Linear or Google when you ask for a ticket, an event or a draft.
+  its audio, is kept on your Mac; what you say goes to the providers you chose, to GitHub, Linear or
+  Google when you ask for a ticket, an event or a draft, and to your own Claude Code in a deep task.
 - **Light.** A Rust core in Tauri 2 with the system's web view, not a browser bundle.
 - **It asks first.** Anything created outside the app shows a preview and waits for Enter.
 
@@ -143,7 +169,8 @@ Wispr Flow on the same key presses.
 
 You need:
 
-- A Mac with Apple silicon and **macOS 14.2 or later**.
+- A Mac with Apple silicon and **macOS 14.2 or later**. Meetings need macOS 26 or later, and Apple's
+  speech model for the call's language, Spanish or English; HyperMe does not download it.
 - **Your own speech key and your own cleanup key.** HyperMe comes with none: you create an account
   with each provider, and beyond any free allowance you pay it per use. The walkthrough suggests
   [Speechmatics](https://www.speechmatics.com/) for speech and [Groq](https://groq.com/) for
@@ -158,7 +185,7 @@ You need:
 2. The build is not notarised by Apple, so macOS blocks its first open. Open it once from
    System Settings > Privacy & Security > **Open Anyway**.
 3. The walkthrough asks for the microphone, Accessibility and Input Monitoring, then for your
-   keys, and tests each step.
+   keys, and tests each step. The first meeting asks for the Mac's sound.
 
 HyperMe has not been tested on macOS 27.3 yet. There, Apple splits Accessibility in two, and the
 permission for apps that control other apps is called **System & App Protection Override**
@@ -208,9 +235,10 @@ One minor version per phase; each version's list and gate are in
 | **0.3** | Mail and calendar: mail waiting for you, draft-only replies, the Calendar page, events by voice, Linear | ✅ Released 9 December 2026 |
 | **0.3.1 to 0.3.4** | Fixes, dictations up to 5 minutes, AssemblyAI for speech, a model of their own for commands | ✅ Released, the last on 23 December 2026 |
 | **0.3.5** | The quick panel as a native Mac panel, and fixes to pasting and to a stuck network | ✅ Released 25 December 2026 |
-| **0.4** | Meetings: transcribed on your Mac, with notes and proposed tickets; reply drafts and questions handed to your own Claude Code or Codex, read-only | ⚪ Planned |
-| **0.5** | Agents: Hyper's own, and full hand-off to your own Claude Code or Codex | ⚪ Planned |
-| **0.6** | Memory: facts, decisions, people, companies and projects, in a folder on your Mac | ⚪ Planned |
+| **0.4** | Meetings: transcribed on your Mac, with live text, notes and proposed to-dos; reply drafts handed to your own Claude Code, read-only; reminders by voice | 🟡 Being finished |
+| **0.5** | The core of the memory: tell it something, and see, correct or forget what it knows, in a folder on your Mac. Then Hyper's own agent | ⚪ Planned |
+| **0.5.1** | The agent goes further: the web, any connector, tickets, mail attachments after asking, and hand-off to your own Claude Code or Codex | ⚪ Planned |
+| **0.6** | What uses the memory: answers from it, learning from mail and meetings, and preparing meetings | ⚪ Planned |
 | **1.0** | All of the above, stable | ⚪ Planned |
 | **After 1.0** | Linux and Windows, local speech models, Microsoft 365, spoken answers, a wake word | ⚪ Ideas |
 

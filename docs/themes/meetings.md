@@ -117,8 +117,10 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
 - `app/src-tauri/src/rig/meeting.rs`: whole meetings without a microphone, in `rig` builds with `meetings = true` in the scenario. Its routes
   (`/rig/meeting/...`) give the voices, the hang-up, "Start meeting", a sign that fails and the recognizer's faults, on `fake_capture.rs` and
   `fake_reader.rs`. **No route gives a yes**: the checks press the card's own button. They read the sign and the icon off the screen. The e2e
-  checks are in `scripts/rig-e2e-lib.sh`, in the start `meetings`. A rig build has no other streams, so slice 1's real ones must stay behind
-  `not(feature = "rig")` in `wiring.rs`.
+  checks are in `scripts/rig-e2e-lib.sh`, in the start `meetings`; a side that is lost and a disk that fills up (AC-36) have their own, `meetdisk`,
+  which no hosted Mac has run yet. With `real_streams = true` as well (#1630) the streams are macOS's own, behind `OnlyHosted`,
+  which opens nothing outside a GitHub-hosted Mac; the recognizer stays the made-up one, and the routes that move the streams are refused.
+  `scripts/rig-live-meetings.sh` has the live checks on those streams: a tone for each side, and an outside witness for what is open.
 - `crates/hyperme-platform/src/meeting_live.rs`: live text (spec, 6.2b), on the page (`LiveText.svelte`) and on the open sign. It follows the
   files that are being recorded, from their start, only while one of the two shows it, with a second kind of Apple's reading that also gives words that
   may still change (`AppleReader::live`). The recorder only leaves what it shows in a channel and waits for nothing. The words are in memory alone and
@@ -135,6 +137,11 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   it has ended after all. A stream whose rate is 5% off for 6 seconds is lost; after three, one a minute is tried. The tap's
   device no longer has `TapAutoStart`, so what slice 0 measured of system sound has to be measured again. By hand, on a Mac:
   `cargo run --release -p hyperme-platform --example meeting_capture`, which opens nothing without its flag.
+  macOS may stop giving the others' sound without saying so: after a break of more than 5 ms, only zeros. After half a second of them the capture opens
+  that recording again by itself, within 2 s of the loss or a little more when it dies again at once (at most one every 2 s). One that lives but is quiet after a break is opened again too. The sign does not show it, and
+  a loss under 1 s is not told on the page. While an earlier one has not closed the side is told as lost instead, and with two of those none is opened. Known limits:
+  a recording riddled with silences and no break; a new one that is dead from the start; and one that dies with a stutter (a block of zeros, a block of
+  sound, then zeros for good with no new break), which is not noticed.
 - `crates/hyperme-platform/src/meeting_capture/dictating.rs`: a dictation beside a meeting (R-22, R-23). `Beside` goes around the
   dictation's microphone and writes down when it records; `Heard` goes around its output and does not mute it while a meeting is recorded.
   Both are put in place in `runtime.rs` (`wire`) and only hand on with Meetings off. A key-down sets numbers and takes no lock; a dictation

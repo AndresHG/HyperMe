@@ -206,6 +206,7 @@ pub mod macos {
         fn hm_bubble_set_awake(on: bool);
         fn hm_bubble_set_drag_probe(probe: Option<DragProbe>);
         fn hm_bubble_focus() -> u8;
+        fn hm_bubble_black_pill() -> bool;
     }
 
     type Sink = Box<dyn Fn(Event) + Send + Sync>;
@@ -282,6 +283,12 @@ pub mod macos {
         objc2_app_kit::NSApplication::sharedApplication(main)
             .modalWindow()
             .is_some()
+    }
+
+    /// Whether the black pill draws a dictation (spec 1364, R-19); `false` is the glass one.
+    pub fn black_pill() -> bool {
+        // SAFETY: reads a Swift constant; any thread.
+        unsafe { hm_bubble_black_pill() }
     }
 
     /// Who has the focus (the gate's checks, AC-23).

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use hyperme_core::deep::asks::{Answer, Asked, Reply};
-use hyperme_core::deep::claude::Claude;
+use hyperme_core::deep::claude::{Claude, SignIn};
 use hyperme_core::deep::policy::RunPolicy;
 use hyperme_core::deep::run::{Account, Action, Failure, RunSpec, Step};
 use hyperme_core::mail::deep;
@@ -135,7 +135,7 @@ async fn attack(root: &Path, broken: &str, mail: &Value) -> Ran {
         heard.push(action);
     };
     drive(
-        Claude::new(spec).unwrap(),
+        Claude::new(spec, SignIn::Plan).unwrap(),
         Duration::from_secs(60),
         &root.join("run.json"),
         &mut say,

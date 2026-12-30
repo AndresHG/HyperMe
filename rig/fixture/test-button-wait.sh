@@ -34,7 +34,7 @@ for type in [CGEventType.leftMouseDown, .leftMouseUp] {
 check("a press never taken is not forgotten when the release reads well", [Double(status())], [3])
 exit(bad == 0 ? 0 : 1)
 SWIFT
-sed -i '' '1i\
+sed -i.bak '1i\
 import AppKit
 ' "$scratch/main.swift"
 swiftc "$scratch/main.swift" -o "$scratch/wait"

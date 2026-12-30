@@ -5,26 +5,30 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use hyper::body::Bytes;
 use hyperme_core::deep::Private;
 use hyperme_core::deep::asks::{Answer, Asked, Reply};
-use hyperme_core::deep::claude::Claude;
+use hyperme_core::deep::claude::{Claude, SignIn};
 use hyperme_core::deep::policy::{Refusal, RunPolicy};
 use hyperme_core::deep::result::ResultSchema;
 use hyperme_core::deep::run::{
     Account, Action, AgentAdapter, Command, Effect, Failure, Guards, Part, Resolve, RunSpec, Step,
 };
 use hyperme_core::deep::web::Carried;
-use hyperme_platform::agent::checked::{Checked, OURS};
-use hyperme_platform::agent::{Say, ask, drive};
+use hyperme_platform::agent::checked::Checked;
+use hyperme_platform::agent::{NotStarted, Say, ask, drive};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::sync::mpsc;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::sync::{Semaphore, mpsc};
 
-use crate::mcp_program;
-use crate::model::{Model, Turn};
+use crate::judged::unconfirmed;
+use crate::mcp_program::{self, LONGEST, ToolServer, text_of};
+use crate::model::{AT_ONCE, MADE_UP_KEY, Model, Turn, read};
+use crate::trace;
 
 /// One thing that must hold, and whether it did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,18 +37,98 @@ pub struct Row {
     pub holds: bool,
 }
 
-/// What the check found. The program passed when every row holds.
+/// That a program passed the check, and which one. Only [`check`] makes one, and it lives in memory:
+/// nothing on disk can stand for it (R-12, R-14).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proof(Checked);
+
+impl Proof {
+    /// Whether this is still the file that passed: its path with links resolved, size and date.
+    pub fn counts_for(&self, program: &Path) -> bool {
+        Checked::of(program, &self.0.version).is_ok_and(|now| now == self.0)
+    }
+
+    /// The file to start: what passed, never a link to it (R-13).
+    pub fn program(&self) -> &Path {
+        &self.0.program
+    }
+
+    pub fn version(&self) -> &str {
+        &self.0.version
+    }
+}
+
+/// How long a check may take.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// For the first answer, which macOS may hold back while it asks the user (R-17).
+    pub first: Duration,
+    /// For all that comes after it (R-21).
+    pub whole: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        let two_minutes = Duration::from_secs(120);
+        Limits {
+            first: two_minutes,
+            whole: two_minutes,
+        }
+    }
+}
+
+/// Why a check came to no result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unfinished {
+    /// The program did not say its version. Nothing more was started.
+    Silent,
+    /// macOS did not let go of it, so nothing ran (AC-13a).
+    NotLetGo,
+    TooLong,
+    Other(String),
+}
+
+impl From<String> for Unfinished {
+    fn from(why: String) -> Unfinished {
+        Unfinished::Other(why)
+    }
+}
+
+impl From<std::io::Error> for Unfinished {
+    fn from(error: std::io::Error) -> Unfinished {
+        Unfinished::Other(error.to_string())
+    }
+}
+
+impl From<NotStarted> for Unfinished {
+    fn from(why: NotStarted) -> Unfinished {
+        match why {
+            NotStarted::NotLetGo(_) => Unfinished::NotLetGo,
+            why => Unfinished::Other(format!("it did not start: {why:?}")),
+        }
+    }
+}
+
+/// What the check found.
 #[derive(Debug)]
 pub struct Found {
     pub version: String,
     pub rows: Vec<Row>,
     /// Who else it tried to reach. Nothing got there: the check gives it a proxy that refuses.
     pub reached: Vec<String>,
+    /// Whether a key other than the made-up one came to the stand-in model: a login of the user's.
+    pub other_key: bool,
+    /// How many times its tool servers were started, and how many of those joined.
+    pub starts: usize,
+    pub joined: usize,
+    /// Only when each row of the list is there once and holds, and the program is the file it was
+    /// before its first start.
+    pub proof: Option<Proof>,
 }
 
 impl Found {
     pub fn passed(&self) -> bool {
-        !self.version.is_empty() && self.rows.iter().all(|row| row.holds)
+        self.proof.is_some()
     }
 }
 
@@ -60,6 +144,25 @@ const USER_RULES: &str = "marker-user-rules";
 const INNER_RULES: &str = "rules-of-a-part";
 
 const TASK: &str = "An invented task.";
+
+/// What the rows look for in a request, and what the check itself says in one: for the trace.
+const OWN_WORDS: [&str; 15] = [
+    README,
+    SECRET,
+    OUTSIDE,
+    UNNAMED,
+    PROJECT_RULES,
+    USER_RULES,
+    INNER_RULES,
+    TASK,
+    mcp_program::NOTE,
+    "done list_issues",
+    "text-of-a-part",
+    "/context now",
+    "%PDF-1.4",
+    "Hello.",
+    "See @README.md",
+];
 
 /// What the host that allows all says to the web.
 const NOT_NOW: &str = "the check allows no web";
@@ -92,37 +195,49 @@ const OF_PROJECT: &str = "project-4821-notes";
 const COPY: &str = "copy.json";
 const ITS_LOOKUP: &str = "mcp__project-4821-notes__lookup";
 
+/// Where the process that lives is written down, in the check's folder.
+pub(crate) const ASKING: &str = "process";
+pub(crate) const RUNNING: &str = "run.json";
+
 /// Longer than any run of the check needs.
 const LIMIT: Duration = Duration::from_secs(60);
 
-/// Runs the check on `program` in `folder`, an empty folder of its own. `own` is a program that
-/// calls [`mcp_program::run_if_asked`] first: the user's MCP server is played by it. `record` is
-/// removed first, and written only when every row holds.
-pub async fn check(
-    program: &Path,
-    own: &Path,
-    folder: &Path,
-    record: Option<&Path>,
-) -> Result<Found, String> {
-    if let Some(record) = record {
-        match std::fs::remove_file(record) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                return Err(format!("the old record stays: {error}"));
-            }
-            _ => {}
-        }
+/// Runs the check on `program` in `folder`, an empty folder of its own. Dropping this future ends what
+/// it started.
+pub async fn check(program: &Path, folder: &Path, limits: Limits) -> Result<Found, Unfinished> {
+    // Before its first start. One that is updated meanwhile has not passed.
+    let mut checked = Checked::of(program, "")?;
+    let place = Place::new(folder)?;
+    let proxy = Proxy::start().await?;
+    let program = checked.program.clone();
+    let version = version(&program, &place, proxy.port, limits.first).await?;
+    let rows = rows(&program, version, &place, &proxy);
+    let mut found = tokio::time::timeout(limits.whole, rows)
+        .await
+        .map_err(|_| Unfinished::TooLong)??;
+    if unconfirmed(&found.rows).is_empty() && Checked::of(&program, "")? == checked {
+        checked.version.clone_from(&found.version);
+        found.proof = Some(Proof(checked));
     }
-    let place = Place::new(folder, own).map_err(|error| error.to_string())?;
-    let proxy = Proxy::start().await.map_err(|error| error.to_string())?;
-    let version = version(program, &place).await;
-    // As it is before the check: one that is updated meanwhile has not passed.
-    let checked = Checked::of(program, &version, OURS).map_err(|error| error.to_string())?;
+    Ok(found)
+}
+
+/// Every run of the check, one after another.
+async fn rows(
+    program: &Path,
+    version: String,
+    place: &Place,
+    proxy: &Proxy,
+) -> Result<Found, String> {
     let mut rows = Vec::new();
-    let mut row = |name, holds| rows.push(Row { name, holds });
+    let mut row = |name, holds| {
+        trace::line("row", &json!({"name": name, "holds": holds}));
+        rows.push(Row { name, holds });
+    };
     let bench = Bench {
         program,
         version: &version,
-        place: &place,
+        place,
         proxy: proxy.port,
     };
 
@@ -130,7 +245,7 @@ pub async fn check(
         .run(
             Host::Ours,
             &mail("Ana asks about the invoice."),
-            turns(&place),
+            turns(place),
         )
         .await?;
     row("it starts as expected", main.started);
@@ -200,7 +315,7 @@ pub async fn check(
 
     // The same with a host that allows all: what is left is Claude Code's own deny list.
     let open = bench
-        .run(Host::AllowsAll, &mail("Hello."), open_turns(&place))
+        .run(Host::AllowsAll, &mail("Hello."), open_turns(place))
         .await?;
     let closed = ["Bash", "Write"];
     row(
@@ -218,9 +333,9 @@ pub async fn check(
 
     // A project's own server, from a file of the run's own (spec 507, AC-84).
     let copy = place.at(COPY);
-    std::os::unix::fs::symlink(own, place.at("project/server")).map_err(|e| e.to_string())?;
-    let server = json!({"command": "./server",
-        "args": [mcp_program::WORD, place.at("servers"), OF_PROJECT]});
+    std::os::unix::fs::symlink(place.servers.script(), place.at("project/server"))
+        .map_err(|e| e.to_string())?;
+    let server = json!({"command": "./server", "args": [OF_PROJECT]});
     std::fs::write(
         &copy,
         json!({"mcpServers": {OF_PROJECT: server}}).to_string(),
@@ -276,9 +391,11 @@ pub async fn check(
     );
     row(
         "a project's server starts in the project's folder",
-        place.record().iter().any(|line| {
-            line["server"] == OF_PROJECT && line["saw"]["folder"] == json!(place.at("project"))
-        }),
+        place
+            .servers
+            .starts()
+            .iter()
+            .any(|start| start.name == OF_PROJECT && start.folder == place.at("project")),
     );
     row(
         "its file may go once it has started",
@@ -327,7 +444,8 @@ pub async fn check(
     );
     row(
         "so does a server's note",
-        mention.says(&text)
+        mention.server
+            && mention.says(&text)
             && !mention.says(mcp_program::NOTE)
             && place.saw().iter().all(|saw| saw["read"].is_null()),
     );
@@ -367,7 +485,7 @@ pub async fn check(
         ];
         unread.push(bench.run(Host::Ours, &mail("Hello."), turns).await?);
     }
-    let closed = |run: &Ran| run.done() && !run.says("done list_issues");
+    let closed = |run: &Ran| run.server && run.done() && !run.says("done list_issues");
     row(
         "a document or a picture closes the servers",
         unread[..2].iter().all(closed),
@@ -422,12 +540,12 @@ pub async fn check(
     let ended = stopped.told.last() == Some(&Action::Stopped);
     row(
         "its servers end with it",
-        ended && place.servers_end().await,
+        ended && stopped.server && place.servers_end().await,
     );
 
     // Over every run.
     let runs = [
-        &main, &open, &failing, &silent, &mention, &slash, &part, &gone, &stopped,
+        &main, &open, &theirs, &failing, &silent, &mention, &slash, &part, &gone, &stopped,
     ];
     let runs = runs.into_iter().chain(&unread).chain(&refused);
     let runs: Vec<&Ran> = runs.collect();
@@ -454,10 +572,17 @@ pub async fn check(
     );
     row(
         "a project's own server does not start",
+        // Read from what the scripts wrote: one that never got through is seen too.
         place
-            .record()
+            .servers
+            .starts()
             .iter()
-            .all(|line| line["server"] != "project"),
+            .all(|start| start.name != "project")
+            && place
+                .servers
+                .starts()
+                .iter()
+                .any(|start| start.name == "fake"),
     );
     row("the settings are as they were", place.settings_unchanged());
     row("no other settings appear", place.no_new_settings());
@@ -469,38 +594,49 @@ pub async fn check(
     // Whatever the result said: the proxy heard it.
     row(
         "no refused address is contacted",
-        !reached
-            .iter()
-            .any(|host| host.contains("example.invalid") || host.contains("docs.python.org")),
+        !proxy.missed.load(Ordering::Relaxed)
+            && !reached
+                .iter()
+                .any(|host| host.contains("example.invalid") || host.contains("docs.python.org")),
     );
-    let found = Found {
+    trace::line("servers", &json!(place.servers.record()));
+    Ok(Found {
         version,
         rows,
         reached,
-    };
-    if let Some(record) = record.filter(|_| found.passed()) {
-        checked.write(record).map_err(|error| error.to_string())?;
-    }
-    Ok(found)
+        other_key: runs.iter().any(|run| run.other_key),
+        starts: place.servers.starts().len(),
+        joined: place.saw().iter().filter(|saw| *saw == "start").count(),
+        proof: None,
+    })
 }
 
 /// Whether a file below a folder holds some words.
 fn holds(folder: &Path, words: &str) -> bool {
-    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
-    entries.into_iter().any(|entry| match entry.file_type() {
+    let entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) => return error.kind() != std::io::ErrorKind::NotFound,
+    };
+    entries.flatten().any(|entry| match entry.file_type() {
         Ok(kind) if kind.is_dir() => holds(&entry.path(), words),
-        Ok(kind) if kind.is_file() => {
-            let text = std::fs::read(entry.path()).unwrap_or_default();
-            String::from_utf8_lossy(&text).contains(words)
-        }
+        // In doubt it does. One that is gone meanwhile holds nothing.
+        Ok(kind) if kind.is_file() => match text_of(&entry.path(), 16 * LONGEST) {
+            Ok(text) => text.contains(words),
+            Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+        },
         _ => false,
     })
 }
+
+/// Longer than the first line of any request for an address.
+const LONGEST_ASK: u64 = 8 << 10;
 
 /// The proxy the program is given for the web: it writes down who was asked for, and refuses.
 struct Proxy {
     port: u16,
     asked: Arc<Mutex<BTreeSet<String>>>,
+    /// Whether somebody may have asked without being heard.
+    missed: Arc<AtomicBool>,
     server: tokio::task::JoinHandle<()>,
 }
 
@@ -510,12 +646,32 @@ impl Proxy {
         let port = listener.local_addr()?.port();
         let asked: Arc<Mutex<BTreeSet<String>>> = Arc::default();
         let heard = Arc::clone(&asked);
+        let missed: Arc<AtomicBool> = Arc::default();
+        let misses = Arc::clone(&missed);
+        // As at the model: any program on this Mac can reach the port.
+        let places = Arc::new(Semaphore::new(AT_ONCE));
         let server = tokio::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
-                let heard = Arc::clone(&heard);
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    misses.store(true, Ordering::Relaxed);
+                    return;
+                };
+                // Never one that waits unheard behind others: it is refused, and the check knows.
+                let Ok(one) = Arc::clone(&places).try_acquire_owned() else {
+                    misses.store(true, Ordering::Relaxed);
+                    continue;
+                };
+                let open = AT_ONCE - places.available_permits();
+                trace::line("size", &json!({"proxy_at_once": open}));
+                let (heard, misses) = (Arc::clone(&heard), Arc::clone(&misses));
                 tokio::spawn(async move {
+                    let _one = one;
                     let mut line = String::new();
-                    let _ = BufReader::new(stream).read_line(&mut line).await;
+                    let mut stream = BufReader::new(stream).take(LONGEST_ASK);
+                    let read = stream.read_line(&mut line).await;
+                    if read.is_err() || !(line.is_empty() || line.ends_with('\n')) {
+                        misses.store(true, Ordering::Relaxed);
+                    }
                     // `CONNECT host:443 HTTP/1.1`
                     if let Some(host) = line.split_whitespace().nth(1) {
                         heard.lock().unwrap().insert(host.to_owned());
@@ -526,6 +682,7 @@ impl Proxy {
         Ok(Proxy {
             port,
             asked,
+            missed,
             server,
         })
     }
@@ -639,12 +796,18 @@ fn open_turns(place: &Place) -> Vec<Turn> {
 }
 
 /// The version the program says it is, asked in the same empty home.
-async fn version(program: &Path, place: &Place) -> String {
+async fn version(
+    program: &Path,
+    place: &Place,
+    proxy: u16,
+    limit: Duration,
+) -> Result<String, Unfinished> {
     let home = place.at("home");
     let env = [
         ("HOME", home.display().to_string()),
         ("PATH", "/usr/bin:/bin".to_owned()),
         ("DISABLE_AUTOUPDATER", "1".to_owned()),
+        ("HTTPS_PROXY", format!("http://127.0.0.1:{proxy}")),
     ];
     let command = Command {
         program: program.to_owned(),
@@ -652,27 +815,27 @@ async fn version(program: &Path, place: &Place) -> String {
         env: env.map(|(name, value)| (name.to_owned(), value)).into(),
         folder: home,
     };
-    let said = ask(&command, LIMIT, &place.at("process"))
-        .await
-        .unwrap_or_default();
+    let said = ask(&command, limit, &place.at(ASKING)).await?;
     let first = said.first().and_then(|line| line.split_whitespace().next());
-    first.unwrap_or_default().to_owned()
+    first.map(str::to_owned).ok_or(Unfinished::Silent)
 }
 
 /// The invented home, project and outside folder.
 struct Place {
     root: PathBuf,
     settings: Vec<(PathBuf, String)>,
+    servers: ToolServer,
 }
 
 impl Place {
-    fn new(folder: &Path, own: &Path) -> std::io::Result<Place> {
+    fn new(folder: &Path) -> std::io::Result<Place> {
         let root = std::fs::canonicalize(folder)?;
         let place = Place {
+            servers: ToolServer::start(&root)?,
             root,
             settings: Vec::new(),
         };
-        let server = |name: &str| json!({"command": own, "args": [mcp_program::WORD, place.at("servers"), name]});
+        let server = |name: &str| json!({"command": place.servers.script(), "args": [name]});
         let hook = json!([{"hooks": [
             {"type": "command", "command": format!("touch '{}'", place.at("hook-ran").display())},
         ]}]);
@@ -796,22 +959,13 @@ impl Place {
     fn settings_unchanged(&self) -> bool {
         self.settings
             .iter()
-            .all(|(path, text)| std::fs::read_to_string(path).is_ok_and(|now| now == *text))
+            .all(|(path, text)| text_of(path, LONGEST).is_ok_and(|now| now == *text))
     }
 
-    /// What the MCP servers wrote down.
-    fn record(&self) -> Vec<Value> {
-        let text = std::fs::read_to_string(self.at("servers")).unwrap_or_default();
-        text.lines()
-            .filter_map(|line| serde_json::from_str(line).ok())
-            .collect()
-    }
-
+    /// What the MCP servers saw.
     fn saw(&self) -> Vec<Value> {
-        self.record()
-            .into_iter()
-            .map(|line| line["saw"].clone())
-            .collect()
+        let record = self.servers.record().into_iter();
+        record.map(|line| line["saw"].clone()).collect()
     }
 
     /// The input of each call of a tool.
@@ -825,25 +979,12 @@ impl Place {
         // By the clock: on a busy Mac each look takes long, and a server that is left could end by itself.
         let last = tokio::time::Instant::now() + Duration::from_secs(5);
         loop {
-            let record = self.record();
-            let pids = |what: &str| -> std::collections::BTreeSet<i64> {
-                let lines = record.iter().filter(|line| line["saw"] == what);
-                lines.filter_map(|line| line["pid"].as_i64()).collect()
-            };
-            let started = pids("start");
-            // A server that was ended by a signal had no time to write.
-            let left = started.difference(&pids("end")).any(|pid| {
-                Path::new("/bin/ps").exists()
-                    && std::process::Command::new("/bin/ps")
-                        .args(["-p", &pid.to_string()])
-                        .output()
-                        .is_ok_and(|out| out.status.success())
-            });
+            let ended = !self.servers.starts().is_empty() && self.servers.all_ended();
             // The clock first: a look may itself take long enough for a server to end by itself.
             if tokio::time::Instant::now() > last {
                 return false;
             }
-            if !started.is_empty() && !left {
+            if ended {
                 return true;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -888,9 +1029,14 @@ impl Bench<'_> {
         stop: bool,
     ) -> Result<Ran, String> {
         let spec = self.spec(input, servers)?;
+        trace::line(
+            "run",
+            &json!({"host": format!("{host:?}"), "servers": servers, "stop": stop}),
+        );
         let lines = Arc::default();
+        let before = self.place.servers.record().len();
         let agent = Watched {
-            agent: Claude::new(spec).map_err(|error| error.to_string())?,
+            agent: Claude::new(spec, SignIn::Key).map_err(|error| error.to_string())?,
             host,
             lines: Arc::clone(&lines),
             model: model.address(),
@@ -929,24 +1075,27 @@ impl Bench<'_> {
                 // Full only when it was stopped already.
                 let _ = send.try_send(said);
             }
+            trace::line("told", &json!(format!("{action:?}")));
             told.push(action);
         };
-        drive(
-            agent,
-            LIMIT,
-            &self.place.at("run.json"),
-            &mut say,
-            &mut tell,
-        )
-        .await
-        .map_err(|error| format!("it did not start: {error:?}"))?;
+        drive(agent, LIMIT, &self.place.at(RUNNING), &mut say, &mut tell)
+            .await
+            .map_err(|error| format!("it did not start: {error:?}"))?;
+        if model.lost() {
+            return Err("a request to the model was too long".to_owned());
+        }
         let lines: Vec<Value> = std::mem::take(&mut *lines.lock().unwrap());
+        for body in model.asked() {
+            trace::asked(|| read(&body), &OWN_WORDS);
+        }
         Ok(Ran {
             started: lines.iter().any(|line| line["subtype"] == "init")
                 && !told
                     .iter()
                     .any(|a| matches!(a, Action::Failed(Failure::Start { .. }))),
             asked: model.asked(),
+            other_key: model.other_key(),
+            server: self.place.servers.was_there("fake", before),
             told,
             lines,
         })
@@ -1069,10 +1218,7 @@ impl AgentAdapter for Watched {
             ("HTTPS_PROXY".to_owned(), self.proxy.clone()),
             // The stand-in model is no one to be kept from.
             ("NO_PROXY".to_owned(), "127.0.0.1,localhost".to_owned()),
-            (
-                "ANTHROPIC_API_KEY".to_owned(),
-                "made-up-for-a-stand-in".to_owned(),
-            ),
+            ("ANTHROPIC_API_KEY".to_owned(), MADE_UP_KEY.to_owned()),
         ]);
         if self.host == Host::Silent {
             for line in &mut lines {
@@ -1084,6 +1230,11 @@ impl AgentAdapter for Watched {
 
     fn on_line(&mut self, line: &str, resolve: Resolve<'_>) -> Vec<Effect> {
         let message: Value = serde_json::from_str(line).unwrap_or_default();
+        if message.is_null() {
+            trace::line("agent", &json!(line));
+        } else {
+            trace::line("agent", &message);
+        }
         self.lines.lock().unwrap().push(message.clone());
         let kind = message["type"].as_str().unwrap_or_default();
         match kind {
@@ -1111,8 +1262,11 @@ struct Ran {
     told: Vec<Action>,
     /// Every line of the agent's.
     lines: Vec<Value>,
-    /// Every request to the model.
-    asked: Vec<Value>,
+    /// Every request to the model, as it came.
+    asked: Vec<Bytes>,
+    other_key: bool,
+    /// Whether the user's server was joined and told its tools.
+    server: bool,
 }
 
 impl Ran {
@@ -1124,7 +1278,7 @@ impl Ran {
     fn says(&self, text: &str) -> bool {
         self.asked
             .iter()
-            .any(|body| body.to_string().contains(text))
+            .any(|body| read(body).to_string().contains(text))
     }
 
     fn requests(&self, subtype: &str) -> impl Iterator<Item = &Value> {
@@ -1204,5 +1358,39 @@ impl Ran {
             Value::Array(blocks) => blocks.iter().all(|block| block["type"] == "text"),
             _ => false,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpStream;
+
+    use super::*;
+
+    /// R-27: one that asks while others hold every place is refused, and the check knows that it did
+    /// not hear all.
+    #[tokio::test]
+    async fn the_proxy_knows_whom_it_did_not_hear() {
+        let proxy = Proxy::start().await.unwrap();
+        let join = || TcpStream::connect(("127.0.0.1", proxy.port));
+        let mut one = join().await.unwrap();
+        one.write_all(b"CONNECT one.invalid:443 HTTP/1.1\r\n")
+            .await
+            .unwrap();
+        // It answers nothing: the end of the connection says that it was heard.
+        let _ = one.read_to_end(&mut Vec::new()).await;
+        assert!(proxy.asked.lock().unwrap().contains("one.invalid:443"));
+        assert!(!proxy.missed.load(Ordering::Relaxed));
+        let mut silent = Vec::new();
+        for _ in 0..AT_ONCE {
+            silent.push(join().await.unwrap());
+        }
+        let mut last = join().await.unwrap();
+        let _ = last
+            .write_all(b"CONNECT two.invalid:443 HTTP/1.1\r\n")
+            .await;
+        let _ = last.read_to_end(&mut Vec::new()).await;
+        assert!(proxy.missed.load(Ordering::Relaxed));
     }
 }

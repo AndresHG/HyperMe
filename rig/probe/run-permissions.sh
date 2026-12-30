@@ -203,8 +203,8 @@ for launcher in $launchers; do
     pkill -f "Mic.app/Contents/MacOS/Mic"
     sudo killall UserNotificationCenter 2> /dev/null
     echo "== grant the probe bundles in TCC.db"
-    grant org.hyperme.rig.probe
-    grant org.hyperme.rig.mic
+    grant org.hyperme.rig.probe Accessibility PostEvent ListenEvent ScreenCapture Microphone
+    grant org.hyperme.rig.mic Accessibility PostEvent ListenEvent ScreenCapture Microphone
     sudo killall tccd 2> /dev/null
     sleep 2
     sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service, client, auth_value from access where client like 'org.hyperme.rig.%';" | tee "$out/tcc-granted.txt"

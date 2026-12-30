@@ -492,6 +492,13 @@ pub fn migrate_models(text: &str) -> Result<Option<Migration>, ConfigError> {
     out.push_str(eol);
     let mut moved = moved;
     moved.extend(plan.dropped);
-    Config::parse(&out, path)?;
+    // Written at start without `ConfigFile::rewrite`: a line of a string over several lines that
+    // was commented out here leaves the rest of it as settings (specs/507-check-it, R-10).
+    if Config::parse(&out, path)?.deep_runs != config.deep_runs {
+        return Err(ConfigError::Parse {
+            path: path.to_owned(),
+            message: "the move to [models] would change deep tasks".to_owned(),
+        });
+    }
     Ok(Some(Migration { text: out, moved }))
 }

@@ -15,10 +15,14 @@ name: Live rig
 # It never runs on a pull request: macOS runners are scarce (issue 953), so its own scripts are
 # tested offline by live-tools.yml on Linux, and its guards by rig-build.yml.
 #
-# The night: the checks once (about an hour with the soak). When that is red, once more without
-# the soak (about 32 minutes, runs 51804200372 and 51783205598), and the night is judged on the two merged (scripts/rig-live-lib.sh,
-# merge_reports): a check red first and ok on the retry makes the night "unreliable", which is a
-# green run that still lists the check in the tracking issue; a check red twice makes it red.
+# The night has two parts, each on a Mac of its own (design 9.3): the whole list took 88 minutes once (run
+# 52693767707), which left no room for the retry. `desk` is everything but what `long` has: the times of the
+# panel's opening, the soak with idle and the budget report, the meetings with real streams, and the lock, last.
+# rig/live-checks.txt says which check is whose. Each part runs its checks once and, when red, once more without
+# the soak, and is judged on the two merged (scripts/rig-live-verdict.sh): a check red first and ok on the retry
+# makes the night "unreliable", which is a green run that still lists the check in the tracking issue; a check
+# red twice makes it red. On a run started by hand such a check is red: no retry makes a red one pass. The last
+# job makes one word and one report of both parts.
 #
 # Cost cap: 0 USD. No secret, no key and no provider: speech and cleanup are the rig's loopback
 # stand-ins (spec 671 R-1, rig.rs); the repository is public, so the runner's minutes are free
@@ -32,7 +36,7 @@ on:
   workflow_dispatch:
     inputs:
       soak:
-        # Off: every other check, in about 32 minutes, to try a change; a night always soaks.
+        # Off: every other check, to try a change; a night always soaks.
         description: Run the soak, idle and the budget report (about 35 minutes more)
         type: boolean
         default: true
@@ -42,6 +46,22 @@ on:
         description: Only compare a dictation's start with and without the microphone sensor (about 20 minutes)
         type: boolean
         default: false
+      meeting_budgets:
+        # Issue 1630, spec 1293 AC-15: a meeting of 20 minutes, with dictations in it and without one. By
+        # hand, like sense_starts, and no verdict of the live job comes from such a run.
+        description: Only measure dictation, memory and processor with and without a meeting (about 35 minutes)
+        type: boolean
+        default: false
+      busy_starts:
+        # #1293: the same shape, beside three busy programs, for a dictation begun while live text catches up.
+        description: Only compare a dictation with and without a busy Mac beside it (about 25 minutes)
+        type: boolean
+        default: false
+
+      only:
+        description: Only these checks, by name, with a space between (about 35 minutes; no soak, no retry)
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -59,12 +79,19 @@ env:
 
 jobs:
   live:
-    name: Live rig (macos-26)
+    name: Live rig (macos-26, ${{ matrix.part }})
     # The image the probe read (docs/results/2026-12-09-rig-probe.md): a binary started from the
     # job's shell may post events, read focus, capture windows and record from the default input.
     runs-on: macos-26
-    # The first try with its soak, the retry, and the builds.
-    timeout-minutes: 120
+    strategy:
+      # A red part does not stop the other. What runs by hand and alone needs one Mac.
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON((inputs.sense_starts || inputs.meeting_budgets || inputs.busy_starts || inputs.only) && '["alone"]' || '["desk","long"]') }}
+    # A job cut short loses its verdict, so the first try, the retry and the lock have limits of their own,
+    # 130 minutes together: neither takes the time of what comes after it. By run 52693767707, `desk` needs
+    # about 39 minutes a try; `long` about 54, 23 for its retry and 3 for the lock; the builds about 7.
+    timeout-minutes: 150
     defaults:
       run:
         shell: bash
@@ -88,9 +115,6 @@ jobs:
           shared-key: e2e
           save-if: false
 
-      - name: Report folder for the ledger
-        run: sh scripts/rig-ledger.sh --ci-folder live
-
       # The virtual input (design 9): BlackHole, a tool on the runner, never linked or bundled
       # (GPL-3.0, spec 671 R-2), made the default input and output with switchaudio-osx (MIT).
       # It appears once the audio daemon restarts (the probe, design 8.1). A failure here leaves
@@ -98,7 +122,10 @@ jobs:
       - name: The virtual input
         continue-on-error: true
         run: |
-          brew install --cask blackhole-2ch
+          # The 16ch is the microphone of the meetings with real streams (#1630).
+          brew install --cask blackhole-2ch blackhole-16ch
+          test "$(brew list --cask --versions blackhole-16ch)" = "blackhole-16ch 0.7.1" \
+            || echo "::warning::blackhole-16ch is not the version that was tried"
           brew install switchaudio-osx
           sudo killall coreaudiod || true
           for _ in $(seq 1 20); do grep -qx "BlackHole 2ch" <<< "$(SwitchAudioSource -a -t input)" && break; sleep 1; done
@@ -117,14 +144,20 @@ jobs:
           killall WindowManager || true
           echo "Click wallpaper to reveal desktop: $(defaults read com.apple.WindowManager EnableStandardClickToShowDesktop) (0 = only in Stage Manager)" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # The black pill's checks tap Fn twice quickly, and HyperMe only listens to that key: macOS
+      # still does its own Globe action, which could take the fixture's keyboard.
+      - name: Nothing of macOS's own on the Globe key
+        run: |
+          defaults write com.apple.HIToolbox AppleFnUsageType -int 0
+          echo "Globe key: $(defaults read com.apple.HIToolbox AppleFnUsageType) (0 = do nothing)" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Build the rig build with the driver, the fixture and the gesture helper
         run: |
           start=$(date +%s)
           TAURI_CONFIG="$(cat app/src-tauri/rig/tauri.rig.json)" \
             cargo build -p hyperme-app --features rig,custom-protocol --locked
-          # Spec 507 slice 7: the stand-in for Claude Code, and the check that lets the app run it.
-          cargo build -p hyperme-standin --features contract --bin fake_agent \
-            --example agent_contract --locked
+          # Spec 507 slice 7: the stand-in for Claude Code, which the app checks itself.
+          cargo build -p hyperme-standin --features contract --bin fake_agent --locked
           swiftc -O rig/fixture/Fixture.swift -o "$RUNNER_TEMP/fixture"
           swiftc -O rig/fixture/Gesture.swift -o "$RUNNER_TEMP/gesture"
           # HyperMe's key filter alone, for live::closing_keys_lose_no_click (#1559).
@@ -146,64 +179,105 @@ jobs:
           { echo '```'; cat "$RUNNER_TEMP/live/live.tap"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
-      - name: The live checks (spec 671, AC-29 to AC-31, AC-8b-1)
-        if: ${{ !inputs.sense_starts }}
+      - name: Dictation and the Mac with a meeting open (spec 1293 AC-15), by hand only
+        if: github.event_name == 'workflow_dispatch' && inputs.meeting_budgets && !inputs.sense_starts
+        run: |
+          status=0
+          bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
+            "$RUNNER_TEMP/live" --meeting-budgets || status=$?
+          { echo '```'; cat "$RUNNER_TEMP/live/live.tap"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: A dictation on a busy Mac (#1293), by hand only
+        if: github.event_name == 'workflow_dispatch' && inputs.busy_starts && !inputs.sense_starts && !inputs.meeting_budgets
+        run: |
+          status=0
+          bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
+            "$RUNNER_TEMP/live" --busy-starts || status=$?
+          { echo '```'; cat "$RUNNER_TEMP/live/live.tap"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      # After a red night: the checks that were red, and the lock. No verdict of the night, and no retry.
+      - name: Only the checks that were named (#1630), by hand only
+        if: github.event_name == 'workflow_dispatch' && inputs.only != '' && !inputs.sense_starts && !inputs.meeting_budgets && !inputs.busy_starts
         env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          status=0
+          bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
+            "$RUNNER_TEMP/live" --only "$ONLY" || status=$?
+          bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
+            "$RUNNER_TEMP/live-lock" --lock || status=$?
+          { echo '```'; cat "$RUNNER_TEMP/live/live.tap" "$RUNNER_TEMP/live-lock/live.tap"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: This part's checks
+        if: matrix.part != 'alone'
+        env:
+          PART: ${{ matrix.part }}
+        run: bash scripts/rig-live-verdict.sh begin "$PART" "$RUNNER_TEMP/verdict" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # `|| true` and continue-on-error: the verdict reads the report, or its absence, and is what turns red.
+      - name: The live checks (spec 671, AC-29 to AC-31, AC-8b-1)
+        if: matrix.part != 'alone'
+        timeout-minutes: 70
+        continue-on-error: true
+        env:
+          PART: ${{ matrix.part }}
           # A hand start may leave the soak out; a scheduled night never does.
           NO_SOAK: ${{ github.event_name == 'workflow_dispatch' && !inputs.soak }}
         run: |
-          start=$(date +%s)
-          v="$RUNNER_TEMP/verdict"
-          mkdir -p "$v"
-          checks=rig/live-checks.txt
-          # R-10: the quarantined live checks; a list that fails its own check makes the night red.
-          if ! sh scripts/ci-quarantine.sh live > "$v/quarantined.txt"; then
-            echo "The quarantine list fails its check (scripts/ci-quarantine.sh check)." | tee -a "$GITHUB_STEP_SUMMARY"
-            : > "$v/quarantined.txt"
-            echo "live::quarantine_list" >> "$v/broken.txt"
-          fi
-          q=$(cat "$v/quarantined.txt")
-          # The checks the verdict leaves out: the quarantine, and on a hand start without the soak
-          # the three checks it never ran (design 9.2).
-          lib='. scripts/rig-e2e-lib.sh; . scripts/rig-live-lib.sh'
           if [ "$NO_SOAK" = true ]; then soak_arg=(--no-soak); else soak_arg=(); fi
           bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
-            "$RUNNER_TEMP/live" "${soak_arg[@]}" || true
-          first="$RUNNER_TEMP/live/live.tap"
-          cp "$first" "$v/live.tap"
-          : > "$v/unreliable.txt"
-          judged=$(bash -c "$lib; judged_quarantine \"\$1\" \"\$2\"" judged "$NO_SOAK" "$q")
-          # Judged on a copy: a verdict appends its reasons to the report it reads.
-          cp "$v/live.tap" "$v/judge.tap"
-          # Only a red check the retry runs again starts it: a red soak stays as it was (design 9).
-          if bash -c "$lib; needs_retry $checks \"\$1\" \"\$2\"" retry "$v/judge.tap" "$q"; then
+            "$RUNNER_TEMP/live" --part "$PART" "${soak_arg[@]}" || true
+
+      # Only a red check the retry runs again starts it: a red soak stays as it was (design 9).
+      - name: Once more, when red at the first try
+        if: matrix.part != 'alone'
+        timeout-minutes: 50
+        continue-on-error: true
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          if bash scripts/rig-live-verdict.sh needs-retry "$RUNNER_TEMP/verdict" "$RUNNER_TEMP/live/live.tap"; then
             echo "Red at the first try: once more, without the soak (design 9)." >> "$GITHUB_STEP_SUMMARY"
             bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
-              "$RUNNER_TEMP/live-retry" --no-soak || true
-            bash -c "$lib; merge_reports $checks \"\$1\" \"\$2\" \"\$3\"" merge "$first" "$RUNNER_TEMP/live-retry/live.tap" "$NO_SOAK" > "$v/live.tap"
-            bash -c "$lib; unreliable_checks \"\$1\" \"\$2\"" unreliable "$first" "$RUNNER_TEMP/live-retry/live.tap" > "$v/unreliable.txt"
+              "$RUNNER_TEMP/live-retry" --part "$PART" --no-soak || true
           fi
-          cp "$v/live.tap" "$v/judge.tap"
-          word=$(bash -c "$lib; night_word $checks \"\$1\" \"\$2\" \"\$3\"" night "$v/judge.tap" "$v/unreliable.txt" "$judged")
-          [ ! -s "$v/broken.txt" ] || word=red
-          echo "$word" > "$v/night.txt"
-          touch "$v/broken.txt"
-          bash -c "$lib; tracking_body \"\$1\" \"\$2\" \"\$3\"" body "$v/live.tap" "$v/unreliable.txt" "$v/broken.txt" > "$v/body.md"
-          cp "$v/live.tap" target/rig-reports/live/live.tap
-          { echo "Night: $word"; echo '```'; cat "$v/live.tap"; echo '```'; cat "$v/body.md"; } >> "$GITHUB_STEP_SUMMARY"
-          echo "Live checks: $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
-          [ "$word" != red ]
 
-      # For live-report.yml (AC-32): the night's word and the tracking issue's words, names and
-      # numbers only.
-      - name: Keep the night's verdict
-        if: always() && !inputs.sense_starts
+      # A real lock, last of all: nobody can unlock this Mac (#1630, spec 1293 AC-8). One line, always.
+      - name: The lock, last
+        if: matrix.part == 'long'
+        timeout-minutes: 10
+        continue-on-error: true
+        run: |
+          bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
+            "$RUNNER_TEMP/live-lock" --lock || true
+
+      - name: This part's verdict
+        if: matrix.part != 'alone'
+        env:
+          PART: ${{ matrix.part }}
+          NO_SOAK: ${{ github.event_name == 'workflow_dispatch' && !inputs.soak }}
+          BY_HAND: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          v="$RUNNER_TEMP/verdict"
+          status=0
+          bash scripts/rig-live-verdict.sh judge "$PART" "$v" "$RUNNER_TEMP/live/live.tap" \
+            "$RUNNER_TEMP/live-retry/live.tap" "$RUNNER_TEMP/live-lock/live.tap" || status=$?
+          { echo "Part $PART: $(cat "$v/night.txt")"; echo '```'; cat "$v/live.tap"; echo '```'; cat "$v/body.md"; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      # For the last job: this part's word, words for the tracking issue (names and numbers only) and report.
+      - name: Keep this part's verdict
+        if: always() && matrix.part != 'alone'
         uses: actions/upload-artifact@v4
         with:
-          name: live-verdict
+          name: live-verdict-${{ matrix.part }}
           path: |
             ${{ runner.temp }}/verdict/night.txt
             ${{ runner.temp }}/verdict/body.md
+            ${{ runner.temp }}/verdict/live.tap
           retention-days: 14
           if-no-files-found: error
 
@@ -211,7 +285,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: live-evidence
+          name: live-evidence-${{ matrix.part }}
           path: |
             ${{ runner.temp }}/verdict
             ${{ runner.temp }}/live-retry/*.tap
@@ -238,8 +312,38 @@ jobs:
             ${{ runner.temp }}/live/run2/logs
             # Each start of a dictation's start beside the sensor (spec 1291): why one was left out.
             ${{ runner.temp }}/live/sense-*/logs
+            # The same of a dictation on a busy Mac (#1293).
+            ${{ runner.temp }}/live/busy-*/logs
+            ${{ runner.temp }}/live/busy-*.wav
             ${{ runner.temp }}/live/tab-click
             ${{ runner.temp }}/live/hover/*.jsonl
+            # The meetings with real streams (#1630): what the witness saw and which tones each file
+            # holds, in numbers. Never the data folder: it has the sound.
+            ${{ runner.temp }}/live/real-streams/*.json*
+            ${{ runner.temp }}/live/real-streams/*.txt
+            ${{ runner.temp }}/live-retry/real-streams/*.json*
+            ${{ runner.temp }}/live-retry/real-streams/*.txt
+            ${{ runner.temp }}/live/real-budgets/*.json*
+            ${{ runner.temp }}/live/real-budgets/*.txt
+            # The countdown read in the pill, the red sign and the card of a meeting, and the asks of
+            # a deep task: pictures and words of made-up data (run 52349448283 kept none of them).
+            ${{ runner.temp }}/live*/countdown/*.png
+            ${{ runner.temp }}/live*/countdown/*.t*
+            ${{ runner.temp }}/live*/meeting/*/*.png
+            ${{ runner.temp }}/live*/meeting/*/started-ms
+            ${{ runner.temp }}/live*/meeting/*/logs/warnings.log
+            ${{ runner.temp }}/live*/real-*/started-ms
+            ${{ runner.temp }}/live*/real-*/logs/warnings.log
+            ${{ runner.temp }}/live*/real-freeze/*.json*
+            ${{ runner.temp }}/live*/real-freeze/*.txt
+            ${{ runner.temp }}/live*/meeting/*/*.t*
+            ${{ runner.temp }}/live*/meeting/*/*.json
+            ${{ runner.temp }}/live*/ask-keys/*.t*
+            ${{ runner.temp }}/live*/ask-keys/deep_*/*.t*
+            ${{ runner.temp }}/live-lock/live.tap
+            ${{ runner.temp }}/live-lock/*.out
+            ${{ runner.temp }}/live-lock/real-lock/*.json*
+            ${{ runner.temp }}/live-lock/real-lock/*.txt
             ${{ runner.temp }}/live/menu-keys
             # The ask box's run: the app's logs and the panel's trees (panel_ask_box_cursor,
             # panel_click_outside), on the retry too.
@@ -284,9 +388,80 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+      # The two meetings whose sound leaves the Mac, for a hole or a strange sound to be heard (#1630): the
+      # one with tones and the one whose sound is held. It is invented: two tones that the rig plays, on a Mac
+      # with no microphone and no person. Nothing private can be in it. Three days, and these files only.
+      - name: Keep the invented sound of the meetings' checks
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-invented-sound-${{ matrix.part }}
+          path: |
+            ${{ runner.temp }}/live/real-streams/kept/*.wav
+            ${{ runner.temp }}/live-retry/real-streams/kept/*.wav
+            ${{ runner.temp }}/live/real-freeze/kept/*.wav
+            ${{ runner.temp }}/live-retry/real-freeze/kept/*.wav
+          retention-days: 3
+          if-no-files-found: ignore
+
+  # One word and one report of the night, from both parts. A part that gave no word is red. This job passes
+  # then, since that part's own job did not: a part that no Mac took is run again only when every other job
+  # passed (scripts/ci-rerun-cancelled.sh), and then this job runs again too.
+  night:
+    name: The night's word (ubuntu)
+    needs: live
+    if: always() && !inputs.sense_starts && !inputs.meeting_budgets && !inputs.busy_starts && !inputs.only
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Report folder for the ledger
+        run: sh scripts/rig-ledger.sh --ci-folder live
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: live-verdict-desk
+          path: parts/desk
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: live-verdict-long
+          path: parts/long
+
+      - name: One word and one report
+        env:
+          PARTS: ${{ needs.live.result }}
+        run: |
+          status=0
+          bash scripts/rig-live-verdict.sh night verdict desk=parts/desk long=parts/long || status=$?
+          cp verdict/live.tap target/rig-reports/live/live.tap
+          { echo "Night: $(cat verdict/night.txt)"; echo '```'; cat verdict/live.tap; echo '```'; cat verdict/body.md; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      # For live-report.yml (AC-32): the night's word and the tracking issue's words, names and numbers only.
+      - name: Keep the night's verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-verdict
+          path: |
+            verdict/night.txt
+            verdict/body.md
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
+
       # Also on a red run: the ledger reads a failed check as failed, never as missing.
       - name: Keep the report for the ledger
-        if: always() && !inputs.sense_starts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: rig-reports-live

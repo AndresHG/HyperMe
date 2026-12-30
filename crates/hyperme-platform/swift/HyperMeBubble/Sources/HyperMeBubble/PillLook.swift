@@ -9,7 +9,7 @@ import QuartzCore
 enum DictationLook { case black, glass }
 
 /// The one constant that chooses it. Tests pass their own.
-let dictationLook = DictationLook.glass
+let dictationLook = DictationLook.black
 
 /// The pill's measures, in points: the web pill's (app/web/src/pill/Pill.svelte, voice.ts).
 enum PillLook {

@@ -245,8 +245,15 @@ impl Rig {
         self.send(Input::Sense(Arc::new(self.senses.reading().clone())));
     }
 
-    /// These apps are in a call from now on, and macOS says so at once.
+    /// These apps are in a call from now on, and macOS says so at once. The check of every 2 seconds
+    /// was right before.
     fn calls(&mut self, apps: &[&'static str]) {
+        self.read(Cause::Check);
+        self.noticed(apps);
+    }
+
+    /// The same, long after the last check.
+    fn noticed(&mut self, apps: &[&'static str]) {
         self.calls = apps.to_vec();
         self.read(Cause::Notice { pid: pid(CHROME) });
     }
@@ -1988,4 +1995,102 @@ async fn the_fakes_follow_their_script() {
     assert_eq!(words, ["Hello, can you hear me?"]);
     assert_eq!((turns[0].side, turns[0].start_ms), (Side::Me, 1_000));
     assert_eq!(reader.readings(), 2);
+}
+
+/// Issue 1429: the made-up streams were 500 ms behind the clock at the hang-up. What is said after it
+/// is stamped after it, so none of it is kept; at the streams' own time it would be.
+#[test]
+fn a_phrase_after_the_hang_up_is_after_it_with_the_streams_behind() {
+    let (mut rig, id) = Rig::recording("streams-behind");
+    for side in [Side::Me, Side::Them] {
+        rig.capture.act(Act::Quiet(side));
+    }
+    rig.run(2_000);
+    let behind = ms(rig.now);
+    rig.now += 500;
+    rig.calls(&[]);
+    rig.capture.says_at(Side::Them, 1_000, ms(rig.now));
+    let mut at = behind;
+    while at < ms(rig.now) {
+        at += ms(STEP);
+        for news in rig.capture.pass(at) {
+            rig.send(Input::Capture(news));
+        }
+    }
+    rig.run(2_000);
+    rig.send(Input::Stop(id.clone()));
+    rig.assert_closed(Why::Stopped);
+    let them = rig.sound(&id, Side::Them);
+    assert!(!them.is_empty() && them.iter().all(|sample| *sample == 1));
+}
+
+/// R-14: the app takes the microphone back within 2 seconds, long after the last check: the same call,
+/// with no question, no hole and nothing twice.
+#[test]
+fn a_short_change_of_headset_loses_nothing() {
+    let (mut rig, id) = Rig::recording("headset");
+    rig.run(3_900);
+    rig.noticed(&[]);
+    rig.run(1_500);
+    rig.noticed(&[CHROME]);
+    rig.run(4_600);
+    assert_eq!(rig.shown().card, None);
+    rig.send(Input::Stop(id.clone()));
+    rig.assert_kept(&id, 10_000, 20_000);
+}
+
+/// R-14: it is back with the card up, so only the click goes on; then all of the sound is there.
+#[test]
+fn back_with_the_card_up_the_click_joins_all_of_it() {
+    let (mut rig, id) = Rig::recording("back-late");
+    rig.run(3_900);
+    rig.noticed(&[]);
+    rig.run(2_500);
+    assert_eq!(rig.shown().card.unwrap().kind, CardKind::CallEnded);
+    rig.noticed(&[CHROME]);
+    rig.run(1_600);
+    assert_eq!(rig.shown().state, State::Closing);
+    rig.keep_going();
+    rig.run(2_000);
+    rig.send(Input::Stop(id.clone()));
+    rig.assert_kept(&id, 10_000, 20_000);
+}
+
+/// AC-6, R-13: macOS's notice of the hang-up comes 0.5 s or 2 s after it, or after the check has found it.
+/// Every time the cut is where the call was last seen, which is before the hang-up.
+#[test]
+fn a_late_notice_keeps_nothing_said_after_the_hang_up() {
+    for late in [500, 2_000, 2_300] {
+        for end in ["stop", "nobody answers", "crash"] {
+            let (mut rig, id) = Rig::recording("late-notice");
+            rig.run(4_000);
+            // Seen at 14.0 s, and it hangs up right then.
+            rig.calls.clear();
+            if late == 2_000 {
+                // The notice first, and the check of that moment after it.
+                rig.run(late - STEP);
+                for news in rig.blocked(STEP) {
+                    rig.send(Input::Capture(news));
+                }
+            } else {
+                rig.run(late);
+            }
+            rig.noticed(&[]);
+            assert_eq!(rig.shown().state, State::Closing, "{late}");
+            rig.run(5_000);
+            match end {
+                "stop" => {
+                    rig.send(Input::Stop(id.clone()));
+                    rig.assert_closed(Why::Stopped);
+                }
+                "crash" => rig.crash(),
+                _ => {
+                    rig.run(30_000);
+                    rig.assert_closed(Why::Unanswered);
+                }
+            }
+            rig.assert_kept(&id, 10_000, 14_000 - CUT);
+            assert!(rig.ended(&id).is_some(), "{late} {end}");
+        }
+    }
 }

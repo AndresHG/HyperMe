@@ -170,6 +170,9 @@ pub struct MeetingSettings {
     pub who_reads: String,
     /// Somebody may read it with no press. Without it nothing of `after` runs by itself.
     pub by_itself: bool,
+    /// The service outside this Mac that writes the notes, for the Privacy page (#1578). Empty when
+    /// the notes are off or made on this Mac.
+    pub notes_go_to: String,
     /// What can be done after a meeting, in order.
     pub after: Vec<AfterSetting>,
     /// The apps whose calls bring "Transcribe?" by themselves (R-46).
@@ -357,6 +360,10 @@ fn settings(config: &Config, too_old: bool, ready: &dyn Fn(&str) -> bool) -> Mee
         cleanup: config.meetings.cleanup,
         who_reads,
         by_itself: matches!(may, MayRead::ByItself(_)),
+        notes_go_to: match &may {
+            MayRead::ByItself(task) if !too_old && !on_this_mac(&task.endpoint) => name(task),
+            _ => String::new(),
+        },
         after: after.collect(),
         ask_in: ASK_IN
             .iter()
@@ -768,6 +775,10 @@ impl Asked {
     }
 
     fn writing(&self) -> MutexGuard<'_, ()> {
+        // It is held while the store is waited for, and the answers are commands, on the workers.
+        #[cfg(target_os = "macos")]
+        return hyperme_platform::store_lock::lock(&self.writing);
+        #[cfg(not(target_os = "macos"))]
         self.writing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -1190,6 +1201,10 @@ mod wiring;
 
 #[cfg(target_os = "macos")]
 pub use mac::*;
+#[cfg(all(target_os = "macos", test, feature = "rig"))]
+pub(crate) use wiring::open_beside;
+#[cfg(all(target_os = "macos", feature = "rig"))]
+pub(crate) use wiring::rig_left;
 #[cfg(target_os = "macos")]
 pub use wiring::{init, quit, tidy};
 
@@ -1221,6 +1236,12 @@ mod mac {
         MeetingWaiting, NotesButton, Place, Runner, as_begun, blocked, listed, page, said,
         same_button, settings, side_key, to_do, waiting, why, with_a_key,
     };
+
+    /// The recorder of this app, as the card and the sign reach it.
+    #[cfg(all(test, feature = "rig"))]
+    pub(crate) fn inbox_of<R: Runtime>(app: &AppHandle<R>) -> Inbox {
+        app.state::<Meetings>().inbox.clone()
+    }
 
     pub(super) struct Meetings {
         pub(super) store: Arc<SqliteMeetingStore>,
@@ -1926,6 +1947,28 @@ mod tests {
         }
     }
 
+    /// #1578 AC-1 to AC-3: the Privacy page names the service that writes the notes, also when they
+    /// are only made by a press, and none when they are off, made on this Mac, or there are no meetings.
+    #[test]
+    fn privacy_names_the_service_of_the_notes() {
+        const LOCAL: &str = "[models.meeting_notes]\nprovider = \"local\"\nmodel = \"tiny\"\n";
+        const CLAUDE: &str =
+            "[models.meeting_notes]\nprovider = \"anthropic\"\nmodel = \"claude-haiku-5-5\"\n";
+        for (cleanup, more, too_old, goes_to) in [
+            ("cloud", "", false, "Groq"),
+            ("cloud", "make_notes = false", false, "Groq"),
+            ("cloud", CLAUDE, false, "Anthropic"),
+            ("cloud", LOCAL, false, ""),
+            ("this-mac", LOCAL, false, ""),
+            ("this-mac", "", false, ""),
+            ("off", "", false, ""),
+            ("cloud", "", true, ""),
+        ] {
+            let shown = settings(&config(cleanup, more), too_old, &|_| true);
+            assert_eq!(shown.notes_go_to, goes_to, "{cleanup}, {more}, {too_old}");
+        }
+    }
+
     /// AC-28 (R-46): each app that asks has its row, with the value in use, so that "Don't ask in …"
     /// can be taken back.
     #[test]
@@ -2210,6 +2253,35 @@ mod tests {
 
         drop(deleting);
         assert_eq!(told.recv_timeout(LONG), Ok(0));
+    }
+
+    /// #1429, AC-17: the question is still being written down, since the rebuild holds the store. The
+    /// answer waits for that, on a worker of the runtime as every command, and holds nothing else up.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_answer_that_waits_for_the_question_holds_nothing_up() {
+        let id = MeetingId("m1".into());
+        let asked = Asked::default();
+        let (holds, held) = mpsc::channel();
+        let (keep, let_go) = mpsc::channel::<()>();
+        let write = move || {
+            holds.send(()).unwrap();
+            let _ = let_go.recv();
+            Ok(())
+        };
+        let place = Some(Place::Page);
+        let stopped = asked.stop_within(Duration::ZERO, &id, place, write, || {}, || Ok(()));
+        assert_eq!(stopped, Ok(()));
+        held.recv().unwrap();
+        let (answers, answered) = mpsc::channel();
+        let in_time = crate::tasks::store_wait_tests::a_timer_ends_while(keep, move || {
+            answers.send(asked.free(&id, || Ok(()))).unwrap();
+        });
+        assert!(
+            in_time,
+            "the timer ended while the question was being written"
+        );
+        assert_eq!(answered.recv_timeout(LONG), Ok(Ok(true)));
     }
 
     /// AC-38 (R-21): somebody objected, and Stop and delete was pressed on the sign. Home closes, or
