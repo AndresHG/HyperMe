@@ -6,6 +6,14 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- What you delete from History now leaves all of HyperMe's files, usually about a second later; until
+  now its words could still be read in a file beside History's own. This covers a dictation, a command
+  or a chat you delete, what goes by age, by size or because you turned History off, and Reset stats.
+  What you deleted before goes too, shortly after the first start. While that file is in use HyperMe
+  tries again, and in rare cases a copy stays until its space is used again (#1438).
+
 ## [0.4.0] - not yet released
 
 HyperMe can turn a call into text and notes, with your yes, and the sound never leaves your Mac. It

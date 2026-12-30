@@ -424,10 +424,10 @@ impl SqliteHistory {
             }
             UndoEnd::NothingLeft => {
                 self.held_undo.remove(&id);
-                Self::sql(self.db.execute(
+                self.take_away(
                     "UPDATE command_log SET undo = NULL, undo_started_ms = NULL WHERE id = ?1",
                     params![id],
-                ))?;
+                )?;
             }
             UndoEnd::Undone => self.command_undone(id)?,
         }
@@ -450,11 +450,11 @@ impl SqliteHistory {
         let Some((started_ms, outcome)) = found else {
             return Ok(());
         };
-        Self::sql(self.db.execute(
+        self.take_away(
             "UPDATE command_log SET outcome = 'undone', undo = NULL, undo_started_ms = NULL
              WHERE id = ?1",
             params![id],
-        ))?;
+        )?;
         match CommandOutcome::parse(&outcome) {
             Some(CommandOutcome::Undone) | None => Ok(()),
             Some(outcome) => self.move_command_count(started_ms, outcome, CommandOutcome::Undone),
@@ -464,29 +464,23 @@ impl SqliteHistory {
     /// Deletes one command's row.
     pub fn delete_command(&mut self, id: i64) -> Result<(), Error> {
         self.held_undo.remove(&id);
-        Self::sql(
-            self.db
-                .execute("DELETE FROM command_log WHERE id = ?1", params![id]),
-        )?;
-        Ok(())
+        self.take_away("DELETE FROM command_log WHERE id = ?1", params![id])
     }
 
     /// **Clear history**'s part: every command's row.
     pub(super) fn clear_commands(&mut self) -> Result<(), Error> {
         self.held_undo.clear();
-        Self::sql(self.db.execute("DELETE FROM command_log", []))?;
-        Ok(())
+        self.take_away("DELETE FROM command_log", [])
     }
 
     /// Drops every undo record past its midnight, in every mode: with history off it holds task
     /// titles, so it is kept no longer than Undo is offered (AC-8).
     fn expire_undo(&mut self, now: i64) -> Result<(), Error> {
         self.held_undo.retain(|_, (_, until)| *until > now);
-        Self::sql(self.db.execute(
+        self.take_away(
             "UPDATE command_log SET undo = NULL WHERE undo IS NOT NULL AND undo_until_ms <= ?1",
             params![now],
-        ))?;
-        Ok(())
+        )
     }
 
     /// Drops the undo records past their midnight now; the app calls it at each local midnight
@@ -511,10 +505,9 @@ impl SqliteHistory {
             (true, Retention::Unlimited) => return Ok(()),
             (false, _) => 30,
         };
-        Self::sql(self.db.execute(
+        self.take_away(
             "DELETE FROM command_log WHERE started_ms < ?1",
             params![now - days * DAY_MS],
-        ))?;
-        Ok(())
+        )
     }
 }
