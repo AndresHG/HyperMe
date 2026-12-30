@@ -60,9 +60,9 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 rig_hosted_guard scripts/rig-live.sh
 
 case "$# ${5:-}" in
-  "4 " | "5 --no-soak" | "5 --sense-starts" | "5 --busy-starts" | "5 --lock" | "5 --meeting-budgets" | "6 --only") ;;
+  "4 " | "5 --no-soak" | "5 --sense-starts" | "5 --busy-starts" | "5 --lock" | "5 --meeting-budgets" | "5 --sitting" | "6 --only") ;;
   *)
-    echo "usage: bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak | --only \"<checks>\" | --sense-starts | --busy-starts | --lock | --meeting-budgets]" >&2
+    echo "usage: bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak | --only \"<checks>\" | --sense-starts | --busy-starts | --lock | --meeting-budgets | --sitting]" >&2
     exit 2
     ;;
 esac
@@ -70,9 +70,9 @@ soak=1
 case "${5:-}" in --no-soak | --only) soak=0 ;; esac
 sense_only=0
 [ "${5:-}" = --sense-starts ] && sense_only=1
-# #1630: --lock and --meeting-budgets, each one check of scripts/rig-live-meetings.sh and nothing else.
+# #1630: --lock, --meeting-budgets and --sitting, each one check of scripts/rig-live-meetings.sh and nothing else.
 meeting_only=""
-case "${5:-}" in --lock | --meeting-budgets) meeting_only=$5 ;; esac
+case "${5:-}" in --lock | --meeting-budgets | --sitting) meeting_only=$5 ;; esac
 busy_only=0
 [ "${5:-}" = --busy-starts ] && busy_only=1
 binary="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
@@ -586,6 +586,10 @@ if [ -n "$meeting_only" ]; then
     only=sleep_ends_a_meeting
     meeting_ends_at_a_lock
     report_check sleep_ends_a_meeting lock_ends_verdict "$work/real-lock"
+  elif [ "$meeting_only" = --sitting ]; then
+    only=candidate_sitting
+    meeting_of_the_sitting
+    report_check candidate_sitting sitting_verdict "$work/real-sitting"
   else
     only=meeting_budgets
     meeting_within_budgets

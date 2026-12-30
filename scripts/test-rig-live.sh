@@ -918,7 +918,7 @@ sense_by_hand() {
   ! grep -q '^live::call_sense_delays_no_dictation$' "$here/rig/live-checks.txt" \
     && [ "$(grep -c '^  report_check call_sense_delays_no_dictation sense_starts_verdict ' "$here/scripts/rig-live.sh")" -eq 1 ] \
     && grep -qx "        if: github.event_name == 'workflow_dispatch' && inputs.sense_starts" "$wf" \
-    && [ "$(grep -c '^        if: .*!inputs.sense_starts' "$wf")" -eq 6 ]
+    && [ "$(grep -c '^        if: .*!inputs.sense_starts' "$wf")" -eq 7 ]
 }
 expect 0 "spec 1291: the comparison of a dictation's start runs by hand only" sense_by_hand
 # shellcheck disable=SC2016 # a workflow's expression, written as is
@@ -1118,7 +1118,7 @@ busy_by_hand() {
   ! grep -q '^live::busy_mac_loses_no_dictation$' "$here/rig/live-checks.txt" \
     && [ "$(grep -c '^  report_check busy_mac_loses_no_dictation busy_starts_verdict ' "$here/scripts/rig-live.sh")" -eq 1 ] \
     && grep -qx "        if: github.event_name == 'workflow_dispatch' && inputs.busy_starts && !inputs.sense_starts && !inputs.meeting_budgets" "$wf" \
-    && [ "$(grep -c '^        if: .*!inputs.busy_starts' "$wf")" -eq 4 ]
+    && [ "$(grep -c '^        if: .*!inputs.busy_starts' "$wf")" -eq 5 ]
 }
 expect 0 "#1293: the comparison on a busy Mac runs by hand only" busy_by_hand
 expect 0 "#1224: two real presses with their waits are green" press_wait_verdict "0 43400"
@@ -1774,6 +1774,11 @@ good_folder() {
       printf 'idle 90000\nminute-5 100000\nminute-20 104000\nafter 92000\n' > "$d/memory.txt"
       printf 'idle 0.10\ninside 5.10\nafter 0.10\n' > "$d/cpu.txt"
       ;;
+    realsitting)
+      live_folder "$d"; echo yes > "$d/started"; echo 0 > "$d/candidate-status.txt"
+      echo '{"open": 1245.0, "others": []}' > "$d/recording.json"
+      echo '{"verdict": "WHOLE", "call": [], "wrong": [], "why": [], "repaired": [], "small": {}}' > "$d/candidate.json"
+      ;;
     meetsign)
       echo yes | tee "$d/started" "$d/sign-none" "$d/sign-gone" "$d/icon-gone" > "$d/window-over"
       echo hidden > "$d/hyper"
@@ -1983,6 +1988,7 @@ streams killed_recording_verdict
 realfreeze lost_sound_verdict
 reallock lock_ends_verdict
 realbudgets meeting_budgets_verdict
+realsitting sitting_verdict
 LIST
 s5_case 0 "1293 AC-3: nothing before the yes" streams nothing_before_yes_verdict
 s5_case 3 "1293 AC-3: an app that did not start is not measured" streams nothing_before_yes_verdict 'rm started'
@@ -2128,6 +2134,13 @@ s5_case 1 "1293 AC-15: memory that grows is red" realbudgets meeting_budgets_ver
 s5_case 1 "1293 AC-15: memory that stays after it is red" realbudgets meeting_budgets_verdict 'printf "idle 90000\nminute-5 100000\nminute-20 100000\nafter 95121\n" > memory.txt'
 s5_case 1 "1293 AC-15: over 15% of a core is red" realbudgets meeting_budgets_verdict 'printf "idle 0.10\ninside 15.10\nafter 0.10\n" > cpu.txt'
 s5_case 1 "1293 AC-15: a processor that stays busy after it is red" realbudgets meeting_budgets_verdict 'printf "idle 0.10\ninside 5.10\nafter 2.10\n" > cpu.txt'
+s5_case 0 "#1630: the sitting's 20 minutes whole" realsitting sitting_verdict
+s5_case 3 "#1630: a sitting not measured is not green" realsitting sitting_verdict 'echo 3 > candidate-status.txt'
+s5_case 1 "#1630: a sitting with a loss is red" realsitting sitting_verdict 'echo 1 > candidate-status.txt'
+s5_case 1 "#1630: a reader that failed is red" realsitting sitting_verdict 'echo 2 > candidate-status.txt; : > candidate.json'
+s5_case 1 "#1630: a reader that left no status is red" realsitting sitting_verdict 'rm candidate-status.txt'
+s5_case 1 "#1630: a sitting that the witness did not see is red" realsitting sitting_verdict 'echo "{\"open\": 0.0, \"others\": []}" > recording.json'
+s5_case 3 "#1630: a sitting whose app did not start is not measured" realsitting sitting_verdict 'rm started'
 # The lock's line in the night's report: red, not measured or missing, the night is not green.
 lock_night() { # <the lock's line> <word>
   printf '# live\nok one\nok two\n# exit 0\n' > "$scratch/lock-night.tap"
@@ -2152,9 +2165,9 @@ lock_night_without_report() {
 expect 0 "1293 AC-8: a lock's run that died without a report makes the night red" lock_night_without_report
 # By hand, or after everything else: on no list, and each reported once.
 alone_checks() {
-  ! grep -qE '^live::(sleep_ends_a_meeting|meeting_budgets)$' "$here/rig/live-checks.txt" \
-    && [ "$(grep -cE '^    report_check (sleep_ends_a_meeting lock_ends|meeting_budgets meeting_budgets)_verdict ' "$here/scripts/rig-live.sh")" -eq 2 ] \
-    && [ "$(grep -c -- '--lock || true' "$wf")" -eq 1 ] && [ "$(grep -c -- '--meeting-budgets ||' "$wf")" -eq 1 ] \
+  ! grep -qE '^live::(sleep_ends_a_meeting|meeting_budgets|candidate_sitting)$' "$here/rig/live-checks.txt" \
+    && [ "$(grep -cE '^    report_check (sleep_ends_a_meeting lock_ends|meeting_budgets meeting_budgets|candidate_sitting sitting)_verdict ' "$here/scripts/rig-live.sh")" -eq 3 ] \
+    && [ "$(grep -c -- '--lock || true' "$wf")" -eq 1 ] && [ "$(grep -c -- '--meeting-budgets ||' "$wf")" -eq 1 ] && [ "$(grep -c -- '--sitting ||' "$wf")" -eq 1 ] \
     && [ "$(grep -n -- '--lock || true' "$wf" | cut -d: -f1)" -gt "$(grep -n -- '--no-soak ||' "$wf" | cut -d: -f1)" ]
 }
 expect 0 "#1630: the lock comes after the retry, and the 20 minutes by hand only" alone_checks
@@ -2162,7 +2175,7 @@ expect 0 "#1630: the lock comes after the retry, and the 20 minutes by hand only
 live_takes() {
   bash -c "$(sed -n '/^case "\$# /,/^esac/p' "$here/scripts/rig-live.sh"); exit 0" rig-live "$@" 2> /dev/null
 }
-for n in --no-soak --sense-starts --lock --meeting-budgets; do expect 0 "#1630: rig-live.sh takes $n" live_takes a b c d "$n"; done
+for n in --no-soak --sense-starts --lock --meeting-budgets --sitting; do expect 0 "#1630: rig-live.sh takes $n" live_takes a b c d "$n"; done
 expect 0 "#1630: rig-live.sh takes four arguments" live_takes a b c d
 expect 1 "#1630: rig-live.sh refuses another flag" live_takes a b c d --look
 expect 1 "#1630: rig-live.sh refuses three arguments" live_takes a b c
@@ -2487,13 +2500,13 @@ expect 0 "#1630: no function of the meetings' runs is defined twice" names_once
 bundle_alone() {
   [ "$(grep -c 'live_app' "$here/scripts/rig-live.sh")" = 1 ] \
     && [ "$(grep -rlE 'live_(allow|ready) ' "$here/scripts" "$here/rig" "$here/.github" | grep -v test-rig-live.sh | sed 's|.*/||' | sort | tr '\n' ' ')" = "rig-live-bundle.sh rig-live-meetings.sh " ] \
-    && [ "$(grep -c '^ *live_begin ' "$here/scripts/rig-live-meetings.sh")" = 4 ] && ! grep -q 'live_begin' "$here/scripts/rig-live.sh"
+    && [ "$(grep -c '^ *live_begin ' "$here/scripts/rig-live-meetings.sh")" = 5 ] && ! grep -q 'live_begin' "$here/scripts/rig-live.sh"
 }
-expect 0 "#1630: only the four runs of meetings use the bundle" bundle_alone
+expect 0 "#1630: only the five runs of meetings use the bundle" bundle_alone
 # No sound among the evidence: neither the data folder nor a .wav of any run. The one exception, by its whole
 # line, is the busy Mac's comparison (#1293): run by hand, with no meeting, and its files hold only the test's tone.
 # shellcheck disable=SC2016 # the workflow's own line
-no_sound_kept() { ! sed -n "/Keep the run's evidence/,/retention-days/p" "$wf" | grep -E '^ *\$' | grep -vxF '            ${{ runner.temp }}/live/busy-*.wav' | grep -E 'wav|/data|/real-(streams|lock|budgets)(/\*)?$'; }
+no_sound_kept() { ! sed -n "/Keep the run's evidence/,/retention-days/p" "$wf" | grep -E '^ *\$' | grep -vxF '            ${{ runner.temp }}/live/busy-*.wav' | grep -E 'wav|/data|/real-(streams|lock|budgets|sitting)(/\*)?$'; }
 expect 0 "#1630: no sound goes out with the evidence" no_sound_kept
 # The invented sound of one meeting goes out on its own, for three days: its folder and no other, and in that
 # folder the two files of the meeting with tones and what the other program heard beside it.

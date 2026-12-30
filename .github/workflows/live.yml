@@ -53,6 +53,11 @@ on:
         description: Only compare a dictation with and without a busy Mac beside it (about 25 minutes)
         type: boolean
         default: false
+      sitting:
+        # Issue 1630: what the release candidate does on its owner's Mac in the sitting, first here. By hand.
+        description: Only record the sitting's 20 minutes and read them (about 30 minutes)
+        type: boolean
+        default: false
 
       only:
         description: Only these checks, by name, with a space between (about 35 minutes; no soak, no retry)
@@ -190,9 +195,18 @@ jobs:
           { echo '```'; cat "$RUNNER_TEMP/live/live.tap"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
+      - name: The sitting's 20 minutes (#1630), by hand only
+        if: github.event_name == 'workflow_dispatch' && inputs.sitting && !inputs.sense_starts && !inputs.meeting_budgets && !inputs.busy_starts
+        run: |
+          status=0
+          bash scripts/rig-live.sh target/debug/hyperme "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/gesture" \
+            "$RUNNER_TEMP/live" --sitting || status=$?
+          { echo '```'; cat "$RUNNER_TEMP/live/live.tap"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
       # After a red night: the checks that were red, and the lock. No verdict of the night, and no retry.
       - name: Only the checks that were named (#1630), by hand only
-        if: github.event_name == 'workflow_dispatch' && inputs.only != '' && !inputs.sense_starts && !inputs.meeting_budgets && !inputs.busy_starts
+        if: github.event_name == 'workflow_dispatch' && inputs.only != '' && !inputs.sense_starts && !inputs.meeting_budgets && !inputs.busy_starts && !inputs.sitting
         env:
           ONLY: ${{ inputs.only }}
         run: |
@@ -205,7 +219,7 @@ jobs:
           exit "$status"
 
       - name: The live checks (spec 671, AC-29 to AC-31, AC-8b-1)
-        if: ${{ !inputs.sense_starts && !inputs.meeting_budgets && !inputs.busy_starts && !inputs.only }}
+        if: ${{ !inputs.sense_starts && !inputs.meeting_budgets && !inputs.busy_starts && !inputs.sitting && !inputs.only }}
         env:
           # A hand start may leave the soak out; a scheduled night never does.
           NO_SOAK: ${{ github.event_name == 'workflow_dispatch' && !inputs.soak }}
@@ -259,7 +273,7 @@ jobs:
       # For live-report.yml (AC-32): the night's word and the tracking issue's words, names and
       # numbers only.
       - name: Keep the night's verdict
-        if: always() && !inputs.sense_starts && !inputs.meeting_budgets && !inputs.busy_starts && !inputs.only
+        if: always() && !inputs.sense_starts && !inputs.meeting_budgets && !inputs.busy_starts && !inputs.sitting && !inputs.only
         uses: actions/upload-artifact@v4
         with:
           name: live-verdict
@@ -313,6 +327,8 @@ jobs:
             ${{ runner.temp }}/live-retry/real-streams/*.txt
             ${{ runner.temp }}/live/real-budgets/*.json*
             ${{ runner.temp }}/live/real-budgets/*.txt
+            ${{ runner.temp }}/live/real-sitting/*.json*
+            ${{ runner.temp }}/live/real-sitting/*.txt
             # The countdown read in the pill, the red sign and the card of a meeting, and the asks of
             # a deep task: pictures and words of made-up data (run 52349448283 kept none of them).
             ${{ runner.temp }}/live*/countdown/*.png
@@ -392,7 +408,7 @@ jobs:
 
       # Also on a red run: the ledger reads a failed check as failed, never as missing.
       - name: Keep the report for the ledger
-        if: always() && !inputs.sense_starts && !inputs.meeting_budgets && !inputs.busy_starts && !inputs.only
+        if: always() && !inputs.sense_starts && !inputs.meeting_budgets && !inputs.busy_starts && !inputs.sitting && !inputs.only
         uses: actions/upload-artifact@v4
         with:
           name: rig-reports-live

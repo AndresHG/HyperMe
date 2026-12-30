@@ -8,7 +8,7 @@
 #
 # The verdicts read the files of one folder, so scripts/test-rig-live.sh proves each one offline:
 #   nothing_before_yes_verdict, own_file_verdict, dictation_inside_verdict, after_hang_up_verdict,
-#   killed_recording_verdict, lost_sound_verdict
+#   killed_recording_verdict, lost_sound_verdict, sitting_verdict
 #
 # A check whose instrument did not work is not measured (3), which is not green. So is one without its
 # permissions, or with a question of macOS on the screen (scripts/rig-live-bundle.sh). And so is what needs the
@@ -311,6 +311,16 @@ LIVE_AFTER_KIB=5120
 live_median() { grep -E '^[0-9]+(\.[0-9]+)?$' "$1" 2> /dev/null | sort -n | awk '{ v[NR] = $1 } END { if (NR) print (v[int((NR + 1) / 2)] + v[int((NR + 2) / 2)]) / 2 }'; }
 live_at() { awk -v m="$2" '$1 == m && $2 ~ /^[0-9]+(\.[0-9]+)?$/ { print $2; exit }' "$1" 2> /dev/null; }
 live_over() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a > b) }'; }
+# sitting_verdict: what the reader of the sitting said of this Mac's own 20 minutes. A hosted Mac is known to lose
+# sound by itself, and no other program listens here: a red one is read by hand.
+sitting_verdict() {
+  local d=$1 code
+  live_recorded "$d" || return $?
+  code=$(cat "$d/candidate-status.txt" 2> /dev/null)
+  jq -r '"\(.verdict): \([.call, .wrong, .why] | add | join("; ")) \({seconds, heard, small, repaired} | tojson)"' "$d/candidate.json" 2> /dev/null \
+    || { echo "the reader said nothing: status '$code'"; return 1; }
+  case "$code" in 0 | 3) return "$code" ;; *) return 1 ;; esac
+}
 meeting_budgets_verdict() {
   local d=$1 bad=0 when what n key_without key_with text_without text_with five twenty idle after cpu cpu_after
   live_recorded "$d" || return $?
@@ -734,6 +744,44 @@ live_press_keep_going() {
   sleep 1 # The button counts once it has been there for half a second.
   { meet_sign_button "Keep going" || meet_sign_open "Keep going"; } && read -r x y < "$work/panel/sign-button.txt" \
     && "$gesture" click "$x" "$y" && front
+}
+
+# meeting_of_the_sitting: the 20 minutes that the release candidate records on its owner's Mac, first here and
+# alone (--sitting, about 25 minutes): the same quiet tone and no call app, the same presses, the same reader.
+meeting_of_the_sitting() {
+  local from began player
+  live_begin real-sitting 2000 || return
+  # shellcheck disable=SC2034 # read by real_gesture, for this run alone
+  RIG_GESTURE=$gesture
+  front
+  if HYPERME_NO_WALKTHROUGH=1 start_app real-sitting "$(live_scenario)"; then
+    sleep "$SETTLED_S"
+    live_speak "$LIVE_ME"
+    bash "$root/rig/live/candidate-tone.sh" build "$live_dir/tone" >> "$live_dir/tools.txt" 2>&1
+    bash "$root/rig/live/candidate-tone.sh" play "$live_dir/tone" >> "$live_dir/tools.txt" 2>&1 &
+    player=$!
+    until_n 10 grep -qs '"ev":"made"' "$live_dir/tone/tone.jsonl" || say "#   sitting: the tone does not play"
+    began=$(date +%s) from=$(live_now)
+    if live_yes; then echo yes > "$live_dir/started"; fi
+    live_look started
+    # Past 20 minutes of the tone, so "Still in the meeting?" is answered twice, as its owner does.
+    live_keep_going "$(awk -v f="$from" 'BEGIN { print f + 1245 }')" || say "#   sitting: the meeting ended by itself"
+    live_stretch recording "$from"
+    meet_sign_press Stop || say "#   sitting: Stop could not be pressed"
+    until_n 60 meet_is '.recording == false and .meeting == null' || say "#   sitting: the meeting did not close"
+    python3 -I "$root/rig/live/candidate.py" "$data_dir/meetings" "$began" "$((began + 60))" "$live_dir/tone/tone.jsonl" \
+      "$live_dir/logs/warnings.log" "$LIVE_THEM" 20 > "$live_dir/candidate.json" 2>> "$live_dir/tools.txt"
+    echo $? > "$live_dir/candidate-status.txt"
+    cp "$live_dir/tone/tone.jsonl" "$live_dir/tone.jsonl"
+    bash "$root/rig/live/candidate-tone.sh" stop "$live_dir/tone" >> "$live_dir/tools.txt" 2>&1
+    wait "$player"
+  else
+    say "#   real sitting: $(live_not_started)"
+  fi
+  unset RIG_GESTURE
+  live_look end
+  stop
+  live_end
 }
 
 # meeting_within_budgets: AC-15, about 30 minutes, on its own (--meeting-budgets).
