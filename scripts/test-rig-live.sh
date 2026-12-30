@@ -2530,21 +2530,21 @@ expect 0 "#1630: only the five runs of meetings use the bundle" bundle_alone
 # shellcheck disable=SC2016 # the workflow's own line
 no_sound_kept() { ! sed -n "/Keep the run's evidence/,/retention-days/p" "$wf" | grep -E '^ *\$' | grep -vxF '            ${{ runner.temp }}/live/busy-*.wav' | grep -E 'wav|/data|/real-(streams|lock|budgets|sitting)(/\*)?$'; }
 expect 0 "#1630: no sound goes out with the evidence" no_sound_kept
-# The invented sound of two meetings goes out on its own, for three days: their folders and no other, and in them
+# The invented sound of three meetings goes out on its own, for three days: their folders and no other, and in them
 # the two files of the meeting with tones and what the other program heard beside it, and the two files of the one
-# whose sound was held (live::lost_sound_comes_back).
+# whose sound was held (live::lost_sound_comes_back). Of the sitting's, its two and the three that were beside it.
 # shellcheck disable=SC2016 # the workflow's own lines and the script's
 invented_sound_only() {
   local step
   step=$(sed -n "/Keep the invented sound/,/if-no-files-found/p" "$wf")
-  [ "$(grep '^ *\$' <<< "$step" | tr -d ' ' | sort | tr '\n' ' ')" = '${{runner.temp}}/live-retry/real-freeze/kept/*.wav ${{runner.temp}}/live-retry/real-streams/kept/*.wav ${{runner.temp}}/live/real-freeze/kept/*.wav ${{runner.temp}}/live/real-streams/kept/*.wav ' ] \
+  [ "$(grep '^ *\$' <<< "$step" | tr -d ' ' | sort | tr '\n' ' ')" = '${{runner.temp}}/live-retry/real-freeze/kept/*.wav ${{runner.temp}}/live-retry/real-streams/kept/*.wav ${{runner.temp}}/live/real-freeze/kept/*.wav ${{runner.temp}}/live/real-sitting/kept/*.flac ${{runner.temp}}/live/real-sitting/kept/*.wav ${{runner.temp}}/live/real-streams/kept/*.wav ' ] \
     && grep -qx ' *retention-days: 3' <<< "$step" \
-    && [ "$(grep -c '/kept' "$here/scripts/rig-live-meetings.sh")" = 5 ] \
-    && [ "$(cat "$here"/scripts/rig-live*.sh | grep -c 'live_dir/kept/')" = 3 ] \
+    && [ "$(grep -c '/kept' "$here/scripts/rig-live-meetings.sh")" = 7 ] \
+    && [ "$(cat "$here"/scripts/rig-live*.sh | grep -c 'live_dir/kept/')" = 4 ] \
     && sed -n '/^meeting_gets_its_sound_back() {/,/^}/p' "$here/scripts/rig-live-meetings.sh" \
       | grep -qF 'cp "$(meet_folder "$id")/me.wav" "$(meet_folder "$id")/them.wav" "$live_dir/kept/"'
 }
-expect 0 "#1630: the sound that goes out is of the two meetings with tones, for three days" invented_sound_only
+expect 0 "#1630: the sound that goes out is of the three meetings with tones, for three days" invented_sound_only
 # A stand-in's voice is a program's sound: its opposite takes it out of the Mac's, and the microphone keeps it.
 # best_of <what the program that listens hears at each try: the microphone's dB, the Mac's>
 best_of() {
@@ -2950,6 +2950,22 @@ freeze_alone() {
     && [ "$(cat "$here"/scripts/*.sh | grep -c 'rig/live/freeze.py" "\$1"')" = 1 ]
 }
 expect 0 "#1630: nobody else records from the hold to the verdict" freeze_alone
+# In the sitting it opens before HyperMe's recording, never again, and closes after it; with no answer from it there is no
+# meeting. It holds two recordings as HyperMe's, and writes no file while it listens.
+# shellcheck disable=SC2016 # the script's own words, and Swift's
+held_all_along() {
+  local body order swift="$here/rig/probe/meet/Meet.swift"
+  body=$(sed -n '/^meeting_of_the_sitting() {$/,/^}$/p' "$1" | grep -v '^ *#')
+  order=$(grep -oE 'live_hold |live_yes;|== false and \.meeting == null|live_held$|candidate\.py|whose\.py' <<< "$body" | tr -d '\n')
+  [ "$order" = 'live_hold live_yes;== false and .meeting == nulllive_heldcandidate.pywhose.py' ] \
+    && ! grep -qE 'live_(beside|ear|listen|call_on|dictate|freeze)' <<< "$body" \
+    && grep -qF 'if [ -n "${began:-}" ] && live_yes; then' <<< "$body" \
+    && [ "$(grep -c 'asHyperMe: true' "$swift")" = 1 ] && grep -qF '["played", "tap-a", "tap-b"].map { Held(' "$swift" \
+    && ! sed -n '/^    func take(_ list/,/^    func start/p' "$swift" | grep -qE 'emit|write|[.]lock|allocate|print'
+}
+expect 0 "#1630: the witness of the sitting is open from before the meeting to after it" held_all_along "$here/scripts/rig-live-meetings.sh"
+sed '/^    live_held$/d' "$here/scripts/rig-live-meetings.sh" > "$scratch/held.sh"
+expect 1 "#1630: one that is not closed after it is caught" held_all_along "$scratch/held.sh"
 # The other program tells its breaks in the words that lost.py reads.
 # shellcheck disable=SC2016 # Swift's own words
 breaks_told() {

@@ -154,6 +154,22 @@ live_beside() {
   mkdir -p "$live_dir/heard"
   live_ear record --secs "$1" --tap --skip "$pid" --out "$live_dir/heard" --listen "$LIVE_ME,$LIVE_THEM" --log "$live_dir/heard.jsonl" 2>> "$live_dir/tools.txt" || true
 }
+# live_hold <seconds>: it records what the Mac really plays, and the Mac's sound twice as HyperMe does, until
+# live_held or for that long, into held/ (rig/live/whose.py). Fails, and says why, when it did not open all three.
+live_hold() {
+  mkdir -p "$live_dir/held"
+  live_ear hold --secs "$1" --skip "$pid" --out "$live_dir/held" --log "$live_dir/held.jsonl" 2>> "$live_dir/tools.txt"
+  until_n 30 grep -qs '"ev":"holding"' "$live_dir/held.jsonl" && return 0
+  say "#   the program that listens did not open its recordings: $(tail -1 "$live_dir/held.jsonl" 2> /dev/null)"
+  return 1
+}
+live_held() {
+  local left
+  left=$(live_pids "$work/bundle/HyperMe Rig Ear.app/Contents/MacOS/meet")
+  # shellcheck disable=SC2086 # one argument per pid
+  [ -z "$left" ] || kill $left
+  until_n 60 grep -qs '"ev":"end"' "$live_dir/held.jsonl" || say "#   the program that listens did not end"
+}
 
 # live_heard <log of `meet record`>: whether that program heard the call's tone in the Mac's sound and the
 # user's in the microphone, 3 seconds of each at least, at -50 dB as tones.py has it.

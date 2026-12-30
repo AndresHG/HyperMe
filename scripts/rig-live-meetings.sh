@@ -312,7 +312,7 @@ live_median() { grep -E '^[0-9]+(\.[0-9]+)?$' "$1" 2> /dev/null | sort -n | awk 
 live_at() { awk -v m="$2" '$1 == m && $2 ~ /^[0-9]+(\.[0-9]+)?$/ { print $2; exit }' "$1" 2> /dev/null; }
 live_over() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a > b) }'; }
 # sitting_verdict: what the reader of the sitting said of this Mac's own 20 minutes. A hosted Mac is known to lose
-# sound by itself, and no other program listens here: a red one is read by hand.
+# sound by itself. Who lost it (rig/live/whose.py) is told beside it and changes nothing here.
 sitting_verdict() {
   local d=$1 code
   live_recorded "$d" || return $?
@@ -751,30 +751,44 @@ live_press_keep_going() {
 
 # meeting_of_the_sitting: the 20 minutes that the release candidate records on its owner's Mac, first here and
 # alone (--sitting, about 25 minutes): the same quiet tone and no call app, the same presses, the same reader.
+# Beside it, from before its recording to after it, the program that listens (`meet hold`), to say who lost what is
+# missing (rig/live/whose.py). It opens once and never again: a new recording may bring dead ones back. Without it
+# there is no meeting. The voice is at 2000 Hz, which the tone's pitch never crosses.
 meeting_of_the_sitting() {
-  local from began player
+  local from began player one voice=2000
   live_begin real-sitting 2000 || return
   # shellcheck disable=SC2034 # read by real_gesture, for this run alone
   RIG_GESTURE=$gesture
   front
   if HYPERME_NO_WALKTHROUGH=1 start_app real-sitting "$(live_scenario)"; then
     sleep "$SETTLED_S"
-    live_speak "$LIVE_ME"
+    live_speak "$voice"
     bash "$root/rig/live/candidate-tone.sh" build "$live_dir/tone" >> "$live_dir/tools.txt" 2>&1
     bash "$root/rig/live/candidate-tone.sh" play "$live_dir/tone" >> "$live_dir/tools.txt" 2>&1 &
     player=$!
     until_n 10 grep -qs '"ev":"made"' "$live_dir/tone/tone.jsonl" || say "#   sitting: the tone does not play"
-    began=$(date +%s) from=$(live_now)
-    if live_yes; then echo yes > "$live_dir/started"; fi
+    if live_hold 1500; then began=$(date +%s); fi
+    from=$(live_now)
+    if [ -n "${began:-}" ] && live_yes; then echo yes > "$live_dir/started"; fi
     live_look started
     # Past 20 minutes of the tone, so "Still in the meeting?" is answered twice, as its owner does.
     live_keep_going "$(awk -v f="$from" 'BEGIN { print f + 1245 }')" || say "#   sitting: the meeting ended by itself"
     live_stretch recording "$from"
     meet_sign_press Stop || say "#   sitting: Stop could not be pressed"
     until_n 60 meet_is '.recording == false and .meeting == null' || say "#   sitting: the meeting did not close"
-    python3 -I "$root/rig/live/candidate.py" "$data_dir/meetings" "$began" "$((began + 60))" "$live_dir/tone/tone.jsonl" \
+    live_held
+    python3 -I "$root/rig/live/candidate.py" "$data_dir/meetings" "${began:-0}" "$((${began:-0} + 60))" "$live_dir/tone/tone.jsonl" \
       "$live_dir/logs/warnings.log" 20 > "$live_dir/candidate.json" 2>> "$live_dir/tools.txt"
     echo $? > "$live_dir/candidate-status.txt"
+    python3 -I "$root/rig/live/whose.py" "$data_dir/meetings" "$live_dir/candidate.json" "$live_dir/tone/tone.jsonl" \
+      "$live_dir/logs/warnings.log" "$live_dir/held" "$live_dir/held.jsonl" "$voice" "$live_dir/whose.json" > "$live_dir/whose.txt" 2>> "$live_dir/tools.txt" \
+      || say "#   sitting: who lost it was not measured"
+    while read -r one; do say "#   $one"; done < <(grep -v '^ ' "$live_dir/whose.txt" | cut -c1-400)
+    # Only made-up tones are in them, and FLAC loses nothing. No data folder but this run's own, with one meeting.
+    mkdir -p "$live_dir/kept"
+    for one in "$data_dir"/meetings/*/{them,me}.wav "$live_dir"/held/*.wav; do
+      afconvert -f flac -d flac "$one" "$live_dir/kept/$(basename "$one" .wav).flac" 2>> "$live_dir/tools.txt" || cp "$one" "$live_dir/kept/" 2>> "$live_dir/tools.txt"
+    done
     cp "$live_dir/tone/tone.jsonl" "$live_dir/tone.jsonl"
     bash "$root/rig/live/candidate-tone.sh" stop "$live_dir/tone" >> "$live_dir/tools.txt" 2>&1
     wait "$player"

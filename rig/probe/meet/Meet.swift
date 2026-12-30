@@ -18,6 +18,11 @@
 //   meet record --secs N [--mic] [--mic-at S] [--tap] [--out DIR] [--skip PID] [--listen HZ,HZ]
 //                                      a stand-in for HyperMe: each side to its own WAV, with levels. Of the
 //                                      Mac's sound also every break over 5 ms, which its WAV does not show
+//   meet hold --secs N --skip PID --out DIR
+//                                      a witness beside HyperMe, until SIGTERM or N: DIR/played.wav, what
+//                                      BlackHole 2ch was really given to play, read from its own input with no
+//                                      tap; DIR/tap-a.wav and tap-b.wav, two recordings of the Mac's sound,
+//                                      each made and read as HyperMe's. All in memory until the end
 //   meet hear LOCALE FILE... [--alone] reads files with Apple's speech detector and recognizer
 //
 // Runs only on a GitHub-hosted macOS runner (the checks of rig/probe/guard.sh), but for `hear` and `witness`.
@@ -137,8 +142,10 @@ func put(_ list: UnsafeMutablePointer<AudioBufferList>, _ at: Int, clear: Bool, 
     }
 }
 /// Leaves a device's inputs closed for one player: open, they make it a program that uses the microphone.
-func noInputs(_ id: AudioObjectID, _ proc: AudioDeviceIOProcID) -> OSStatus {
-    var a = address(kAudioDevicePropertyIOProcStreamUsage, kAudioObjectPropertyScopeInput), size: UInt32 = 0
+/// Or its outputs for one that only listens; or all but the last stream, which is the tap's.
+func noInputs(_ id: AudioObjectID, _ proc: AudioDeviceIOProcID, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeInput,
+              butLast: Bool = false) -> OSStatus {
+    var a = address(kAudioDevicePropertyIOProcStreamUsage, scope), size: UInt32 = 0
     var s = AudioObjectGetPropertyDataSize(id, &a, 0, nil, &size)
     guard s == noErr, size > 0 else { return s }
     let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: 16)
@@ -150,7 +157,7 @@ func noInputs(_ id: AudioObjectID, _ proc: AudioDeviceIOProcID) -> OSStatus {
     if s != noErr { return s }
     let count = Int(raw.load(fromByteOffset: MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mNumberStreams)!, as: UInt32.self))
     let on = MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mStreamIsOn)!
-    for i in 0..<count { raw.storeBytes(of: 0, toByteOffset: on + 4 * i, as: UInt32.self) }
+    for i in 0..<count { raw.storeBytes(of: butLast && i == count - 1 ? 1 : 0, toByteOffset: on + 4 * i, as: UInt32.self) }
     return AudioObjectSetPropertyData(id, &a, 0, nil, size, raw)
 }
 func defaultDevice(_ s: AudioObjectPropertySelector) -> AudioObjectID { read(system, s, AudioObjectID(0)) ?? 0 }
@@ -258,8 +265,9 @@ func startMic(_ dir: String?) throws -> (AVAudioEngine, Side) {
     return (engine, side)
 }
 
-/// Everything the Mac plays, except this program and `skip`, through a tap in a private device.
-func startTap(_ dir: String?, skip: [pid_t]) throws -> (AudioObjectID, AudioObjectID, AudioDeviceIOProcID, Side) {
+/// Everything the Mac plays, except this program and `skip`: a tap, and the private device it is read through.
+/// `asHyperMe`: without the key that lets a start wait until some app plays.
+func tapDevice(skip: [pid_t], asHyperMe: Bool = false) -> (AudioObjectID, AudioObjectID, AVAudioFormat) {
     let out = ([getpid()] + skip).compactMap { pid -> AudioObjectID? in
         var a = address(kAudioHardwarePropertyTranslatePIDToProcessObject), p = pid, o = AudioObjectID(0)
         var size = UInt32(MemoryLayout<AudioObjectID>.size)
@@ -279,22 +287,27 @@ func startTap(_ dir: String?, skip: [pid_t]) throws -> (AudioObjectID, AudioObje
     emit("tap_format", ["rate": format.sampleRate, "channels": format.channelCount])
     let output = text(defaultDevice(kAudioHardwarePropertyDefaultSystemOutputDevice), kAudioDevicePropertyDeviceUID)
     var agg = AudioObjectID(0)
-    s = AudioHardwareCreateAggregateDevice([
+    var parts: [String: Any] = [
         kAudioAggregateDeviceNameKey: "HyperMe meeting probe",
         kAudioAggregateDeviceUIDKey: UUID().uuidString,
         kAudioAggregateDeviceMainSubDeviceKey: output,
         kAudioAggregateDeviceIsPrivateKey: true,
         kAudioAggregateDeviceIsStackedKey: false,
-        kAudioAggregateDeviceTapAutoStartKey: true,
         kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: output]],
         kAudioAggregateDeviceTapListKey: [[kAudioSubTapDriftCompensationKey: true, kAudioSubTapUIDKey: what.uuid.uuidString]],
-    ] as CFDictionary, &agg)
+    ]
+    if !asHyperMe { parts[kAudioAggregateDeviceTapAutoStartKey] = true }
+    s = AudioHardwareCreateAggregateDevice(parts as CFDictionary, &agg)
     emit("aggregate_created", ["status": code(s)])
     if s != noErr { fail("aggregate", s) }
+    return (tap, agg, format)
+}
+func startTap(_ dir: String?, skip: [pid_t]) throws -> (AudioObjectID, AudioObjectID, AudioDeviceIOProcID, Side) {
+    let (tap, agg, format) = tapDevice(skip: skip)
     let side = try Side("system", format, dir)
     var proc: AudioDeviceIOProcID?
     var told = false
-    s = AudioDeviceCreateIOProcIDWithBlock(&proc, agg, DispatchQueue(label: "tap")) { _, input, time, _, _ in
+    var s = AudioDeviceCreateIOProcIDWithBlock(&proc, agg, DispatchQueue(label: "tap")) { _, input, time, _, _ in
         // An output device that also has a microphone (a headset, BlackHole) puts its own streams
         // before the tap's: the tap is the last buffer, not the only one.
         let all = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
@@ -311,6 +324,91 @@ func startTap(_ dir: String?, skip: [pid_t]) throws -> (AudioObjectID, AudioObje
     emit("tap_started", ["status": code(s)])
     if s != noErr { fail("start", s) }
     return (tap, agg, proc!, side)
+}
+
+/// One recording of `hold`. The audio thread only writes numbers into memory made beforehand, as HyperMe's does: a
+/// file written there would hold the sound up, and break what it is there to witness.
+final class Held {
+    struct Block { var host: UInt64 = 0, sample = 0.0, frames = 0, timed = false }
+    let name: String, room: Int, most: Int, samples: UnsafeMutablePointer<Int16>, blocks: UnsafeMutablePointer<Block>
+    var frames = 0, count = 0, full = false, faint = 0, rate = 0.0
+    var device = AudioObjectID(0), tap = AudioObjectID(0), proc: AudioDeviceIOProcID?
+    init(_ name: String, _ secs: Double) {
+        self.name = name
+        room = Int(secs * 48000); most = Int(secs * 48000 / 64)
+        samples = .allocate(capacity: room); samples.initialize(repeating: 0, count: room)
+        blocks = .allocate(capacity: most); blocks.initialize(repeating: Block(), count: most)
+    }
+    /// The first channel of the last buffer. A block with no samples is counted too: HyperMe passes over it.
+    func take(_ list: UnsafePointer<AudioBufferList>, _ time: UnsafePointer<AudioTimeStamp>) {
+        var n = 0, sound = false, kept = false
+        guard count < most else { full = true; return }
+        if let b = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: list)).last,
+           let p = b.mData?.assumingMemoryBound(to: Float.self) {
+            let step = max(1, Int(b.mNumberChannels))
+            n = Int(b.mDataByteSize) / 4 / step
+            guard frames + n <= room else { full = true; return }
+            for i in 0..<n {
+                let x = p[i * step], y = x.isFinite ? Int16(max(-1, min(1, x)) * 32767) : 0
+                samples[frames + i] = y
+                if x != 0 { sound = true }
+                if y != 0 { kept = true }
+            }
+        }
+        // Sound too faint for its file, which has zeros there.
+        if sound && !kept { faint += 1 }
+        let t = time.pointee
+        blocks[count] = Block(host: t.mHostTime, sample: t.mSampleTime, frames: n, timed: t.mFlags.contains(.hostTimeValid))
+        frames += n; count += 1
+    }
+    func start(on device: AudioObjectID, tap: AudioObjectID = 0) {
+        self.device = device; self.tap = tap
+        rate = read(device, kAudioDevicePropertyNominalSampleRate, Float64(0)) ?? 0
+        var s = AudioDeviceCreateIOProcIDWithBlock(&proc, device, nil) { [self] _, input, time, _, _ in take(input, time) }
+        if s != noErr { fail("\(name)'s ioproc", s) }
+        // Of the tap's device only the tap; on the other, nothing is played.
+        s = tap != 0 ? noInputs(device, proc!, butLast: true) : noInputs(device, proc!, kAudioObjectPropertyScopeOutput)
+        if s != noErr { fail("\(name)'s streams", s) }
+        s = AudioDeviceStart(device, proc)
+        if s != noErr { fail("\(name)'s start", s) }
+    }
+    func stop() {
+        AudioDeviceStop(device, proc)
+        if let proc { AudioDeviceDestroyIOProcID(device, proc) }
+        if tap != 0 { AudioHardwareDestroyAggregateDevice(device); AudioHardwareDestroyProcessTap(tap) }
+    }
+    /// `break`: over 5 ms with no block, or a jump of 1 ms or more in macOS's own count of samples. `back`: a block
+    /// stamped over 5 ms before the end of the last. `empty`: one with no samples.
+    func tell() {
+        var end: Double?, next = 0.0, at = 0, breaks = 0, untimed = 0, empty = 0, back = 0, first = -1.0
+        for i in 0..<count {
+            let b = blocks[i]
+            if b.frames == 0 {
+                empty += 1
+                emit("empty", ["side": name, "at": b.timed ? AVAudioTime.seconds(forHostTime: b.host) : end ?? -1, "frame": at])
+                continue
+            }
+            guard b.timed else { untimed += 1; at += b.frames; continue }
+            let from = AVAudioTime.seconds(forHostTime: b.host)
+            if let was = end {
+                let said: [String: Any] = ["side": name, "at": was, "ms": ((from - was) * 1e4).rounded() / 10, "frame": at, "jump": b.sample - next]
+                if from - was < -0.005 { back += 1; emit("back", said) }
+                else if from - was > 0.005 || abs(b.sample - next) >= 48 { breaks += 1; emit("break", said) }
+            } else { first = from }
+            end = from + Double(b.frames) / rate; next = b.sample + Double(b.frames); at += b.frames
+        }
+        emit("held", ["side": name, "at": first, "frames": frames, "blocks": count, "breaks": breaks, "back": back, "empty": empty,
+                      "untimed": untimed, "full": full, "faint": faint, "rate": rate])
+    }
+    func write(_ dir: String) throws {
+        func le<T: FixedWidthInteger>(_ x: T) -> Data { withUnsafeBytes(of: x.littleEndian) { Data($0) } }
+        let bytes = UInt32(frames * 2), hz = UInt32(rate)
+        var file = Data("RIFF".utf8)
+        for part in [le(36 + bytes), Data("WAVEfmt ".utf8), le(UInt32(16)), le(UInt16(1)), le(UInt16(1)), le(hz), le(hz * 2),
+                     le(UInt16(2)), le(UInt16(16)), Data("data".utf8), le(bytes)] { file.append(part) }
+        file.append(Data(bytesNoCopy: samples, count: Int(bytes), deallocator: .none))
+        try file.write(to: URL(fileURLWithPath: "\(dir)/\(name).wav"))
+    }
 }
 
 func permission() -> String {
@@ -519,6 +617,40 @@ case "record":
         // How many it told: a log that lost one, or its end, does not count (rig/live/lost.py).
         emit("breaks", ["count": tap.3.breaks, "untimed": tap.3.untimed]) }
     for s in sides { s.close(); emit("side", ["side": s.name, "frames": s.frames, "first": s.first ?? -1]) }
+
+case "hold":
+    guard let dir = value("--out") else { emit("error", ["at": "no --out"]); exit(1) }
+    let skip = (value("--skip") ?? "").split(separator: ",").compactMap { pid_t($0) }
+    guard let output = device(named: "BlackHole 2ch"), output == defaultDevice(kAudioHardwarePropertyDefaultOutputDevice) else {
+        emit("error", ["at": "the Mac does not play on BlackHole 2ch"]); exit(3)
+    }
+    let held = ["played", "tap-a", "tap-b"].map { Held($0, secs + 5) }
+    let asked = UnsafeMutablePointer<Bool>.allocate(capacity: 1); asked.initialize(to: false)
+    signal(SIGTERM, SIG_IGN)
+    let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
+    term.setEventHandler { asked.pointee = true }; term.resume()
+    held[0].start(on: output)
+    func inputs(_ id: AudioObjectID) -> Int {
+        var a = address(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput), size: UInt32 = 0
+        return AudioObjectGetPropertyDataSize(id, &a, 0, nil, &size) == noErr ? Int(size) / MemoryLayout<AudioObjectID>.size : 0
+    }
+    for one in held.dropFirst() {
+        let (tap, both, _) = tapDevice(skip: skip, asHyperMe: true)
+        // A device just made may list its streams late, and the last has to be the tap's.
+        for _ in 0..<20 where inputs(both) <= inputs(output) { try await Task.sleep(for: .milliseconds(25)) }
+        guard inputs(both) > inputs(output) else { emit("error", ["at": "the tap's device does not list the tap"]); exit(3) }
+        one.start(on: both, tap: tap)
+    }
+    try await Task.sleep(for: .seconds(1))
+    guard held.allSatisfy({ $0.frames > 0 && $0.rate == 48000 }) else {
+        emit("error", ["at": "nothing comes", "frames": held.map(\.frames), "rates": held.map(\.rate)]); exit(3)
+    }
+    emit("holding")
+    let last = Date().addingTimeInterval(secs)
+    while !asked.pointee && Date() < last { try await Task.sleep(for: .milliseconds(250)) }
+    held.forEach { $0.stop() }
+    try await Task.sleep(for: .milliseconds(300))
+    for one in held { one.tell(); try one.write(dir) }
 
 case "hear":
     // Apple's detector does not run without the recognizer; `--alone` is the recognizer without it.
