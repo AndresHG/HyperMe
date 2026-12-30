@@ -630,7 +630,7 @@ const OF: [&str; 11] = [
 
 /// What may be left of "remind me of the budget at 5" besides the to-do and the time.
 const COURTESY: [&str; 9] = [
-    "please", "por", "favor", "can", "could", "you", "puedes", "podrias", "hyper",
+    "please", "por", "favor", "can", "could", "you", "puedes", "hyper",
 ];
 
 /// Whether `said` is only "remind me of the X" ("recuérdame lo del X") and `times`, X being what a

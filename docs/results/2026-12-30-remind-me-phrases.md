@@ -24,13 +24,13 @@ No request went unanswered. One answer of the 475 to the new build took over the
 ## What failed
 
 All 38 misses are one thing. "Remind me of the budget in half an hour" means a to-do already on the list (R-41), and
-the model called `add_tasks`, not `update_task`. The time was right in all 38. The person would have been reminded on
+the model called `add_tasks`, not `update_task`. The time was right in all 38, read from the saved answers. The person would have been reminded on
 time, by a second to-do, and the first would have stayed where it was. It is 8 phrases of the 40, four in each language;
 seven failed in all five rounds and one in three. The other 32 phrases were right every time.
 
 The model cannot know what is on the list: it is never sent.
 
-The two commands that missed, before and after, are one phrase, "the blog post can't start until the design review is
+The two answers that missed, before and after, are to one phrase, "the blog post can't start until the design review is
 finished", taken as a new to-do. `es-add-9` ("prepare the report and send it to the client") became one to-do or two
 before, and always two after; its day was right in every round.
 

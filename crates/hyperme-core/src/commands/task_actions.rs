@@ -214,13 +214,19 @@ pub fn plan(
                 let change = change_of(item, "/tasks/0", None, dates, open, heard, &mut questions)?;
                 return Ok(Plan { change, questions });
             }
-            // "Remind me of the budget" as a new task: it is one on the list (R-41).
+            // "Remind me of the budget" as a new task: it is one on the list (R-41). A change that
+            // is not only a reminder, or that the card cannot ask about, adds it after all.
+            let mut asks = Vec::new();
             if let [item] = items.as_slice()
                 && let Some(item) = known(item, open, heard)
+                && let Ok(change) =
+                    change_of(&item, "/tasks/0", None, dates, open, heard, &mut asks)
+                && matches!(&change, Change::Update { update, .. } if update.day.is_none() && update.due.is_none())
             {
-                let change =
-                    change_of(&item, "/tasks/0", None, dates, open, heard, &mut questions)?;
-                return Ok(Plan { change, questions });
+                return Ok(Plan {
+                    change,
+                    questions: asks,
+                });
             }
             let alone = items.len() == 1;
             let mut all: Vec<Times> = (items.iter().enumerate())
@@ -263,24 +269,26 @@ pub fn plan(
 }
 
 /// The new task `item` as a change to the open one it names (specs/1291-alerts, R-41), or `None`
-/// when it is a new one or there is any doubt: the wrong task must never be put off. Its title's
-/// words must be whole words of an open one's, so "the plan" is not "Plant the tulips".
+/// when it is a new one or there is any doubt: the wrong task must never be put off. One open task
+/// at least is just that thing, or one word and it: "Review the budget", and not "Call Ana" for
+/// "the call" nor "Buy wine for the party" for "the party".
 fn known(item: &Value, open: &[Task], heard: &Heard<'_>) -> Option<Value> {
     let title = text(item, "title")?;
     let times = texts(slice::from_ref(item), &["remind", "day", "due"]);
     let more = !texts(slice::from_ref(item), &["notes", "after"]).is_empty();
-    if more || times.is_empty() || !remind::is_of(&title, &times, heard.said) {
+    if more
+        || times.is_empty()
+        || !remind::asked(heard.said)
+        || !remind::is_of(&title, &times, heard.said)
+    {
         return None;
     }
     let words = significant(&title);
-    let fits = matching(&title, open);
-    let whole = |task: &&Task| {
+    let is_it = |task: &&Task| {
         let named = significant(&task.title);
-        words.iter().all(|word| named.contains(word))
+        named.ends_with(&words) && named.len() <= words.len() + 1
     };
-    if fits.is_empty() || !fits.iter().all(whole) {
-        return None;
-    }
+    matching(&title, open).iter().find(|task| is_it(task))?;
     let mut item = item.clone();
     let fields = item.as_object_mut()?;
     fields.remove("title");

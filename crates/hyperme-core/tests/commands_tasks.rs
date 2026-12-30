@@ -1452,6 +1452,7 @@ async fn a_new_reminder_with_any_doubt_adds_a_to_do() {
         "Call Ana",
         "Plant the tulips",
         "Llamar al banco",
+        "Buy wine for the party",
     ] {
         add(&store, title).await;
     }
@@ -1481,6 +1482,15 @@ async fn a_new_reminder_with_any_doubt_adds_a_to_do() {
         // Not on the list, or only a word that starts alike.
         ("remind me of the dentist at 5", "the dentist", "at 5"),
         ("remind me of the plan at 5", "the plan", "at 5"),
+        // A to-do that only has the word: the call may be another, and the wine is not the party.
+        ("remind me about the call at 5", "the call", "at 5"),
+        ("remind me about the party at 8", "the party", "at 8"),
+        // Nothing here asks for a reminder as HyperMe reads it.
+        (
+            "podrías recordarme lo del banco a las 5",
+            "lo del banco",
+            "a las 5",
+        ),
         // Not a known one: "a budget", "calling Ana".
         ("remind me of a budget at 5", "budget", "at 5"),
         ("remind me about calling Ana at 5", "calling Ana", "at 5"),
@@ -1523,6 +1533,13 @@ async fn a_new_reminder_with_any_doubt_adds_a_to_do() {
         assert!(matches!(plan.unwrap().change, Change::Add(_)));
     }
 
+    // Two times: the to-do on the list never loses its due time.
+    let two_times =
+        json!({"tasks": [{"title": "the budget", "remind": "tomorrow at 9", "due": "on Friday"}]});
+    let words = "remind me tomorrow at 9 of the budget on Friday";
+    let plan = plan_at(&store, words, "add_tasks", two_times, TWO, &[]).await;
+    assert!(matches!(plan.unwrap().change, Change::Add(_)));
+
     add(&store, "Send the budget").await;
     let two = plan_at(
         &store,
@@ -1535,6 +1552,13 @@ async fn a_new_reminder_with_any_doubt_adds_a_to_do() {
     assert!(
         matches!(two.await.unwrap().questions.as_slice(), [Question::WhichTask { candidates, .. }] if candidates.len() == 2)
     );
+    // More than the card can list: added, so that nothing is lost.
+    for title in ["Print the budget", "Check the budget"] {
+        add(&store, title).await;
+    }
+    let args = new_reminder("the budget", "at 5");
+    let many = plan_at(&store, said, "add_tasks", args, TWO, &[]).await;
+    assert!(matches!(many.unwrap().change, Change::Add(_)));
 }
 
 /// Spec 1291, AC-23, AC-25 (R-43, R-44): a time the model left out that is not clear asks, for each
