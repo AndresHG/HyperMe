@@ -38,3 +38,21 @@ before, and always two after; its day was right in every round.
 
 - Groq's `gpt-oss-20b`, the free default, and OpenAI's models were not asked.
 - Invented sentences, typed: no speech, and so no misheard words.
+
+## After the run
+
+**0.4 ships with this mark red, as a known limit, and the fix goes in 0.5** (owner, 30 December 2026: «Sí, en la 0.5»).
+
+The fix is in the app, not in what the model is told: when the model answers "remind me of the X" with a new to-do, the
+app looks for X on the list (`task_actions::known`). So the saved answers could be put through it, at b59ba82, with no
+new request:
+
+| Saved answers | As the run scored them | Through the fix |
+| --- | --- | --- |
+| Reminders | 162 of 200 | 200 of 200 |
+| Usual commands | 273 of 275 | 273 of 275, none treated in another way |
+
+**This is a replay, not a new run of the check, and AC-26 stays red until one.** The fix was written with these eight
+phrases in sight, so they do not show how it does with others. For the replay the eight phrases accept `add_tasks` too;
+they are right only if the to-do on the list is the one put off, at the right time and with no due time.
+A new paid run waits for 0.5's final code.
