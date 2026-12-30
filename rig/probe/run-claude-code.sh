@@ -209,6 +209,7 @@ if [ "$(of_claude "$out/network.txt" | grep -cF "$control_first.")" = 0 ]; then
   watch_ends
   sleep 1
   watch_starts all
+  burst_found="$burst_found. That recording was not on every interface, as the judged one is"
   on_purpose "$control_first"
 fi
 on_purpose "$control_name"
