@@ -361,13 +361,14 @@ final class Held {
         blocks[count] = Block(host: t.mHostTime, sample: t.mSampleTime, frames: n, timed: t.mFlags.contains(.hostTimeValid))
         frames += n; count += 1
     }
-    func start(on device: AudioObjectID, tap: AudioObjectID = 0) {
+    func start(on device: AudioObjectID, tap: AudioObjectID = 0, alone: Bool = false) {
         self.device = device; self.tap = tap
         rate = read(device, kAudioDevicePropertyNominalSampleRate, Float64(0)) ?? 0
         var s = AudioDeviceCreateIOProcIDWithBlock(&proc, device, nil) { [self] _, input, time, _, _ in take(input, time) }
         if s != noErr { fail("\(name)'s ioproc", s) }
-        // Of the tap's device only the tap; on the other, nothing is played.
-        s = tap != 0 ? noInputs(device, proc!, butLast: true) : noInputs(device, proc!, kAudioObjectPropertyScopeOutput)
+        // Of the tap's device only the tap, and nothing to say when it is alone, as HyperMe; on the other, nothing is played.
+        if tap == 0 { s = noInputs(device, proc!, kAudioObjectPropertyScopeOutput) }
+        else if !alone { s = noInputs(device, proc!, butLast: true) }
         if s != noErr { fail("\(name)'s streams", s) }
         s = AudioDeviceStart(device, proc)
         if s != noErr { fail("\(name)'s start", s) }
@@ -643,7 +644,7 @@ case "hold":
         for _ in 0..<80 where inputs(both) <= under { try await Task.sleep(for: .milliseconds(25)) }
         emit("tap_listed", ["side": one.name, "streams": inputs(both), "under": under])
         guard inputs(both) > under else { emit("error", ["at": "the tap's device does not list the tap"]); exit(3) }
-        one.start(on: both, tap: tap)
+        one.start(on: both, tap: tap, alone: inputs(both) == 1)
     }
     try await Task.sleep(for: .seconds(1))
     guard held.allSatisfy({ $0.frames > 0 && $0.rate == 48000 }) else {
