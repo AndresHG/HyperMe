@@ -50,8 +50,9 @@ also reminds you by voice, and can hand a reply's draft to your own Claude Code.
   whether Claude Code reports a plan or a key; if it then reports the other kind, HyperMe stops it
   before it gets the mail. HyperMe can't tell one plan, or one key, from another (#507).
 - "Hyper, remind me to call Ana on Thursday" adds a to-do that comes back then, and "remind me of the
-  budget in half an hour" does the same with one you have, in English or Spanish. If two fit, Hyper
-  asks which. After an alert, "remind me of it tomorrow" is enough (#1291).
+  budget in half an hour" does the same with one you have, in English or Spanish; that one can go wrong,
+  see Known limits. If two fit, Hyper asks which. After an alert, "remind me of it tomorrow" is enough
+  (#1291).
 - Settings → General → Alerts: how long before its time a to-do alerts, or not at all; whether
   meetings alert as in Google Calendar and 2 minutes before, only 2 minutes before, or not at all; and
   the hour meant by a day with no hour. A reminder you asked for always comes (#1291).
@@ -131,6 +132,13 @@ also reminds you by voice, and can hand a reply's draft to your own Claude Code.
 
 ### Known limits
 
+- "Remind me of the budget in half an hour" can add a second to-do when you already have that one,
+  instead of putting the reminder on it. The reminder is on the
+  new one, so keep that one (#1291).
+- On a very busy Mac, the row you are looking at in History can jump once while you scroll up fast.
+  Nothing is lost (#1603).
+- Our automatic tests do not cover live text in a real call, nor a meeting on a Mac that really goes to
+  sleep (#1293).
 - With History off, a dictation cancelled while a card or the quick panel is open cannot be undone
   (#1616).
 - Words of a deleted dictation, chat or command can stay for a while in a file on your Mac, also when
