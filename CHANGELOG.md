@@ -133,7 +133,8 @@ also reminds you by voice, and can hand a reply's draft to your own Claude Code.
 ### Known limits
 
 - "Remind me of the budget in half an hour" can add a second to-do when you already have that one,
-  instead of putting the reminder on it. Drop the one you don't want (#1291).
+  instead of putting the reminder on it. The reminder is on the
+  new one, so keep that one (#1291).
 - On a very busy Mac, the row you are looking at in History can jump once while you scroll up fast.
   Nothing is lost (#1603).
 - Our automatic tests do not cover live text in a real call, nor a meeting on a Mac that really goes to
