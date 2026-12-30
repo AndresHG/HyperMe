@@ -149,6 +149,14 @@ found = case("blocks with no samples and those back in time are told, with their
 ok("  in the stretch and in all", [b["what"] for b in found["stretches"][0]["inside"]["tap-a"]["blocks"]] == ["empty", "back"] and found["heard"]["tap-a"]["blocks_back_in_time"] == 1, found["heard"])
 
 case("after 2 s that came twice its moments are still right", [whose.MACOS], hyperme=[("zeros", 20, 21)], tap_a=[("zeros", 20, 21), ("again", 10, 8)], tap_b=[("zeros", 20, 21), ("again", 12, 10)])
+# One hole of the others is one of HyperMe's, not two.
+for ms in (60, 100, 180):
+    TWO = [("zeros", 10, 10.12), ("zeros", 10.12 + ms / 1000, 10.24 + ms / 1000)]
+    for own, shared in ((0, 1), (1, 0)):
+        case(f"of two holes {ms} ms apart, {'the first' if own == 0 else 'the second'} is only HyperMe's", [whose.OURS, whose.MACOS][::1 if own == 0 else -1], late(.12, 2), hyperme=TWO, tap_a=[TWO[shared]], tap_b=[TWO[shared]])
+    case("  and two that all share stay macOS's", [whose.MACOS] * 2, says("NOT HYPERME'S"), hyperme=TWO, tap_a=TWO, tap_b=TWO)
+BETWEEN = [("zeros", 10.15, 10.27)]
+case("one that lies between two, 180 ms apart, is not both", [whose.OURS, whose.MACOS], late(.12, 2), hyperme=[("zeros", 10, 10.12), ("zeros", 10.3, 10.42)], tap_a=BETWEEN, tap_b=BETWEEN)
 
 # What is inside, told apart.
 def inside(name, what, yes, want=(whose.OURS,)):

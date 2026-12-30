@@ -97,6 +97,13 @@ class Recording:
                 found.append([t, u])
         return sorted((a, b) for a, b in found if b - a > MOST_S)
 
+    def group(self, a, b):
+        """From where to where its holes are that one hole of another file could be, STEP away on either side."""
+        for x, y in self.lost + self.lost[::-1]:
+            if x <= b + STEP / 50 and y >= a - STEP / 50:
+                a, b = min(a, x), max(b, y)
+        return a, b
+
     def level(self, tone):
         """How strong the tone is where it is alone."""
         strong = []
@@ -235,18 +242,21 @@ def few(a, b):
 
 
 class Beside:
-    """What `one` has and lost of what `mine` lost from `a` to `b`, at the step between the two that fits best."""
+    """What `one` has and lost of what `mine` lost from `a` to `b`, at the step between the two that fits best.
+
+    Holes near each other have one step, so that one hole of `one` is not taken for two of them."""
 
     def __init__(self, mine, one, a, b):
-        self.i = int(a * 100 + 1e-6)
-        gone = [GONE[k] for k in mine.kinds[self.i:max(math.ceil(b * 100 - 1e-6), self.i + 1)]]
-        best = None
-        for step in sorted(range(-STEP, STEP + 1), key=abs):
-            at = range(self.i + step, self.i + step + len(gone))
-            theirs = [GONE[one.kinds[k]] if 0 <= k < len(one.kinds) else 0.0 for k in at]
-            has = sum(max(x - y, 0) for x, y in zip(gone, theirs))
-            if best is None or has < best - 1e-6:
-                best, self.gone, self.theirs = has, gone, theirs
+        def lay(a, b, step):
+            i = int(a * 100 + 1e-6)
+            gone = [GONE[k] for k in mine.kinds[i:max(math.ceil(b * 100 - 1e-6), i + 1)]]
+            theirs = [GONE[one.kinds[k]] if 0 <= k < len(one.kinds) else 0.0 for k in range(i + step, i + step + len(gone))]
+            return i, gone, theirs, sum(max(x - y, 0) for x, y in zip(gone, theirs))
+
+        near = mine.group(a, b)
+        step = min(range(-STEP, STEP + 1), key=lambda s: (lay(*near, s)[3], abs(s)))
+        self.i, self.gone, self.theirs, best = lay(a, b, step)
+        gone = self.gone
         lost_too = sum(max(y - x, 0) for x, y in zip(gone, self.theirs)) / 100
         # Time cut out is in no slice.
         cuts = [max(x.cut(a, b) or 0, 0) for x in (mine, one)]
