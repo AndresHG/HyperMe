@@ -17,6 +17,9 @@ All notable changes to HyperMe are recorded here. The format follows
   go. It could count as a dictation and be sent and pasted.
 - A reply's draft is no longer addressed to an address that holds a character nobody can see, and a
   card's title shows the sender's name without such characters.
+- "Hyper, remind me of the budget at 5" puts off the to-do you already have, such as "Review the budget".
+  It could add a second one and leave the first where it was. When it is not clear which one you mean,
+  Hyper asks or adds a new one (#1291).
 
 ## [0.4.0] - not yet released
 
