@@ -7,7 +7,12 @@
 # rig/awaiting-checks.txt with the spec and slice that will make it pass. While listed there its
 # own `not ok` is expected and the night stays green; its `ok`, a skip or a missing line is red.
 # The slice that makes it pass takes it off that list in the same pull request.
+#
+# The night has two parts, each on a Mac of its own (design 9.3): a check is run by the part whose heading
+# (`== part <name>`) it stands under. scripts/rig-live-lib.sh (live_part_of_start) says which part makes a
+# start of the app, and scripts/test-rig-live-parts.sh that every check is in exactly one part.
 
+# == part desk
 # The tone plays into the virtual input, which is the default input (design 9).
 live::virtual_input
 # AC-29: at least 20 scripted dictations reached the run's trace store, each with the cleaned text.
@@ -50,9 +55,6 @@ live::command_key_warms_the_commands_host
 # carries and reads it, not that macOS stamps a keyboard's key: the first real dictations show that
 # (docs/results/2026-12-22-mic-first-sample.md).
 live::a_real_key_press_is_timed
-# AC-8b-1: 30 dictations over 30 minutes; memory growth over 5 MB from the 5th to the 30th, or
-# any crash file, is red; fewer than 30 traced or a reading not taken is not measured.
-live::soak
 # Spec 1049 AC-6: a 10 s drag of Hyper through a hop, sampled at 60 Hz from the window server;
 # the panel keeps its offset to 1 pt outside the hop, hops once, and stays inside the screen; Rust
 # received one `placed` per hop with the new side, and Hyper turned to it.
@@ -175,9 +177,6 @@ live::call_sense_at_rest
 live::panel_draft_follows_hyper
 # Spec 1049 AC-12: the open panel and a grown mail row match their approved images in rig/look/.
 live::panel_look
-# Spec 1049 AC-13, R-18: real clicks on Hyper with the web panel and the native one by turns: over 60
-# ordinary opens each the native panel's first frame comes at most one frame later at the median.
-live::panel_open_ms
 # Issue 561, spec 1049 AC-9 (slice 5): with the panel opened over the fixture by a real click (not
 # key), a dictation's words are pasted into the fixture's field, not only copied.
 live::panel_dictation_pastes
@@ -225,24 +224,6 @@ live::meeting_card_takes_no_stray_return
 # fixture's window and over it in full screen, from the yes to the end; a real click opens the sign and the
 # fixture keeps the focus; a real Esc is the fixture's and does not stop the recording.
 live::recording_sign_is_always_there
-# The next six record from macOS's own microphone and system sound, a tone for each side (#1630).
-# Spec 1293 AC-3 (R-2): with a call on, its card left alone, and a card closed, the outside witness sees no
-# stream, and there is no file and no row; the meeting that begins has no sound from before its yes.
-live::nothing_recorded_before_yes
-# Spec 1293 AC-35 (R-1): the call app's tone and the microphone's are each in their own file only, and
-# HyperMe's own start sound in neither.
-live::each_side_in_its_own_file
-# Spec 1293 AC-14 (R-22, R-23): a dictation in the middle is pasted, the call's sound is not muted, and the
-# user's file leaves out that stretch alone while the other side goes on.
-live::dictation_inside_a_meeting
-# Spec 1293 AC-6 (R-12, R-13): the call app hangs up and nobody answers: no stream 32 s later, and what was
-# said after the hang-up is in no file.
-live::stops_after_hang_up
-# Spec 1293 AC-9 (R-16): killed while it records, no stream after 2 s; with its loop held, none after 7 s.
-live::killed_while_recording
-# Spec 1293 AC-36 (R-30): all sound of the Mac held for 0.2 s, which ends every recording of a program's sound: the
-# call's is back within 2 s, the microphone's goes on whole, the sign stays and macOS asks nothing.
-live::lost_sound_comes_back
 # #1498 AC-3, AC-4: a dictation still being written when HyperMe ends is neither pasted nor copied,
 # and the next start has it in History as failed.
 live::ending_pastes_nothing
@@ -271,7 +252,33 @@ live::black_pill_dragged
 live::black_pill_keeps_focus
 # AC-15: the pill in front of Hyper and of a full-screen window, and after a change of Space.
 live::black_pill_full_screen
+
+# == part long
+# Spec 1049 AC-13, R-18: real clicks on Hyper with the web panel and the native one by turns: over 60
+# ordinary opens each the native panel's first frame comes at most one frame later at the median.
+live::panel_open_ms
+# AC-8b-1: 30 dictations over 30 minutes; memory growth over 5 MB from the 5th to the 30th, or
+# any crash file, is red; fewer than 30 traced or a reading not taken is not measured.
+live::soak
 # Design 9: idle after the soak under wide limits on a shared runner (130 MB, 2% of one core).
 live::idle
 # Design 4.1: the budget report on the soak's own traces measures key-down (--require key_down).
 live::budgets
+# The next six record from macOS's own microphone and system sound, a tone for each side (#1630).
+# Spec 1293 AC-3 (R-2): with a call on, its card left alone, and a card closed, the outside witness sees no
+# stream, and there is no file and no row; the meeting that begins has no sound from before its yes.
+live::nothing_recorded_before_yes
+# Spec 1293 AC-35 (R-1): the call app's tone and the microphone's are each in their own file only, and
+# HyperMe's own start sound in neither.
+live::each_side_in_its_own_file
+# Spec 1293 AC-14 (R-22, R-23): a dictation in the middle is pasted, the call's sound is not muted, and the
+# user's file leaves out that stretch alone while the other side goes on.
+live::dictation_inside_a_meeting
+# Spec 1293 AC-6 (R-12, R-13): the call app hangs up and nobody answers: no stream 32 s later, and what was
+# said after the hang-up is in no file.
+live::stops_after_hang_up
+# Spec 1293 AC-9 (R-16): killed while it records, no stream after 2 s; with its loop held, none after 7 s.
+live::killed_while_recording
+# Spec 1293 AC-36 (R-30): all sound of the Mac held for 0.2 s, which ends every recording of a program's sound: the
+# call's is back within 2 s, the microphone's goes on whole, the sign stays and macOS asks nothing.
+live::lost_sound_comes_back

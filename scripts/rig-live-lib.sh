@@ -3019,10 +3019,10 @@ memory_total() {
 
 # needs_retry <checks> <report> <quarantined>: status 0 when a check the retry runs again is red
 # (not ok, not measured or not reported once), leaving out the quarantined checks and the three the
-# retry leaves out: a red soak gains nothing from a second try (review 2 of PR 962).
+# retry leaves out: a red soak gains nothing from a second try (review 2 of PR 962), nor does a crash file.
 needs_retry() {
   local tap=$2 failures=0
-  ! live_verdict "$1" "$3 $RETRY_LEAVES_OUT" > /dev/null 2>&1
+  ! live_verdict "$1" "$3 $RETRY_LEAVES_OUT crash_files" > /dev/null 2>&1
 }
 
 # with_lock <report of --lock> <the night's report>: the lock's own line goes into the night's, before its
@@ -3031,7 +3031,22 @@ with_lock() {
   local line
   line=$(grep -E '^(not )?ok sleep_ends_a_meeting( # SKIP .*)?$' "$1" 2> /dev/null)
   [ "$(printf '%s\n' "$line" | grep -c .)" = 1 ] || line="not ok sleep_ends_a_meeting"
-  { grep -v '^# exit ' "$2"; echo "$line"; grep '^# exit ' "$2"; } > "$2.new" && mv "$2.new" "$2"
+  # A try cut short by its step's limit has no exit line.
+  { grep -v '^# exit ' "$2"; echo "$line"; grep '^# exit ' "$2" || true; } > "$2.new" && mv "$2.new" "$2"
+}
+
+# red_by_hand <report> <unreliable> <quarantined>: on a run started by hand no retry turns a red into a pass:
+# each unreliable check is `not ok` in the report again, with the reason, and is named on stdout. A quarantined
+# one is left as it is (R-10); so is an awaiting one, whose `ok` is red already and whose `not ok` would not be.
+red_by_hand() {
+  local t left why="red at the first try and ok on the retry: red on a run started by hand"
+  left=" $(echo "$3" | tr '\n' ' ') $(awaiting_names live 2> /dev/null | tr '\n' ' ') "
+  while read -r t; do
+    if [ -z "$t" ] || [[ "$left" == *" $t "* ]] || ! grep -qx "ok $t" "$1"; then continue; fi
+    awk -v t="$t" -v why="$why" '$0 == "ok " t { print "not ok " t; print "#   " why; next } /^# exit / { $0 = "# exit 1" } { print }' "$1" > "$1.new" \
+      && mv "$1.new" "$1"
+    echo "::error::live::$t was $why"
+  done < "$2"
 }
 
 # judged_quarantine <no soak: true|false> <quarantined>: the checks a verdict leaves out. A hand
@@ -3050,6 +3065,13 @@ crash_files() {
     find "$1" -path '*/logs/crashes/*' -type f 2> /dev/null
     find "$2" -newer "$3" \( -iname 'hyperme*' -o -iname 'com.apple.WebKit.*' \) 2> /dev/null
   } | grep -c . || true
+}
+
+# no_crash_files <count>: a line of its own when there are any, or when they could not be counted: for the part
+# that has no soak, whose verdict counts those of its own job (design 9.3). On no list, like the lock's.
+no_crash_files() {
+  if ! is_count "$1"; then not_ok crash_files "the crash files could not be counted ('$1')"
+  elif [ "$1" -gt 0 ]; then not_ok crash_files "$1 crash files during the run"; fi
 }
 
 # The checks the retry leaves out (design 9), each reported as not measured, never ok: a red soak
@@ -3087,11 +3109,37 @@ live_ask_only() {
   [ "$seen" != " " ] || { echo "no check was named"; return 1; }
   live_only=$seen
 }
+# The night's two parts, each on a Mac of its own, so that each has room for its own retry (design 9.3).
+run_part=""
+# live_part <list> <part>: the lines of that part's checks.
+live_part() { awk -v want="$2" '/^# == part [a-z]+$/ { part = $4; next } part == want && /^live::/' "$1"; }
+# live_part_of_start <start>: the part whose checks stand on it. Run 1 is made in both.
+live_part_of_start() {
+  case "$1" in
+    open-ms-* | run3 | real-streams | real-streams-killed | real-freeze) echo long ;;
+    *) echo desk ;;
+  esac
+}
+# live_ask_part <list> <part> <new list> <new awaiting list>: a run of that part's checks only. What the other
+# part awaits is no fault of this one; a name of no check at all stays, and is red.
+live_ask_part() {
+  local others
+  live_part "$1" "$2" > "$3"
+  [ -s "$3" ] || { echo "no check of $1 is in a part '$2'"; return 1; }
+  run_part=$2
+  live_only=" $(live_names "$3" | tr '\n' ' ')"
+  others=" $(live_names "$1" | grep -vxF "$(live_names "$3")" | tr '\n' ' ')"
+  if [ -r "$AWAITING" ]; then
+    awk -v others="$others" '{ name = $1; sub(/^live::/, "", name) } !(name != $1 && index(others, " " name " "))' "$AWAITING" > "$4"
+    AWAITING=$4
+  fi
+}
 # check_wanted <check>, start_wanted <start>: whether this run is to report it, or to make it.
 check_wanted() { [ -z "$live_only" ] || [[ "$live_only" == *" $1 "* ]]; }
 start_wanted() {
   local t
   if [ -z "$live_only" ] || [ "$1" = run1 ]; then return 0; fi
+  if [ -n "$run_part" ]; then [ "$(live_part_of_start "$1")" = "$run_part" ]; return; fi
   for t in $live_only; do
     [[ " $(live_starts_of "$t") " == *" $1 "* ]] && return 0
   done
@@ -3203,6 +3251,8 @@ merge_reports() { # <checks> <first> <retry> [no soak: true|false]
       esac
     fi
   done
+  # A crash file at the first try stays: the retry's own run says nothing of it.
+  if grep -qx "not ok crash_files" "$2" 2> /dev/null; then echo "not ok crash_files"; bad=1; fi
   # #1221: how the click in a start ended, on each try: a retry never takes a stuck one away.
   sed -n 's/^#   #1221: /#   #1221, first try: /p' "$2" 2> /dev/null
   sed -n 's/^#   #1221: /#   #1221, retry: /p' "$3" 2> /dev/null

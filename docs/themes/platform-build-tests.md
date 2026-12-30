@@ -695,7 +695,10 @@ on a shared runner) and the budget report on the run's own traces, which must me
 (`live::budgets`; the value is said, not red). The bubble, the pill and the answer card are
 captured and compared with `rig/look/` (`live::native_look`). A red first try runs once more
 without the soak; a check red then ok is "unreliable" (the run stays green and the check goes in
-the tracking issue), red twice is a red night. `live-report.yml`, the only part that may write
+the tracking issue), red twice is a red night. On a run started by hand that check is red: no retry makes a red one pass.
+Since 30 December 2026 the list is in two parts, each on a Mac of its own with its own retry (`desk`, and `long`: the soak, the
+panel's opening times, the meetings with real streams and the lock, last); a last job makes one word and one report of both
+([design.md 9.3](../../specs/671-test-rig/design.md)). A new check goes under its part's heading in `rig/live-checks.txt`. `live-report.yml`, the only part that may write
 (issues), opens, adds to or closes "Nightly rig is red" for scheduled runs of `master`; R-3 and the
 morning report read `live.yml` from `scripts/nightly-jobs.txt`, red until its first night. A
 quarantined live check is a line `live live <check> …` in `.config/quarantine.txt`. It

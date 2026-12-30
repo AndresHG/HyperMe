@@ -3,7 +3,7 @@
 # rig build dictates into a fixture app in front while a helper posts real gestures at the
 # bubble, and the fixture's own log says whether it kept the front and its selection.
 #
-#   bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak | --only "<checks>" | --sense-starts | --busy-starts]
+#   bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak | --part <part> [--no-soak] | --only "<checks>" | --sense-starts | --busy-starts]
 #
 # The rig build is e2e.yml's (`--features rig,custom-protocol` with app/src-tauri/rig/
 # tauri.rig.json as TAURI_CONFIG): the end-to-end driver is used only to read the pill's page
@@ -35,6 +35,8 @@
 #      one retry of a red night (design 9), whose soak, idle and budgets say "not measured".
 # With --lock, only live::sleep_ends_a_meeting: it locks the screen for good, so live.yml runs it after
 # everything else and adds its line to the night's. With --meeting-budgets, only live::meeting_budgets, by hand.
+# With --part <desk|long>, only the checks under that heading of rig/live-checks.txt and the starts they stand on:
+# live.yml gives each part a Mac of its own (design 9.3).
 # With --only "<check> <check>…", only these and the starts they stand on (live_starts_of), without the soak.
 # It says nothing of the others, so it is never the night's verdict.
 # With --sense-starts, none of these: only live::call_sense_delays_no_dictation (spec 1291), which is on no
@@ -59,15 +61,15 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 . "$root/rig/probe/guard.sh"
 rig_hosted_guard scripts/rig-live.sh
 
-case "$# ${5:-}" in
-  "4 " | "5 --no-soak" | "5 --sense-starts" | "5 --busy-starts" | "5 --lock" | "5 --meeting-budgets" | "6 --only") ;;
+case "$# ${5:-}${7:+ $7}" in
+  "4 " | "5 --no-soak" | "6 --part" | "7 --part --no-soak" | "5 --sense-starts" | "5 --busy-starts" | "5 --lock" | "5 --meeting-budgets" | "6 --only") ;;
   *)
-    echo "usage: bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak | --only \"<checks>\" | --sense-starts | --busy-starts | --lock | --meeting-budgets]" >&2
+    echo "usage: bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak | --part <part> [--no-soak] | --only \"<checks>\" | --sense-starts | --busy-starts | --lock | --meeting-budgets]" >&2
     exit 2
     ;;
 esac
 soak=1
-case "${5:-}" in --no-soak | --only) soak=0 ;; esac
+case "${7:-${5:-}}" in --no-soak | --only) soak=0 ;; esac
 sense_only=0
 [ "${5:-}" = --sense-starts ] && sense_only=1
 # #1630: --lock and --meeting-budgets, each one check of scripts/rig-live-meetings.sh and nothing else.
@@ -196,6 +198,14 @@ if [ "${5:-}" = --only ]; then
   checks="$work/only-checks.txt"
   say "#   only these checks:${live_only% }"
 fi
+# A part with no soak counts the crash files itself, where the soak would have (AC-8b-1).
+crash_line=0
+if [ "${5:-}" = --part ]; then
+  live_ask_part "$checks" "$6" "$work/part-checks.txt" "$work/part-awaiting.txt" || exit 2
+  checks="$work/part-checks.txt"
+  say "#   the part '$6': $(grep -c . "$checks") checks"
+  if [ "$soak" = 1 ] && ! check_wanted soak; then soak=0 crash_line=1; fi
+fi
 
 # The first scripted press, the gap between presses, and the press into the secure field, in ms
 # after the app wires its dictation: the fixture is in front well before the first, and the
@@ -311,6 +321,7 @@ finish() {
   stop
   [ -n "$fixture_pid" ] && kill "$fixture_pid" 2> /dev/null
   [ -n "$tone_pid" ] && kill "$tone_pid" 2> /dev/null
+  if [ "$crash_line" = 1 ]; then no_crash_files "$(crash_count)"; fi
   # Issue 1156: a run without the soak leaves the three checks it never ran out of its exit line.
   if [ "$soak" = 1 ]; then live_close "$checks" false; else live_close "$checks" true; fi
   if [ "$failures" -ne 0 ]; then
@@ -722,11 +733,13 @@ fi
 
 # HyperMe's own filter without the app, before the fixture is there: nothing here needs the front.
 key_filter="$work/key-filter.tsv"
-if swiftc -O "$root/rig/fixture/KeyFilter.swift" -o "$work/key-filter" 2> "$work/key-filter-build.txt"; then
-  "$work/key-filter" "$key_filter" 2 "$(dirname "$binary")/examples/card_keys_hold" 2>> "$tap" \
-    || say "#   the key filter helper ended early"
-else
-  say "#   rig/fixture/KeyFilter.swift did not compile; the key filter is not checked"
+if check_wanted closing_keys_lose_no_click; then
+  if swiftc -O "$root/rig/fixture/KeyFilter.swift" -o "$work/key-filter" 2> "$work/key-filter-build.txt"; then
+    "$work/key-filter" "$key_filter" 2 "$(dirname "$binary")/examples/card_keys_hold" 2>> "$tap" \
+      || say "#   the key filter helper ended early"
+  else
+    say "#   rig/fixture/KeyFilter.swift did not compile; the key filter is not checked"
+  fi
 fi
 report_check closing_keys_lose_no_click key_filter_verdict "$key_filter"
 
@@ -740,7 +753,7 @@ call_busy=""
 call_heard=0
 call_kib=""
 call_lines() { wc -l < "$call_watch" 2> /dev/null | tr -d ' '; }
-if [ -x "$work/call-app" ]; then
+if check_wanted call_is_noticed && [ -x "$work/call-app" ]; then
   "$(dirname "$binary")/examples/call_watch" 15 > "$call_watch" 2> "$work/call-watch.txt" &
   watch_pid=$!
   # Its footprint before the sensor has a reader, after the rest and after the sounds.
@@ -3802,7 +3815,7 @@ $soak_keys"; then
     say "#   run 3: the rig build's driver did not answer in 60 s"
   fi
   data_dir=""
-else
+elif check_wanted soak; then
   say "#   the retry leaves out the soak, idle and the budget report (design 9)"
 fi
 if [ "$soak" = 1 ]; then

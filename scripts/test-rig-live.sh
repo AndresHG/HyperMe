@@ -281,27 +281,8 @@ expect 0 "the live workflow reads the repository and writes nothing" read_only "
 expect 0 "the live workflow keeps no credentials after checkout" no_credentials "$wf"
 expect 0 "the live workflow has a timeout" bounded "$wf"
 expect 0 "the live workflow has a concurrency group of its own, apart from e2e-<pull request>" own_group "$wf"
-# AC-8b-1: only a hand start may leave the soak out (to check the rest in minutes); a night never.
-# shellcheck disable=SC2016 # written as is
-night_soaks() {
-  grep -qx "          NO_SOAK: \${{ github.event_name == 'workflow_dispatch' && !inputs.soak }}" "$1" \
-    && [ "$(grep -c 'NO_SOAK' "$1")" -eq 4 ] && grep -qx '          if \[ "\$NO_SOAK" = true \]; then soak_arg=(--no-soak); else soak_arg=(); fi' "$1" \
-    && grep -qF 'judged_quarantine \"\$1\" \"\$2\"" judged "$NO_SOAK" "$q")' "$1" \
-    && grep -qF 'merge "$first" "$RUNNER_TEMP/live-retry/live.tap" "$NO_SOAK" > "$v/live.tap"' "$1"
-}
-# Review fixes of PR 962, wired: the retry only when needs_retry says so; the night judged on a copy
-# with the judged exclusions; the broken list passed to the issue body.
-# shellcheck disable=SC2016 # written as is
-verdict_wiring() {
-  grep -qF 'if bash -c "$lib; needs_retry $checks' "$1" \
-    && grep -qF 'night "$v/judge.tap" "$v/unreliable.txt" "$judged")' "$1" \
-    && grep -qF 'body "$v/live.tap" "$v/unreliable.txt" "$v/broken.txt" > "$v/body.md"' "$1" \
-    && ! grep -qF 'live_verdict $checks' "$1"
-}
-expect 0 "design 9: live.yml retries through needs_retry, judges a copy, and names a broken list" verdict_wiring "$wf"
-expect 0 "AC-8b-1: the soak is left out only by a hand start that asks, never on the schedule" night_soaks "$wf"
-sed "s/github.event_name == 'workflow_dispatch' \&\& //" "$wf" > "$scratch/soakless.yml"
-expect 1 "AC-8b-1: a soak left out on the schedule too is caught" night_soaks "$scratch/soakless.yml"
+# What a part runs, retries and judges, and that only a hand start leaves the soak out, is held by
+# scripts/test-rig-live-parts.sh.
 # The rules themselves catch what they are for, on made-up workflows.
 printf 'on:\n  pull_request:\n  workflow_dispatch:\npermissions:\n  contents: read\n' > "$scratch/pr.yml"
 expect 1 "a workflow started by pull requests is caught" only_by_hand "$scratch/pr.yml"
@@ -918,7 +899,11 @@ sense_by_hand() {
   ! grep -q '^live::call_sense_delays_no_dictation$' "$here/rig/live-checks.txt" \
     && [ "$(grep -c '^  report_check call_sense_delays_no_dictation sense_starts_verdict ' "$here/scripts/rig-live.sh")" -eq 1 ] \
     && grep -qx "        if: github.event_name == 'workflow_dispatch' && inputs.sense_starts" "$wf" \
-    && [ "$(grep -c '^        if: .*!inputs.sense_starts' "$wf")" -eq 6 ]
+    && [ "$(grep -c '^        if: .*!inputs.sense_starts' "$wf")" -eq 3 ] && parts_leave_it_alone
+}
+# With one of the runs by hand the matrix is `alone` (scripts/test-rig-live-parts.sh), and nothing of a part runs then.
+parts_leave_it_alone() {
+  [ "$(grep -c "^        if: .*matrix.part != 'alone'$" "$wf")" -eq 5 ] && [ "$(grep -c "^        if: matrix.part == 'long'$" "$wf")" -eq 1 ]
 }
 expect 0 "spec 1291: the comparison of a dictation's start runs by hand only" sense_by_hand
 # shellcheck disable=SC2016 # a workflow's expression, written as is
@@ -1118,7 +1103,7 @@ busy_by_hand() {
   ! grep -q '^live::busy_mac_loses_no_dictation$' "$here/rig/live-checks.txt" \
     && [ "$(grep -c '^  report_check busy_mac_loses_no_dictation busy_starts_verdict ' "$here/scripts/rig-live.sh")" -eq 1 ] \
     && grep -qx "        if: github.event_name == 'workflow_dispatch' && inputs.busy_starts && !inputs.sense_starts && !inputs.meeting_budgets" "$wf" \
-    && [ "$(grep -c '^        if: .*!inputs.busy_starts' "$wf")" -eq 4 ]
+    && [ "$(grep -c '^        if: .*!inputs.busy_starts' "$wf")" -eq 1 ] && parts_leave_it_alone
 }
 expect 0 "#1293: the comparison on a busy Mac runs by hand only" busy_by_hand
 expect 0 "#1224: two real presses with their waits are green" press_wait_verdict "0 43400"
@@ -2154,10 +2139,9 @@ expect 0 "1293 AC-8: a lock's run that died without a report makes the night red
 alone_checks() {
   ! grep -qE '^live::(sleep_ends_a_meeting|meeting_budgets)$' "$here/rig/live-checks.txt" \
     && [ "$(grep -cE '^    report_check (sleep_ends_a_meeting lock_ends|meeting_budgets meeting_budgets)_verdict ' "$here/scripts/rig-live.sh")" -eq 2 ] \
-    && [ "$(grep -c -- '--lock || true' "$wf")" -eq 1 ] && [ "$(grep -c -- '--meeting-budgets ||' "$wf")" -eq 1 ] \
-    && [ "$(grep -n -- '--lock || true' "$wf" | cut -d: -f1)" -gt "$(grep -n -- '--no-soak ||' "$wf" | cut -d: -f1)" ]
+    && [ "$(grep -c -- '--lock || true' "$wf")" -eq 1 ] && [ "$(grep -c -- '--meeting-budgets ||' "$wf")" -eq 1 ]
 }
-expect 0 "#1630: the lock comes after the retry, and the 20 minutes by hand only" alone_checks
+expect 0 "#1630: the lock and the 20 minutes are on no list, and each is run once" alone_checks
 # The script takes the arguments the workflow gives it, and no others.
 live_takes() {
   bash -c "$(sed -n '/^case "\$# /,/^esac/p' "$here/scripts/rig-live.sh"); exit 0" rig-live "$@" 2> /dev/null
@@ -2217,7 +2201,7 @@ expect 0 "#1630: the starts of the named checks are the scripts' own" only_wired
 only_by_name() { # <live.yml>
   [ "$(grep -c -- '--only "\$ONLY" ||' "$1")" -eq 1 ] \
     && grep -qF "if: github.event_name == 'workflow_dispatch' && inputs.only != ''" "$1" \
-    && [ "$(grep -c '&& !inputs.only' "$1")" -eq 3 ] && [ "$(grep -F '${{ inputs.only' "$1")" = '          ONLY: ${{ inputs.only }}' ]
+    && [ "$(grep -c '&& !inputs.only' "$1")" -eq 1 ] && grep -qF '|| inputs.only) && ' "$1" && [ "$(grep -F '${{ inputs.only' "$1")" = '          ONLY: ${{ inputs.only }}' ]
 }
 expect 0 "#1630: the workflow runs named checks by hand only, apart from the night" only_by_name "$wf"
 # R-7: when the sign could not be seen, by the times of HyperMe's own log.
@@ -2495,18 +2479,21 @@ expect 0 "#1630: only the four runs of meetings use the bundle" bundle_alone
 # shellcheck disable=SC2016 # the workflow's own line
 no_sound_kept() { ! sed -n "/Keep the run's evidence/,/retention-days/p" "$wf" | grep -E '^ *\$' | grep -vxF '            ${{ runner.temp }}/live/busy-*.wav' | grep -E 'wav|/data|/real-(streams|lock|budgets)(/\*)?$'; }
 expect 0 "#1630: no sound goes out with the evidence" no_sound_kept
-# The invented sound of one meeting goes out on its own, for three days: its folder and no other, and in that
-# folder the two files of the meeting with tones and what the other program heard beside it.
+# The invented sound of two meetings goes out on its own, for three days: their folders and no other, and in them
+# the two files of the meeting with tones and what the other program heard beside it, and the two files of the one
+# whose sound was held (live::lost_sound_comes_back).
 # shellcheck disable=SC2016 # the workflow's own lines and the script's
 invented_sound_only() {
   local step
   step=$(sed -n "/Keep the invented sound/,/if-no-files-found/p" "$wf")
-  [ "$(grep '^ *\$' <<< "$step" | tr -d ' ' | sort | tr '\n' ' ')" = '${{runner.temp}}/live-retry/real-streams/kept/*.wav ${{runner.temp}}/live/real-streams/kept/*.wav ' ] \
+  [ "$(grep '^ *\$' <<< "$step" | tr -d ' ' | sort | tr '\n' ' ')" = '${{runner.temp}}/live-retry/real-freeze/kept/*.wav ${{runner.temp}}/live-retry/real-streams/kept/*.wav ${{runner.temp}}/live/real-freeze/kept/*.wav ${{runner.temp}}/live/real-streams/kept/*.wav ' ] \
     && grep -qx ' *retention-days: 3' <<< "$step" \
-    && [ "$(grep -c '/kept' "$here/scripts/rig-live-meetings.sh")" = 3 ] \
-    && [ "$(cat "$here"/scripts/rig-live*.sh | grep -c 'live_dir/kept/')" = 2 ]
+    && [ "$(grep -c '/kept' "$here/scripts/rig-live-meetings.sh")" = 5 ] \
+    && [ "$(cat "$here"/scripts/rig-live*.sh | grep -c 'live_dir/kept/')" = 3 ] \
+    && sed -n '/^meeting_gets_its_sound_back() {/,/^}/p' "$here/scripts/rig-live-meetings.sh" \
+      | grep -qF 'cp "$(meet_folder "$id")/me.wav" "$(meet_folder "$id")/them.wav" "$live_dir/kept/"'
 }
-expect 0 "#1630: the sound that goes out is of the meeting with tones, for three days" invented_sound_only
+expect 0 "#1630: the sound that goes out is of the two meetings with tones, for three days" invented_sound_only
 # A stand-in's voice is a program's sound: its opposite takes it out of the Mac's, and the microphone keeps it.
 # best_of <what the program that listens hears at each try: the microphone's dB, the Mac's>
 best_of() {
