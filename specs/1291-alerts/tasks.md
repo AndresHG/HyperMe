@@ -454,6 +454,9 @@ Readings taken where the spec left a choice open:
   One finished by voice is not "it".
 - "It" means a to-do only in a reminder. "Move it to Monday" and "done with it" are as before.
 - "Remind me of the budget" with no such to-do says that no task matches and adds none, as any other change.
+  When the model calls it a new to-do, as Haiku 5.5 does (AC-26), the app looks at the list itself: only "remind me
+  of the X" ("recuérdame lo del X") and a time, with X on the list in whole words, is that to-do; two that fit are
+  asked; anything else is added, as before (`remind::is_of`).
 - The day's count of moved to-dos does not count those put off by voice, as it does not count a day given by voice.
 - Offline nothing changes: the words are saved as a to-do, with "Check the date".
 

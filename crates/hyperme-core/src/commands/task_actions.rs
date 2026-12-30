@@ -214,6 +214,14 @@ pub fn plan(
                 let change = change_of(item, "/tasks/0", None, dates, open, heard, &mut questions)?;
                 return Ok(Plan { change, questions });
             }
+            // "Remind me of the budget" as a new task: it is one on the list (R-41).
+            if let [item] = items.as_slice()
+                && let Some(item) = known(item, open, heard)
+            {
+                let change =
+                    change_of(&item, "/tasks/0", None, dates, open, heard, &mut questions)?;
+                return Ok(Plan { change, questions });
+            }
             let alone = items.len() == 1;
             let mut all: Vec<Times> = (items.iter().enumerate())
                 .map(|(i, item)| times(item, &format!("/tasks/{i}"), dates, heard, alone))
@@ -252,6 +260,32 @@ pub fn plan(
         other => return Err(PlanError::NotATaskTool(other.to_owned())),
     };
     Ok(Plan { change, questions })
+}
+
+/// The new task `item` as a change to the open one it names (specs/1291-alerts, R-41), or `None`
+/// when it is a new one or there is any doubt: the wrong task must never be put off. Its title's
+/// words must be whole words of an open one's, so "the plan" is not "Plant the tulips".
+fn known(item: &Value, open: &[Task], heard: &Heard<'_>) -> Option<Value> {
+    let title = text(item, "title")?;
+    let times = texts(slice::from_ref(item), &["remind", "day", "due"]);
+    let more = !texts(slice::from_ref(item), &["notes", "after"]).is_empty();
+    if more || times.is_empty() || !remind::is_of(&title, &times, heard.said) {
+        return None;
+    }
+    let words = significant(&title);
+    let fits = matching(&title, open);
+    let whole = |task: &&Task| {
+        let named = significant(&task.title);
+        words.iter().all(|word| named.contains(word))
+    };
+    if fits.is_empty() || !fits.iter().all(whole) {
+        return None;
+    }
+    let mut item = item.clone();
+    let fields = item.as_object_mut()?;
+    fields.remove("title");
+    fields.insert("task".to_owned(), title.into());
+    Some(item)
 }
 
 /// The change to an open task that `item`, at `pointer` in the arguments, describes. In a
