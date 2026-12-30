@@ -7,10 +7,11 @@
 
 use serde_json::{Value, json};
 use time::Date;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::chat::Message;
 use crate::lang::{self, Lang};
-use crate::mail::{MailParts, wrap};
+use crate::mail::{MailParts, deep, wrap};
 use crate::people::Mailbox;
 use crate::sync::{MailMeta, ThreadMessage};
 use crate::traits::{Error, ErrorKind};
@@ -650,7 +651,8 @@ pub fn parse_to(text: &str) -> Result<Vec<String>, String> {
             .clone()
             .filter(|a| is_address(a))
             .ok_or_else(|| {
-                let shown = mailbox.name.or(mailbox.address).unwrap_or_default();
+                let said = mailbox.name.or(mailbox.address).unwrap_or_default();
+                let shown = deep::shown_exactly(&said);
                 format!("\"{shown}\" is not an email address")
             })?;
         if !to.iter().any(|a| a.eq_ignore_ascii_case(&address)) {
@@ -660,7 +662,15 @@ pub fn parse_to(text: &str) -> Result<Vec<String>, String> {
     Ok(to)
 }
 
-/// A plain address: something, an @, and a domain with a dot, with no space or bracket.
+/// A sender's name as a card shows it. The sender chose it, so it is cleaned as a deep draft's texts
+/// are, and one that holds an address is none: the card's address says who it is.
+pub fn shown_name(name: &str) -> Option<String> {
+    let name = deep::shown(name);
+    (!name.is_empty() && !name.contains(['@', '\u{FF20}', '\u{FE6B}'])).then_some(name)
+}
+
+/// A plain address: something, an @, and a domain with a dot, with no space or bracket, and every
+/// character of it seen.
 fn is_address(text: &str) -> bool {
     let Some((local, domain)) = text.split_once('@') else {
         return false;
@@ -670,6 +680,7 @@ fn is_address(text: &str) -> bool {
         && !domain.starts_with('.')
         && !domain.ends_with('.')
         && !text.contains(|c: char| c.is_whitespace() || "<>,;\"()[]".contains(c))
+        && deep::shown_exactly(text) == text.nfc().collect::<String>()
 }
 
 /// The fields after the user's Edit (owner, 4 December 2026): their To, their subject on one
