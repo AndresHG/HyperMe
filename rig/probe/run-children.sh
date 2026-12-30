@@ -21,7 +21,8 @@
 # (run 52743560839), so only one step may bring that question, and it is the last that is judged:
 #   1. the allowed program tries the microphone, three times, and has to hear;
 #   2. every case clicks, reads and sees keys, and macOS is asked whether it may use the microphone, which
-#      opens nothing; the app without permissions goes last. These bring the Accessibility warning;
+#      opens nothing. These bring the Accessibility warning, and the app without permissions goes first:
+#      its warning is the one seen to stand clear of the test window;
 #   3. one program let go of tries the microphone. macOS must ask, in that program's own name, or
 #      refuse it (last_word in children-verdict.sh);
 #   4. an agent reads a project in Documents and on the Desktop, which is written down, not judged.
@@ -206,10 +207,11 @@ asked() {
   echo "| The app | Started | Can do | macOS's windows at its clicks | and at its microphone |"
   echo "| --- | --- | --- | --- | --- |"
 } > "$summary"
-every_case "Granted plain" "Granted plain-agent" "Granted let-go" "Granted let-go-agent" "Granted plain again" "Ungranted plain"
-answers=()
 # In the order children_verdict takes them.
-for row in "Ungranted plain" "Granted plain" "Granted plain-agent" "Granted let-go" "Granted let-go-agent" "Granted plain again"; do
+rows=("Ungranted plain" "Granted plain" "Granted plain-agent" "Granted let-go" "Granted let-go-agent" "Granted plain again")
+every_case "${rows[@]}"
+answers=()
+for row in "${rows[@]}"; do
   dir="$out/${row// /-}"
   if may_hear "$row"; then
     could="$(case_letters "$dir" "${row%% *}" mic)" microphone="$(macos_windows "$dir/mic-windows.txt")"

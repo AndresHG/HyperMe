@@ -86,14 +86,17 @@ asked_names() {
     sed -e 's/.*subject=//' -e 's/^Sub:{\([^}]*\)}.*/\1/' | sort -u | paste -sd ' ' -
 }
 # mic_question LOG PROGRAM: `own` when each of macOS's questions about the microphone is in that
-# program's own name and nobody else answers for it, `other` when one is not, `none` without one.
+# program's own name and every file macOS gives for it, its own and the responsible one, is that program, `other` when one is not, `none` without one.
 mic_question() {
   awk -v own="$2" '/AUTHREQ_PROMPTING/ && /service=kTCCServiceMicrophone,/ {
       asked = 1
-      name = who = ""
+      name = ""
       if (match($0, /subject=Sub:[{][^}]*[}]/)) name = substr($0, RSTART + 13, RLENGTH - 14)
-      if (match($0, /binary_path=[^,}]*/)) who = substr($0, RSTART + 12, RLENGTH - 12)
-      if (name != own || (who != "" && who != own)) other = 1 }
+      if (name != own) other = 1
+      for (rest = $0; match(rest, /(binary|responsible)_path=[^,}]*/); rest = substr(rest, RSTART + RLENGTH)) {
+        file = substr(rest, RSTART, RLENGTH)
+        sub(/^[a-z]*_path=/, "", file)
+        if (file != own) other = 1 } }
     END { print (other ? "other" : asked ? "own" : "none") }' "$1" 2> /dev/null
 }
 # mic_refused LOG PROGRAM: macOS answered that program about the microphone, and the answer was no.

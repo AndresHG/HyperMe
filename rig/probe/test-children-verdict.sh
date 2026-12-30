@@ -141,8 +141,8 @@ said '?' "macOS was not asked about the microphone" "$(case_letters "$work/case"
 # The one real attempt of a program let go of. macOS's own lines, as two runs of #1630 have them: a bundle by
 # its identifier (52289144631), and a program without one, which is ours here, by its path.
 mic=/Users/runner/work/_temp/let-go/bin/mic
-prompt() { # service name [binary]
-  echo "2026-12-30 12:00:00 0x1 Default 0x1 154 0 tccd: [com.apple.TCC:access] AUTHREQ_PROMPTING: msgID=3615.57, service=kTCCService$1, subject=Sub:{$2}Resp:{TCCDProcess: identifier=x, pid=9, auid=501, euid=501, responsible_path=${3:-$2}, binary_path=${3:-$2}},"
+prompt() { # service name [binary [responsible]]
+  echo "2026-12-30 12:00:00 0x1 Default 0x1 154 0 tccd: [com.apple.TCC:access] AUTHREQ_PROMPTING: msgID=3615.57, service=kTCCService$1, subject=Sub:{$2}Resp:{TCCDProcess: identifier=x, pid=9, auid=501, euid=501, responsible_path=${4:-${3:-$2}}, binary_path=${3:-$2}},"
 }
 answered() { # subject authValue [service]
   echo "tccd: AUTHREQ_CTX: msgID=3615.57, function=<private>, service=kTCCService${3:-Microphone}, preflight=no, query=1,"
@@ -170,6 +170,11 @@ last_of asks "the Accessibility warning stood there" beside "$(prompt Microphone
 last_of asks "two such warnings stood there" twice "$(prompt Microphone "$mic")"
 last_of wrong-name "macOS asks in the app's name" clear "$(prompt Microphone org.hyperme.rig.granted "$granted")"
 last_of wrong-name "macOS asks for the program, and the app answers for it" clear "$(prompt Microphone "$mic" "$granted")"
+last_of wrong-name "the program's own name and file, and the app is responsible for it" clear "$(prompt Microphone "$mic" "$mic" "$granted")"
+last_of wrong-name "its own name, it is responsible, and the file is the app's" clear "$(prompt Microphone "$mic" "$granted" "$mic")"
+last_of asks "its own name, and macOS names no responsible file" clear \
+  "AUTHREQ_PROMPTING: msgID=1.1, service=kTCCServiceMicrophone, subject=Sub:{$mic}Resp:{TCCDProcess: identifier=x, pid=9, auid=501, euid=501, binary_path=$mic},"
+last_of asks "its own name, and macOS names no file" clear "AUTHREQ_PROMPTING: msgID=1.1, service=kTCCServiceMicrophone, subject=Sub:{$mic},"
 last_of wrong-name "macOS asks in the name of what runs the job" clear "$(prompt Microphone /opt/hca/hosted-compute-agent)"
 last_of wrong-name "macOS asks in the name of another file beside it" clear "$(prompt Microphone "$mic-2")"
 last_of wrong-name "macOS asks in both names" clear "$(prompt Microphone "$mic"; prompt Microphone org.hyperme.rig.granted "$granted")"
@@ -305,7 +310,10 @@ said "" "nothing that can make macOS ask comes before the last microphone of the
   "$(awk '{ step[NR] = $0 } /^Granted plain(-agent)? mic$/ { last = NR } END { for (i = 1; i < last; i++) if (step[i] !~ /^Granted plain(-agent)? mic$/) print step[i] }' "$steps")"
 said "Granted let-go microphone,Granted let-go-agent microphone,Granted plain microphone,Granted plain microphone,Granted plain-agent microphone,Ungranted plain microphone" \
   "macOS is asked about the microphone in every case, by the started program" "$(grep ' microphone$' "$steps" | sort | paste -sd, -)"
-said "Ungranted plain" "the app without permissions goes last of the cases" "$(grep -E ' (post|ax|tap)$' "$steps" | tail -n 1 | sed 's/ [a-z]*$//')"
+said "Ungranted plain" "the app without permissions clicks first, so the first Accessibility warning is the one that was seen" \
+  "$(grep -E ' (post|ax|tap)$' "$steps" | head -n 1 | sed 's/ [a-z]*$//')"
+said "" "no folder is read before the last microphone: macOS may ask about it" \
+  "$(awk '{ step[NR] = $0 } / mic$/ { last = NR } END { for (i = 1; i < last; i++) if (step[i] ~ / read$/) print step[i] }' "$steps")"
 said 3 "the summary says which microphones were asked about and not tried" "$(grep -c 'asked, not tried |$' "$work/sim/out/summary.md")"
 said "red, heard" "a macOS that lets the one let go of hear" "$(made_up leak="Granted let-go")"
 said "red, wrong-name" "a macOS that asks in the app's name" "$(made_up name=org.hyperme.rig.granted)"
