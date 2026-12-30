@@ -15,7 +15,10 @@
 #     another event is not flagged;
 #   - e2e.yml does not run one job for each half scripts/rig-e2e-lib.sh lists (issue 1496): the
 #     tests of a half with no job would be missing, and nothing would be red;
-#   - a scripts/test-*.sh is run by no workflow (its script would be tested by nobody).
+#   - a scripts/test-*.sh is run by no workflow (its script would be tested by nobody);
+#   - a workflow, or an action of this repository, installs another Rust than $rust below, `stable`
+#     included, or a rust-toolchain file would choose one (issue 1336: on 24 December 2026 a new
+#     stable's Clippy turned every branch red at once).
 #
 #   sh scripts/ci-wiring.sh [--root <dir>]
 set -eu
@@ -23,6 +26,9 @@ set -eu
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 if [ "${1:-}" = --root ]; then root=$2; fi
 wf="$root/.github/workflows"
+# The one Rust version of CI. Raised by hand, here and in every workflow, in a pull request of its
+# own, whose checks then run on the new version (CONTRIBUTING.md, "Pull requests").
+rust=1.101.0
 gaps=0
 gap() {
   echo "ci-wiring: $1"
@@ -165,6 +171,45 @@ draft_gaps() {
       end'
 }
 
+# rust_gaps: every step that installs or chooses another Rust than $rust, one line each, read by
+# Ruby's YAML parser as draft_gaps does. A file it cannot read stops it.
+rust_gaps() {
+  # shellcheck disable=SC2016 # Ruby's own text
+  ruby -ryaml -e '
+    root, want = ARGV
+    want = "dtolnay/rust-toolchain@#{want}"
+    walk = lambda do |file, node|
+      case node
+      when Array then node.each { |n| walk.call(file, n) }
+      when Hash
+        uses = node["uses"].to_s
+        if uses =~ /toolchain|setup-rust|rustup/i
+          if uses != want
+            puts "#{file} installs Rust with \x27#{uses}\x27, not #{want}"
+          elsif node["with"].is_a?(Hash) && node["with"].key?("toolchain")
+            puts "#{file} gives dtolnay/rust-toolchain a toolchain of its own"
+          end
+        end
+        node["run"].to_s.each_line do |l|
+          l = l.strip
+          next if l.start_with?("#")
+          if l =~ /\brustup\s+(toolchain|install|default|update|override|run|\+)|\b(cargo|rustc|rustdoc)\s+\+|RUSTUP_TOOLCHAIN|rustup\.rs/
+            puts "#{file} chooses a Rust of its own: #{l}"
+          end
+        end
+        puts "#{file} chooses a Rust of its own: RUSTUP_TOOLCHAIN" if node.key?("RUSTUP_TOOLCHAIN")
+        node.each_value { |n| walk.call(file, n) }
+      end
+    end
+    Dir.glob(["#{root}/.github/workflows/*.yml", "#{root}/.github/actions/**/action.{yml,yaml}"]).sort.each do |f|
+      text = File.read(f, encoding: "UTF-8")
+      walk.call(f.sub(%r{.*/\.github/(workflows|actions)/}, ""), YAML.respond_to?(:unsafe_load) ? YAML.unsafe_load(text) : YAML.load(text))
+    end
+    Dir.glob(["#{root}/rust-toolchain{,.toml}", "#{root}/spikes/*/rust-toolchain{,.toml}"]).sort.each do |f|
+      puts "#{f.sub("#{root}/", "")} would choose the Rust version instead of the workflows"
+    end' "$root" "$rust"
+}
+
 # shellcheck source=scripts/ci-runs-lib.sh
 . "$root/scripts/ci-runs-lib.sh"
 report=$(listed master-report.yml 2> /dev/null || true)
@@ -175,6 +220,13 @@ if [ -n "$found" ]; then
   while IFS= read -r line; do gap "$line"; done << EOF
 $found
 EOF
+fi
+found=$(rust_gaps) || { echo "ci-wiring: the workflows could not be read for their Rust version (ruby is needed)"; exit 1; }
+if [ -n "$found" ]; then
+  while IFS= read -r line; do gap "$line"; done << EOF
+$found
+EOF
+  echo "ci-wiring: CI stays on Rust $rust (issue 1336). To raise it, raise it in a pull request of its own: rust= in scripts/ci-wiring.sh and every workflow, nothing else (CONTRIBUTING.md)."
 fi
 names=""
 for f in "$wf"/*.yml; do
@@ -226,4 +278,4 @@ for t in "$root"/scripts/test-*.sh; do
 done
 
 if [ "$gaps" -gt 0 ]; then exit 1; fi
-echo "ci-wiring: every master and nightly workflow is followed, a draft starts no Mac job, and every test script is run"
+echo "ci-wiring: every master and nightly workflow is followed, a draft starts no Mac job, every Rust is $rust, and every test script is run"

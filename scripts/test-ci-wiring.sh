@@ -21,6 +21,7 @@ fresh() {
   rm -rf "${work:?}/root"
   mkdir -p "$work/root/.github" "$work/root/scripts"
   cp -R "$repo/.github/workflows" "$work/root/.github/workflows"
+  cp -R "$repo/.github/actions" "$work/root/.github/actions"
   cp "$repo"/scripts/test-*.sh "$repo/scripts/ci-runs-lib.sh" "$repo/scripts/nightly-jobs.txt" "$repo/scripts/rig-e2e-lib.sh" "$work/root/scripts/"
 }
 # fails <case> <line it must print>
@@ -359,6 +360,53 @@ if awk '/^      - id: mac$/ { s = 1; next } s && /^      - |^  [a-z]/ { exit } s
   ok "1240 AC-1 the plan reads the draft state from the event"
 else
   not_ok "1240 AC-1 the plan reads the draft state from the event"
+fi
+
+# Issue 1336 AC-1: every workflow installs the one Rust version scripts/ci-wiring.sh names. The
+# costly failure is a job on another version, or on the newest one, that nothing points at.
+rust=$(sed -n 's/^rust=//p' "$repo/scripts/ci-wiring.sh")
+if printf '%s\n' "$rust" | grep -qxE '[0-9]+\.[0-9]+\.[0-9]+'; then
+  ok "1336 AC-1 the version is one exact number"
+else
+  not_ok "1336 AC-1 the version is one exact number (got '$rust')"
+fi
+raise="raise it in a pull request of its own"
+for ref in stable nightly 1.0.0 "${rust%.*}" master; do
+  fresh
+  edit mutants.yml "s|dtolnay/rust-toolchain@.*|dtolnay/rust-toolchain@$ref|"
+  fails "1336 AC-1 a workflow on '$ref'" "mutants.yml installs Rust with 'dtolnay/rust-toolchain@$ref', not dtolnay/rust-toolchain@$rust"
+done
+fails "1336 AC-2 the failure says how the version is raised" "$raise"
+# rust_step <case> <the step's YAML, \n between lines> <words of the gap>
+rust_step() {
+  fresh
+  printf 'name: New rust\non: workflow_dispatch\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n%b' "$2" > "$W/new-rust.yml"
+  if [ -n "$3" ]; then fails "1336 AC-1 $1" "new-rust.yml $3"
+  elif out=$(sh "$repo/scripts/ci-wiring.sh" --root "$work/root" 2>&1); then ok "1336 AC-1 $1"
+  else not_ok "1336 AC-1 $1: $out"; fi
+}
+rust_step "a new workflow on stable" "      - uses: dtolnay/rust-toolchain@stable\n" "installs Rust with 'dtolnay/rust-toolchain@stable'"
+rust_step "the same in quotes, under a step's name" "      - name: Rust\n        uses: 'dtolnay/rust-toolchain@stable'\n" "installs Rust with 'dtolnay/rust-toolchain@stable'"
+rust_step "another action that installs Rust" "      - uses: actions-rust-lang/setup-rust-toolchain@v1\n" "installs Rust with 'actions-rust-lang/setup-rust-toolchain@v1'"
+rust_step "the version, with a toolchain input beside it" "      - uses: dtolnay/rust-toolchain@$rust\n        with:\n          toolchain: stable\n" "gives dtolnay/rust-toolchain a toolchain of its own"
+rust_step "rustup in a command" "      - run: |\n          true\n          rustup toolchain install nightly\n" "chooses a Rust of its own: rustup toolchain install nightly"
+rust_step "rustup update" "      - run: rustup update\n" "chooses a Rust of its own: rustup update"
+rust_step "cargo +nightly" "      - run: cargo +nightly test\n" "chooses a Rust of its own: cargo +nightly test"
+rust_step "RUSTUP_TOOLCHAIN in env" "      - run: cargo test\n        env:\n          RUSTUP_TOOLCHAIN: beta\n" "chooses a Rust of its own: RUSTUP_TOOLCHAIN"
+rust_step "the version, a component, a comment and the build cache pass" "      - uses: dtolnay/rust-toolchain@$rust\n        with:\n          components: clippy\n      - uses: Swatinem/rust-cache@v2\n      - run: |\n          # not rustup update\n          rustup component add llvm-tools\n" ""
+fresh
+printf '    - uses: dtolnay/rust-toolchain@stable\n' >> "$work/root/.github/actions/swift-bubble/action.yml"
+fails "1336 AC-1 an action of this repository on stable" "swift-bubble/action.yml installs Rust with 'dtolnay/rust-toolchain@stable'"
+for file in rust-toolchain.toml rust-toolchain spikes/one/rust-toolchain.toml; do
+  fresh
+  mkdir -p "$work/root/spikes/one"
+  : > "$work/root/$file"
+  fails "1336 AC-1 a $file, which cargo would follow instead" "$file would choose the Rust version instead of the workflows"
+done
+if awk '/package-ecosystem: github-actions/ { on = 1 } on' "$repo/.github/dependabot.yml" | grep -qF 'dependency-name: dtolnay/rust-toolchain'; then
+  ok "1336 AC-2 Dependabot does not raise the version"
+else
+  not_ok "1336 AC-2 Dependabot does not raise the version"
 fi
 
 if [ "$failures" -gt 0 ]; then
