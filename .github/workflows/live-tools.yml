@@ -14,7 +14,6 @@ on:
       - scripts/rig-live-meetings.sh
       - scripts/rig-live-bundle.sh
       - rig/live/**
-      - rig/probe/listen/**
       - scripts/test-candidate-sitting.sh
       - scripts/rig-thread-time.py
       - scripts/rig-tone.py

@@ -317,7 +317,7 @@ sitting_verdict() {
   local d=$1 code
   live_recorded "$d" || return $?
   code=$(cat "$d/candidate-status.txt" 2> /dev/null)
-  jq -r '"\(.verdict): \([.call, .wrong, .why] | add | join("; ")) \({seconds, heard, small, repaired} | tojson)"' "$d/candidate.json" 2> /dev/null \
+  jq -r '"\(.verdict): \([.call, .wrong, .why] | add | join("; ")) \({seconds, heard, small, repaired, missing, me_zeros} | tojson)"' "$d/candidate.json" 2> /dev/null \
     || { echo "the reader said nothing: status '$code'"; return 1; }
   case "$code" in 0 | 3) return "$code" ;; *) return 1 ;; esac
 }
@@ -770,7 +770,7 @@ meeting_of_the_sitting() {
     meet_sign_press Stop || say "#   sitting: Stop could not be pressed"
     until_n 60 meet_is '.recording == false and .meeting == null' || say "#   sitting: the meeting did not close"
     python3 -I "$root/rig/live/candidate.py" "$data_dir/meetings" "$began" "$((began + 60))" "$live_dir/tone/tone.jsonl" \
-      "$live_dir/logs/warnings.log" "$LIVE_THEM" 20 > "$live_dir/candidate.json" 2>> "$live_dir/tools.txt"
+      "$live_dir/logs/warnings.log" 20 > "$live_dir/candidate.json" 2>> "$live_dir/tools.txt"
     echo $? > "$live_dir/candidate-status.txt"
     cp "$live_dir/tone/tone.jsonl" "$live_dir/tone.jsonl"
     bash "$root/rig/live/candidate-tone.sh" stop "$live_dir/tone" >> "$live_dir/tools.txt" 2>&1

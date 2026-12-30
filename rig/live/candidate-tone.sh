@@ -4,7 +4,7 @@
 #   bash rig/live/candidate-tone.sh look FOLDER    whether the Mac's sound goes to its own speakers; starts nothing
 #   bash rig/live/candidate-tone.sh play FOLDER    plays until it is stopped: once for each FOLDER
 #   bash rig/live/candidate-tone.sh stop FOLDER    ends it, from anywhere
-# 440 Hz at 1 % of full scale. It opens no microphone and no recording, so macOS asks nothing, and it changes no
+# 400 Hz, rising by 0.6 Hz a second, at 1 % of full scale (rig/live/Tone.swift). It opens no microphone and no recording, so macOS asks nothing, and it changes no
 # volume, output or setting. It ends with this script, when it is stopped, and by itself after 28 minutes; what it
 # made each second is in FOLDER/tone.jsonl, for rig/live/candidate.py.
 set -uo pipefail
@@ -22,7 +22,7 @@ end_all() {
 }
 case "$1" in
   build)
-    swiftc -O -swift-version 5 -target arm64-apple-macosx26.0 "$root/rig/probe/listen/SoundCheck.swift" -o "$player" 2> "$dir/build.txt" \
+    swiftc -O -swift-version 5 -target arm64-apple-macosx26.0 "$root/rig/live/Tone.swift" -o "$player" 2> "$dir/build.txt" \
       || { tail -5 "$dir/build.txt"; exit 1; }
     echo built ;;
   look) "$player" look "$dir/look.jsonl"; code=$?; cat "$dir/look.jsonl"; exit "$code" ;;
@@ -33,7 +33,7 @@ case "$1" in
     mkdir "$dir/played" 2> /dev/null || { echo "REFUSED: it has played once already"; exit 2; }
     trap end_all EXIT
     trap 'exit 130' INT TERM HUP
-    "$player" tone "$dir/tone.jsonl" < /dev/null > /dev/null 2>&1 &
+    "$player" play "$dir/tone.jsonl" < /dev/null > /dev/null 2>&1 &
     for _ in $(seq 1 20); do grep -qs '"ev":"made"' "$dir/tone.jsonl" && break; sleep 0.25; done
     grep -qs '"ev":"made"' "$dir/tone.jsonl" || { echo "NOT STARTED: no tone"; exit 3; }
     echo "THE TONE PLAYS"

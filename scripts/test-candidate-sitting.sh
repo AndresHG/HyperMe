@@ -19,28 +19,36 @@ d, env = sys.argv[1], os.environ.get
 def spans(name): return [tuple(map(float, x.split("-"))) for x in env(name, "").split()]
 rate, secs = 16000, float(env("SECS", 60))
 random.seed(1)
-holes, cuts, loud, faint = spans("HOLES"), [float(x) for x in env("CUTS", "").split()], spans("LOUD"), spans("FAINT")
+holes, loud, faint, noise = spans("HOLES"), spans("LOUD"), spans("FAINT"), spans("NOISE")
+other = spans("OTHER")
+# <at>:<seconds> cut out, and nothing put in its place; <at>:-<seconds> comes twice.
+cuts = [tuple(map(float, x.split(":"))) for x in env("CUTS", "").split()]
+def turns(own): return 400 * own + .3 * own * own
+def within(some, t): return any(a <= t < b for a, b in some)
+still, stop = spans("TONE_STILL"), float(env("TONE_ENDS", 70))
+begun = float(env("TONE_BEGINS", -5))
+# FAST: how much faster than the clock the tone plays.
+def own(t): return (t - begun - sum(max(0, min(b, t) - a) for a, b in still)) * (1 + float(env("FAST", 0)))
 def them(i):
     t = i / rate
-    if any(a <= t < b for a, b in holes): return 0
-    # A cut: what follows is the tone of 20 ms later, with no zeros.
-    s = 0 if any(a <= t < b for a, b in faint) else 328 * math.sin(2 * math.pi * 440 * (t + .0203 * sum(t >= c for c in cuts)))
-    if any(a <= t < b for a, b in loud): s += 9000 * math.sin(2 * math.pi * 1000 * t)
-    return round(s) or (1 if any(a <= t < b for a, b in faint) else 0)
-mine = spans("ME_HOLES")
-def me(i): return 0 if any(a <= i / rate < b for a, b in mine) else random.choice((-9, -4, 3, 7))
-for name, f, n in (("them", them, secs), ("me", me, float(env("ME_SECS", secs)))):
+    if within(holes, t): return 0
+    s = 328 * math.sin(2 * math.pi * (turns(own(t + sum(c for at, c in cuts if t >= at))) % 1))
+    if within(other, t): s = 328 * math.sin(2 * math.pi * 1000 * t)
+    if within(faint, t): s = random.choice((-2, 1, 2))
+    if within(noise, t): s = random.uniform(-900, 900)
+    if within(loud, t): s += 9000 * math.sin(2 * math.pi * 1000 * t)
+    return round(s) or (1 if within(faint, t) else 0)
+mine, every = spans("ME_HOLES"), float(env("ME_EVERY", 0))
+def me(i): return 0 if within(mine, i / rate) or i % 3200 < every * 16 else random.choice((-9, -4, 3, 7))
+for name, f, n in (("them", them, secs), ("me", me, secs - float(env("ME_LESS", .2)))):
     with wave.open(f"{d}/{name}.wav", "wb") as w:
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(int(env("RATE", rate)))
-        w.writeframes(array.array("h", (f(i) for i in range(int(n * rate)))).tobytes())
+        w.writeframes(array.array("h", (f(i) for i in range(round(n * rate)))).tobytes())
 # The tone's program began 5 s before, at 95 of its clock, and stands still where TONE_STILL says.
-still, frames, begun, stop = spans("TONE_STILL"), 0, -5, float(env("TONE_ENDS", 70))
 with open(f"{d}/tone.jsonl", "w") as f:
-    f.write(json.dumps({"ev": "tone", "pid": 1, "t": .1, "zero": 95.0}) + "\n")
+    f.write(json.dumps({"ev": "tone", "t": .1, "zero": 100.0 + begun, "from": 400.0, "rise": .6}) + "\n")
     for n in range(1, int(stop - begun)):
-        t = begun + n
-        frames += 48000 * (1 - sum(max(0, min(b, t) - max(a, t - 1)) for a, b in still))
-        f.write(json.dumps({"ev": "made", "t": n, "frames": round(frames)}) + "\n")
+        f.write(json.dumps({"ev": "made", "t": n, "frames": round(own(begun + n) * 48000)}) + "\n")
 # HyperMe's clock is at 7100 when the meeting begins.
 with open(f"{d}/warnings.log", "w") as f:
     f.write("900000\tWARN\thyperme::x\tmeetings: the red sign is not on the screen; red icon: true\n")
@@ -61,12 +69,14 @@ reads() {
   while [ $# -gt 0 ] && [ "$1" != -- ]; do vars+=("$1"); shift; done
   (for v in ${vars[@]+"${vars[@]}"}; do export "${v?}"; done; made_up "$d") || { fail "$name (not made)"; return; }
   if [ "${1:-}" = -- ]; then (cd "$d" && eval "$2"); fi
-  got=$(python3 -I - "$root" "$d" 2>&1 << 'PY'
+  local closed=1060.2 v
+  for v in ${vars[@]+"${vars[@]}"}; do case "$v" in CLOSED=*) closed=${v#*=} ;; esac; done
+  got=$(python3 -I - "$root" "$d" "$closed" 2>&1 << 'PY'
 import json, sys
 sys.path.insert(0, sys.argv[1] + "/rig/live")
 import candidate
 d = sys.argv[2]
-found = candidate.judge(f"{d}/them.wav", f"{d}/me.wav", 1000.0, f"{d}/tone.jsonl", f"{d}/warnings.log", 900.0, -6100.0, 440, 0.9)
+found = candidate.judge(f"{d}/them.wav", f"{d}/me.wav", 1000.0, float(sys.argv[3]), f"{d}/tone.jsonl", f"{d}/warnings.log", 900.0, -6100.0, 0.9)
 print(candidate.told(found)[0], json.dumps(found))
 PY
   )
@@ -81,43 +91,71 @@ says() { if jq -e "$1" <<< "$said" > /dev/null; then pass "$2"; else fail "$2 ($
 said="{}"
 
 reads WHOLE "a whole recording"
-says '.small.count == 0 and .other_sound == 0 and .repaired == [] and .lines == []' "  with no break, and no line of before it"
+says '.small.count == 0 and .missing.seconds == 0 and .other_sound == 0 and .repaired == [] and .lines == []' "  with no break, and no line of before it"
+says '(.against_the_clock | fabs) < 0.01 and .me_zeros.count == 0' "  in step with the clock"
+reads WHOLE "a tone whose clock is another" FAST=0.001
+says '(.against_the_clock | fabs) < 0.05' "  is still in its place"
 reads WHOLE "a start of 2 s without sound" HOLES=0-2
 says '.heard.from == 2' "  told"
+reads "NOT WHOLE" "a start of 4 s without sound" HOLES=0-4
+reads "NOT WHOLE" "a start lost in a recording long enough all the same" HOLES=0-55 SECS=115 TONE_ENDS=125 CLOSED=1115.2
+reads "NOT MEASURED" "a tone that began after the recording" HOLES=0-2 TONE_BEGINS=2
 reads WHOLE "a break of 90 ms passes" HOLES=20-20.09
-says '.small.count == 1 and .small.at_most_ms > 85 and .small.at_most_ms < 95' "  told, with its length"
+says '.small.count == 1 and .small.ms > 85 and .small.ms < 95' "  told, with its length"
 reads "NOT WHOLE" "a break of 110 ms does not" HOLES=20-20.11
-reads WHOLE "two cuts with no zeros pass" "CUTS=20.4 30.7"
-says '.small.count == 2 and .small.at_most_ms == 100' "  each counted as the 50 ms it may hide"
-reads WHOLE "a cut on a whole second is seen too" CUTS=20
-says '.small.count == 1' "  and counted"
+reads WHOLE "two cuts of 20 ms with no zeros pass" "CUTS=20.4:0.0203 30.7:0.0203"
+says '.small.count == 2 and .small.ms >= 40 and .small.ms <= 145' "  told"
+reads WHOLE "a cut of 25 ms on a whole second" CUTS=20:0.025
+says '.small.count == 1 and .small.ms > 20' "  told"
+reads "NOT WHOLE" "a cut of 150 ms with no zeros" CUTS=20:0.15
+reads "NOT WHOLE" "5 s cut out of both files, by the clock and by the pitch" CUTS=20:5 SECS=55
+says '(.call | length) == 1 and (.wrong | length) >= 1' "  each says it"
+reads "NOT WHOLE" "5 s cut out of the call, with another end put on" CUTS=20:5
+reads "NOT WHOLE" "2 s of the call that come twice" CUTS=20:-2
+reads "NOT WHOLE" "a hole that is filled with too little" HOLES=20-20.08 CUTS=20.08:0.05
+reads "NOT WHOLE" "files that end 5 s before the clock" CLOSED=1065.2
 reads "NOT MEASURED" "breaks over 1 % in all" "HOLES=10-10.09 15-15.09 20-20.09 25-25.09 30-30.09 35-35.09 40-40.09"
-reads REPAIRED "a death that HyperMe repaired" HOLES=20-20.8 SWAPS=20:27:20.7
-says '.repaired == [[20.0, 20.8]] and (.lines | length) == 1' "  told, with its line"
-reads "NOT WHOLE" "a hole of the same length with no opening again" HOLES=20-20.8
-reads "NOT WHOLE" "one repair does not excuse another hole" "HOLES=20-20.8 40-40.8" SWAPS=20:27:20.7
-reads "NOT WHOLE" "an opening again elsewhere excuses nothing" HOLES=20-20.8 SWAPS=40:27:40.7
-reads "NOT WHOLE" "an opening again where nothing was lost" SWAPS=20:27:20.7
-reads "NOT WHOLE" "back after 2.5 s is too late" HOLES=20-22.5 SWAPS=20:27:20.7
+reads REPAIRED "a death that HyperMe repaired" HOLES=20-20.5 SWAPS=20:27:20.4
+says '.repaired == [[20.0, 20.5]] and (.lines | length) == 1 and .missing.of_it_repaired == 0.5' "  told, with its line and how much was lost"
+reads "NOT MEASURED" "repaired deaths over 1 % in all" "HOLES=20-20.5 30-30.5" "SWAPS=20:27:20.4 30:27:30.4"
+says '(.repaired | length) == 2 and .missing.seconds == 1' "  told, with their sum"
+reads "NOT WHOLE" "a hole of the same length with no opening again" HOLES=20-20.5
+reads "NOT WHOLE" "one repair does not excuse another hole" "HOLES=20-20.5 40-40.5" SWAPS=20:27:20.4
+reads "NOT WHOLE" "an opening again elsewhere excuses nothing" HOLES=20-20.5 SWAPS=40:27:40.4
+reads "NOT WHOLE" "an opening again where nothing was lost" SWAPS=20:27:20.4
+reads "NOT WHOLE" "back after 2.5 s is too late" HOLES=20-22.5 SWAPS=20:27:20.4
 reads "NOT WHOLE" "a loss for good" HOLES=20-60
-reads "NOT WHOLE" "a loss for good that was opened again" HOLES=20-60 SWAPS=20:27:20.7
+reads "NOT WHOLE" "a loss for good that was opened again" HOLES=20-60 SWAPS=20:27:20.4
 reads "NOT WHOLE" "a loss in the last second" HOLES=59.5-60
 reads "NOT WHOLE" "never a sound" HOLES=0-60
 reads "NOT WHOLE" "a stretch that is not zeros and has no tone" FAINT=20-21
-reads "NOT MEASURED" "a hole that the tone's own program made" HOLES=20-20.8 TONE_STILL=20-20.8
-reads "NOT WHOLE" "another hole is not the tone's for that" "HOLES=20-20.8 40-40.8" TONE_STILL=20-20.8
+reads "NOT WHOLE" "another tone in the tone's place for 5 s" OTHER=20-25
+reads "NOT WHOLE" "a loud tone in the tone's place for 5 s" OTHER=20-25 LOUD=20-25
+reads "NOT WHOLE" "a noise in the tone's place for 5 s" NOISE=20-25
+reads "NOT WHOLE" "another tone in the tone's place for 0.3 s" OTHER=20-20.3
+reads "NOT MEASURED" "a hole that the tone's own program made" HOLES=20-20.5 TONE_STILL=20-20.5
+reads "NOT WHOLE" "another hole is not the tone's for that" "HOLES=20-20.5 40-40.5" TONE_STILL=20-20.5
 reads "NOT MEASURED" "a tone that ended early" TONE_ENDS=40
 reads "NOT MEASURED" "no count of the tone" -- ': > tone.jsonl'
-reads WHOLE "a short sound of the Mac beside the tone" LOUD=20-20.3
-says '.other_sound > 0.2 and .other_sound < 0.6' "  told"
-reads WHOLE "a loud one does not hide a cut elsewhere" LOUD=20-20.3 CUTS=40.4
+reads WHOLE "a loud sound of the Mac beside the tone" LOUD=20-24
+says '.other_sound > 3.8 and .other_sound < 4.2 and .missing.seconds == 0' "  told, and nothing is missing under it"
+reads WHOLE "a loud one does not hide a cut elsewhere" LOUD=20-20.3 CUTS=40.4:0.0203
 says '.small.count == 1' "  which is counted"
-reads "NOT MEASURED" "another sound for long" LOUD=20-24
+reads "NOT WHOLE" "nor one under it" LOUD=20-24 CUTS=22:0.5
 reads "NOT WHOLE" "the user's side with nothing for a second" ME_HOLES=20-21
+reads "NOT MEASURED" "the user's side nearly dead: 90 ms of every 200" ME_EVERY=90
+says '.me_zeros.count > 290 and .me_zeros.percent > 44' "  told"
+reads WHOLE "the user's side with one break of 90 ms" ME_HOLES=20-20.09
+says '.me_zeros.count == 1 and .me_zeros.ms == 90' "  told"
 reads WHOLE "the user's side that begins after 1 s" ME_HOLES=0-1
 reads "NOT WHOLE" "a user's side that never was" ME_HOLES=0-60
-reads "NOT WHOLE" "files of different lengths" ME_SECS=59.5
-reads WHOLE "files 50 ms apart" ME_SECS=59.95
+# HyperMe holds back the microphone's last 200 ms, so 0.2 s less is as it should be, 0.1 s either way.
+reads WHOLE "the user's file 0.11 s shorter" ME_LESS=0.11
+reads WHOLE "the user's file 0.29 s shorter" ME_LESS=0.29
+reads "NOT WHOLE" "the user's file 0.09 s shorter" ME_LESS=0.09
+reads "NOT WHOLE" "the user's file 0.31 s shorter" ME_LESS=0.31
+reads "NOT WHOLE" "the user's file 0.2 s longer" ME_LESS=-0.2
+reads "NOT MEASURED" "both files cut at one place" ME_LESS=0 CLOSED=1090
 reads "NOT WHOLE" "a second without the sign" SIGN=30
 reads WHOLE "the sign gone after the meeting" SIGN=70
 reads "NOT MEASURED" "no log of HyperMe's" -- 'rm warnings.log'
@@ -129,13 +167,16 @@ reads WHOLE "a log begun anew long ago" -- ': > warnings.log.1; touch -t 1970010
 if [ "$(uname)" = Darwin ]; then
   runs() { # <exit status> <name> <from> <to>
     local got=0
-    python3 -I "$root/rig/live/candidate.py" "$scratch/meetings" "$3" "$4" "$scratch/case/tone.jsonl" "$scratch/case/warnings.log" 440 0.9 > "$scratch/said.json" 2> "$scratch/error.txt" || got=$?
+    python3 -I "$root/rig/live/candidate.py" "$scratch/meetings" "$3" "$4" "$scratch/case/tone.jsonl" "$scratch/case/warnings.log" 0.9 > "$scratch/said.json" 2> "$scratch/error.txt" || got=$?
     if [ "$got" = "$1" ]; then pass "$2"; else fail "$2 (status $got: $(head -c 400 "$scratch/said.json" "$scratch/error.txt"))"; fi
   }
   rm -rf "$scratch/case" && made_up "$scratch/case"
   mkdir -p "$scratch/meetings/this" "$scratch/meetings/other"
   : > "$scratch/meetings/.DS_Store"
   cp "$scratch/case/them.wav" "$scratch/case/me.wav" "$scratch/meetings/this/"
+  # Closed 60.2 s after it was made.
+  python3 -I -c 'import os, sys; one = os.stat(sys.argv[1]); [os.utime(f, (one.st_birthtime + 60.2,) * 2) for f in sys.argv[1:]]' \
+    "$scratch/meetings/this/me.wav" "$scratch/meetings/this/them.wav"
   # Unreadable: opening it would be an error.
   echo private > "$scratch/meetings/other/me.wav"
   touch -t 202001010000 "$scratch/meetings/other/me.wav"
@@ -153,6 +194,11 @@ PY
   runs 2 "none that began then" $((now - 600)) $((now - 500))
   runs 2 "two that began then" 0 $((now + 60))
 fi
+
+# Nothing here may print this shell's variables: `export` or `env` with no name after it does.
+if grep -nE '^[^#]*(\b(export|declare|env|set)( +-[a-zA-Z]+)?[[:space:]]*([;|&)]|$)|printenv|export \$\{)' "$root/scripts/test-candidate-sitting.sh" "$root/rig/live/candidate-tone.sh"; then
+  fail "nothing prints the shell's variables"
+else pass "nothing prints the shell's variables"; fi
 
 # The tone's script, with a player that plays nothing.
 # Only on a Mac: elsewhere `ps` does not give a program's whole path.

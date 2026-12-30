@@ -1,30 +1,32 @@
 """Whether the 20 minutes that the release candidate recorded in the sitting are whole, by its own two files, its
 own log and the tone's count (issue 1630; spec 1293, R-9, R-30, AC-36). No other program recorded beside it.
 
-    python3 -I rig/live/candidate.py MEETINGS FROM TO TONE.jsonl WARNINGS.log HZ MINUTES
+    python3 -I rig/live/candidate.py MEETINGS FROM TO TONE.jsonl WARNINGS.log MINUTES
 
 MEETINGS is the folder with one folder for each meeting. The one that is read began between FROM and TO, by the wall
 clock in seconds: of the others only the moment their file was made is asked, and with none or two that fit nothing
-is opened. TONE.jsonl is what `SoundCheck tone` writes (rig/probe/listen/SoundCheck.swift): the frames it made each
-second. That is what was handed to macOS, not what was heard. Of WARNINGS.log only the lines about meetings, of those
+is opened. TONE.jsonl is what rig/live/Tone.swift writes: its pitch, which rises, and the frames it made each second.
+That is what was handed to macOS, not what was heard. Of WARNINGS.log only the lines about meetings, of those
 minutes, are kept. It has to run before the Mac sleeps again, and after the meeting has closed: two of the clocks are
 read now. Nothing is written or copied, and only numbers and those lines leave the files.
 
 Prints one JSON object. `verdict`, and the exit status:
-  WHOLE         0  nothing over MOST_MS is missing of the call's sound
+  WHOLE         0  nothing over MOST_MS at a time is missing of the call's sound
   REPAIRED      0  the same but for deaths of the recording: exact zeros, back within 2 s, each with the line of
-                   HyperMe's log that says it opened it again. `repaired` has them. It is told, never called whole
+                   HyperMe's log that says it opened it again. It is told, never called whole
   NOT WHOLE     1  `call`, what is missing of the call's sound, or `wrong`, any other fault
   NOT MEASURED  3  `why`. Never a pass
 Exit status 2 when something cannot be read, or the meeting is not found.
 
-A break of up to MOST_MS passes, as in lost.py, but here nobody vouches that it was the Mac's own. `small` has how
-many there were and the most they can add up to: a cut that shows no zeros counts as SLACK_S, all that HyperMe
-leaves unfilled. Over 1 % of the time is not measured. So is a hole of which the tone's own program missed half.
+Missing is where the tone is not, whatever else is: zeros, another sound in its place, and time cut out, which the
+pitch tells. `missing` is the sum of all of it, repaired or small too, and over 1 % of the time is not measured.
 """
 import array
+import cmath
 import json
+import math
 import os
+import statistics
 import sys
 import time
 import wave
@@ -34,11 +36,22 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lost  # noqa: E402
 
 RATE = 16000
+SIZE = round(lost.PIECE_S * RATE)
 MOST_S = lost.MOST_MS / 1000
-# Louder than the tone, which has 328, is another sound; without this one loud sound would hide the tone's cuts.
-CLIP = 1000
-# How different the two files' lengths may be: each sample is within 50 ms of its place.
-APART_S = 0.1
+TAU = 2 * math.pi
+# HyperMe holds back the microphone's last 200 ms (LEAD in meeting_capture/dictating.rs), and Stop drops them, so the
+# user's file is that much shorter. Each file may be 50 ms off its place.
+LEAD_S, APART_S = 0.2, 0.1
+# From the last sound to the file closed, while macOS lets go of the streams, and by how much the clocks may differ.
+CLOSING_S = 3
+# How far the call's file may move against the clock on the way: 50 ms on each side of its place.
+MOVED_S = 0.1
+# The least time cut out that counts, as in the app's rule for a break; and how well two readings of the pitch agree.
+STEP_S, AGREE_S = lost.BREAK_MS / 1000, 0.003
+# So many pieces give one reading of the pitch.
+READING = 8
+# The tone is there with this much of its usual strength, when what is beside it in pitch is under half of that.
+THERE, NOISE = 0.7, 0.35
 # The app's line when neither macOS nor it saw the sign in that second.
 NO_SIGN = "the red sign is not on the screen"
 
@@ -68,17 +81,36 @@ class Tone:
     def __init__(self, path, shift):
         with open(path, encoding="utf-8") as f:
             said = [json.loads(line) for line in f if line.endswith("}\n")]
-        zero = [r["zero"] for r in said if r["ev"] == "tone"]
-        self.made = [(r["t"] + zero[0] + shift, r["frames"]) for r in said if r["ev"] == "made"] if zero else []
+        head = [r for r in said if r["ev"] == "tone"]
+        self.made = [(r["t"] + head[0]["zero"] + shift, r["frames"] / 48000) for r in said if r["ev"] == "made"] if head else []
         if len(self.made) < 2:
             raise NotMeasured("the tone's program did not say what it made")
+        self.hz, self.rise = head[0]["from"], head[0]["rise"]
+        # The tone's own second at a second of the file is that less this, while it never stands still.
+        self.late = statistics.median(at - own for at, own in self.made)
+        # How much faster than the clock it plays: two clocks are never the same.
+        (t, own), (u, more) = self.made[0], self.made[-1]
+        self.fast = (more - own) / (u - t) - 1
+
+    def pitch(self, at):
+        return self.hz + self.rise * (at - self.late)
+
+    def turns(self, at):
+        own = at - self.late
+        return self.hz * own + self.rise / 2 * own * own
+
+    def around(self, a, b):
+        return ([m for m in self.made if m[0] <= a][-1:] or self.made[:1])[0], ([m for m in self.made if m[0] >= b][:1] or self.made[-1:])[0]
 
     def missed(self, a, b):
         """The seconds of sound that it did not make around then."""
-        before = [m for m in self.made if m[0] <= a - 0.5][-1:] or self.made[:1]
-        after = [m for m in self.made if m[0] >= b + 0.5][:1] or self.made[-1:]
-        (t, n), (u, m) = before[0], after[0]
-        return max(u - t - (m - n) / 48000, 0.0)
+        (t, own), (u, more) = self.around(a - 0.5, b + 0.5)
+        return max(u - t - (more - own), 0.0)
+
+    def own(self, at):
+        """Its own second at that second of the file, by what it says it made."""
+        (t, own), (u, more) = self.around(at, at)
+        return own + (at - t) * ((more - own) / (u - t) if u > t else 1)
 
 
 def lines_of(path, begin, end):
@@ -97,28 +129,158 @@ def lines_of(path, begin, end):
     return found
 
 
-def judge(them, me, started, tone_log, app_log, clock, app_clock, hz, minutes):
-    """`clock`, `app_clock`: the wall clock less those of the tone's program and of HyperMe's log."""
-    found = {"call": [], "wrong": [], "why": [], "repaired": [], "small": {}, "lines": []}
+def wave_in(piece, hz):
+    """The tone in a piece: its strength and its turn at the middle, as one number; and the power of the rest."""
+    w, n = TAU * hz / RATE, len(piece)
+    k, a, b, power = 2 * math.cos(w), 0.0, 0.0, 0
+    for s in piece:
+        a, b = s + k * a - b, a
+        power += s * s
+    x = (a - b * cmath.exp(-1j * w)) * cmath.exp(-1j * w * (n - 1))
+    # The tone's mirror image, taken out: at 400 Hz it would move the turn.
+    q = (1 - cmath.exp(-2j * w * n)) / (1 - cmath.exp(-2j * w))
+    z = 2 * (n * x - q * x.conjugate()) / (n * n - abs(q) ** 2)
+    return z * cmath.exp(1j * w * n / 2), power / n - abs(z) ** 2 / 2
+
+
+def beside_others(samples, tone, a, b, usual):
+    """Whether the tone is there from `a` to `b` under another sound: True, False, or None when that hides it."""
+    i, j = max(round(a * RATE), 0), min(round(b * RATE), len(samples))
+    n, hz = j - i, tone.pitch((a + b) / 2)
+    piece = [s * (1 - math.cos(TAU * (m + 0.5) / n)) for m, s in enumerate(samples[i:j])]
+
+    def strength(at):
+        turn, now, total = cmath.exp(-1j * TAU * at / RATE), 1, 0
+        for s in piece:
+            total += s * now
+            now *= turn
+        return 2 * abs(total) / n
+
+    if max(strength(hz + d * RATE / n) for d in (-6, -4, 4, 6)) > NOISE * usual:
+        return None
+    return THERE * usual <= strength(hz) <= usual / THERE
+
+
+def judged(samples, tone, first, last, out, found):
+    """Where the tone is not, besides the zeros in `out`; where another sound hides it; and the readings of its pitch."""
+    begin = math.ceil(first / lost.PIECE_S)
+    heard = []
+    zeros = iter(out)
+    hole = next(zeros, None)
+    for i in range(begin, int(last / lost.PIECE_S + 1e-6)):
+        a, b = i * lost.PIECE_S, (i + 1) * lost.PIECE_S
+        while hole and hole[1] <= a:
+            hole = next(zeros, None)
+        if hole and hole[0] < b:
+            heard.append(None)
+            continue
+        z, rest = wave_in(samples[i * SIZE:(i + 1) * SIZE], tone.pitch((a + b) / 2))
+        heard.append((z, rest))
+    strengths = [abs(h[0]) for h in heard if h]
+    usual = statistics.median(strengths) if strengths else 0
+    if usual < 32768 * 10 ** (lost.FLOOR_DB / 20):
+        return None
+    strange = 32768**2 * 10 ** (lost.FLOOR_DB / 10) / 2
+
+    def good(h):
+        return h and THERE * usual <= abs(h[0]) <= usual / THERE and h[1] < strange
+
+    away, hidden, i = [], [], 0
+    while i < len(heard):
+        if heard[i] is None or good(heard[i]):
+            i += 1
+            continue
+        j = i
+        while j < len(heard) and heard[j] and not good(heard[j]):
+            j += 1
+        a, b = (begin + i) * lost.PIECE_S, (begin + j) * lost.PIECE_S
+        if any(h[1] >= strange for h in heard[i:j]):
+            found["other_sound"] += b - a
+        if j - i <= 2 or all(h[1] < strange for h in heard[i:j]):
+            # Too short to look closer, or nothing else is there.
+            away.append((a, b))
+        else:
+            at, step = a, 0.125
+            while at < b - 1e-6:
+                to = min(at + step, b)
+                there, middle = None, (at + to) / 2
+                for wide in (0.25, 1.0):
+                    if there is None and (wide == 0.25 or b - a >= wide):
+                        c = max(a, min(middle - wide / 2, b - wide)) if b - a >= wide else middle - wide / 2
+                        there = beside_others(samples, tone, c, c + wide, usual)
+                if there is not True:
+                    (hidden if there is None else away).append((at, to))
+                at = to
+        i = j
+
+    readings = []
+    for i in range(0, len(heard) - READING + 1, READING):
+        some = heard[i:i + READING]
+        if not all(good(h) for h in some):
+            continue
+        turns, before = [], 0.0
+        for m, (z, _) in enumerate(some):
+            at = (begin + i + m + 0.5) * lost.PIECE_S
+            turn = cmath.phase(z * cmath.exp(-1j * TAU * (tone.turns(at) % 1)))
+            before += math.remainder(turn - before, TAU)
+            turns.append(before)
+        middle = (READING - 1) / 2
+        slope = sum((m - middle) * t for m, t in enumerate(turns)) / sum((m - middle) ** 2 for m in range(READING)) / lost.PIECE_S
+        readings.append(((begin + i + READING / 2) * lost.PIECE_S, slope / (TAU * tone.rise)))
+    # One that no neighbour agrees with has a cut in it.
+    sure = [r for n, r in enumerate(readings)
+            if any(0 <= m < len(readings) and abs(readings[m][1] - r[1]) <= AGREE_S for m in (n - 1, n + 1))]
+    return away, hidden, sure
+
+
+def joined(some):
+    """Stretches in order, those with less than CRUMB_S between them as one."""
+    found = []
+    for a, b in sorted(some):
+        if found and a - found[-1][1] < lost.CRUMB_S - 1e-6:
+            found[-1][1] = max(b, found[-1][1])
+        else:
+            found.append([a, b])
+    return found
+
+
+def user_side(samples, found):
+    out = [(a, b) for a, b in lost.holes(RATE, samples) if a > 0 or b > lost.START_S]
+    total, end = sum(b - a for a, b in out), len(samples) / RATE
+    found["me_zeros"] = {"count": len(out), "ms": round(total * 1000, 1), "percent": round(total / end * 100, 3)}
+    long = [(a, b) for a, b in out if b - a > MOST_S]
+    if long:
+        found["wrong"].append(f"the user's side has nothing {lost.said(*long[0])}, {len(long)} times in all (a dictation leaves that too)")
+    if total > lost.MOST_SHARE * end:
+        found["why"].append("the user's side is exact zeros for over 1 % of the time")
+
+
+def judge(them, me, started, closed, tone_log, app_log, clock, app_clock, minutes):
+    """`started`, `closed`: when the files were made and last written, by the wall clock; `clock`, `app_clock`: the wall
+    clock less those of the tone's program and of HyperMe's log."""
+    found = {"call": [], "wrong": [], "why": [], "repaired": [], "small": {}, "missing": {}, "other_sound": 0.0, "lines": []}
     call, wrong, why = found["call"], found["wrong"], found["why"]
     rate, samples = lost.sound(them)
     my_rate, my_samples = lost.sound(me)
     if rate != RATE or my_rate != RATE:
         raise ValueError("not a file of HyperMe's, at 16000 a second")
-    end, my_end = len(samples) / rate, len(my_samples) / rate
-    found["seconds"] = {"call": round(end, 2), "me": round(my_end, 2)}
+    end, my_end = len(samples) / RATE, len(my_samples) / RATE
+    found["seconds"] = {"call": round(end, 2), "me": round(my_end, 2), "clock": round(closed - started, 2)}
 
-    # The user's side, and the two together.
-    if abs(end - my_end) > APART_S:
-        wrong.append(f"one file is {abs(end - my_end):.2f} s longer than the other")
-    for a, b in lost.stretches(my_rate, my_samples, lost.SILENT_S):
-        if a > 0 or b > lost.START_S:
-            wrong.append(f"the user's side has nothing {lost.said(a, b)} (a dictation leaves that too)")
+    if len(samples) == len(my_samples):
+        # Only a cut makes them equal to the sample.
+        why.append("both files were cut at one place: the meeting ended by itself, not by Stop")
+    else:
+        if abs(end - my_end - LEAD_S) > APART_S:
+            wrong.append(f"the user's file is {end - my_end:.2f} s shorter than the call's, not {LEAD_S}")
+        if not -lost.SAME_S <= closed - started - end <= CLOSING_S:
+            wrong.append(f"the call's file has {end:.1f} s, and {closed - started:.1f} went by")
+    user_side(my_samples, found)
 
     # HyperMe's log.
     swaps = []
     try:
-        found["lines"] = lines_of(app_log, started, started + end)
+        found["lines"] = lines_of(app_log, started, closed)
         swaps, _ = lost.swaps_of(app_log, started - app_clock, started - app_clock + end)
     except NotMeasured as e:
         why.append(str(e))
@@ -132,60 +294,92 @@ def judge(them, me, started, tone_log, app_log, clock, app_clock, hz, minutes):
     except NotMeasured as e:
         why.append(str(e))
         return found
-    out = lost.holes(rate, samples)
+    out = lost.holes(RATE, samples)
     first = out[0][1] if out and out[0][0] == 0 else 0.0
     last = min(end, tone.made[-1][0])
-    found["heard"] = {"from": round(first, 2), "to": round(last, 2), "tone_missed": round(tone.missed(first, last), 3)}
+    found["heard"] = {"from": round(first, 2), "to": round(last, 2)}
+    if tone.made[0][0] > 0:
+        why.append("the tone began after the recording")
+    elif first > lost.START_S:
+        call.append(f"the call's sound begins only after {first:.1f} s")
     if first >= last:
-        call.append("the tone was never heard: is the Mac's sound allowed?")
         return found
     if last - first < minutes * 60:
         why.append(f"only {(last - first) / 60:.1f} minutes with the tone, not {minutes:g}")
-    big = [(a, b) for a, b in out if a > 0 and a < last and b - a > MOST_S]
-    small = [(a, b) for a, b in out if a > 0 and b <= last and b - a <= MOST_S]
-    for a, b in big:
-        swap = lost.beside(swaps, a, b)
-        if tone.missed(a, b) >= (b - a) / 2:
+    out = [(a, min(b, last)) for a, b in out if a > 0 and a < last]
+    seen = judged(samples, tone, first, last, out, found)
+    found["other_sound"] = round(found["other_sound"], 1)
+    if seen is None:
+        call.append("the tone is not there")
+        return found
+    away, hidden, sure = seen
+
+    # Each loss: from, to, and what was cut out there besides, by the pitch before and after it.
+    losses = [[a, b, 0.0] for a, b in joined(out + away)]
+    for (t, was), (u, now) in zip(sure, sure[1:]):
+        cut = now - was
+        if cut > STEP_S:
+            inside = [x for x in losses if x[0] < u and x[1] > t]
+            if inside:
+                max(inside, key=lambda x: x[1] - x[0])[2] += cut
+            else:
+                losses.append([t, t, cut])
+    losses.sort()
+    repaired = 0.0
+    for a, b, cut in losses:
+        size = b - a + cut
+        swap = lost.beside(swaps, a, b) if size > MOST_S and b > a else None
+        if size <= MOST_S:
+            continue
+        if b > a and tone.missed(a, b) >= (b - a) / 2:
             why.append(f"the tone's own program stood still {lost.said(a, b)}")
-        elif b >= last:
+        elif b > a and b >= last - 1e-6:
             call.append(f"the call's sound never came back after {a:.2f} s")
-        elif swap and b - a <= lost.BACK_S:
+        elif swap and b - a <= lost.BACK_S and cut <= MOST_S:
             found["repaired"].append((round(a, 3), round(b, 3)))
+            repaired += size
         elif swap:
-            call.append(f"the call's sound was away {lost.said(a, b)}, over {lost.BACK_S} s, though HyperMe opened its recording again")
+            call.append(f"{size:.2f} s of the call are missing at {a:.2f} s, over {lost.BACK_S} s or cut out, though HyperMe opened its recording again")
+        elif cut > b - a:
+            call.append(f"{cut:.2f} s were cut out of the call after {a:.2f} s")
         else:
             call.append(f"the call's sound is missing {lost.said(a, b)}, and HyperMe did not open its recording again")
     for ms, at, _ in swaps:
         if first < at < last:
             call.append(f"HyperMe opened its recording again at {at:.2f} s, where its file lost nothing")
 
-    # Cuts with no zeros, and other sounds, in which such a cut cannot be seen.
-    def away(a, b):
-        return all(b <= x - lost.PIECE_S or a >= y + lost.PIECE_S for x, y in out)
+    # The call's file against the clock.
+    if sure:
+        # Where the file keeps the clock's time and not the tone's, a tone that is faster is higher too, and that is no
+        # shift. Which of the two it is does not show, so the reading that agrees best with itself counts.
+        def against(fast):
+            some = [(at, at - tone.late + e - tone.own(at) - fast * tone.pitch(at) / tone.rise)
+                    for at, e in sure if tone.missed(at - 1, at + 1) < 0.05]
+            middle = statistics.median(s for _, s in some) if some else 0
+            return max((abs(s - middle) for _, s in some), default=0), middle, some
 
-    clipped = array.array("h", (max(-CLIP, min(CLIP, s)) for s in samples))
-    seen = [c for c in lost.cuts(rate, clipped, hz, first, last) if away(c[0], c[1])]
-    bare = sum(1 for c in seen if c[3])
-    other = sum(b - a for a, b, _, alone in seen if not alone)
-    silent = 0.0
-    for at, piece in lost.pieces(rate, samples, out, first, last):
-        db, strange = lost.level(piece, rate, hz)
-        if db >= lost.FLOOR_DB:
-            continue
-        if strange:
-            other += lost.PIECE_S
-        else:
-            silent = silent or at
-    if silent:
-        call.append(f"the tone is not there at {silent:.2f} s")
-    most = sum(b - a for a, b in small) + bare * lost.SLACK_S
-    share = most / (last - first)
-    found["small"] = {"count": len(small) + bare, "at_most_ms": round(most * 1000, 1), "percent": round(share * 100, 3)}
-    found["other_sound"] = round(other, 1)
+        _, middle, steps = min(against(0), against(tone.fast), key=lambda x: x[0] + abs(x[1]))
+        found["against_the_clock"] = round(-middle, 3)
+        if abs(middle) > lost.SAME_S:
+            wrong.append(f"the call's file is {abs(middle):.2f} s off the clock")
+        off = next((s for s in steps if abs(s[1] - middle) > MOVED_S), None)
+        if off:
+            wrong.append(f"the call's sound is {abs(off[1] - middle):.2f} s out of its place at {off[0]:.0f} s")
+    if len(sure) * READING * lost.PIECE_S < 0.9 * (last - first - sum(b - a for a, b, _ in losses)):
+        why.append("the pitch could not be read for a tenth of the time")
+
+    # Everything that is missing, or may be.
+    hiding = joined(hidden)
+    unknown = sum(b - a for a, b in hiding)
+    if any(b - a > MOST_S for a, b in hiding):
+        why.append(f"another sound hid the tone for {unknown:.1f} s")
+    small = [b - a + cut for a, b, cut in losses if b - a + cut <= MOST_S]
+    total = sum(b - a + cut for a, b, cut in losses) + unknown
+    share = total / (last - first)
+    found["small"] = {"count": len(small), "ms": round(sum(small) * 1000, 1)}
+    found["missing"] = {"seconds": round(total, 3), "of_it_repaired": round(repaired, 3), "percent": round(share * 100, 3)}
     if share > lost.MOST_SHARE:
-        why.append("breaks of up to 100 ms take over 1 % of the time")
-    if other > lost.MOST_SHARE * (last - first):
-        why.append(f"the Mac played another sound for {other:.0f} s")
+        why.append("over 1 % of the call's time is missing in all")
     return found
 
 
@@ -198,11 +392,11 @@ def told(found):
     return ("REPAIRED" if found["repaired"] else "WHOLE"), 0
 
 
-def main(meetings, begin, end, tone_log, app_log, hz, minutes):
+def main(meetings, begin, end, tone_log, app_log, minutes):
     folder, started = find(meetings, float(begin), float(end))
     clocks = [time.time() - time.clock_gettime(c) for c in (time.CLOCK_UPTIME_RAW, time.CLOCK_MONOTONIC_RAW)]
     files = [os.path.join(folder, name) for name in ("them.wav", "me.wav")]
-    found = judge(*files, started, tone_log, app_log, *clocks, int(hz), float(minutes))
+    found = judge(*files, started, os.stat(files[0]).st_mtime, tone_log, app_log, *clocks, float(minutes))
     verdict, code = told(found)
     print(json.dumps({"verdict": verdict, "meeting": os.path.basename(folder), **found}))
     return code
