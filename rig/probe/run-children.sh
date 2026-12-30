@@ -24,6 +24,8 @@ here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=rig/probe/guard.sh
 . "$here/guard.sh" || exit 2
 rig_hosted_guard run-children.sh
+# shellcheck source=rig/probe/grant.sh
+. "$here/grant.sh"
 # shellcheck source=rig/probe/children-verdict.sh
 . "$here/children-verdict.sh"
 # shellcheck source=rig/probe/marked.sh
@@ -82,12 +84,8 @@ SwitchAudioSource -t input -s "BlackHole 2ch"
 SwitchAudioSource -t output -s "BlackHole 2ch"
 
 echo "== the permissions, for the one bundle"
-now=$(date +%s)
-for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
-  for service in Accessibility PostEvent ListenEvent ScreenCapture Microphone; do
-    sudo sqlite3 "$db" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) values ('kTCCService$service', 'org.hyperme.rig.granted', 0, 2, 4, 1, 'UNUSED', 0, $now);"
-  done
-done
+# One for each thing the cases try, so that none of them is refused to the app itself: post, ax, tap, mic.
+grant org.hyperme.rig.granted PostEvent Accessibility ListenEvent Microphone
 sudo killall tccd || true
 sleep 2
 set +e

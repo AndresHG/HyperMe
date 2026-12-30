@@ -292,12 +292,13 @@ start_installed() {
   done
   [ -n "$pid" ] && driver_up
 }
-# allow_installed: stops the copy of the test before and gives the installed app the microphone and
-# the keys, without which it wires no dictation: opened by launchd, it has none of the shell's.
+# allow_installed: stops the copy of the test before and gives the installed app the microphone, which the
+# dictation of the restart records, and listening to keys, without which it wires no dictation (runtime.rs,
+# wire): opened by launchd, it has none of the shell's. It pastes nothing, so it gets nothing else.
 # shellcheck disable=SC2329
 allow_installed() {
   stop
-  grant "$(defaults read "$INSTALLED/Contents/Info" CFBundleIdentifier)" > "$work/grant.txt"
+  grant "$(defaults read "$INSTALLED/Contents/Info" CFBundleIdentifier)" Microphone ListenEvent > "$work/grant.txt"
   # The permission daemon reads its rows again when launchd starts it again.
   sudo killall tccd 2> /dev/null
   sleep 2
