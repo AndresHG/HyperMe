@@ -1552,6 +1552,23 @@ async fn a_new_reminder_with_any_doubt_adds_a_to_do() {
     assert!(
         matches!(two.await.unwrap().questions.as_slice(), [Question::WhichTask { candidates, .. }] if candidates.len() == 2)
     );
+    // One that is it, and one that may be: asked too.
+    for title in ["Write the report", "Send reports to Ana"] {
+        add(&store, title).await;
+    }
+    let args = new_reminder("the report", "at 5");
+    let either = plan_at(
+        &store,
+        "remind me of the report at 5",
+        "add_tasks",
+        args,
+        TWO,
+        &[],
+    )
+    .await;
+    assert!(
+        matches!(either.unwrap().questions.as_slice(), [Question::WhichTask { candidates, .. }] if candidates.len() == 2)
+    );
     // More than the card can list: added, so that nothing is lost.
     for title in ["Print the budget", "Check the budget"] {
         add(&store, title).await;

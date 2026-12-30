@@ -629,7 +629,7 @@ const OF: [&str; 11] = [
 ];
 
 /// What may be left of "remind me of the budget at 5" besides the to-do and the time.
-const COURTESY: [&str; 9] = [
+const COURTESY: [&str; 8] = [
     "please", "por", "favor", "can", "could", "you", "puedes", "hyper",
 ];
 
