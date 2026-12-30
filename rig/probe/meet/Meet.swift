@@ -634,11 +634,15 @@ case "hold":
         var a = address(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput), size: UInt32 = 0
         return AudioObjectGetPropertyDataSize(id, &a, 0, nil, &size) == noErr ? Int(size) / MemoryLayout<AudioObjectID>.size : 0
     }
+    // The output that `tapDevice` builds on, as HyperMe does: the one for alerts. It need not be the one that plays, and
+    // a device with no input of its own gives the tap alone (run 52851806990 counted against the wrong one).
+    let under = inputs(defaultDevice(kAudioHardwarePropertyDefaultSystemOutputDevice))
     for one in held.dropFirst() {
         let (tap, both, _) = tapDevice(skip: skip, asHyperMe: true)
         // A device just made may list its streams late, and the last has to be the tap's.
-        for _ in 0..<20 where inputs(both) <= inputs(output) { try await Task.sleep(for: .milliseconds(25)) }
-        guard inputs(both) > inputs(output) else { emit("error", ["at": "the tap's device does not list the tap"]); exit(3) }
+        for _ in 0..<80 where inputs(both) <= under { try await Task.sleep(for: .milliseconds(25)) }
+        emit("tap_listed", ["side": one.name, "streams": inputs(both), "under": under])
+        guard inputs(both) > under else { emit("error", ["at": "the tap's device does not list the tap"]); exit(3) }
         one.start(on: both, tap: tap)
     }
     try await Task.sleep(for: .seconds(1))

@@ -2960,6 +2960,7 @@ held_all_along() {
   [ "$order" = 'live_hold live_yes;== false and .meeting == nulllive_heldcandidate.pywhose.py' ] \
     && ! grep -qE 'live_(beside|ear|listen|call_on|dictate|freeze)' <<< "$body" \
     && grep -qF 'if [ -n "${began:-}" ] && live_yes; then' <<< "$body" \
+    && grep -qF 'let under = inputs(defaultDevice(kAudioHardwarePropertyDefaultSystemOutputDevice))' "$swift" \
     && [ "$(grep -c 'asHyperMe: true' "$swift")" = 1 ] && grep -qF '["played", "tap-a", "tap-b"].map { Held(' "$swift" \
     && ! sed -n '/^    func take(_ list/,/^    func start/p' "$swift" | grep -qE 'emit|write|[.]lock|allocate|print'
 }
