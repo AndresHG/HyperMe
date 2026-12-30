@@ -42,7 +42,8 @@ on:
       - "spikes/quickpanel-child/**"
       - "scripts/rig-live.sh"
       - "rig/fixture/**"
-      # #1364: rig/fixture/test-window-list.sh compiles its merge of the window server's two lists.
+      # #1364: rig/fixture/test-window-list.sh compiles its merge of the window server's two lists,
+      # and rig/fixture/test-exact-wait.sh the frame sampler's wait.
       - "scripts/rig-windows.swift"
       - "scripts/release-symbols.sh"
       - "scripts/rig-ledger.sh"

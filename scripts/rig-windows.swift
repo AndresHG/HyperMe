@@ -47,6 +47,7 @@
 //       x y w h, `-` for a window not on screen. Last, its own cost, which the record states:
 //       `# cost samples=N seconds=S cpu_ms=C per_second_ms=P` (processor time of this process
 //       per second sampled), also printed. scripts/rig-live-lib.sh's drag_verdict reads OUT.
+//       Each sample waits for its tick exactly (waitUntil, #1364), and that cost includes the wait.
 //       NAME samples that window of the app in the quick panel's place (spec 1364 AC-9: "Dictation
 //       pill"). Compile it (`swiftc -O`) for this: run as a script, its first samples wait on the compiler.
 import AppKit
@@ -246,6 +247,26 @@ func find(_ pid: Int, _ name: String) -> (hyper: CGWindowID?, panel: CGWindowID?
     return (hyper, panel)
 }
 
+// EXACT-WAIT begin
+/// Returns at `tick`. macOS may fire a timer late to fire it with others: for a process it holds to
+/// its slowest usual tier by four times the wait (xnu, osfmk/arm/arm_timer.c, latency_qos_scale),
+/// and a thread is held to its process's tier (osfmk/kern/thread_policy.c). #1364: usleep(8 ms) woke
+/// after up to 40 on the hosted Mac. So each sleep is a fifth of what is left: four times late, it
+/// still ends at the tick. The last quarter of a millisecond is spun.
+func waitUntil(_ tick: UInt64, now: () -> UInt64, sleep: (UInt64) -> Void) {
+    while true {
+        let at = now()
+        if at >= tick { return }
+        if tick - at > 250_000 { sleep((tick - at) / 5) }
+    }
+}
+
+/// The first tick after `now`, counted from the `last` one: a late sample skips the ticks it missed.
+func tickAfter(_ last: UInt64, period: UInt64, now: UInt64) -> UInt64 {
+    now < last + period ? last + period : last + ((now - last) / period + 1) * period
+}
+// EXACT-WAIT end
+
 func cpuMs() -> Double {
     var usage = rusage()
     getrusage(RUSAGE_SELF, &usage)
@@ -270,6 +291,12 @@ func frames(pid: Int, seconds: Double, out: String, name: String) {
         return String(format: "%.1f\t%.1f\t%.1f\t%.1f", r.minX, r.minY, r.width, r.height)
     }
     let period: UInt64 = 1_000_000_000 / 60
+    // Said to macOS as well: these samples are for timing (waitUntil).
+    let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "timed samples")
+    defer { ProcessInfo.processInfo.endActivity(activity) }
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
+    var timebase = mach_timebase_info_data_t()
+    mach_timebase_info(&timebase)
     let start = DispatchTime.now().uptimeNanoseconds
     put("# clock \(Int64(Date().timeIntervalSince1970 * 1000))")
     let cpuStart = cpuMs()
@@ -281,8 +308,9 @@ func frames(pid: Int, seconds: Double, out: String, name: String) {
     var samples = 0
     var next = start
     while next - start < UInt64(seconds * 1e9) {
-        let now = DispatchTime.now().uptimeNanoseconds
-        if now < next { usleep(UInt32((next - now) / 1000)) }
+        waitUntil(next, now: { DispatchTime.now().uptimeNanoseconds }, sleep: { ns in
+            _ = mach_wait_until(mach_absolute_time() + ns * UInt64(timebase.denom) / UInt64(timebase.numer))
+        })
         if ids.hyper == nil || ids.panel == nil,
            DispatchTime.now().uptimeNanoseconds - looked >= lookEvery {
             ids = find(pid, name)
@@ -300,7 +328,7 @@ func frames(pid: Int, seconds: Double, out: String, name: String) {
         samples += 1
         // A late sample skips the ticks it missed rather than taking them back to back: a burst
         // records the same frame several times and hides the gap.
-        next = max(next + period, DispatchTime.now().uptimeNanoseconds)
+        next = tickAfter(next, period: period, now: DispatchTime.now().uptimeNanoseconds)
     }
     let wall = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
     let cpu = cpuMs() - cpuStart

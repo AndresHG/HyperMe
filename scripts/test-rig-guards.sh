@@ -151,6 +151,13 @@ else
   not_ok "#1364: a window that comes or goes as the list is read gets no place in its order ($(head -c 200 "$scratch/list.out"))"
 fi
 
+# #1364: how the frame sampler waits for its tick, with a made-up clock and a made-up late timer.
+if bash "$root/rig/fixture/test-exact-wait.sh" > "$scratch/exact.out" 2>&1; then
+  ok "#1364: the frame sampler wakes at its tick though the timer is late, and skips the ticks it missed"
+else
+  not_ok "#1364: the frame sampler wakes at its tick though the timer is late, and skips the ticks it missed ($(head -c 200 "$scratch/exact.out"))"
+fi
+
 # Spec 1049, slice 0: the quick panel spike's job script (it starts a rig build and runs the
 # gesture helper), the spike (it posts a drag and keys) and its idle programs (they open a window).
 # Called with no arguments, and the spike with none either: past a broken guard each stops at its
