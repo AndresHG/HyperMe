@@ -11,8 +11,10 @@ A stretch is one that candidate.py calls missing, over MOST_MS. For each recordi
 slices of 10 ms: exact zeros, the tone, the tone cut in the middle or at another level, another sound and which; how
 much was cut out; and for the three, the breaks, the blocks with no samples and those stamped back in time.
 
-A recording has the hole when it lost half of what HyperMe lost there, or more; it is whole with 5 % of the stretch or
-30 ms lost at most; between the two it is `partly`. One of system sound that went to exact zeros for DEAD_S has died: it
+A recording has the hole when it lost all of what HyperMe lost there but 5 % of the stretch or 30 ms (`few`); it is
+whole with no more than that lost; between the two it is `partly`. A hole up to 150 ms away is the same hole: the files
+are not in step to the last sample. What HyperMe lost and every living recording of system sound has, over 100 ms, is
+only HyperMe's, also when it is the end of a hole that all of them have. One of system sound that went to exact zeros for DEAD_S has died: it
 counts for that stretch and for none after it, whatever it gives then (HyperMe opening its own may bring it back).
 Prints lines to read; OUT.json has every number and run. Only numbers leave the files. Exit status 0 when it could
 compare, 3 when not, 2 when something cannot be read.
@@ -34,6 +36,8 @@ import lost  # noqa: E402
 RATE, MOST_S = candidate.RATE, candidate.MOST_S
 SLICE = RATE // 100
 DEAD_S = 0.5
+# In slices: how far from HyperMe's hole the same one may be in another file.
+STEP = 15
 TAPS = ("tap-a", "tap-b")
 MACHINE, MACOS, ONE, OURS = "THE MACHINE", "MACOS", "MACOS, IN ONE RECORDING AND NOT IN ANOTHER", "ONLY HYPERME"
 EITHER, MIXED, NOBODY, READER = "THE MACHINE OR MACOS", "MIXED", "NO WITNESS", "THE READER"
@@ -43,12 +47,14 @@ MEANS = {
     ONE: "it was played, and one of the listener's two recordings lost it: macOS does this without HyperMe",
     OURS: "every living recording of the listener has it",
     EITHER: "the listener's recordings lost it too, and nothing says whether it was played",
-    MIXED: "a witness lost a part of it: to be read by hand",
+    MIXED: "a witness lost a part of it",
     READER: "nothing is lost: by slices of 10 ms the tone is there",
     NOBODY: "no living recording of system sound beside HyperMe's",
 }
 KINDS = {"z": "exact zeros", "n": "no blocks came", "t": "the tone", "v": "the tone and the voice",
          "c": "the tone, cut in the middle", "l": "the tone at another level", "q": "nearly silent", "o": "another sound"}
+# How much of a slice is lost.
+GONE = collections.defaultdict(lambda: 1.0, t=0.0, v=0.0, c=0.5)
 
 
 def less(spans, gaps):
@@ -224,8 +230,35 @@ def witness(name, folder, log, begun, end, tone, voice):
     return one
 
 
-def state(one, a, b, lost_there):
-    """What a recording of the listener's says of the stretch: holed, whole, partly, or why it says nothing."""
+def few(a, b):
+    return max(0.03, 0.05 * (b - a))
+
+
+class Beside:
+    """What `one` has and lost of what `mine` lost from `a` to `b`, at the step between the two that fits best."""
+
+    def __init__(self, mine, one, a, b):
+        self.i = int(a * 100 + 1e-6)
+        gone = [GONE[k] for k in mine.kinds[self.i:max(math.ceil(b * 100 - 1e-6), self.i + 1)]]
+        best = None
+        for step in sorted(range(-STEP, STEP + 1), key=abs):
+            at = range(self.i + step, self.i + step + len(gone))
+            theirs = [GONE[one.kinds[k]] if 0 <= k < len(one.kinds) else 0.0 for k in at]
+            has = sum(max(x - y, 0) for x, y in zip(gone, theirs))
+            if best is None or has < best - 1e-6:
+                best, self.gone, self.theirs = has, gone, theirs
+        lost_too = sum(max(y - x, 0) for x, y in zip(gone, self.theirs)) / 100
+        # Time cut out is in no slice.
+        cuts = [max(x.cut(a, b) or 0, 0) for x in (mine, one)]
+        self.cut = cuts[0] - cuts[1]
+        self.has_s = best / 100 + max(self.cut - lost_too, 0) if self.cut > 0 else max(best / 100 + self.cut, 0)
+        self.lost_s = sum(self.theirs) / 100 + cuts[1]
+        whole, holed = self.lost_s <= few(a, b), self.has_s <= few(a, b)
+        self.says = "partly" if whole == holed else "whole" if whole else "holed"
+
+
+def state(one, mine, a, b):
+    """What a recording of the listener's says of a stretch that `mine` lost: a Beside, or why it says nothing."""
     if isinstance(one, str):
         return one
     if not one.usual:
@@ -236,20 +269,15 @@ def state(one, a, b, lost_there):
         return f"it had died at {one.dead:.2f} s"
     if one.failed is not None and one.failed < b:
         return f"HyperMe heard what this one did not at {one.failed:.2f} s"
-    return beside(one, a, b, lost_there)
+    return Beside(mine, one, a, b)
 
 
-def few(a, b):
-    return max(0.03, 0.05 * (b - a))
-
-
-def beside(one, a, b, lost_there):
-    here = one.inside(a, b)["lost_s"]
-    return "whole" if here <= few(a, b) else "holed" if here >= lost_there / 2 else "partly"
+def word(x):
+    return x.says if isinstance(x, Beside) else x
 
 
 def whose(played, taps):
-    if played == "holed" and "whole" in taps:
+    if played == "holed" and ("whole" in taps or "partly" in taps):
         # What a recording of system sound has was played.
         played = "a recording of system sound heard it, so this one had failed"
     if played == "holed":
@@ -261,6 +289,24 @@ def whose(played, taps):
     if "holed" in taps:
         return MACOS if played == "whole" else EITHER
     return OURS if "whole" in taps else NOBODY
+
+
+def only_ours(a, b, taps):
+    """The pieces, over MOST_S, that every living recording of system sound has and HyperMe lost, as from, to, seconds."""
+    if not taps:
+        return []
+    if all(t.says == "whole" for t in taps):
+        return [(a, b, min(t.has_s for t in taps))]
+    first, gone = taps[0].i, taps[0].gone
+    has = [max(x - max(y), 0) for x, y in zip(gone, zip(*(t.theirs for t in taps)))]
+    found = []
+    for p, q in candidate.joined([(k / 100, (k + 1) / 100) for k, x in enumerate(has) if x]):
+        i, j = round(p * 100), round(q * 100)
+        # Sound that a tap's file is short of is no sound that it has.
+        seconds = sum(has[i:j]) / 100 + min(0, *(t.cut for t in taps))
+        if seconds > MOST_S and all(sum(t.theirs[i:j]) / 100 <= few(p, q) for t in taps):
+            found.append((first / 100 + p, first / 100 + q, seconds))
+    return found
 
 
 def compare(them, me, started, tone_log, app_log, clock, app_clock, folder, log, voice):
@@ -297,17 +343,22 @@ def compare(them, me, started, tone_log, app_log, clock, app_clock, folder, log,
     if not isinstance(others["played"], str):
         played = others["played"]
         # A sound that HyperMe has for most of a hole of `played` was played: from there on that one is no witness.
-        played.failed = next((a for a, b in played.lost if ours.usual and ours.inside(a, b)["lost_s"] < played.inside(a, b)["lost_s"] / 2), None)
+        played.failed = next((a for a, b in played.lost if ours.usual and Beside(played, ours, a, b).has_s > max(few(a, b), played.inside(a, b)["lost_s"] / 2)), None)
     for a, b in ours.lost:
         inside = {"hyperme": ours.inside(a, b)}
-        says = {}
+        beside = {name: state(one, ours, a, b) for name, one in others.items()}
+        says = {name: word(x) for name, x in beside.items()}
         for name, one in others.items():
-            says[name] = state(one, a, b, inside["hyperme"]["lost_s"])
             if not isinstance(one, str) and one.usual:
                 inside[name] = one.inside(a, b)
         by = whose(says["played"], [says[t] for t in TAPS]) if inside["hyperme"]["lost_s"] > few(a, b) else READER
+        taps = {t: beside[t] for t in TAPS if isinstance(beside[t], Beside)}
         found["stretches"].append({
-            "from": round(a, 2), "to": round(b, 2), "whose": by, "says": says, "inside": inside,
+            "from": round(a, 2), "to": round(b, 2), "whose": by, "says": says, "inside": inside, "few_s": round(few(a, b), 3),
+            "taps_have_s": {t: round(x.has_s, 3) for t, x in taps.items()},
+            "only_hyperme": [{"from": round(p, 2), "to": round(q, 2), "seconds": round(x, 3), "taps": len(taps),
+                              "played": word(state(others["played"], ours, p, q))}
+                             for p, q, x in (only_ours(a, b, list(taps.values())) if by != READER or inside["hyperme"]["lost_s"] > MOST_S else [])],
             "opened_again": [{"break_ms": ms, "break_at": round(at, 2), "opened_at": round(to, 2)} for ms, at, to in swaps if a - 1 <= to <= b + 1],
             "microphone_warnings": sorted({g for g in glitches if a - 0.5 <= g <= b + 0.5}),
             "user_side_zeros_ms": round(sum(min(y, b) - max(x, a) for x, y in mine if y > a and x < b) * 1000, 1),
@@ -320,9 +371,8 @@ def compare(them, me, started, tone_log, app_log, clock, app_clock, folder, log,
         for a, b in one.lost:
             if name in TAPS and one.dead is not None and a > one.dead + lost.SAME_S:
                 break
-            size = one.inside(a, b)["lost_s"]
-            rest = {n: state(o, a, b, size) for n, o in others.items() if n != name}
-            rest["hyperme"] = beside(ours, a, b, size) if ours.usual else "it never heard the tone"
+            rest = {n: word(state(o, one, a, b)) for n, o in others.items() if n != name}
+            rest["hyperme"] = word(state(ours, one, a, b))
             found["alone"].append({"in": name, "from": round(a, 2), "to": round(b, 2), "says": rest, "inside": one.inside(a, b)})
     found["answer"] = answer(found)
     return found
@@ -335,12 +385,15 @@ def answer(found):
         by[s["whose"]].append(s["to"] - s["from"])
     lines = [f"{who}: {len(long)} stretches, {sum(long):.1f} s: {MEANS[who]}" for who, long in by.items()]
     differ = [x for x in found["alone"] if x["in"] in TAPS and "whole" in [x["says"].get(t) for t in TAPS]]
-    if by[OURS]:
-        lines.append("ONLY HYPERME HAS A HOLE: HyperMe's fault, and 0.4 stops until it is fixed")
+    ours = [x for s in found["stretches"] for x in s["only_hyperme"]]
+    more = [s for s in found["stretches"] if max(s["taps_have_s"].values(), default=0) > s["few_s"]]
+    if ours or by[OURS]:
+        lines.append(f"ONLY HYPERME HAS A HOLE, {sum(x['seconds'] for x in ours):.2f} s in all: HyperMe's fault, and 0.4 stops until it is fixed")
     elif not found["stretches"]:
         lines.append("NOT REPRODUCED: HyperMe lost nothing over 100 ms, so this run says nothing of who lost it before")
-    elif by[MIXED] or by[NOBODY]:
-        lines.append("NOT ANSWERED FOR ALL: see the stretches that are MIXED or have NO WITNESS; the others are not HyperMe's")
+    elif by[MIXED] or by[NOBODY] or more:
+        lines.append(f"NOT ANSWERED FOR ALL: {len(by[MIXED])} stretches are MIXED, {len(by[NOBODY])} have NO WITNESS, and in {len(more)} a living "
+                     "recording of system sound has what HyperMe lacks: to be read by hand")
     else:
         lines.append("NOT HYPERME'S: in every stretch a recording that is not HyperMe's lost it too")
     if differ:
@@ -348,14 +401,17 @@ def answer(found):
                      f"{sum(x['to'] - x['from'] for x in differ):.1f} s: macOS spoils one recording by itself, with no HyperMe in it")
     elif all(isinstance(found["heard"].get(t), dict) for t in TAPS):
         lines.append("THE CONTROL: the listener's two recordings never differed while both lived")
-    return lines
+    # The rig cuts a line at 400 characters.
+    said = [f"{x['from']:.2f}-{x['to']:.2f} s: {x['taps']} taps{' + played' if x['played'] == 'whole' else ''}" for x in ours]
+    return lines + ["LIVING WITNESSES OF WHAT ONLY HYPERME LOST: " + "; ".join(said[i:i + 9]) for i in range(0, len(said), 9)]
 
 
 def told(found):
     for name, one in found["heard"].items():
         yield f"{name}: {one if isinstance(one, str) else json.dumps(one)}"
     for s in found["stretches"]:
-        yield f"{s['from']:.2f}-{s['to']:.2f} s: {s['whose']}"
+        ours = "".join(f"; ONLY HYPERME {x['from']:.2f}-{x['to']:.2f} s, {x['seconds']:.2f} s" for x in s["only_hyperme"])
+        yield f"{s['from']:.2f}-{s['to']:.2f} s: {s['whose']}; seconds that a living tap has and HyperMe lacks: {json.dumps(s['taps_have_s'])}{ours}"
         yield "  " + "; ".join(f"{n} {x}" for n, x in s["says"].items())
         for name, x in s["inside"].items():
             z = x["zeros"]

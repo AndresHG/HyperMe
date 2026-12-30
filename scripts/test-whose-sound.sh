@@ -87,10 +87,10 @@ def made(change=None, swaps=(), **what):
     return whose.compare(f"{d}/hyperme.wav", f"{d}/me.wav", 1000.0, f"{d}/tone.jsonl", f"{d}/warnings.log", 900.0, -6100.0, d, f"{d}/held.jsonl", VOICE)
 
 
-def ok(name, yes, said=""):
+def ok(name, yes, why=""):
     global failed
     failed += not yes
-    print(("ok " if yes else "not ok ") + name + ("" if yes else f" ({str(said)[:900]})"), flush=True)
+    print(("ok " if yes else "not ok ") + name + ("" if yes else f" ({str(why)[:900]})"), flush=True)
 
 
 def by(found): return [s["whose"] for s in found["stretches"]]
@@ -118,7 +118,26 @@ ok("  told as dead, never as whole", "had died at 5.0" in found["stretches"][0][
 case("nor when it came back", [whose.OURS], lambda f: "had died" in f["stretches"][0]["says"]["tap-a"], hyperme=[("zeros", 20, 22)], tap_a=[("zeros", 5, 7)])
 case("both dead: no witness", [whose.NOBODY], says("NOT ANSWERED"), hyperme=[("zeros", 20, 22)], tap_a=[("zeros", 5, 31)], tap_b=[("zeros", 6, 31)])
 case("the stretch in which they die counts", [whose.MACOS], hyperme=HOLE, tap_a=[("zeros", 9.99, 31)], tap_b=[("zeros", 10.1, 31)])
-case("a part of it is mixed, not HyperMe's", [whose.MIXED], says("NOT ANSWERED"), hyperme=HOLE, tap_a=[("zeros", 10, 10.4)], tap_b=[("zeros", 10, 10.4)])
+def said(f): return [x for s in f["stretches"] for x in s["only_hyperme"]]
+RIDDLED = [("riddled", 10, 13)]
+case("a witness that lost over half of it, all along, is mixed: nobody's", [whose.MIXED], lambda f: says("NOT ANSWERED")(f) and not said(f), hyperme=HOLE, tap_a=RIDDLED, tap_b=RIDDLED)
+# HyperMe comes back late, or the taps lose only the beginning: what they kept is HyperMe's own loss.
+def late(seconds, taps): return lambda f: says("0.4 stops")(f) and not says("NOT HYPERME'S")(f) and len(said(f)) == 1 and abs(said(f)[0]["seconds"] - seconds) < .04 and said(f)[0]["taps"] == taps
+found = case("what both kept of a hole that began in all is only HyperMe's", [whose.MIXED], late(4.8, 2), hyperme=[("zeros", 10, 20)], tap_a=[("zeros", 10, 15.2)], tap_b=[("zeros", 10, 15.2)])
+ok("  with the seconds that a tap has and HyperMe lacks", all(abs(x - 4.8) < .04 for x in found["stretches"][0]["taps_have_s"].values()), found["stretches"][0]["taps_have_s"])
+ok("  and the last line says how many living witnesses it had", "15.20-20.00 s: 2 taps + played" in found["answer"][-1], found["answer"])
+case("a hole of `played` that both taps heard for the most part is not the machine's", [whose.MIXED], late(2.55, 2), hyperme=HOLE, played=HOLE, tap_a=[("zeros", 10, 10.45)], tap_b=[("zeros", 10, 10.45)])
+case("the same with one of them dead has one witness", [whose.MIXED], late(4.8, 1), hyperme=[("zeros", 10, 20)], tap_a=[("zeros", 4, 31)], tap_b=[("zeros", 10, 15.2)])
+case("with HyperMe back 200 ms late in 10 s", [whose.MACOS], late(.2, 2), hyperme=[("zeros", 10, 20)], tap_a=[("zeros", 10, 19.8)], tap_b=[("zeros", 10, 19.8)])
+case("when one tap has all of it and the other nothing, it is not said that it is not HyperMe's", [whose.ONE], lambda f: not says("NOT HYPERME'S")(f) and says("NOT ANSWERED")(f), hyperme=HOLE, tap_a=HOLE)
+# The files are not in step to the last 100 ms, and a hole beside a hole is the same one.
+for ms in (30, 60, 80, 100, 120):
+    for sign in (1, -1):
+        MOVED = [("zeros", 10 + sign * ms / 1000, 10.12 + sign * ms / 1000)]
+        case(f"the same hole of 120 ms, {sign * ms} ms away, is macOS's", [whose.MACOS], lambda f: says("NOT HYPERME'S")(f) and says("never differed")(f), hyperme=[("zeros", 10, 10.12)], tap_a=MOVED, tap_b=MOVED)
+        case("  and in all the machine's, which stays a witness", [whose.MACHINE, whose.MACHINE], hyperme=[("zeros", 10, 10.12), ("zeros", 20, 21)], played=MOVED + [("zeros", 20, 21)], tap_a=MOVED + [("zeros", 20, 21)], tap_b=MOVED + [("zeros", 20, 21)])
+case("one of 120 ms that only HyperMe has is still found", [whose.OURS], late(.12, 2), hyperme=[("zeros", 10, 10.12)])
+case("also with a hole of the others 300 ms away", [whose.OURS], late(.12, 2), hyperme=[("zeros", 10, 10.12)], tap_a=[("zeros", 10.42, 10.54)], tap_b=[("zeros", 10.42, 10.54)])
 found = case("with `played` dead, what a recording heard was played", [whose.OURS], hyperme=HOLE, played=[("zeros", 9, 31)])
 ok("  and it is no witness", "HyperMe heard" in found["stretches"][0]["says"]["played"], found["stretches"][0]["says"])
 case("a break of 17 ms in all does not hide who lost the rest", [whose.OURS], lambda f: [b["what"] for b in f["stretches"][0]["inside"]["tap-a"]["blocks"]] == ["break"],
