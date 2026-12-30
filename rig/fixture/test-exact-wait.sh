@@ -12,6 +12,13 @@ sed -n '/^\/\/ EXACT-WAIT begin$/,/^\/\/ EXACT-WAIT end$/p' "${1:-$here/../../sc
 for name in waitUntil tickAfter; do
   grep -q "^func $name(" "$scratch/main.swift" || { echo "no $name() between the EXACT-WAIT marks" >&2; exit 1; }
 done
+# The sampler itself waits so: its loop calls both, and nothing in the tool sleeps by usleep.
+tool=${1:-$here/../../scripts/rig-windows.swift}
+sed -n '/^func frames(/,/^}$/p' "$tool" > "$scratch/frames"
+for call in 'waitUntil(next,' 'next = tickAfter(next,'; do
+  grep -qF "$call" "$scratch/frames" || { echo "frames() does not call $call" >&2; exit 1; }
+done
+if grep -q usleep <<< "$(sed 's,//.*,,' "$tool")"; then echo "a usleep in $tool" >&2; exit 1; fi
 cat >> "$scratch/main.swift" <<'SWIFT'
 var bad = 0
 func check(_ name: String, _ good: Bool, _ got: Any) {
