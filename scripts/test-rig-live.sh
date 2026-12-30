@@ -818,6 +818,26 @@ expect 1 "#1559: an Escape the next filter did not take is red" key_filter_round
 expect 1 "#1559: too few rounds is red, never green" key_filter_rounds 39 0 9 8
 expect 1 "#1559: Escape checked too few times is red" key_filter_rounds 48 0 0 5
 expect 1 "#1559: rounds never made are red" key_filter_verdict "$scratch/no-key-filter.tsv"
+# What a round that was not clean heard in the 3 s after its result: <words of the red line> <kind> <result> <came by> <came ms> <read ms> <helper race>
+key_filter_arrival() {
+  key_filter_rounds 48 0 0 7 > /dev/null
+  printf '%s\t-\t%s\tsaid\t-\t%s\t%s\t%s\t%s\n' "${@:2}" >> "$scratch/key-filter.tsv"
+  ! key_filter_verdict "$scratch/key-filter.tsv" > "$scratch/key-filter.said" && grep -qF -- "$1" "$scratch/key-filter.said"
+}
+expect 0 "#1559: a press the filter took late is red, and says how late" \
+  key_filter_arrival "Escape again, not taken (said): came 480 ms late, taken by the filter" again 'not taken' filter 480 481 -
+expect 0 "#1559: a press taken in time whose report was late says so" \
+  key_filter_arrival "came in 2 ms, taken by the filter, its report read at 900 ms" again 'not taken' filter 2 900 -
+expect 0 "#1559: a press heard late behind the filters is red, and says so" \
+  key_filter_arrival "came 1200 ms late, behind the filters" after swallowed behind 1200 - -
+expect 0 "#1559: a press behind the filters at once is not called late" \
+  key_filter_arrival "came in 1 ms, behind the filters" again leaked behind 1 - -
+expect 0 "#1559: a press that never came is red, and says so" \
+  key_filter_arrival "never came in 3 s" again 'not taken' never - - -
+expect 0 "#1559: the helper's own race is red, and says so" \
+  key_filter_arrival "came in 1 ms, behind the filters; the helper may have dropped the filter" again leaked behind 1 - yes
+expect 0 "#1559: a table without those columns reads as before" \
+  key_filter_arrival "Escape again, not taken (said)" again 'not taken'
 # Spec 1291 AC-33: the call app opens the microphone from 9000 to 9500 and lets go from 45000 to 45100.
 call_noticed() { # <the sensor's lines, as "ms who says since">...
   local l

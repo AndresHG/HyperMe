@@ -805,11 +805,21 @@ warm_verdict() { # <port> <model> <after_fn> <after_command>
 # key that ends HyperMe's key filter, no Escape leaked or swallowed after it (`after`), and a filter
 # made at once behind another takes its own (`again`). A round left out (the filter went early, a
 # press not taken) proves nothing: at least 40 of 48, and 6 of 8 of each Escape round, must count.
+# An Escape round that was not clean says what came of its press in the 3 s after its result; whatever
+# came, it is red.
 key_filter_verdict() {
   [ -r "$1" ] || { echo "#1559: the key filter's rounds were not made"; return 1; }
   awk -F'\t' '
+    function arrival(   s) {
+      if ($6 == "never") s = ": never came in 3 s"
+      else if ($6 == "filter" || $6 == "behind") {
+        s = sprintf(": came %s %s", $7 > 300 ? $7 " ms late," : "in " $7 " ms,", $6 == "filter" ? "taken by the filter" : "behind the filters")
+        if ($8 > 300 && $7 <= 300) s = s ", its report read at " $8 " ms"
+      }
+      return s ($9 == "yes" ? "; the helper may have dropped the filter" : "")
+    }
     NR == 1 || NF < 3 { next }
-    $1 == "after" || $1 == "again" { if ($3 == "clean") clean[$1]++; else if ($3 ~ /^left out/) out++; else bad = bad sprintf("; Escape %s, %s (%s)", $1, $3, $4); next }
+    $1 == "after" || $1 == "again" { if ($3 == "clean") clean[$1]++; else if ($3 ~ /^left out/) out++; else bad = bad sprintf("; Escape %s, %s (%s)%s", $1, $3, $4, arrival()); next }
     $3 == "taken" { taken++; if ($5 + 0 > slow) slow = $5 + 0; next }
     $3 == "lost" { lost++; by[$1]++; next }
     { out++ }
