@@ -331,6 +331,12 @@ struct ConfigView {
     chats_retention_days: Option<u32>,
     keep_usage: bool,
     timing_log: bool,
+    /// The rows of the Alerts group (specs/1291-alerts, R-62), as in use: "10", "0" or "off".
+    alert_todos: String,
+    /// "calendar", "join" or "off".
+    alert_meetings: String,
+    /// "09:00".
+    alert_no_hour: String,
 }
 
 #[derive(Debug, Serialize, specta::Type)]
@@ -405,6 +411,9 @@ fn config_view(config: &Config) -> ConfigView {
         },
         keep_usage: config.history.keep_usage,
         timing_log: config.timing.log,
+        alert_todos: config.alerts.todos_text(),
+        alert_meetings: config.alerts.meetings_text().to_owned(),
+        alert_no_hour: config.alerts.no_hour_text(),
     }
 }
 
@@ -664,6 +673,9 @@ pub fn settings_set(
         crate::runtime::refresh_chats(&app);
         crate::runtime::refresh_usage(&app);
     }
+    if section == "alerts" {
+        crate::tasks::follow_alert_settings(&app);
+    }
     Ok(())
 }
 
@@ -750,10 +762,14 @@ fn rewrite_config(
     app: &AppHandle,
     change: impl FnOnce(&str) -> Result<String, ConfigError>,
 ) -> Result<(), String> {
-    crate::runtime::config_file(app)
-        .rewrite(change)
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    let file = crate::runtime::config_file(app);
+    let before = file.load().ok().map(|config| config.meetings.keep_sound);
+    let config = file.rewrite(change).map_err(|e| e.to_string())?;
+    // Spec 1293 (R-40): a shorter time for the sound of meetings counts from now.
+    if before != Some(config.meetings.keep_sound) {
+        crate::meetings::tidy(app);
+    }
+    Ok(())
 }
 
 /// Hands the providers now in the config to the next dictation (R-8), and tells a waiting
@@ -1430,6 +1446,11 @@ pub fn settings_open(app: AppHandle, what: String) -> Result<(), String> {
     let Some(target) = open_target(&what, || config_path(&app), run_asking_call)? else {
         return Ok(());
     };
+    run_open(&target)
+}
+
+/// Opens a file or a page of System Settings with macOS's `open`.
+pub(crate) fn run_open(target: &str) -> Result<(), String> {
     hyperme_core::tools::command(hyperme_core::tools::Tool::Open)
         .arg(target)
         .status()

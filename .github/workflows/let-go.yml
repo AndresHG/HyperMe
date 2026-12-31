@@ -19,9 +19,11 @@ on:
       - rig/probe/children-verdict.sh
       - rig/probe/marked.sh
       - rig/probe/guard.sh
+      - rig/probe/grant.sh
       - rig/probe/Probe.swift
       - rig/probe/Fixture.swift
       - rig/probe/mic/**
+      - scripts/rig-windows.swift
       - .github/workflows/let-go.yml
   schedule:
     - cron: "47 3 * * *"

@@ -24,6 +24,8 @@
 //! text = "Cada cuatro años."
 //! limited = false                 # issue #1036: model `rig` answers 429, retry-after 60
 //! fallback = "Cleaned elsewhere." # issue #1036: a cleanup fallback, model `rig-spare`
+//! too_long = "the attic ladder"  # issue #1618: a request with these words answers 413
+//! limited_has = "<untrusted_quotes_" # spec 1293 R-33: a request with these words answers 429
 //! [[keys]]                        # presses sent where the hotkey listener sends them
 //! at_ms = 2000
 //! hold_ms = 1600
@@ -38,16 +40,18 @@
 //! and no change to the provider code. With the feature on and no `HYPERME_RIG`, nothing here
 //! runs and the build is a test copy like any other.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde::Deserialize;
 
 pub mod browser;
+pub(crate) mod call;
 pub(crate) mod clock;
 pub mod github;
 pub mod google;
+pub mod meeting;
 
 /// The variable that names the scenario file.
 pub const ENV: &str = "HYPERME_RIG";
@@ -102,10 +106,28 @@ pub struct Scenario {
     /// #1233 AC-7: the first config has the length limit as HyperMe wrote it up to 0.3.2.
     #[serde(default)]
     pub old_max_length: bool,
+    /// Spec 1293: calls are recorded from made-up streams and read by a made-up recognizer
+    /// (`rig/meeting.rs`). Without it a yes is answered that recording is not ready.
+    #[serde(default)]
+    pub meetings: bool,
+    /// #1630: words the made-up recognizer knows from the start, each by its place here, so an app
+    /// started again after a crash can still read what was said before it. Not with `real_streams`:
+    /// real sound could be taken for one of them.
+    #[serde(default)]
+    pub meeting_phrases: Vec<String>,
     /// #1498 AC-4: how long the app's end takes, as when it has traces to send or a meeting to
     /// close ([`hold_exit`]).
     #[serde(default)]
     pub exit_ms: u64,
+    /// Spec 1291: the app has the Mac's own sensor of who uses the microphone, not the scripted one
+    /// (`rig/call.rs`), so the live job can time a dictation's start beside it.
+    #[serde(default)]
+    pub real_call_sense: bool,
+    /// #1630: with `meetings`, they are recorded from macOS's own microphone and system sound, still
+    /// read by the made-up recognizer (`rig/meeting.rs`). Asked again at every opening whether this
+    /// is a hosted runner ([`on_this_hosted_runner`]).
+    #[serde(default)]
+    pub real_streams: bool,
 }
 
 /// Spec 1049 AC-7: a task a scenario puts in the task store at its first start (`[[tasks]]`),
@@ -287,6 +309,14 @@ pub struct Cleanup {
     /// answers with these words.
     #[serde(default)]
     pub fallback: Option<String>,
+    /// Issue #1618: a request that holds these words is more than the stand-in takes in one, which
+    /// it says as Groq does. The config then has a second service, [`OTHER`], which takes it.
+    #[serde(default)]
+    pub too_long: Option<String>,
+    /// Spec 1293 R-33: a request that holds these words answers `429`, with no `retry-after`, so
+    /// that the next request is sent.
+    #[serde(default)]
+    pub limited_has: Option<String>,
 }
 
 /// #971: an answer the cleanup stand-in gives only when the request's system message holds
@@ -327,6 +357,9 @@ impl Cleanup {
 
 /// The cleanup fallback's model on the cleanup stand-in (issue #1036).
 pub const SPARE: &str = "rig-spare";
+
+/// Issue #1618: the second service, and its model.
+const OTHER: &str = "rig-other";
 
 /// One press of the dictation key: down `at_ms` after the dictation is wired, up `hold_ms` later.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -728,17 +761,22 @@ const SPEECH_PACE_MAX_MS: u64 = 5_000;
 ///   many milliseconds ahead of the real one, as a Mac that slept sees it on waking, while the
 ///   timers' own clock does not move; 0 sets it back. 200, `{"ahead": <ms>}`; 400 when `<ms>` is
 ///   not a whole number of milliseconds up to a day.
-/// - `POST /rig/clock/<ms>` and the other routes of spec 1291: [`clock::request`].
+/// - `POST /rig/clock/<ms>` and the other routes of spec 1291: [`clock::request`]; its calls:
+///   [`call::request`].
 /// - `GET /rig/panel-selection` (spec 1049 AC-10a, Q-8): the open native panel's selected row
 ///   (`quick_panel::mac::rig_selection`), from which ⌘↑ picks its place: that row's own place for a
 ///   task, a mail thread, a waiting item or a dictation, the page for the event line: 200, `{"open": true, "selected": <row id
 ///   or null>}`; 409, `{"open": false}`, when no native panel shows.
 /// - `GET /rig/panel-log` (spec 1049 slice 6): every [`PanelNote`] kept so far, oldest first, each
 ///   with its `what` and `at` (Unix ms): 200, a JSON array, empty before the first.
+/// - `/rig/meeting…` (spec 1293): a scripted call ([`meeting::request`]).
 fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'static str, String)> {
     use serde_json::json;
+    if let Some(answer) = meeting::request(request, app) {
+        return Some(answer);
+    }
     let line = request.lines().next().unwrap_or("");
-    if let Some(answer) = clock::request(line, app) {
+    if let Some(answer) = clock::request(line, app).or_else(|| call::request(line, app)) {
         return Some(answer);
     }
     // Spec 1037 AC-10: a press of the dictation key when the test asks, as a scenario's timed
@@ -996,6 +1034,25 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             json!({"thread": thread, "accounts": accounts}).to_string(),
         ));
     }
+    // Spec 1291 AC-27: a seeded event moved to a time, in seconds since 1970, while the app
+    // runs (`google::move_event`), seen at the app's next sync. 202 with how many accounts' seeds
+    // took it; 404 when none did.
+    if let Some((event, start)) = line
+        .strip_prefix("POST /rig/google/event/")
+        .and_then(|rest| rest.split(' ').next()?.split_once('/'))
+        .and_then(|(event, start)| Some((event, start.parse().ok()?)))
+    {
+        let accounts = google::move_event(event, start);
+        let status = if accounts > 0 {
+            "202 Accepted"
+        } else {
+            "404 Not Found"
+        };
+        return Some((
+            status,
+            json!({"event": event, "start": start, "accounts": accounts}).to_string(),
+        ));
+    }
     // Issue #1138: someone at GitHub opens a closed issue again (`github::reopen`), seen at the
     // app's next pull. 202 when the stand-in's seed held it closed; 404 otherwise.
     if let Some(issue) = line
@@ -1189,6 +1246,32 @@ pub fn on_hosted_runner(var: impl Fn(&str) -> Option<String>, user: &str) -> boo
         && user == "runner"
 }
 
+/// Whether this process is on one, asked now; and on a virtual Mac, as all of them are
+/// (`VirtualMac2,1` in docs/results), which no variable and no user name can make of a real one.
+pub(crate) fn on_this_hosted_runner() -> bool {
+    may_open_real(&hardware(), |name| std::env::var(name).ok(), &login_user())
+}
+
+/// The same for a Mac whose `hw.model` is `model`.
+fn may_open_real(model: &str, var: impl Fn(&str) -> Option<String>, user: &str) -> bool {
+    model.starts_with("VirtualMac") && on_hosted_runner(var, user)
+}
+
+/// This Mac's model, from the system; empty when it does not say.
+fn hardware() -> String {
+    #[cfg(test)]
+    if let Some(model) = forced::model() {
+        return model.to_owned();
+    }
+    hyperme_core::tools::command(hyperme_core::tools::Tool::Sysctl)
+        .args(["-n", "hw.model"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .unwrap_or_default()
+}
+
 /// The login user, from the system (`id -un`), not from `USER`.
 fn login_user() -> String {
     hyperme_core::tools::command(hyperme_core::tools::Tool::Id)
@@ -1200,23 +1283,6 @@ fn login_user() -> String {
         .unwrap_or_default()
 }
 
-/// `path` with its deepest existing part resolved (links followed), and the rest as written.
-/// `None` for a relative path or one with `..`, which a scenario may not use.
-fn resolved(path: &Path) -> Option<PathBuf> {
-    if !path.is_absolute() || path.components().any(|c| c == Component::ParentDir) {
-        return None;
-    }
-    let mut existing = path;
-    let mut rest = Vec::new();
-    loop {
-        if let Ok(real) = std::fs::canonicalize(existing) {
-            return Some(rest.iter().rev().fold(real, |p, part| p.join(part)));
-        }
-        rest.push(existing.file_name()?.to_owned());
-        existing = existing.parent()?;
-    }
-}
-
 /// Refuses a scenario folder that is, is inside, or holds one of `real` (AC-26): the installed
 /// app's and the dev app's data and log folders (`install::real_folders`).
 pub fn check_folders(scenario: &Scenario, real: &[PathBuf]) -> Result<(), String> {
@@ -1224,26 +1290,7 @@ pub fn check_folders(scenario: &Scenario, real: &[PathBuf]) -> Result<(), String
         ("data_dir", &scenario.data_dir),
         ("logs_dir", &scenario.logs_dir),
     ] {
-        let Some(mine) = resolved(folder) else {
-            return Err(format!(
-                "{what} must be an absolute path without `..`: {}",
-                folder.display()
-            ));
-        };
-        // APFS ignores case, so `hyperme dev` is `HyperMe Dev` (review 2 of PR 932).
-        let folded = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
-        let mine_folded = folded(&mine);
-        for theirs in real {
-            let theirs = resolved(theirs).unwrap_or_else(|| theirs.clone());
-            let theirs_folded = folded(&theirs);
-            if mine_folded.starts_with(&theirs_folded) || theirs_folded.starts_with(&mine_folded) {
-                return Err(format!(
-                    "{what} {} is, is inside or holds {}, a folder of a real HyperMe",
-                    folder.display(),
-                    theirs.display()
-                ));
-            }
-        }
+        crate::install::apart_from(folder, real).map_err(|why| format!("{what} {why}"))?;
     }
     Ok(())
 }
@@ -1268,6 +1315,9 @@ pub fn load(
     let scenario: Scenario =
         toml::from_str(&text).map_err(|e| format!("the scenario {}: {e}", path.display()))?;
     check_folders(&scenario, &crate::install::real_folders(home))?;
+    if scenario.real_streams && !scenario.meeting_phrases.is_empty() {
+        return Err("meeting_phrases stand for made-up sound, not for real_streams".to_owned());
+    }
     Ok(scenario)
 }
 
@@ -1364,6 +1414,8 @@ fn prepare(scenario: &Scenario) -> Result<(), String> {
             .into_iter()
             .map(bind)
             .collect::<Result<Vec<_>, _>>()?
+    } else if scenario.cleanup.too_long.is_some() {
+        vec![bind(0)?]
     } else {
         Vec::new()
     };
@@ -1390,6 +1442,9 @@ fn prepare(scenario: &Scenario) -> Result<(), String> {
             )
             .map_err(|e| e.to_string())?;
         }
+        for other in &others {
+            text += &other_service(port_of(other)?);
+        }
         if let Some(g) = &scenario.google {
             text = google::with_accounts(&text, g)?;
         }
@@ -1406,6 +1461,24 @@ fn prepare(scenario: &Scenario) -> Result<(), String> {
     }
     stand_ins::start(speech, cleanup, others, scenario.clone());
     Ok(())
+}
+
+/// Issue #1618: the second service in the first config. No task uses it until a test chooses it.
+fn other_service(port: u16) -> String {
+    format!(
+        r#"
+[providers.{OTHER}]
+name = "Rig other"
+protocol = "openai-chat"
+endpoint = "http://127.0.0.1:{port}/v1"
+roles = ["tasks"]
+key_required = false
+
+[[providers.{OTHER}.models]]
+id = "{OTHER}"
+tools = true
+"#
+    )
 }
 
 /// Spec 1049 AC-10b: the first config with "Show while idle" off when the scenario hides Hyper;
@@ -2013,6 +2086,25 @@ mod stand_ins {
                 return tcp.shutdown().await;
             }
             let said = request.split_once("\r\n\r\n").map_or("", |(_, b)| b);
+            let holds = |words: &String| said.contains(words.as_str());
+            if cleanup.limited_has.as_ref().is_some_and(holds) {
+                let body = r#"{"error":{"message":"Rate limit reached","type":"tokens","code":"rate_limit_exceeded"}}"#;
+                let response = format!(
+                    "HTTP/1.1 429 Too Many Requests\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                tcp.write_all(response.as_bytes()).await?;
+                return tcp.shutdown().await;
+            }
+            if model != super::OTHER && cleanup.too_long.as_ref().is_some_and(holds) {
+                let body = r#"{"error":{"message":"Request too large for this model on tokens per minute (TPM): Limit 8000, Requested 17000","type":"tokens","code":"rate_limit_exceeded"}}"#;
+                let response = format!(
+                    "HTTP/1.1 413 Payload Too Large\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                tcp.write_all(response.as_bytes()).await?;
+                return tcp.shutdown().await;
+            }
             let mut text = cleanup.answer_for(&system, said);
             if model == super::SPARE {
                 text = cleanup.fallback.as_deref().unwrap_or(text);
@@ -2190,6 +2282,19 @@ pub mod forced {
 
     thread_local! {
         static FORCED: Cell<Option<&'static Scenario>> = const { Cell::new(None) };
+        static MODEL: Cell<Option<&'static str>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn model() -> Option<&'static str> {
+        MODEL.with(Cell::get)
+    }
+
+    /// What `during` answers on a Mac of this `model`, as this thread sees it.
+    pub fn on_a<T>(model: &'static str, during: impl FnOnce() -> T) -> T {
+        MODEL.with(|m| m.set(Some(model)));
+        let answer = during();
+        MODEL.with(|m| m.set(None));
+        answer
     }
 
     pub(super) fn get() -> Option<&'static Scenario> {
@@ -2252,6 +2357,8 @@ mod tests {
                 replies: Vec::new(),
                 limited: false,
                 fallback: None,
+                too_long: None,
+                limited_has: None,
             },
             keys: vec![Press {
                 at_ms: 2000,
@@ -2266,7 +2373,11 @@ mod tests {
             day_start: None,
             max_length_s: None,
             old_max_length: false,
+            meetings: false,
+            meeting_phrases: Vec::new(),
             exit_ms: 0,
+            real_call_sense: false,
+            real_streams: false,
         }
     }
 
@@ -2277,6 +2388,18 @@ mod tests {
             "ImageOS" => Some("macos26".to_owned()),
             _ => None,
         }
+    }
+
+    /// #1630: no person's Mac is a virtual one, whatever its variables and its user say.
+    #[test]
+    fn a_real_stream_needs_a_virtual_mac() {
+        assert!(may_open_real("VirtualMac2,1", hosted, "runner"));
+        for model in ["MacBookPro18,3", "Mac16,10", ""] {
+            assert!(!may_open_real(model, hosted, "runner"), "{model}");
+        }
+        assert!(!may_open_real("VirtualMac2,1", |_| None, "runner"));
+        assert!(!may_open_real("VirtualMac2,1", hosted, "owner"));
+        assert!(!hardware().is_empty(), "this Mac does not say what it is");
     }
 
     /// AC-27: a scenario runs only on a GitHub-hosted macOS runner, by both variables, the
@@ -2403,6 +2526,28 @@ mod tests {
         for real in crate::install::real_folders(&home.0) {
             assert!(!real.exists(), "{real:?} was made");
         }
+    }
+
+    /// #1630: real sound could be taken for a phrase, so a scenario has one or the other.
+    #[test]
+    fn meeting_phrases_are_not_for_real_streams() {
+        let home = Home::new("phrases");
+        let read = |keys: &str| {
+            let own = home.0.join("rig");
+            let path = home.0.join("scenario.toml");
+            let text = format!(
+                "data_dir = {:?}\nlogs_dir = {:?}\nmeetings = true\n{keys}\n\
+                 [speech]\ntranscript = \"\"\n[cleanup]\ntext = \"\"\n",
+                own.join("data"),
+                own.join("logs")
+            );
+            std::fs::write(&path, text).unwrap();
+            load(&path, hosted, "runner", &home.0).map(|_| ())
+        };
+        assert_eq!(read("real_streams = true"), Ok(()));
+        assert_eq!(read("meeting_phrases = [\"harbour\"]"), Ok(()));
+        let why = read("real_streams = true\nmeeting_phrases = [\"harbour\"]").unwrap_err();
+        assert!(why.contains("meeting_phrases"), "{why}");
     }
 
     /// R-27: the scenario file reads as written in the module's documentation, and an unknown
@@ -2630,6 +2775,8 @@ hold_ms = 1600
                         replies: Vec::new(),
                         limited: true,
                         fallback: fallback.map(str::to_owned),
+                        too_long: None,
+                        limited_has: None,
                     },
                 ));
                 let config =
@@ -3863,6 +4010,8 @@ reasoning = ["off"]
                     replies: Vec::new(),
                     limited: false,
                     fallback: None,
+                    too_long: None,
+                    limited_has: None,
                 },
             ));
             let send = |request: String| async move {

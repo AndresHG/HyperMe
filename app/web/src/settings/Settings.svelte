@@ -8,8 +8,10 @@
   import About from './About.svelte';
   import Advanced from './Advanced.svelte';
   import Connectors from './connectors/Connectors.svelte';
+  import Deep from './deep/Deep.svelte';
   import Diagnostics from './Diagnostics.svelte';
   import General from './General.svelte';
+  import Meetings from './Meetings.svelte';
   import Privacy from './Privacy.svelte';
   import Providers from './providers/Providers.svelte';
   import Setup from './Setup.svelte';
@@ -30,6 +32,8 @@
     'Everyday',
     { id: 'general', title: 'General' },
     { id: 'shortcuts', title: 'Shortcuts' },
+    // #1502: once the app has said its choices.
+    ...(s.meetings ? [{ id: 'meetings', title: 'Meetings' }] : []),
     'AI models',
     { id: 'speech', title: 'Speech to text' },
     { id: 'language', title: 'Language model' },
@@ -37,6 +41,7 @@
     ...(s.view?.roles.some((r) => r.role === 'commands') ? [{ id: 'commands', title: 'Voice commands' }] : []),
     'Setup',
     { id: 'connectors', title: 'Connectors' },
+    ...(s.deep ? [{ id: 'deep-tasks', title: 'Deep tasks' }] : []),
     { id: 'privacy', title: 'Privacy' },
     { id: 'diagnostics', title: 'Diagnostics' },
     { id: 'advanced', title: 'Advanced' },
@@ -100,8 +105,10 @@
     <Setup on={shown('setup')} />
     <General on={shown('general')} />
     <Shortcuts on={shown('shortcuts')} />
+    {#if s.meetings}<Meetings m={s.meetings} on={shown('meetings')} />{/if}
     <Providers {shown} />
     <Connectors on={shown('connectors')} />
+    <Deep on={shown('deep-tasks')} />
     <Privacy on={shown('privacy')} />
     <Diagnostics on={shown('diagnostics')} />
     <Advanced on={shown('advanced')} />

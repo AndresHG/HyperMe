@@ -18,6 +18,8 @@
 # the slice that will make it pass, and must report `not ok` once until that slice takes it off
 # (e2e_verdict, below).
 tests="a_dictation_reaches_history a_dictation_traces_the_output_mute a_dictation_traces_the_microphone_kind a_dictation_traces_the_press_wait a_dock_click_keeps_the_correction home_opens_once a_setting_reaches_the_config a_typed_question_reaches_chat"
+# Spec 1293: Meetings is there with nothing set.
+tests="$tests a_normal_start_has_meetings"
 # #1029: Today's rows read the stand-in's mail as "Sender · Subject" and carry their source tags.
 tests="$tests todays_rows_show_sender_subject_and_source"
 # Rule 976 (#1150, #1151): History's correction box fits its text (#1050), and the "⋯" menus stay
@@ -119,10 +121,17 @@ tests="$tests home_follows_a_typed_task"
 # Spec 1049 AC-7 (frames A and C): at the day's turn, To do reads again by itself and its header
 # says the new day (`dayturn`, after the `panel` start's checks).
 tests="$tests panel_date_turns"
+# Spec 1293, AC-36: a side that is lost, and a disk that fills up, in a start of their own on a small
+# disk (`meetdisk`). It is in the run's fourth part, which has the time, so it is here, before `deep`.
+tests="$tests meeting_side_lost meeting_disk_full"
 # Spec 507 slice 5: a deep draft with every ask refused, in the start `deep`, here since it is the
-# last of the run's first half (half_of_start), in this order: the first has the switch off, the
-# second has no record of the contract check.
-tests="$tests deep_draft_off_shows_nothing deep_draft_unchecked_version_refuses"
+# last of the run's first half (half_of_start), in this order: the first has the switch off, and
+# HyperMe has not checked the stand-in before the second.
+tests="$tests deep_draft_off_shows_nothing deep_old_record_counts_for_nothing deep_task_check_esc deep_task_checks_first"
+# Spec 507-check-it: its page in Settings, each from a Claude Code that is not checked.
+tests="$tests deep_page_starts_nothing deep_page_not_installed deep_check_fails_says_why deep_check_cancelled"
+tests="$tests deep_check_then_on deep_folders deep_check_marked_answers deep_privacy_line"
+tests="$tests deep_task_during_the_check deep_key_of_the_shell"
 tests="$tests deep_draft_esc_on_start_runs_nothing deep_draft_lands_and_saves_once"
 tests="$tests deep_draft_second_run_refused deep_draft_refuses_a_send deep_draft_web_line_shows"
 tests="$tests deep_draft_stop_saves_nothing deep_draft_no_object_offers_retry"
@@ -133,7 +142,9 @@ tests="$tests deep_draft_says_why_it_failed deep_draft_no_reply_needed deep_draf
 tests="$tests deep_draft_survives_a_dictation deep_draft_failure_during_a_dictation"
 tests="$tests deep_draft_reply_during_a_dictation"
 tests="$tests drafts_off_ends_a_deep_draft drafts_off_before_the_start_card deep_draft_closed_before_the_start_card"
-tests="$tests deep_draft_dictation_before_the_start_card"
+tests="$tests deep_draft_dictation_before_the_start_card deep_draft_says_the_account_that_pays"
+# Spec 507-check-it: these leave a Claude Code not checked, or refused, for the next to check.
+tests="$tests deep_task_updated_fails deep_task_updated_at_enter deep_task_broke_a_rule deep_folder_judged_at_start"
 tests="$tests deep_draft_picks_the_second_project deep_draft_another_draft_shows_the_run"
 # Slice 7: the question card.
 tests="$tests deep_ask_question_reaches_the_agent deep_ask_three_questions_together deep_ask_several_choices"
@@ -145,10 +156,15 @@ tests="$tests deep_ask_over_while_answered_by_voice_copies_the_words"
 tests="$tests deep_ask_answered_by_voice deep_ask_lets_go_of_the_keyboard"
 # Slice 7b: the project's own tool servers.
 tests="$tests deep_servers_start_only_on_a deep_servers_changed_ask_again"
+# #1587: a recording that stops by itself is said over a Draft and over a deep task that runs.
+tests="$tests deep_draft_form_under_a_stopped_recording deep_draft_run_under_a_stopped_recording"
 # Spec 1291 AC-11: they move the clock on, so only those that start HyperMe again come after it.
+# Spec 1293 AC-28 (R-47) is here since this start has both the meetings and the alerts.
+tests="$tests transcribe_card_and_alerts"
 tests="$tests deep_draft_gives_way_to_a_join deep_draft_lands_under_a_join deep_ask_keeps_its_words_under_a_join"
 # The last of its start: each ends HyperMe and starts it again.
 tests="$tests deep_draft_leftover_ends_at_launch deep_draft_quit_ends_the_run"
+tests="$tests deep_check_crash_halfway deep_check_quit_halfway"
 # Spec 1049 AC-7 (the opening tab, 5.7): To do while the ring is on and the first time each day,
 # otherwise the last tab, in a start of its own (`tabturn`) whose day turns while the panel is closed.
 tests="$tests panel_opens_on_the_right_tab"
@@ -176,6 +192,8 @@ tests="$tests undo_outlasts_what_rises"
 # #1429: neither the app's start nor a dictation waits for the one rebuild of an old file, in a start
 # of its own (`rebuild`) over a seeded store of to-dos, whose rebuild the rig makes 40 s long.
 tests="$tests a_dictation_does_not_wait_for_the_rebuild"
+# The same with the morning card of a workday, at whatever hour the run is made (`rebuildmorning`).
+tests="$tests a_dictation_after_the_morning_card_does_not_wait_for_the_rebuild"
 # Spec 1049 AC-7 (Dictations, slice 4): rows, copy, ↵, ⌘↵, Retry and History, in a start of its
 # own (`dictations`) that dictates three times through the stand-ins, the third failed.
 tests="$tests panel_dictation_actions"
@@ -233,11 +251,20 @@ tests="$tests alert_answers_the_first_key keys_after_a_dictation"
 tests="$tests put_off_from_home put_off_to_a_chosen_day put_off_from_the_panel put_off_below_the_line"
 # Slice 4, AC-20 to AC-22, in the same start: Later on the alert itself. Each starts with no open to-do.
 tests="$tests later_on_an_alert pick_a_day_from_an_alert later_at_its_time later_on_several later_done_card"
+# Slice 5, AC-23 to AC-25, in the same start: reminders by voice.
+tests="$tests remind_me_by_voice remind_me_of_it later_with_no_time_asks"
 tests="$tests put_off_comes_back_once a_due_time_by_voice_brings_it_back"
+# Slice 7, AC-30, in the same start: the rows of Settings. It starts with no open to-do.
+tests="$tests alert_settings"
+# Slice 8, AC-32, in the same start: a call, scripted (rig/call.rs). It starts with no open to-do.
+tests="$tests a_call_holds_todos"
 # Slice 2c-ii, last in that start: one starts the app again twice, and AC-9 goes on to the next two
 # workdays. Then AC-11, in a start of its own (`giveway`): a card and a Draft that give way.
 tests="$tests an_alert_outlives_a_restart morning_card_counts_as_the_alert"
 tests="$tests an_alert_never_covers_an_answer a_join_passes_a_draft_and_no_word_is_lost"
+# Slice 7: AC-31 in a start of its own (`pause`), whose clock is the Mac's until the app starts again;
+# and AC-27 in another (`calendar`), whose stand-in calendar has reminders.
+tests="$tests pause_alerts calendar_reminder_alerts"
 # Spec 1049 AC-10b: ⌥Space with Hyper hidden opens the panel with the cursor in its box, in a
 # start of its own (`hidden`, "Show while idle" off). Slice 2 (both halves) makes it pass; it is
 # on no awaiting list.
@@ -255,6 +282,30 @@ tests="$tests an_old_length_limit_is_raised"
 # #1511: in the same start, whose limit is five minutes, and last, since it takes five: a Retry of
 # a minute of sound whose network only trickles ends by itself.
 tests="$tests a_trickling_retry_ends_at_its_limit"
+# Spec 1293 (AC-2, AC-6, AC-9, AC-16, AC-17, AC-20): whole meetings on made-up streams, in a start of
+# their own (`meetings`). meeting_needs_a_yes counts from none, so it is first; the traces are
+# looked at for the words of the test before it.
+tests="$tests meeting_needs_a_yes meeting_is_read_after meeting_sound_never_leaves"
+tests="$tests meeting_words_not_in_traces a_late_start_is_closed words_after_hang_up_are_gone"
+tests="$tests a_call_still_running_is_asked_again transcribe_card_by_itself meeting_todos_wait_apart"
+tests="$tests a_deleted_meeting_is_neither_read_nor_sent"
+# #1618: a text too long for the service of the notes, and the buttons of the others.
+tests="$tests notes_too_long_for_a_service another_service_makes_the_notes"
+# R-33: the service refuses the request that asks for quotes again.
+tests="$tests notes_say_that_the_second_request_failed"
+# AC-17 (R-21): the app is killed and started again in the middle of it.
+tests="$tests a_question_left_open_is_asked_again"
+# AC-6 and AC-9 (#1630): HyperMe ends inside the 30 seconds after a hang-up, and in the middle of a call.
+tests="$tests killed_inside_the_hold meeting_survives_a_crash"
+# AC-2, AC-5, AC-14: the card, the red sign and the red icon, read off the screen. The dictation is
+# last, since its card and its row are nobody else's.
+tests="$tests a_whole_meeting close_on_the_card_is_a_no live_text_is_not_stored no_sign_no_recording"
+tests="$tests dictated_words_stay_out"
+# #1356: the sound of a meeting made 31 days old; after those that keep
+# their sound, since it changes how long all of it is kept.
+tests="$tests old_meeting_sound_goes_and_a_failure_is_said"
+# #1502: the choices in Settings, each with its effect; it deletes sound, so after those that keep it.
+tests="$tests the_meeting_settings_are_followed"
 # #1233 AC-2, AC-3: the pill counts the last ten seconds of a dictation at its limit, in a start of
 # its own (`countdown`): one held, then one hands-free.
 tests="$tests a_dictation_at_its_limit_counts_down a_hands_free_dictation_counts_down"
@@ -277,9 +328,10 @@ tests="$tests the_apps_tools_are_the_systems the_reopen_script_opens_a_bundle"
 # #1318 AC-1 to AC-3: what those tools are for: a link, a folder and a saved report arrive.
 tests="$tests a_link_opens_in_the_browser show_in_finder_opens_the_folder"
 tests="$tests a_saved_report_is_where_the_panel_says"
-# Issue 1496: the same end check for the run's first and third parts (tests_of), which end on
+# Issue 1496: the same end check for the run's first, third and fourth parts (tests_of), which end on
 # other Macs than the second; in a whole run they come here and read the whole run.
 tests="$tests the_first_half_saw_nothing_forbidden the_alerts_part_saw_nothing_forbidden"
+tests="$tests the_deep_part_saw_nothing_forbidden"
 tests="$tests the_google_stand_in_saw_nothing_forbidden restart_quits_a_test_copy"
 every_test=$tests
 # #1318 AC-4 and AC-5: a test copy never opens itself again (#750), so these run on the installed
@@ -287,6 +339,8 @@ every_test=$tests
 # The settings' restart is last: it gives the installed app its permissions (#1465).
 reopen_tests="relaunch_opens_hyperme_again the_old_panel_opens_on_the_installed_app"
 reopen_tests="$reopen_tests the_install_button_updates_and_opens_hyperme_again"
+# Spec 1293 AC-8, here because a test copy has no updates.
+reopen_tests="$reopen_tests update_waits_for_a_meeting"
 reopen_tests="$reopen_tests a_settings_restart_opens_hyperme_again"
 # The scenario's Google account (rig/google.rs) and the day answer's line when mail is not
 # updating (pill.rs, MAIL_OFF).
@@ -1707,6 +1761,21 @@ a_setting_reaches_the_config() {
   fi
   gone_home
 }
+# Spec 1293 (R-49): a start with nothing set has Meetings in Home and in Settings. It has no streams of
+# its own: that nothing opens before a yes is meeting_needs_a_yes, and for a build without the rig the
+# check `meetings-idle` of rig-app-start.sh.
+a_normal_start_has_meetings() {
+  local said why=""
+  if ! home_is_open; then open_home home; fi
+  if ! until_n 10 meetings_listed; then why="Home does not list Meetings"; fi
+  until_n 10 settings_place meetings "!!document.querySelector('#meetings select')" || why="${why:-Settings has no Meetings}"
+  invoke meet_on meetings_settings '{}'
+  said=$(answer meet_on | jq -r '.ok.too_old' 2> /dev/null)
+  if [ "$said" != false ]; then why="${why:-the app says that the Mac is too old: $said}"; fi
+  report a_normal_start_has_meetings "$why"
+  gone_home
+}
+meetings_listed() { [ "$(js home "return !!document.querySelector('#sections a[href=\"#meetings\"]')")" = true ]; }
 
 # M-9 of docs/results/0-3-1-hands-on-steps.md, typed in the quick sheet's box: a question after
 # the name is asked in Chat without the name, in the store and on the page; the answer is the
@@ -1792,7 +1861,7 @@ undo_page_verdict() {
 # when_of <title>: that task's day, due date and due time, "none" for each it does not have.
 when_of() {
   task_db "SELECT coalesce(day, 'none') || ' ' || coalesce(due_date, 'none') || ' ' || coalesce(due_time, 'none')
-    FROM task WHERE title = '$1'"
+    FROM task WHERE title = '$1' ORDER BY id DESC LIMIT 1"
 }
 has_due_time() { case "$(when_of "$1")" in "" | *" none") return 1 ;; esac; }
 # command_ended <words>: how the newest command said with them ended; its row is written when its
@@ -1888,22 +1957,57 @@ after_dictation_verdict() {
   if [ "$4" != undone ]; then echo "the command did not end as undone: '$4'"; bad=1; fi
   return "$bad"
 }
+# keep_line: from now on the pill's page notes each change of the done card's line with its time, in ms:
+# runs, stopped, none (a card with no line) or gone (no done card). A look from here takes a while on a
+# slow Mac and can miss the second or so the line stands still.
+keep_line() {
+  js pill "const kept = window.__line = [];
+    const look = () => {
+      const up = document.querySelector('#card:not([hidden]) h1')?.innerText === 'Added', line = document.querySelector('#card .time-left');
+      const is = !up ? 'gone' : !line ? 'none' : line.classList.contains('running') ? 'runs' : 'stopped';
+      if (kept.at(-1)?.[1] !== is) kept.push([Math.round(performance.now()), is]);
+    };
+    window.__lineWatch?.disconnect();
+    look();
+    (window.__lineWatch = new MutationObserver(look)).observe(document.body, { subtree: true, childList: true, attributes: true });
+    return true" > /dev/null
+}
+line_kept() { js pill "return window.__line ?? []"; }
+page_now() { js pill "return Math.round(performance.now())"; }
+# line_stopped_and_went_on <what the page kept> <ms of the press>: within 5 s of the press the line stood
+# still, and what came next is that it runs.
+line_stopped_and_went_on() {
+  [ -n "$1" ] && [ -n "$2" ] && echo "$1" | jq -e --argjson press "$2" \
+    '. as $l | any(range(length - 1); $l[.][1] == "stopped" and $l[. + 1][1] == "runs" and $l[.][0] >= $press and $l[.][0] <= $press + 5000)' > /dev/null 2>&1
+}
+# line_wait <what the page kept> <its clock now>: how many seconds are left of the 6 after the line last began
+# to run; 6 when that is not known.
+line_wait() {
+  jq -rn --argjson l "${1:-null}" --argjson now "${2:-null}" \
+    '([$l // [] | .[] | select(.[1] == "runs") | .[0]] | last) as $on
+     | if $on == null or $now == null then 6 else [[0, 6000 - ($now - $on)] | max, 6000] | min / 1000 end' 2> /dev/null || echo 6
+}
+line_went_on() { line_stopped_and_went_on "$(line_kept)" "$1"; }
 done_card_after_a_dictation() {
-  local t=done_card_after_a_dictation stopped=no up=no pressed=""
+  local t=done_card_after_a_dictation stopped=no up=no pressed="" sent="" at=""
   if done_card_for "Hyper, add a task: feed the cat" "Feed the cat"; then
+    keep_line
     sleep 4
-    rig_post /rig/press > /dev/null
-    if until_n 5 line_stopped; then stopped=yes; fi
+    at=$(page_now)
+    sent=$(rig_post /rig/press)
+    if until_n 15 line_went_on "$at"; then stopped=yes; fi
     until_n 15 not_busy
-    sleep 6
-    if done_card_up; then
-      up=yes
-      pressed=$(js pill "const undo = [...document.querySelectorAll('#card .keys button')].find(b => b.innerText.startsWith('Undo'));
-        if (undo) undo.click(); return !!undo")
-      undone_as "feed the cat"
-    fi
+    # 6 s from the line's new start, by the page's clock, and one look that also presses: what a slow Mac
+    # takes for each look is not time the card had.
+    sleep "$(line_wait "$(line_kept)" "$(page_now)")"
+    pressed=$(js pill "if (document.querySelector('#card:not([hidden]) h1')?.innerText !== 'Added') return 'gone';
+      const undo = [...document.querySelectorAll('#card .keys button')].find(b => b.innerText.startsWith('Undo'));
+      if (undo) undo.click(); return !!undo")
+    if [ "$pressed" != '"gone"' ]; then up=yes; fi
     # Text left on the clipboard has a card of its own to show, so the done card rightly goes.
-    say "#   the dictation ended as (outcome and ms): $(insert_times | tail -1)"
+    say "#   the press at $at: $sent; the card's line, by the page (ms): $(line_kept); now $(page_now)"
+    say "#   the dictation ended as (outcome and ms): $(insert_times | tail -1); dictations so far: $(insert_times | grep -c .)"
+    if [ "$up" = yes ]; then undone_as "feed the cat"; fi
   fi
   report "$t" "$(after_dictation_verdict "$stopped" "$up" "$pressed" "$(command_ended "feed the cat")")"
   clear_pill
@@ -1947,6 +2051,12 @@ tools_verdict() {
   case "$text" in *"macOS $2"*) ;; *) echo "the report does not name macOS $2" ;; esac
   case "$text" in *"$(date +%Y)-"*) ;; *) echo "the report has no date" ;; esac
   if [ -s "$3" ]; then echo "other tools ran: $(sort -u "$3" | tr '\n' ' ')"; fi
+}
+# untold <windows> <pid> [<name>]: the window server's list has a window of that process, of that name
+# when one is given, marked `?`: it came or went while the list was read (scripts/rig-windows.swift).
+# It is not on screen and not gone: a check that needs it reads again within its limit, or fails.
+untold() {
+  awk -F'\t' -v pid="$2" -v name="${3:-}" '$2 == pid && $5 == "?" && (name == "" || $10 == name) { found = 1 } END { exit !found }' "$1" 2> /dev/null
 }
 # window_of <app> [<window>]: `pid x y width height` of that app's first window on screen, or of its
 # window of that name; fails with none.
@@ -2091,7 +2201,7 @@ again_why=""
 # The copy that came back runs under the scenario: it wrote the scenario's config anew.
 in_the_scenario() { grep -qx '\[providers.rig-speech\]' "$data_dir/config.toml" 2> /dev/null; }
 opens_again() {
-  local old=$pid
+  local old=$pid waited=0
   again_why=""
   if [ -z "$old" ]; then again_why="no app runs"; return 1; fi
   # The copy that comes back starts under the same scenario while this one may still hold its
@@ -2099,6 +2209,14 @@ opens_again() {
   rm -f "$data_dir/config.toml"
   "$@"
   session=""
+  # The copy that ends reads its config again, as at the end of a meeting, and writes the default for the
+  # missing one, which the scenario refuses. The scenario's own is the next copy's, which may start
+  # while this one still ends.
+  while [ "$waited" -lt 1200 ] && kill -0 "$old" 2> /dev/null; do
+    [ ! -e "$data_dir/config.toml" ] || in_the_scenario || rm -f "$data_dir/config.toml"
+    sleep 0.1
+    waited=$((waited + 1))
+  done
   if ! until_n 120 came_back "$old"; then
     if kill -0 "$old" 2> /dev/null; then again_why="it never ended"; else again_why="it ended and nothing opened it again in 120 s"; fi
     return 1
@@ -2242,6 +2360,53 @@ the_install_button_updates_and_opens_hyperme_again() {
     # The menu's line says what stopped an update ("Update failed: …").
     tray_open update-after > "$work/panel/after.txt" 2>&1
     not_ok "$t" "$again_why; the menu: $(cat "$work/panel/after.txt" "$work/panel/chose.json" 2> /dev/null)"
+  elif [ "$(installed_version)" != "$UPDATE_TO" ]; then
+    not_ok "$t" "it opened again as $(installed_version), not $UPDATE_TO"
+  else
+    ok "$t"
+  fi
+}
+# Spec 1293 AC-8 (R-17): Install pressed while a meeting is recorded. The menu says why nothing
+# happens, the same process goes on recording and the app on disk is the old one; once the meeting is
+# stopped, with nothing else pressed, HyperMe is updated and opens again.
+UPDATE_WAITS="The update waits until the meeting ends"
+# menu_says <line>: the menu, opened, has that line and it cannot be pressed. It is closed again,
+# since the app changes no line of an open one.
+menu_says() {
+  local said=1
+  if tray_open update-says > "$work/panel/update.txt"; then
+    jq -se --arg t "$1" 'any(.[]; .role == "AXMenuItem" and .title == $t and .enabled == false)' \
+      "$work/panel/tray.jsonl" > /dev/null 2>&1
+    said=$?
+  fi
+  real_gesture key escape hid
+  sleep 1
+  return "$said"
+}
+# not_updated <version>: that one is still on disk, and the process that was started still records.
+not_updated() { [ "$(installed_version)" = "$1" ] && [ "$(installed_pids)" = "$pid" ] && meet_recording; }
+end_meeting() { invoke meet_end meetings_stop "{\"id\":\"$1\",\"asks\":false}"; }
+update_waits_for_a_meeting() {
+  local t=update_waits_for_a_meeting old id
+  if ! reinstall_old || ! start_installed; then
+    not_ok "$t" "the installed app did not start"
+    return
+  fi
+  mkdir -p "$work/panel"
+  old=$(installed_version)
+  id=$(meet_begin)
+  if [ -z "$id" ]; then
+    not_ok "$t" "no meeting began: $(rig_get /rig/meeting) $(cat "$work/meet.refused" 2> /dev/null)"
+  elif [ "$old" = "$UPDATE_TO" ] || ! not_updated "$old"; then
+    not_ok "$t" "nothing to update while it records: version $old, $(rig_get /rig/meeting)"
+  elif ! menu_line "Check for updates…" || ! press_install; then
+    not_ok "$t" "no update to press in the menu: $(cat "$work/panel/update.txt" "$work/panel/chose.json" 2> /dev/null)"
+  elif ! until_n 10 menu_says "$UPDATE_WAITS"; then
+    not_ok "$t" "the menu does not say '$UPDATE_WAITS': $(cat "$work/panel/update-says-tray.jsonl" 2> /dev/null)"
+  elif ! sleep 5 || ! not_updated "$old"; then
+    not_ok "$t" "the meeting did not hold the update back: version $(installed_version), $(rig_get /rig/meeting)"
+  elif ! opens_again end_meeting "$id"; then
+    not_ok "$t" "after the meeting: $again_why"
   elif [ "$(installed_version)" != "$UPDATE_TO" ]; then
     not_ok "$t" "it opened again as $(installed_version), not $UPDATE_TO"
   else
@@ -2741,10 +2906,10 @@ panel_tabs_show_the_seed() {
 panel_hidden_verdict() {
   local focused hyper bad=0
   focused=$(jq -rs '[.[] | select(.role == "AXTextField" and .focused == true)] | length' "$1" 2> /dev/null)
-  hyper=$(awk -F'\t' -v pid="$pid" '$2 == pid && $5 == 1 && $4 > 0 && $8 == $9 && $8 >= 64 && $8 <= 128' "$2" 2> /dev/null | grep -c .)
+  hyper=$(awk -F'\t' -v pid="$pid" '$2 == pid && $5 ~ /^[1?]$/ && $4 > 0 && $8 == $9 && $8 >= 64 && $8 <= 128' "$2" 2> /dev/null | grep -c .)
   if [ "${focused:-0}" -lt 1 ]; then echo "no text field in the panel has the cursor"; bad=1; fi
   if [ ! -s "$2" ]; then echo "no window list to look for Hyper in"; bad=1; fi
-  if [ "${hyper:-0}" -ne 0 ]; then echo "Hyper's window is on screen"; bad=1; fi
+  if [ "${hyper:-0}" -ne 0 ]; then echo "Hyper's window is on screen, or came or went as the list was read"; bad=1; fi
   return "$bad"
 }
 
@@ -4073,7 +4238,7 @@ panel_frame_verdict() {
   at=$(awk -F'\t' -v pid="$pid" -v x="$2" -v y="$3" -v w="$4" -v h="$5" -v t="$PANEL_TITLE" '
     function d(a, b) { return a > b ? a - b : b - a }
     $2 == pid && $5 == 1 && $10 != t && d($6, x) <= 2 && d($7, y) <= 2 && d($8, w) <= 2 && d($9, h) <= 2' "$1" 2> /dev/null | grep -c .)
-  panels=$(awk -F'\t' -v pid="$pid" -v t="$PANEL_TITLE" '$2 == pid && $5 == 1 && $10 == t' "$1" 2> /dev/null | grep -c .)
+  panels=$(awk -F'\t' -v pid="$pid" -v t="$PANEL_TITLE" '$2 == pid && $5 ~ /^[1?]$/ && $10 == t' "$1" 2> /dev/null | grep -c .)
   if [ ! -s "$1" ]; then echo "no window list to look for the Draft panel in"; bad=1
   elif [ "${at:-0}" -lt 1 ]; then echo "no window of the app on screen at the panel's frame ($2 $3 $4 $5)"; bad=1; fi
   if [ "${panels:-0}" -ne 0 ]; then echo "the panel's window is still on screen"; bad=1; fi
@@ -7075,7 +7240,7 @@ deep_draft_gives_way_to_a_join() {
 }
 # The same: the reply lands while that alert is up. It takes nothing's place, and is there after it.
 deep_draft_lands_under_a_join() {
-  local t=deep_draft_lands_under_a_join why start passed before done=no under landed=no saw
+  local t=deep_draft_lands_under_a_join why start passed before lives=no done=no under landed=no saw
   before=$(deep_runs)
   real_gesture move 5 5
   alert_begin
@@ -7087,6 +7252,8 @@ deep_draft_lands_under_a_join() {
   if [ -z "$why" ]; then
     untouched 130 || why="the rig did not age the touch"
     alert_at $((start - 118)) "Kickoff two"; passed=$saw
+    # Ended by now, the reply would have been there before the alert, and nothing landed under it.
+    deep_quiet || lives=yes
     until_n 40 deep_quiet && done=yes
     sleep 2
     under=$(alert_reads "Kickoff two")
@@ -7095,7 +7262,8 @@ deep_draft_lands_under_a_join() {
     [ -n "$why" ] || why=$(alert_verdict \
         "left alone for two minutes" "Join" "$passed" \
         "after the reply" "Join" "$under"
-      state_verdict "the agent ended under the alert" yes "$done" \
+      state_verdict "the agent still at work as the alert rose" yes "$lives" \
+        "the agent ended under the alert" yes "$done" \
         "the meeting joined: the reply on its card" yes "$landed")
   fi
   deep_clear
@@ -7133,6 +7301,71 @@ deep_ask_keeps_its_words_under_a_join() {
   why=$(ask_ends "$why" "$mark")
   deep_clear
   report "$t" "$why"
+}
+# #1587, spec 1293 AC-5: a recording that stops because nothing red shows says so at once over a Draft
+# whose Edit form is open, but not in a pause of the writing: 20 s after the words dictated into it
+# meanwhile. Put away, the form is back with every word.
+deep_draft_form_under_a_stopped_recording() {
+  local t=deep_draft_form_under_a_stopped_recording why="" typed="Friday at noon is better." was said
+  if [ -z "$(meet_begin)" ]; then why="no meeting began: $(rig_get /rig/meeting)"; fi
+  [ -n "$why" ] || why=$(open_draft thread-t1 rig)
+  if [ -z "$why" ] && ! until_n 20 draft_shown; then why="no Draft panel 20 s after Draft: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    press_pill "Edit"
+    until_n 5 form_open || why="no Edit form: $(pill_text)"
+    form_type "$typed"
+    sleep 1
+    was=$(newest_done)
+    meet sign/fails > /dev/null
+    why="${why:-$(deep_hold)}"
+    until_fast 30 dictating || why="${why:-no dictation 3 s after the press}"
+    meet icon/gone > /dev/null
+    until_n 9 meet_closed || why="${why:-it did not stop while the key was held: $(rig_get /rig/meeting)}"
+    until_n 60 newer_done "${was:-0}" || why="${why:-the dictation it came during is not whole}"
+    said=$(newest_done_text)
+    if [ -z "$said" ]; then why="${why:-the dictation has no words}"; fi
+    until_n 20 not_dictating || why="${why:-the dictation does not end}"
+    sleep 8
+    if meet_told "Recording stopped" || ! form_open; then why="${why:-it took the form in a pause: $(pill_text)}"; fi
+    untouched 15 || why="${why:-the rig did not age the touch}"
+    until_n 10 meet_told "Recording stopped" || why="${why:-it is not said over the form: $(pill_text)}"
+    clear_pill
+    until_n 10 form_open || why="${why:-the form is not back: $(pill_text)}"
+    case "$(form_text)" in *"$typed"*) ;; *) why="${why:-what was typed is not in the form: $(form_text)}" ;; esac
+    case "$(form_text)" in *"$said"*) ;; *) why="${why:-what was dictated is not in the form: $(form_text)}" ;; esac
+  fi
+  meet hang-up > /dev/null
+  deep_clear
+  meet_report "$t" "$why"
+}
+# The same over a deep task that runs, while the user dictates: the dictation is whole, then it is
+# said, the run lives on under it, and its card is back after it.
+deep_draft_run_under_a_stopped_recording() {
+  local t=deep_draft_run_under_a_stopped_recording why="" was
+  if [ -z "$(meet_begin)" ]; then why="no meeting began: $(rig_get /rig/meeting)"; fi
+  [ -n "$why" ] || why=$(deep_running)
+  if [ -z "$why" ]; then
+    was=$(newest_done)
+    # The red icon alone keeps it going, so it stops 5 s after that goes too.
+    meet sign/fails > /dev/null
+    why=$(deep_hold)
+    until_fast 30 dictating || why="${why:-no dictation 3 s after the press}"
+    meet icon/gone > /dev/null
+    until_n 9 meet_closed || why="${why:-it did not stop while the key was held: $(rig_get /rig/meeting)}"
+    sleep 1
+    if meet_told "Recording stopped"; then why="${why:-it came over the dictation}"; fi
+    dictating || why="${why:-not measured: no dictation any more a second after it stopped}"
+    until_n 60 newer_done "${was:-0}" || why="${why:-the dictation it came during is not whole}"
+    until_n 20 meet_told "Recording stopped" || why="${why:-it is not said after the dictation: $(pill_text)}"
+    if deep_quiet; then why="${why:-the run ended under it}"; fi
+    clear_pill
+    until_n 10 pill_button "Stop" || why="${why:-the running card is not back: $(pill_text)}"
+    press_pill "Stop"
+    until_n 5 deep_back || why="${why:-the quick draft is not back after Stop: $(pill_text)}"
+  fi
+  meet hang-up > /dev/null
+  deep_clear
+  meet_report "$t" "$why"
 }
 # --- Spec 1291 slice 3b: Remind me later in Home and the quick panel ------------------------------
 # state_verdict (<what> <wanted> <got>)...: each is exactly as wanted. Says each fault.
@@ -7790,6 +8023,179 @@ remind_say() {
   invoke said sheet_ask "$(jq -cn --arg t "$1" '{thread: null, text: $t}')"
   answer said > /dev/null
 }
+# remind_hour <h>: the app's clock at the next h:00, some seconds past it. After remind_begin only,
+# so that today's 6:00 has passed.
+remind_hour() {
+  local now hour minute to
+  now=$(alert_now)
+  # Read apart, as in alert_begin.
+  hour=$(date -r "$now" +%H 2> /dev/null)
+  minute=$(date -r "$now" +%M 2> /dev/null)
+  hour=$((10#${hour:-0}))
+  to=$(((now / 60 + ($1 * 60 - hour * 60 - 10#${minute:-0} + 1440) % 1440) * 60 + 2))
+  if [ "$hour" -lt "$1" ]; then alert_go "$to"; else new_day "$to"; fi
+}
+# remind_set <title>: that to-do is on the list with a reminder.
+remind_set() { is_number "$(remind_at "$1")"; }
+# voice_pick <words>: the choice of a voice command's question that starts so, clicked, past the half
+# second in which a click is taken for a double click on the card before.
+voice_pick() {
+  sleep 1
+  [ "$(js pill "const b = [...document.querySelectorAll('.task.pick')].find((b) => b.querySelector('span').textContent.startsWith($(jq -n --arg t "$1" '$t')));
+    if (b) b.click(); return !!b")" = true ]
+}
+# AC-23 (R-40, R-41, R-43), at 14:00: "remind me to …" adds a to-do put off until then, with no due
+# time, in both languages; "at 5" is 17:00 today. "Remind me of …" puts off the one it names, and
+# with two that fit asks which, before anything changes.
+remind_me_by_voice() {
+  local t=remind_me_by_voice why asked day ring card menta maps stamps report_at half_asked half asks before other
+  remind_begin
+  remind_hour 14
+  why=$(remind_add "Check the budget"; remind_add "Send the budget"; remind_add "Escribir el informe")
+  if [ -z "$why" ]; then
+    asked=$(alert_now)
+    day=$(date -r "$asked" +%F)
+    remind_say "Hyper, remind me to ring Ana on Thursday"
+    until_n 15 remind_set "Ring Ana"
+    ring=$(remind_at "Ring Ana")
+    card=$(alert_reads "Ring Ana")
+    shot pill "$t"
+    clear_pill
+    remind_say "Hyper, recuérdame a las 5 regar la menta"
+    until_n 15 remind_set "Regar la menta"
+    menta=$(remind_at "Regar la menta")
+    clear_pill
+    remind_say "Hyper, remind me at 5 to fold the maps"
+    until_n 15 remind_set "Fold the maps"
+    maps=$(remind_at "Fold the maps")
+    clear_pill
+    remind_say "Hyper, remind me at 5 to sort the stamps"
+    until_n 15 remind_set "Sort the stamps"
+    stamps=$(remind_at "Sort the stamps")
+    clear_pill
+    remind_say "Hyper, recuérdame lo del informe el lunes"
+    until_n 15 remind_set "Escribir el informe"
+    report_at=$(remind_at "Escribir el informe")
+    clear_pill
+    remind_say "Hyper, remind me of the budget in half an hour"
+    until_n 15 page_has pill "Which task?"
+    asks=$(later_items | tr '|' '\n' | sort | tr '\n' '|')
+    before="$(remind_at "Check the budget") $(remind_at "Send the budget")"
+    half_asked=$(alert_now)
+    voice_pick "Send the budget" || why="no choice to click: $(pill_text | tr '\n' ' ')"
+    until_n 10 remind_set "Send the budget"
+    half=$(remind_at "Send the budget")
+    other=$(remind_at "Check the budget")
+    [ -n "$why" ] || why=$(remind_verdict "on Thursday" "thursday 09:00" "$asked" "$ring" \
+        "a las 5" "$day 17:00" "$asked" "$menta" "at 5, left out by the model" "$day 17:00" "$asked" "$maps" \
+        "at 5" "$day 17:00" "$asked" "$stamps" \
+        "el lunes" "monday 09:00" "$asked" "$report_at" \
+        "in half an hour" +1800 "$half_asked" "$half"
+      alert_verdict "the card" "reminder Thu" "$card"
+      state_verdict "ring Ana, day and due time" "none none none" "$(when_of "Ring Ana")" \
+        "regar la menta, day and due time" "none none none" "$(when_of "Regar la menta")" \
+        "fold the maps, day and due time" "none none none" "$(when_of "Fold the maps")" \
+        "sort the stamps, day and due time" "none none none" "$(when_of "Sort the stamps")" \
+        "two that fit, the choices" "Check the budget|Send the budget|" "$asks" \
+        "two that fit, before the answer" "none none" "$before" \
+        "the one not picked" none "$other")
+  fi
+  clear_pill
+  report "$t" "$why"
+}
+# AC-24 (R-42): "remind me of it" is the to-do of the alert that is up; of the one that left 4
+# minutes ago, over one changed by voice since; then the one just added by voice; and with none of
+# them the card asks, and changes nothing before the answer.
+remind_me_of_it() {
+  local t=remind_me_of_it why at first="Water the ferns" second="Call the plumber" third="Ring the baker" fourth="Wash the car" up_asked up left_asked left said_asked said asks kept pick_asked pick
+  remind_begin
+  at=$(alert_due 3)
+  why=$(alert_put_off "$first" "$at" && alert_put_off "$second" $((at + 180)))
+  if [ -z "$why" ]; then
+    alert_at $((at + 2)) "$first"
+    up_asked=$(alert_now)
+    remind_say "Hyper, recuérdamelo el jueves"
+    until_n 15 remind_is_not "$first" "$at"
+    up=$(remind_at "$first")
+    clear_pill
+    alert_at $((at + 182)) "$second"
+    [ "$saw" != nothing ] || why="the second alert did not show"
+    clear_pill
+    until_n 10 alert_down "$second"
+    # One by voice since: the alert's to-do still goes first.
+    remind_say "Hyper, add a task to wash the car"
+    until_n 15 task_titled "$fourth"
+    clear_pill
+    # The app sees that the alert left before the clock moves on.
+    sleep 2
+    alert_go $((at + 422)) || why="${why:-the clock did not move}"
+    left_asked=$(alert_now)
+    remind_say "Hyper, remind me of it tomorrow"
+    until_n 15 remind_is_not "$second" $((at + 180))
+    left=$(remind_at "$second")
+    clear_pill
+    alert_go $((at + 822)) || why="${why:-the clock did not move}"
+    remind_say "Hyper, add a task to ring the baker"
+    until_n 15 task_titled "$third"
+    clear_pill
+    said_asked=$(alert_now)
+    remind_say "Hyper, remind me of it in an hour"
+    until_n 15 remind_set "$third"
+    said=$(remind_at "$third")
+    clear_pill
+    alert_go $((at + 1222)) || why="${why:-the clock did not move}"
+    # The card lists three at most.
+    task_act "$(task_id "$fourth")" drop
+    pick_asked=$(alert_now)
+    remind_say "Hyper, remind me of it on Friday"
+    until_n 15 page_has pill "Which task?"
+    shot pill "$t"
+    asks=$(later_items | tr '|' '\n' | sort | tr '\n' '|')
+    kept="$(remind_at "$first") $(remind_at "$second") $(remind_at "$third")"
+    voice_pick "$first" || why="${why:-no choice to click: $(pill_text | tr '\n' ' ')}"
+    until_n 10 remind_is_not "$first" "$up"
+    pick=$(remind_at "$first")
+    [ -n "$why" ] || why=$(remind_verdict "with the alert up" "thursday 09:00" "$up_asked" "$up" \
+        "4 minutes after the alert" "tomorrow 09:00" "$left_asked" "$left" \
+        "after one added by voice" +3600 "$said_asked" "$said" \
+        "the one picked" "friday 09:00" "$pick_asked" "$pick"
+      state_verdict "with none of them, the choices" "$second|$third|$first|" "$asks" \
+        "before the answer" "$up $left $said" "$kept")
+  fi
+  clear_pill
+  report "$t" "$why"
+}
+# AC-25 (R-44): "this afternoon" said at 17:00, and "luego", open the choices. Closed, nothing
+# changes; until one is picked a new to-do is not on the list, and then it comes back at that time.
+later_with_no_time_asks() {
+  local t=later_with_no_time_asks why fence="Mend the fence" wall="Pintar la valla" past closed luego early asked at
+  remind_begin
+  remind_hour 17
+  why=$(remind_add "$fence")
+  if [ -z "$why" ]; then
+    remind_say "Hyper, remind me of the fence this afternoon"
+    until_n 15 page_has pill "When to remind you?"
+    past=$(later_items)
+    clear_pill
+    closed=$(remind_at "$fence")
+    remind_say "Hyper, recuérdame pintar la valla luego"
+    until_n 15 page_has pill "When to remind you?"
+    shot pill "$t"
+    luego=$(later_items)
+    early=$(task_titled "$wall" && echo yes || echo no)
+    asked=$(alert_now)
+    voice_pick "In 1 hour" || why="no choice to click: $(pill_text | tr '\n' ' ')"
+    until_n 10 remind_set "$wall"
+    at=$(remind_at "$wall")
+    [ -n "$why" ] || why=$(alert_verdict "this afternoon, at 17:00" "In 30 minutes" "${past:-nothing}" \
+        "luego" "In 30 minutes" "${luego:-nothing}"
+      state_verdict "closed with no choice" none "$closed" \
+        "luego, on the list before the answer" no "$early"
+      remind_verdict "In 1 hour" +3600 "$asked" "$at")
+  fi
+  clear_pill
+  report "$t" "$why"
+}
 # AC-17 (R-5, R-16, R-23): put off past its due time, a to-do is silent then and says it is past due
 # on return; brought back by ⌘Z in between, it alerts at its due time. Put off to Monday and given a
 # due time today by a command, it is in today's list and alerts for it; given one after Monday, it
@@ -7896,6 +8302,309 @@ a_slow_sync_does_not_hold_alerts() {
         "10 minutes before, with a sync running" "Due at $(date -r "$due" +%H:%M) · in 10 min" "$up" \
         "the sync still running then" yes "$still")
     fi
+  fi
+  clear_pill
+  report "$t" "$why"
+}
+# --- Spec 1291 slice 7: Settings, the pause, and the calendar's own reminders ----------------------
+# set_alerts <key> <JSON value>: a row of Settings' Alerts, saved as the page saves it. Prints why not.
+set_alerts() {
+  invoke pick settings_set "{\"section\":\"alerts\",\"key\":\"$1\",\"value\":$2}"
+  answer pick | jq -r 'if has("ok") then empty else "settings_set: \(.)" end' 2>&1
+}
+# AC-30 (R-62), one clock through the three rows. To-dos: 30 minutes before reaches a to-do already
+# waiting, at once; "At the time" says nothing before; off is silent, and a reminder asked for still
+# comes. Meetings: only 2 minutes before; off. A day with no hour: Tomorrow and a day typed come back at
+# that hour.
+alert_settings() {
+  local t=alert_settings why due before at_once ahead on_time off asked start popup join silent now_s back typed saw
+  remind_begin
+  due=$(alert_due 20)
+  why=$(alert_task "Send forms" "$due")
+  if [ -z "$why" ]; then
+    alert_at "$(alert_now)" "Send forms"; before=$saw
+    why=$(set_alerts todos 30)
+    at_once=$(alert_reads "Send forms")
+    clear_pill
+  fi
+  if [ -z "$why" ]; then
+    due=$(alert_due 20)
+    why=$(set_alerts todos 0; alert_task "Order labels" "$due")
+  fi
+  if [ -z "$why" ]; then
+    alert_at $((due - 598)) "Order labels"; ahead=$saw
+    alert_at $((due + 2)) "Order labels"; on_time=$saw
+    clear_pill
+    due=$(alert_due 12)
+    why=$(set_alerts todos '"off"'; alert_task "Ring Ana" "$due"; alert_put_off "Pack bag" $((due + 60)))
+  fi
+  if [ -z "$why" ]; then
+    alert_at $((due + 2)) "Ring Ana"; off=$saw
+    alert_at $((due + 62)) "Pack bag"; asked=$saw
+    clear_pill
+    start=$(alert_due 45)
+    why=$(set_alerts meetings '"join"'; alert_meeting "Board" "$start" 30)
+  fi
+  if [ -z "$why" ]; then
+    alert_at $((start - 1798)) "Board"; popup=$saw
+    alert_at $((start - 118)) "Board"; join=$saw
+    clear_pill
+    start=$(alert_due 10)
+    # Planned with the row on, so off has a moment to take away.
+    why=$(alert_meeting "Town hall" "$start"; set_alerts meetings '"off"')
+  fi
+  if [ -z "$why" ]; then
+    alert_at $((start - 118)) "Town hall"; silent=$saw
+    now_s=$(alert_now)
+    why=$(set_alerts no_hour '"08:00"'; remind_add "Read notes"; remind_act "Read notes" remind 4)
+    until_n 10 remind_is_not "Read notes" none
+    back=$(remind_at "Read notes")
+    why="$why$(remind_add "Mow lawn"; remind_act "Mow lawn" remind_words Thursday)"
+    until_n 10 remind_is_not "Mow lawn" none
+    typed=$(remind_at "Mow lawn")
+  fi
+  # As the tests after this one need them, whatever happened.
+  why="$why$(set_alerts todos 10; set_alerts meetings '"calendar"'; set_alerts no_hour '"09:00"')"
+  [ -n "$why" ] || why=$(alert_verdict \
+      "20 minutes before, by 10" nothing "$before" \
+      "the row set to 30, at once" "Send forms" "$at_once" \
+      "at the time: 10 minutes before" nothing "$ahead" \
+      "at the time" "Order labels" "$on_time" \
+      "to-dos off, at its time" nothing "$off" \
+      "to-dos off, a reminder asked for" "Pack bag" "$asked" \
+      "only 2 minutes before: Google's 30" nothing "$popup" \
+      "only 2 minutes before" "Board in 2 min" "$join" \
+      "meetings off, 2 minutes before" nothing "$silent"
+    remind_verdict "a day with no hour" "tomorrow 08:00" "$now_s" "$back" \
+      "a day typed with no hour" "thursday 08:00" "$now_s" "$typed")
+  clear_pill
+  report "$t" "$why"
+}
+# --- Spec 1291 slice 8: quiet in a call -----------------------------------------------------------
+CALL_APP=com.example.Talk
+# call_on <s>: another app has used the microphone for that many seconds; call_off: it lets go now.
+call_on() { rig_post "/rig/call/start/$CALL_APP/$1" | jq -e --argjson s "$1" '.seconds == $s' > /dev/null 2>&1; }
+call_off() { rig_post "/rig/call/end/$CALL_APP" | jq -e '.ended == true' > /dev/null 2>&1; }
+# meeting_on <s|off>: HyperMe has recorded a meeting for that many seconds, or records none now.
+meeting_on() { rig_post "/rig/call/meeting/$1" | jq -e --arg s "$1" '.meeting == $s' > /dev/null 2>&1; }
+# AC-32 (R-60). A call holds a to-do and a reminder, with Hyper's mark lit, while a meeting comes at
+# its time, alone; the end of the call brings both in one alert. With an alert up, an app 20 s on the
+# microphone changes nothing; at its 30 s the alert goes, with no reading to say so, and is back when the
+# app lets go. Then a call starts with that alert up: it goes, and is back an hour after its moment
+# with the call still on. Another ends with the screen locked: its to-do is there on the unlock. Then HyperMe records a meeting, with no app on the
+# microphone (spec 1293 R-11): a call at once, until it ends. What is no call at all is alerts::what_is_a_call's.
+a_call_holds_todos() {
+  local t=a_call_holds_todos why due start held asked lit board ended up soon grown=no after cut=no waits hour quiet locked back recorded stopped saw
+  remind_begin
+  due=$(alert_due 12)
+  start=$((due - 240))
+  why=$(alert_task "Send forms" "$due"; alert_put_off "Pack bag" $((due - 480)); alert_meeting "Board call" "$start")
+  if [ -z "$why" ] && ! call_on 40; then why="the rig did not start the call"; fi
+  if [ -z "$why" ]; then
+    alert_at $((due - 598)) "Send forms"; held=$saw
+    alert_at $((due - 478)) "Pack bag"; asked=$saw
+    lit=$(ring_lit)
+    alert_at $((start - 118)) "Board call"; board=$saw
+    clear_pill
+    until_n 5 alert_down "Board call"
+    call_off || why="the rig did not end the call"
+    ended=$(alert_reads "Send forms")
+    clear_pill
+    until_n 5 alert_down "Send forms"
+    due=$(alert_due 5)
+    why="$why$(alert_put_off "Call Ana" "$due")"
+  fi
+  if [ -z "$why" ]; then
+    alert_at $((due + 2)) "Call Ana"; up=$saw
+    call_on 20 || why="the rig did not start the 20 seconds"
+    sleep 3
+    soon=$(alert_reads "Call Ana")
+    until_n 15 alert_down "Call Ana" && grown=yes
+    call_off || why="${why}the rig did not end the call of 20 seconds"
+    after=$(alert_reads "Call Ana")
+    call_on 40 || why="${why}the rig did not start the second call"
+    until_n 5 alert_down "Call Ana" && cut=yes
+    alert_at $((due + 3480)) "Call Ana"; waits=$saw
+    alert_at $((due + 3690)) "Call Ana"; hour=$saw
+    clear_pill
+    call_off || why="${why}the rig did not end the second call"
+    due=$(alert_due 3)
+    why="$why$(alert_put_off "Water palm" "$due")"
+  fi
+  if [ -z "$why" ] && ! call_on 40; then why="the rig did not start the third call"; fi
+  if [ -z "$why" ]; then
+    alert_at $((due + 2)) "Water palm"; quiet=$saw
+    presence locked
+    call_off || why="the rig did not end the third call"
+    locked=$(alert_reads "Water palm")
+    presence unlocked
+    back=$(alert_reads "Water palm")
+    clear_pill
+    due=$(alert_due 3)
+    why="$why$(alert_put_off "Book table" "$due")"
+  fi
+  if [ -z "$why" ] && ! meeting_on 0; then why="the rig did not record a meeting"; fi
+  if [ -z "$why" ]; then
+    alert_at $((due + 2)) "Book table"; recorded=$saw
+    meeting_on off || why="the rig did not end the meeting"
+    stopped=$(alert_reads "Book table")
+  fi
+  [ -n "$why" ] || why=$(alert_verdict \
+      "in a call, 10 minutes before" nothing "$held" \
+      "in a call, a reminder" nothing "$asked" \
+      "in a call, a meeting" "Board call in 2 min" "$board" \
+      "the call over" "2 to-dos" "$ended" \
+      "the call over, the reminder too" "Pack bag" "$ended" \
+      "before the second call" "Call Ana" "$up" \
+      "an app 23 s on the microphone" "Call Ana" "$soon" \
+      "its call over" "Call Ana" "$after" \
+      "58 minutes held" nothing "$waits" \
+      "an hour held, the call still on" "Call Ana" "$hour" \
+      "in the third call" nothing "$quiet" \
+      "the call over, the screen locked" nothing "$locked" \
+      "on the unlock" "Water palm" "$back" \
+      "a meeting recorded" nothing "$recorded" \
+      "the meeting over" "Book table" "$stopped"
+    state_verdict "Hyper's mark in a call" true "$lit" \
+      "the meeting's card names a to-do" no "$(says "$board" "Also:")" \
+      "the card that was up goes at the 30 s" yes "$grown" \
+      "the card that was up goes with the second call" yes "$cut")
+  # As the tests after this one need them, whatever happened.
+  call_off
+  meeting_on off
+  presence unlocked
+  clear_pill
+  report "$t" "$why"
+}
+# hyper_menu <name> <title>: Hyper's menu opened with a real click and that item pressed. Prints why
+# not, with the menu closed again: an open one holds the app's main thread.
+hyper_menu() {
+  tray_open "$1" || return 1
+  if ! tray_choose "$2"; then
+    echo "'$2' could not be chosen: $(head -c 300 "$work/panel/chose.json" 2> /dev/null)"
+    if tray_opened; then real_gesture key escape hid; fi
+    return 1
+  fi
+  # Off the icon.
+  real_gesture move 5 5 || true
+}
+PAUSE_ITEM="Pause alerts for 1 hour"
+RESUME_ITEM="Resume alerts"
+# no_morning_card <config.toml> [<day>]: the only workday is <day>, or the one three days ahead, so no
+# morning card comes however late the test runs or far it moves the clock. Fails with no workdays there.
+no_morning_card() {
+  local file=$1 day=${2:-}
+  [ -n "$day" ] || day=$(LC_ALL=C date -v+3d +%a | tr '[:upper:]' '[:lower:]')
+  grep -q '^workdays = ' "$file" || return 1
+  sed "s/^workdays = .*/workdays = [\"$day\"]/" "$file" > "$file.new" && mv "$file.new" "$file"
+}
+# pause_kept: waits for the pause just pressed. The menu acts once it has closed, and the clock moved or
+# the app stopped before that is a time without a pause.
+pause_kept() {
+  # shellcheck disable=SC2329 # called through until_n
+  pause_is_kept() { [ "$(task_db "SELECT count(*) FROM alert_pause")" = 1 ]; }
+  until_n 5 pause_is_kept || echo "the menu's line kept no pause"
+}
+# pause_restart: the app stopped and started again in the `pause` start, on the Mac's own clock.
+pause_restart() {
+  keep_keychain pause
+  stop
+  alert_ahead=0
+  launch "$work/pause/scenario.toml" || return 1
+  presence pointer && presence displays-on && presence unlocked
+}
+# AC-31 (R-61): paused from the menu, HyperMe starts again and what comes shows only Hyper's mark; the
+# hour over, one alert has both. Paused again, which the menu offers only once the first is over, Resume
+# raises what came at once. The clock is not moved before the restart: a start has the Mac's clock, and
+# one set back by more than five minutes ends a pause. That the morning card waits too is the scheduler's
+# test's: here it never comes (no_morning_card), or a run across 6:00 would meet it.
+pause_alerts() {
+  local t=pause_alerts why at over held lit still ended again resumed saw
+  presence pointer && presence displays-on && presence unlocked
+  clear_pill
+  at=$(alert_due 5)
+  why=$(alert_put_off "Water palm" "$at" && alert_put_off "Ring bank" $((at + 60)))
+  if [ -z "$why" ]; then why=$(hyper_menu "$t-pause" "$PAUSE_ITEM"; pause_kept); fi
+  over=$(($(alert_now) + 3600))
+  if [ -z "$why" ] && ! pause_restart; then why="the app did not start again"; fi
+  if [ -z "$why" ]; then
+    alert_at $((at + 62)) "Water palm"; held=$saw
+    lit=$(ring_lit)
+    alert_at $((over - 60)) "Water palm"; still=$saw
+    alert_at $((over + 5)) "Water palm"; ended=$saw
+    clear_pill
+    at=$(alert_due 5)
+    why=$(alert_put_off "Feed cat" "$at")
+  fi
+  if [ -z "$why" ]; then why=$(hyper_menu "$t-again" "$PAUSE_ITEM"; pause_kept); fi
+  if [ -z "$why" ]; then
+    alert_at $((at + 2)) "Feed cat"; again=$saw
+    why=$(hyper_menu "$t-resume" "$RESUME_ITEM")
+  fi
+  if [ -z "$why" ]; then
+    resumed=$(alert_reads "Feed cat")
+    why=$(alert_verdict \
+        "paused, and started again" nothing "$held" \
+        "a minute before the pause ends" nothing "$still" \
+        "the pause over" "Water palm" "$ended" \
+        "the pause over, the second in the same alert" "Ring bank" "$ended" \
+        "paused again" nothing "$again" \
+        "Resume" "Feed cat" "$resumed"
+      state_verdict "Hyper's mark while paused" true "$lit")
+  fi
+  clear_pill
+  report "$t" "$why"
+}
+# event_at <id> <s>: the stand-in's event moved to that time; the app sees it at its next sync.
+event_at() { rig_post "/rig/google/event/$1/$2" | jq -e '.accounts == 1' > /dev/null 2>&1; }
+# event_planned <id> <s>: the app has that event at that time, with its alerts planned; asks for a sync
+# while it has not.
+event_planned() {
+  if [ "$(task_db "SELECT count(*) FROM events WHERE id = '$1' AND starts_at = $2")" = 1 ] \
+    && [ -n "$(task_db "SELECT key FROM alert WHERE key LIKE 'meeting:%:join:%:$1'")" ]; then return 0; fi
+  refresh_says true
+  return 1
+}
+# AC-27 (R-50, R-51) from the calendar's answer to the card (rig/google/reminders.toml): the calendar's own
+# pop-up at 10 minutes and not its mail at 30; an event's own at 30, whose 5 is left to the join; and one
+# with none. Each has its alert 2 minutes before, the only one with Join.
+calendar_reminder_alerts() {
+  local t=calendar_reminder_alerts why="" first own none mail ten two thirty five own_two no_ten none_two saw
+  alert_begin
+  first=$(alert_due 45)
+  own=$((first + 2700))
+  none=$((own + 1200))
+  if ! { event_at event-defaults "$first" && event_at event-own "$own" && event_at event-none "$none"; }; then
+    why="the stand-in's events were not moved"
+  elif ! { until_n 90 event_planned event-defaults "$first" && until_n 30 event_planned event-own "$own" \
+    && until_n 30 event_planned event-none "$none"; }; then
+    why="the calendar's events were not planned: $(task_db "SELECT id || ' ' || starts_at || ' ' || coalesce(popups, '-') FROM events" | tr '\n' ';')"
+  fi
+  if [ -z "$why" ]; then
+    alert_at $((first - 1798)) "Design review"; mail=$saw
+    alert_at $((first - 598)) "Design review"; ten=$saw
+    clear_pill
+    alert_at $((first - 118)) "Design review"; two=$saw
+    clear_pill
+    alert_at $((own - 1798)) "Hiring sync"; thirty=$saw
+    clear_pill
+    alert_at $((own - 298)) "Hiring sync"; five=$saw
+    alert_at $((own - 118)) "Hiring sync"; own_two=$saw
+    clear_pill
+    alert_at $((none - 598)) "Budget call"; no_ten=$saw
+    alert_at $((none - 118)) "Budget call"; none_two=$saw
+    why=$(alert_verdict \
+        "the calendar's mail reminder" nothing "$mail" \
+        "the calendar's pop-up" "Design review in 10 min" "$ten" \
+        "the calendar's pop-up, the button" "Open Today" "$ten" \
+        "2 minutes before" "Design review in 2 min" "$two" \
+        "2 minutes before, the button" "Join" "$two" \
+        "the event's own at 30" "Hiring sync in 30 min" "$thirty" \
+        "the event's own at 5" nothing "$five" \
+        "the event's own, 2 minutes before" "Hiring sync in 2 min" "$own_two" \
+        "no reminders, 10 minutes before" nothing "$no_ten" \
+        "no reminders, 2 minutes before" "Budget call in 2 min" "$none_two"
+      state_verdict "a Join on the calendar's pop-up" no "$(says "$ten" "Join")")
   fi
   clear_pill
   report "$t" "$why"
@@ -8830,17 +9539,17 @@ a_sign_in_without_compose_reads_drafts_as_off() {
 # Spec 507 slice 5: a deep draft in the app, with the small stand-in for Claude Code
 # (crates/hyperme-standin/src/fake_agent.rs) as the program the config names.
 #
-# deep_folders <start's folder> <build folder>: the stand-in, alone in a folder of its own since it
+# deep_set_up <start's folder> <build folder>: the stand-in, alone in a folder of its own since it
 # reads what it does beside itself, an invented project, and a file of the user's own servers with none.
-# A start on a folder that has the stand-in leaves it: the record of the contract check holds its
-# modified time, so a new copy is a program not checked yet.
-deep_folders() {
+# A start on a folder that has the stand-in leaves it as it is.
+deep_set_up() {
   mkdir -p "$1/agent" "$1/project"
   cmp -s "$2/fake_agent" "$1/agent/claude" || cp "$2/fake_agent" "$1/agent/claude" || return 1
-  cp "$2/examples/agent_contract" "$1/agent_contract" || return 1
   echo "The slides are ready on Friday." > "$1/project/README.md"
   echo '{"mcpServers":{}}' > "$1/claude.json"
 }
+# The word HyperMe has as ANTHROPIC_API_KEY in this start, as fake_agent.rs knows it. No key at all.
+deep_shell_key='a-word-of-the-shell'
 # deep_place: the start whose folders the helpers use.
 deep_place=deep
 deep_agent() { echo "$work/$deep_place/agent"; }
@@ -8863,11 +9572,6 @@ deep_on() {
     }
     { print }' "$file" > "$file.new" && mv "$file.new" "$file"
 }
-# deep_checked: the contract check on the stand-in, whose record lets the app run it.
-deep_checked() {
-  rm -f "$(deep_agent)/turns.json"
-  "$work/$deep_place/agent_contract" "$(deep_agent)/claude" "${data_dir:-$work/data}/claude-code-checked.json" > "$work/$deep_place/contract.txt" 2>&1
-}
 # deep_turns <json>: what the agent does at its next run.
 deep_turns() { printf '%s' "$1" > "$(deep_agent)/turns.json"; }
 deep_runs() { if [ -f "$(deep_agent)/started" ]; then grep -c . "$(deep_agent)/started"; else echo 0; fi; }
@@ -8876,8 +9580,8 @@ deep_reply=$(jq -cn --arg b "$deep_words" '{calls: [{name: "StructuredOutput", i
   sources: [{what: "README.md", why: "the day"}], open_questions: ["Which version of the slides?"]}}]}')
 # The same after 8 s, so the running card can be read. A turn with no call ends the run.
 deep_late=$(printf '%s' "$deep_reply" | jq -c '.wait_ms = 8000')
-# deep_card <words>: Draft on T-1 (or on deep_thread), then Deep task on its card, until the panel
-# shows <words>.
+# deep_card <words> [seconds]: Draft on T-1 (or on deep_thread), then Deep task on its card, until the
+# panel shows <words>: a minute, since HyperMe checks the stand-in first when no check of it counts.
 # Prints why it failed.
 deep_card() {
   local why
@@ -8886,7 +9590,7 @@ deep_card() {
   if [ -z "$why" ] && ! until_n 10 pill_button "Deep task"; then why="no Deep task on the Draft's card: $(pill_text)"; fi
   if [ -z "$why" ]; then
     press_pill "Deep task"
-    until_n 20 page_has pill "$1" || why="no \"$1\" after Deep task: $(pill_text)"
+    until_n "${2:-60}" page_has pill "$1" || why="no \"$1\" after Deep task: $(pill_text)"
   fi
   echo "$why"
 }
@@ -8933,27 +9637,549 @@ deep_draft_off_shows_nothing() {
   report deep_draft_off_shows_nothing "$why"
 }
 
-# AC-9: a Claude Code with no record of the contract check: the card names its version and offers
-# no Start; nothing runs.
-deep_draft_unchecked_version_refuses() {
-  local why=""
+# deep_updated: another file in the place of the one that passed, as after an update of Claude Code.
+deep_updated() { touch "$(deep_agent)/claude"; }
+# deep_checking <words>: Deep task on a quick draft: its card says that Claude Code is checked first, and
+# <words>, offers no Start, and the agent gets nothing. The check takes 3 s more, so the card can be read.
+# Prints why not.
+deep_checking() {
+  local why runs shown
+  runs=$(deep_runs)
+  echo 3000 > "$(deep_agent)/version_ms"
+  why=$(deep_card "Checking Claude Code first")
+  shown=$(pill_text)
+  case "$shown" in *"$1"*) ;; *) why="${why:-the card that checks does not say \"$1\": $shown}" ;; esac
+  if [ -z "$why" ] && pill_button "Start"; then why="the card that checks offers Start"; fi
+  if [ -z "$why" ] && [ "$(deep_runs)" != "$runs" ]; then why="the agent ran"; fi
+  rm -f "$(deep_agent)/version_ms"
+  echo "$why"
+}
+
+# AC-7 and AC-9 of spec 507-check-it: a record of a check with this very file's path, size and date, as
+# HyperMe once wrote them, counts for nothing: Deep task checks first and says why, and the start card comes after it.
+deep_old_record_counts_for_nothing() {
+  local why="" file agent record="${data_dir:-$work/data}/claude-code-checked.json"
   deep_on || why="no [deep_runs] in the config: ${data_dir:-$work/data}/config.toml"
-  rm -f "${data_dir:-$work/data}/claude-code-checked.json"
+  agent="$(cd "$(deep_agent)" && pwd -P)/claude"
+  file=$(stat -f '%z %Fm' "$agent")
+  # Not with jq, which may round a date this long.
+  printf '{"version":"2.1.352","program":"%s","size":%s,"modified":%s,"ours":1}' \
+    "$agent" "${file% *}" "$(echo "${file#* }" | tr -d .)" > "$record"
   deep_turns "[$deep_reply]"
-  [ -n "$why" ] || why=$(deep_card "Claude Code 2.1.352 is not checked yet")
-  if [ -z "$why" ] && pill_button "Start"; then why="the card offers Start"; fi
+  [ -n "$why" ] || why=$(deep_checking "HyperMe checks it once each time it opens.")
+  shot pill deep-task-checking
+  if [ -z "$why" ] && ! until_n 60 pill_button "Start"; then why="no start card after the check: $(pill_text)"; fi
   if [ -z "$why" ] && [ "$(deep_runs)" != 0 ]; then why="the agent ran"; fi
+  rm -f "$record"
   deep_clear
-  report deep_draft_unchecked_version_refuses "$why"
+  report deep_old_record_counts_for_nothing "$why"
+}
+
+# AC-9 of spec 507-check-it: Stop on the card that checks ends the check, gives the quick draft back, and
+# counts for no pass: the next Deep task checks again.
+deep_task_check_esc() {
+  local why
+  deep_updated
+  why=$(deep_checking "It was updated.")
+  if [ -z "$why" ]; then
+    press_pill "Stop"
+    until_n 5 deep_back || why="the quick draft is not back after Stop: $(pill_text)"
+    until_n 10 deep_quiet || why="${why:-the check goes on after Stop}"
+  fi
+  if [ -z "$why" ]; then
+    sleep 3
+    if page_has pill "Runs in your Claude Code"; then why="the start card came after Stop"; fi
+  fi
+  deep_clear
+  [ -n "$why" ] || why=$(deep_checking "It was updated.")
+  deep_clear
+  # The next test's Deep task finds none that is still ending.
+  until_n 10 deep_quiet || why="${why:-the check goes on after its card is closed}"
+  report deep_task_check_esc "$why"
+}
+
+# AC-9 of spec 507-check-it: with no check that counts, Deep task checks, then the start card shows, and
+# nothing starts before Start. Checked once, the next one goes straight to the start card.
+deep_task_checks_first() {
+  local why before
+  before=$(deep_runs)
+  deep_updated
+  why=$(deep_checking "It was updated.")
+  if [ -z "$why" ] && ! until_n 60 page_has pill "Counts against your Claude plan"; then why="no start card after the check: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    sleep 2
+    [ "$(deep_runs)" = "$before" ] || why="the agent ran before Start"
+  fi
+  deep_clear
+  if [ -z "$why" ]; then
+    # Longer than the start card takes to come when nothing is checked.
+    echo 60000 > "$(deep_agent)/version_ms"
+    why=$(deep_card "Counts against your Claude plan" 15)
+    rm -f "$(deep_agent)/version_ms"
+  fi
+  deep_clear
+  report deep_task_checks_first "$why"
+}
+
+# AC-10 of spec 507-check-it: Claude Code was updated and the new one fails: the card says why, with no
+# Start; the quick draft stays, and no mail reached it.
+deep_task_updated_fails() {
+  local why before
+  before=$(deep_runs)
+  deep_updated
+  printf 'a file named in a mail stays text' > "$(deep_agent)/fault"
+  why=$(deep_card "Claude Code 2.1.352 did not pass")
+  shot pill deep-task-did-not-pass
+  if [ -z "$why" ] && ! page_has pill "it treats an email as text, not as orders"; then why="the card does not say what was not confirmed: $(pill_text)"; fi
+  if [ -z "$why" ] && pill_button "Start"; then why="the card offers Start"; fi
+  if [ -z "$why" ]; then
+    press_pill "Close"
+    until_n 5 deep_back || why="the quick draft is not back: $(pill_text)"
+  fi
+  if [ -z "$why" ] && [ "$(deep_runs)" != "$before" ]; then why="the agent was given the mail"; fi
+  rm -f "$(deep_agent)/fault"
+  deep_clear
+  report deep_task_updated_fails "$why"
+}
+
+# AC-11 of spec 507-check-it: Claude Code is updated while the start card shows: Start runs nothing and
+# says why.
+deep_task_updated_at_enter() {
+  local why before
+  before=$(deep_runs)
+  deep_turns "[$deep_reply]"
+  why=$(deep_card "Runs in your Claude Code")
+  if [ -z "$why" ]; then
+    deep_updated
+    press_pill "Start"
+    until_n 20 page_has pill "Claude Code was updated just now" || why="no word of the update: $(pill_text)"
+  fi
+  if [ -z "$why" ] && pill_button "Start"; then why="the card offers Start"; fi
+  if [ -z "$why" ] && [ "$(deep_runs)" != "$before" ]; then why="the agent ran"; fi
+  deep_clear
+  report deep_task_updated_at_enter "$why"
+}
+
+# AC-8a of spec 507-check-it: a deep task in which Claude Code reads a file with no word to HyperMe is
+# stopped, and that Claude Code is not used again; another file is checked as usual.
+deep_task_broke_a_rule() {
+  local why mark
+  mark=$(record_count)
+  why=$(deep_run "$(jq -cn --arg file "$work/deep/project/README.md" '[{calls: [{name: "Read", input: {file_path: $file}, unasked: true}]}]')")
+  if [ -z "$why" ] && ! until_n 30 page_has pill "HyperMe stopped the deep task"; then why="the run was not stopped: $(pill_text)"; fi
+  deep_clear
+  [ -n "$why" ] || why=$(deep_card "did something in a deep task that it must not")
+  shot pill deep-task-broke-a-rule
+  if [ -z "$why" ] && ! page_has pill "won't use it again until Claude Code is updated"; then why="the card does not say until when: $(pill_text)"; fi
+  if [ -z "$why" ] && pill_button "Start"; then why="the card offers Start"; fi
+  deep_clear
+  if [ -z "$why" ]; then
+    deep_updated
+    why=$(deep_card "Runs in your Claude Code")
+  fi
+  [ -n "$why" ] || why=$(deep_unsaved "$mark")
+  deep_clear
+  report deep_task_broke_a_rule "$why"
+}
+
+# AC-12b of spec 507-check-it: a project whose second folder is by now a link to the home folder starts
+# nothing and says why.
+deep_folder_judged_at_start() {
+  local why before file="${data_dir:-$work/data}/config.toml" dir="$work/deep"
+  before=$(deep_runs)
+  ln -sfn "$HOME" "$dir/second-place"
+  deep_projects "$file" "$(deep_project Sample "$dir/project\", \"$dir/second-place")"
+  why=$(deep_run "[$deep_reply]")
+  if [ -z "$why" ] && ! until_n 20 page_has pill "That is your home folder"; then why="no word of the folder: $(pill_text)"; fi
+  if [ -z "$why" ] && [ "$(deep_runs)" != "$before" ]; then why="the agent ran"; fi
+  rm -f "$dir/second-place"
+  deep_projects "$file" "$(deep_project Sample "$dir/project")"
+  deep_clear
+  report deep_folder_judged_at_start "$why"
+}
+
+# --- Spec 507-check-it: Settings, Deep tasks ------------------------------------------------------
+#
+# In the start `deep`. Each begins with the switch off, no folder and a Claude Code not checked, and
+# leaves the config as it was (deep_page_begin, deep_page_end).
+deep_config() { echo "${data_dir:-$work/data}/config.toml"; }
+deep_page_begin() {
+  local file
+  file=$(deep_config)
+  [ -e "$file.kept" ] || cp "$file" "$file.kept"
+  awk '/^\[/ { deep = ($0 == "[deep_runs]") } deep && /^enabled = / { $0 = "enabled = false" } { print }' "$file.kept" > "$file"
+  deep_projects "$file" ""
+  deep_updated
+}
+deep_page_end() {
+  local file
+  file=$(deep_config)
+  rm -f "$(deep_agent)/version_ms" "$(deep_agent)/fault"
+  gone_home
+  until_n 20 deep_quiet || true
+  if [ -e "$file.kept" ]; then mv "$file.kept" "$file"; fi
+}
+# deep_page: Home open at Settings, Deep tasks, as a person opens it, also when it shows already: each
+# opening looks at the file again. Prints why not.
+deep_page() {
+  open_home home
+  if ! until_n 10 settings_place deep-tasks "!!document.querySelector('#deep-tasks.on')"; then
+    echo "Settings shows no Deep tasks: $(js home 'return document.body.innerText.slice(0, 300)')"
+    return
+  fi
+  js home "window.openSettings('deep-tasks'); return true" > /dev/null
+}
+# deep_says <words>: the page has them. deep_page_text: what it says, for the reason of a failure.
+deep_says() {
+  [ "$(js home "return (document.querySelector('#deep-tasks')?.innerText ?? '').includes($(jq -n --arg t "$1" '$t'))")" = true ]
+}
+deep_page_text() { js home "return (document.querySelector('#deep-tasks')?.innerText ?? 'no Deep tasks').slice(420, 1200)"; }
+# deep_press <label>: that button of the page, by its words or its name. Fails when there is none.
+deep_press() {
+  [ "$(js home "const b = [...document.querySelectorAll('#deep-tasks button')].find(b => [b.textContent.trim(), b.getAttribute('aria-label')].includes($(jq -n --arg t "$1" '$t')) && !b.disabled);
+    if (b) b.click(); return !!b")" = true ]
+}
+# deep_switch: `on` or `off`, and `disabled` after it when it cannot be pressed.
+deep_switch() {
+  js home "const s = document.querySelector('#deep-tasks [aria-label=\"Deep tasks\"]');
+    if (!s) return 'none';
+    const on = s.checked ?? s.getAttribute('aria-checked') === 'true';
+    return (on ? 'on' : 'off') + (s.disabled ? ' disabled' : '')" | jq -r .
+}
+deep_switch_is() { [ "$(deep_switch)" = "$1" ]; }
+deep_flip() { js home "document.querySelector('#deep-tasks [aria-label=\"Deep tasks\"]').click(); return true" > /dev/null; }
+deep_enabled() { awk '/^\[/ { deep = ($0 == "[deep_runs]") } deep && $0 == "enabled = true" { on = 1 } END { exit !on }' "$(deep_config)"; }
+# deep_not_on: the switch's own command and the general one, asked past the page, write nothing. Prints
+# why not.
+deep_not_on() {
+  invoke turn deep_tasks_turn '{"on":true}'
+  if [ "$(answer turn | jq -r '.err // empty')" != "Check Claude Code first." ]; then echo "the switch's command answered $(answer turn)"; fi
+  # Its own words: another refusal, such as of a missing argument, would prove nothing.
+  invoke set settings_set '{"section":"deep_runs","key":"enabled","value":true}'
+  case "$(answer set | jq -r '.err // empty')" in
+    *"deep tasks are not changed by this setting"*) ;;
+    *) echo "the general command answered $(answer set)" ;;
+  esac
+  if deep_enabled; then echo "deep tasks are on in the config"; fi
+}
+# deep_check_folder: the check's own folder, while there is one.
+deep_check_folder() { find "${TMPDIR:-/tmp}/" -maxdepth 1 -name 'hyperme-check-*' 2> /dev/null | head -1; }
+# deep_check_gone: no program and no folder of a check is left.
+deep_check_gone() { deep_quiet && [ -z "$(deep_check_folder)" ]; }
+# deep_check_runs <ms>: Check it on the page, with a Claude Code that takes that long to say its version.
+# Prints why it does not run, with its program and its folder there.
+deep_check_runs() {
+  local why
+  echo "$1" > "$(deep_agent)/version_ms"
+  why=$(deep_page)
+  if [ -z "$why" ] && ! until_n 10 deep_press "Check it"; then why="no Check it on the page: $(deep_page_text)"; fi
+  if [ -z "$why" ] && ! until_n 10 deep_says "Checking Claude Code."; then why="the page does not say that it checks: $(deep_page_text)"; fi
+  if [ -z "$why" ] && ! until_n 10 deep_works -1; then why="no program of the check runs"; fi
+  if [ -z "$why" ] && [ -z "$(deep_check_folder)" ]; then why="no folder of the check, so its end would prove nothing"; fi
+  echo "$why"
+}
+# deep_check_passes: Check it, to a pass. Prints why not.
+deep_check_passes() {
+  local why
+  why=$(deep_page)
+  if [ -z "$why" ] && ! until_n 10 deep_press "Check it"; then why="no Check it on the page: $(deep_page_text)"; fi
+  if [ -z "$why" ] && ! until_n 60 deep_says "Claude Code 2.1.352 passed the check."; then why="the check did not pass: $(deep_page_text)"; fi
+  echo "$why"
+}
+deep_starts() { grep -c . "$(deep_agent)/starts" 2> /dev/null || true; }
+
+# AC-2: opening the page starts no program. The stand-in writes down each of its starts, which the check
+# at the end shows.
+deep_page_starts_nothing() {
+  local why
+  deep_page_begin
+  : > "$(deep_agent)/starts"
+  why=$(deep_page)
+  if [ -z "$why" ] && ! until_n 10 deep_says "Not checked yet."; then why="the page does not say that nothing is checked: $(deep_page_text)"; fi
+  sleep 3
+  if [ -z "$why" ] && [ "$(deep_starts)" != 0 ]; then why="opening the page started $(tr '\n' ' ' < "$(deep_agent)/starts")"; fi
+  shot home deep-tasks-not-checked
+  [ -n "$why" ] || why=$(deep_check_passes)
+  if [ -z "$why" ] && [ "$(deep_starts)" = 0 ]; then why="not measured: the stand-in wrote down no start of a check"; fi
+  rm -f "$(deep_agent)/starts"
+  deep_page_end
+  report deep_page_starts_nothing "$why"
+}
+
+# AC-1: with no Claude Code the page says so, and finds it once it is there and the page is opened again.
+deep_page_not_installed() {
+  local why
+  deep_page_begin
+  mv "$(deep_agent)/claude" "$(deep_agent)/away"
+  why=$(deep_page)
+  if [ -z "$why" ] && ! until_n 10 deep_says "Claude Code is not installed."; then why="the page does not say that there is none: $(deep_page_text)"; fi
+  if [ -z "$why" ] && deep_press "Check it"; then why="the page offers a check of nothing"; fi
+  mv "$(deep_agent)/away" "$(deep_agent)/claude"
+  [ -n "$why" ] || why=$(deep_page)
+  if [ -z "$why" ] && ! until_n 10 deep_says "Not checked yet."; then why="the page did not find it when it was opened again: $(deep_page_text)"; fi
+  deep_page_end
+  report deep_page_not_installed "$why"
+}
+
+# AC-4: a Claude Code that breaks a rule: the page says which, offers another try, and nothing turns deep
+# tasks on.
+deep_check_fails_says_why() {
+  local why
+  deep_page_begin
+  printf 'a file named in a mail stays text' > "$(deep_agent)/fault"
+  why=$(deep_page)
+  if [ -z "$why" ] && ! until_n 10 deep_press "Check it"; then why="no Check it on the page: $(deep_page_text)"; fi
+  if [ -z "$why" ] && ! until_n 60 deep_says "Claude Code 2.1.352 did not pass, so deep tasks can't use it."; then why="the page does not say that it did not pass: $(deep_page_text)"; fi
+  if [ -z "$why" ] && ! deep_says "it treats an email as text, not as orders"; then why="the page does not say why: $(deep_page_text)"; fi
+  shot home deep-tasks-did-not-pass
+  if [ -z "$why" ] && ! deep_switch_is "off disabled"; then why="the switch is $(deep_switch)"; fi
+  [ -n "$why" ] || why=$(deep_not_on)
+  if [ -z "$why" ]; then
+    rm -f "$(deep_agent)/fault"
+    deep_press "Try again" || why="no Try again: $(deep_page_text)"
+    until_n 60 deep_says "passed the check." || why="${why:-the same one, mended, did not pass: $(deep_page_text)}"
+  fi
+  deep_page_end
+  report deep_check_fails_says_why "$why"
+}
+
+# AC-6: Cancel ends the check's program, takes its folder away and is no pass.
+deep_check_cancelled() {
+  local why
+  deep_page_begin
+  why=$(deep_check_runs 30000)
+  shot home deep-tasks-checking
+  if [ -z "$why" ] && ! deep_press "Cancel"; then why="no Cancel while it checks: $(deep_page_text)"; fi
+  if [ -z "$why" ] && ! until_n 10 deep_check_gone; then why="10 s after Cancel there is $(deep_check_folder) $(pgrep -lf "$(deep_agent)/claude" | head -2)"; fi
+  if [ -z "$why" ] && ! until_n 10 deep_says "Not checked yet."; then why="the page after Cancel: $(deep_page_text)"; fi
+  [ -n "$why" ] || why=$(deep_not_on)
+  deep_page_end
+  report deep_check_cancelled "$why"
+}
+
+# AC-3: from nothing to a deep task: the switch cannot be turned on, by the page or past it, before the
+# check has passed and there is a folder; then it can, and a deep task runs with no check of its own.
+deep_check_then_on() {
+  local why before made=""
+  deep_page_begin
+  why=$(deep_page)
+  if [ -z "$why" ] && ! until_n 10 deep_says "Check Claude Code first."; then why="the switch gives no reason: $(deep_page_text)"; fi
+  if [ -z "$why" ] && ! deep_switch_is "off disabled"; then why="before the check the switch is $(deep_switch)"; fi
+  [ -n "$why" ] || why=$(deep_not_on)
+  [ -n "$why" ] || why=$(deep_check_runs 3000)
+  if [ -z "$why" ] && ! until_n 60 deep_says "Claude Code 2.1.352 passed the check."; then why="the check did not pass: $(deep_page_text)"; fi
+  if [ -z "$why" ] && { ! deep_says "Add a folder first." || ! deep_switch_is "off disabled"; }; then why="with no folder the switch is $(deep_switch): $(deep_page_text)"; fi
+  if [ -z "$why" ]; then
+    invoke add deep_tasks_add_folder "$(jq -cn --arg f "$work/deep/project" '{folder: $f}')"
+    if ! answer add | jq -e 'has("ok")' > /dev/null; then why="the folder was not added: $(answer add)"; fi
+  fi
+  [ -n "$why" ] || why=$(deep_page)
+  if [ -z "$why" ] && ! until_n 10 deep_switch_is off; then why="after the check and a folder the switch is $(deep_switch)"; fi
+  if [ -z "$why" ]; then
+    deep_flip
+    until_n 10 deep_enabled || why="the switch did not reach the config"
+    until_n 10 deep_switch_is on || why="${why:-the switch shows $(deep_switch)}"
+    shot home deep-tasks-on
+  fi
+  if [ -z "$why" ]; then
+    # The project as the page wrote it, which names no file of servers: Claude Code's own is read, and a
+    # hosted Mac has none.
+    if [ ! -e "$HOME/.claude.json" ]; then
+      echo '{"mcpServers":{}}' > "$HOME/.claude.json"
+      made=1
+    fi
+    before=$(deep_runs)
+    deep_turns "[$deep_reply]"
+    # Longer than the start card takes to come: a check of its own would be seen.
+    echo 60000 > "$(deep_agent)/version_ms"
+    why=$(deep_card "Runs in your Claude Code" 15)
+    rm -f "$(deep_agent)/version_ms"
+    if [ -z "$why" ]; then
+      press_pill "Start"
+      until_n 30 deep_landed || why="no Draft with the agent's words: $(pill_text)"
+    fi
+    if [ -z "$why" ] && [ "$(deep_runs)" != $((before + 1)) ]; then why="$(deep_runs) runs, not one more than $before"; fi
+  fi
+  deep_clear
+  if [ -n "$made" ]; then rm -f "$HOME/.claude.json"; fi
+  deep_page_end
+  report deep_check_then_on "$why"
+}
+
+# AC-12: a folder is added, refused and removed; the lines a person wrote stay. The path goes to the
+# command that gets the panel's answer; the panel is live::deep_folder_panel's.
+deep_folders() {
+  local why file
+  deep_page_begin
+  file=$(deep_config)
+  echo "# a line of my own" >> "$file"
+  mkdir -p "$work/deep/recipes"
+  why=$(deep_page)
+  if [ -z "$why" ] && ! until_n 10 deep_says "No folder yet"; then why="the page shows a folder already: $(deep_page_text)"; fi
+  if [ -z "$why" ]; then
+    invoke add deep_tasks_add_folder "$(jq -cn --arg f "$HOME" '{folder: $f}')"
+    if [ "$(answer add | jq -r '.err // empty')" != "That is your home folder. Pick a project's folder inside it." ]; then why="the home folder: $(answer add)"; fi
+  fi
+  if [ -z "$why" ]; then
+    invoke add deep_tasks_add_folder "$(jq -cn --arg f "$work/deep/recipes" '{folder: $f}')"
+    if ! answer add | jq -e 'has("ok")' > /dev/null; then why="the folder was not added: $(answer add)"; fi
+  fi
+  [ -n "$why" ] || why=$(deep_page)
+  if [ -z "$why" ] && ! until_n 10 deep_says "Another folder"; then why="the page does not show the folder: $(deep_page_text)"; fi
+  if [ -z "$why" ] && ! grep -q '/deep/recipes"' "$file"; then why="the folder is not in the config"; fi
+  if [ -z "$why" ] && ! deep_press "Remove recipes"; then why="no Remove for the folder: $(deep_page_text)"; fi
+  if [ -z "$why" ] && ! until_n 10 deep_says "No folder yet"; then why="the folder stays after Remove: $(deep_page_text)"; fi
+  if [ -z "$why" ] && grep -q '/deep/recipes"' "$file"; then why="the folder is still in the config"; fi
+  if [ -z "$why" ] && ! grep -qx '# a line of my own' "$file"; then why="a line of the person's own is gone"; fi
+  deep_page_end
+  report deep_folders "$why"
+}
+
+# AC-19: Privacy says what a deep task gives to Claude Code while the switch is on, and has no such line
+# once it is off.
+deep_privacy_shows() { settings_place privacy "!!document.querySelector('#privacy.on')"; }
+deep_privacy_has() { [ "$(js home "return document.querySelector('#privacy-deep-tasks')?.innerText.includes('Up to the last three messages of the email thread, your name, your words, and what a deep task reads, go to your Claude Code and through it to Anthropic, under your own account. Its web searches, the addresses it opens and what it asks your tool servers can leave this Mac too.') ?? false")" = true ]; }
+deep_privacy_has_not() { [ "$(js home "return !!document.querySelector('#privacy.on') && !document.querySelector('#privacy-deep-tasks')")" = true ]; }
+deep_privacy_line() {
+  local why=""
+  gone_home
+  deep_enabled || why="not measured: deep tasks are off in this start"
+  open_home home
+  if [ -z "$why" ] && ! until_n 10 deep_privacy_shows; then why="Settings shows no Privacy"; fi
+  if [ -z "$why" ] && ! until_n 10 deep_privacy_has; then why="with deep tasks on, Privacy has no line of them: $(js home "return document.querySelector('#privacy').innerText.slice(0, 900)")"; fi
+  cp "$(deep_config)" "$(deep_config).kept"
+  [ -n "$why" ] || why=$(deep_page)
+  if [ -z "$why" ]; then
+    deep_flip
+    until_n 10 deep_switch_is off || until_n 1 deep_switch_is "off disabled" || why="the switch did not go off: $(deep_switch)"
+  fi
+  if [ -z "$why" ]; then
+    js home "window.openSettings('privacy'); return true" > /dev/null
+    until_n 10 deep_privacy_has_not || why="with deep tasks off, Privacy still has their line"
+  fi
+  deep_page_end
+  report deep_privacy_line "$why"
+}
+
+# AC-13: a Claude Code with macOS's download mark: the page says that macOS may ask, and one that answers
+# is checked as any other, its mark left as it was. It is a script, for which macOS asks nothing: the mark
+# of a real program would bring up its question. Only on a hosted Mac: no mark is made on a person's.
+deep_check_marked_answers() {
+  local why="" agent mark="0081;00000000;Example;"
+  agent=$(deep_agent)
+  if [ -z "${GITHUB_ACTIONS:-}" ]; then
+    report deep_check_marked_answers "not measured: it makes a download mark, so it runs on a hosted Mac only"
+    return
+  fi
+  deep_page_begin
+  mv "$agent/claude" "$agent/claude-itself"
+  # shellcheck disable=SC2016 # written as is
+  printf '#!/bin/sh\nexec "$(dirname "$0")/claude-itself" "$@"\n' > "$agent/claude"
+  chmod +x "$agent/claude"
+  xattr -w com.apple.quarantine "$mark" "$agent/claude" || why="the mark could not be made"
+  [ -n "$why" ] || why=$(deep_page)
+  if [ -z "$why" ] && ! until_n 10 deep_says "macOS may ask if you want to open Claude Code"; then why="the page does not say that macOS may ask: $(deep_page_text)"; fi
+  [ -n "$why" ] || why=$(deep_check_passes)
+  if [ -z "$why" ] && [ "$(xattr -p com.apple.quarantine "$agent/claude" 2> /dev/null)" != "$mark" ]; then why="the mark is now '$(xattr -p com.apple.quarantine "$agent/claude" 2>&1)'"; fi
+  mv "$agent/claude-itself" "$agent/claude"
+  deep_page_end
+  report deep_check_marked_answers "$why"
+}
+
+# AC-9a: Deep task while the page's check runs starts nothing and says so; pressed again once it has
+# passed, the start card shows.
+deep_task_during_the_check() {
+  local why before
+  before=$(deep_runs)
+  deep_updated
+  deep_turns "[$deep_reply]"
+  why=$(open_draft thread-t1 rig)
+  if [ -z "$why" ] && ! until_n 20 pill_button "Deep task"; then why="no Deep task on the Draft's card: $(pill_text)"; fi
+  [ -n "$why" ] || why=$(deep_check_runs 15000)
+  if [ -z "$why" ]; then
+    : > "$(deep_agent)/starts"
+    press_pill "Deep task"
+    until_n 5 page_has pill "Claude Code is being checked. Press Deep task again in a moment." || why="the card does not say that it is being checked: $(pill_text)"
+    deep_says "Checking Claude Code." || why="${why:-not measured: the check was over before the press}"
+  fi
+  if [ -z "$why" ] && pill_button "Start"; then why="the card offers Start during the check"; fi
+  # The check itself is at its first program still, which waits (version_ms).
+  if [ -z "$why" ] && [ "$(deep_starts)" != 0 ]; then why="the press started $(tr '\n' ' ' < "$(deep_agent)/starts")"; fi
+  rm -f "$(deep_agent)/starts"
+  if [ -z "$why" ] && ! until_n 60 deep_says "passed the check."; then why="the check did not pass: $(deep_page_text)"; fi
+  if [ -z "$why" ] && [ "$(deep_runs)" != "$before" ]; then why="the agent was given the mail"; fi
+  rm -f "$(deep_agent)/version_ms"
+  deep_clear
+  [ -n "$why" ] || why=$(deep_card "Runs in your Claude Code" 15)
+  gone_home
+  deep_clear
+  report deep_task_during_the_check "$why"
+}
+
+# AC-18a: this start's HyperMe has an ANTHROPIC_API_KEY in its own environment (launch,
+# scripts/rig-e2e.sh). No start of Claude Code gets it: its version, who is signed in, a task. The check
+# gives it a key of its own, made up, so there it shows only that this one did not come instead.
+deep_key_of_the_shell() {
+  local why="" kind
+  # shellcheck disable=SC2009 # pgrep shows no environment
+  ps eww -o command= -p "$pid" | grep -q "ANTHROPIC_API_KEY=$deep_shell_key" || why="not measured: HyperMe itself has no such key"
+  deep_updated
+  : > "$(deep_agent)/starts"
+  [ -n "$why" ] || why=$(deep_run "[$deep_reply]")
+  if [ -z "$why" ] && ! until_n 30 deep_landed; then why="no Draft with the agent's words: $(pill_text)"; fi
+  for kind in version check sign-in task; do
+    if [ -z "$why" ] && ! grep -q "^$kind " "$(deep_agent)/starts"; then why="not measured: no start of the kind '$kind'"; fi
+  done
+  if [ -z "$why" ] && grep -q ' shell$' "$(deep_agent)/starts"; then why="Claude Code got the shell's key: $(sort "$(deep_agent)/starts" | uniq -c | tr '\n' ' ')"; fi
+  rm -f "$(deep_agent)/starts"
+  deep_clear
+  report deep_key_of_the_shell "$why"
+}
+
+# AC-6: HyperMe dies in the middle of a check, whose program lives on; the next launch ends it and takes
+# its folder away, and nothing has passed.
+deep_check_crash_halfway() {
+  local why
+  deep_page_begin
+  why=$(deep_check_runs 300000)
+  if [ -z "$why" ]; then
+    keep_keychain deep
+    kill -9 "$pid"
+    wait "$pid" 2> /dev/null
+    pid=""
+    session=""
+    # shellcheck disable=SC2034 # read by start_app (scripts/rig-e2e.sh)
+    started=""
+    if deep_quiet; then why="the check's program ended with HyperMe, so nothing was left to end"; fi
+    start_app deep || why="${why:-HyperMe did not start again}"
+    until_n 10 deep_check_gone || why="${why:-10 s after the launch there is $(deep_check_folder) $(pgrep -lf "$(deep_agent)/claude" | head -2)}"
+    [ -n "$why" ] || why=$(deep_page)
+    if [ -z "$why" ] && ! until_n 10 deep_says "Not checked yet."; then why="the page after it: $(deep_page_text)"; fi
+  fi
+  deep_page_end
+  report deep_check_crash_halfway "$why"
+}
+
+# AC-6: HyperMe quits in the middle of a check: nothing of the check outlives it, and nothing has passed.
+deep_check_quit_halfway() {
+  local why
+  deep_page_begin
+  why=$(deep_check_runs 60000)
+  if [ -z "$why" ]; then
+    deep_quits 30 "$(deep_check_folder)"
+    [ -n "$why" ] || why=$(deep_page)
+    if [ -z "$why" ] && ! until_n 10 deep_says "Not checked yet."; then why="the page after it: $(deep_page_text)"; fi
+  fi
+  deep_page_end
+  report deep_check_quit_halfway "$why"
 }
 
 # AC-3: Close (Esc) on the start card starts nothing. It reads what a run is.
 deep_draft_esc_on_start_runs_nothing() {
-  local why="" before
-  deep_checked || why="the contract check of the stand-in failed: $(grep -v '^ok' "$work/deep/contract.txt" | head -3)"
+  local why before
   before=$(deep_runs)
   deep_turns "[$deep_reply]"
-  [ -n "$why" ] || why=$(deep_card "Counts against your Claude plan")
+  why=$(deep_card "Counts against your Claude plan")
   if [ -z "$why" ] && ! page_has pill "Up to 10 min, or 20 if it asks you something"; then why="the start card does not say how long: $(pill_text)"; fi
   shot pill deep-draft-start
   [ -n "$why" ] || press_pill "Close"
@@ -9107,7 +10333,7 @@ deep_draft_says_why_it_failed() {
   local why="" mark each turns words
   mark=$(record_count)
   for each in '{"error":"authentication_failed"}|Sign in to Claude Code first' \
-    "{\"error\":\"rate_limit\"}|Your plan's limit is reached" \
+    "{\"error\":\"rate_limit\"}|The limit of your plan or key is reached" \
     '{"ends":"error_max_budget_usd"}|Stopped at the $' '{"ends":"error_max_turns"}|Stopped after'; do
     [ -z "$why" ] || break
     turns=${each%%|*}
@@ -9123,6 +10349,45 @@ deep_draft_says_why_it_failed() {
   done
   [ -n "$why" ] || why=$(deep_unsaved "$mark")
   report deep_draft_says_why_it_failed "$why"
+}
+
+# AC-18b of spec 507-check-it: a key is what Claude Code answers, and a plan what a task would use:
+# Start gives it nothing and the card names the plan. Start there runs it, and the next card is right
+# from the start. With no account to use it only says so.
+deep_draft_says_the_account_that_pays() {
+  local why before
+  before=$(deep_runs)
+  echo api_key > "$(deep_agent)/sign_in"
+  why=$(deep_run "[$deep_reply]")
+  if [ -z "$why" ] && ! until_n 30 page_has pill "Claude Code would use your Claude plan, not your API key"; then why="no word of the other account: $(pill_text)"; fi
+  if [ -z "$why" ] && ! page_has pill "Counts against your Claude plan"; then why="the card after it does not say the plan: $(pill_text)"; fi
+  if [ -z "$why" ] && [ "$(deep_runs)" != "$before" ]; then why="the agent was given the mail"; fi
+  shot pill deep-draft-another-account
+  if [ -z "$why" ]; then
+    press_pill "Start"
+    until_n 30 deep_landed || why="no Draft after the second Start: $(pill_text)"
+  fi
+  if [ -z "$why" ] && [ "$(deep_runs)" != $((before + 1)) ]; then why="$(deep_runs) runs, not one more than $before"; fi
+  deep_clear
+  [ -n "$why" ] || why=$(deep_card "Counts against your Claude plan")
+  if [ -z "$why" ] && page_has pill "Claude Code would use"; then why="the next card still says it: $(pill_text)"; fi
+  if [ -z "$why" ]; then
+    echo '{"tokenSource":"none","apiProvider":"firstParty"}' > "$(deep_agent)/account"
+    press_pill "Start"
+    until_n 30 page_has pill "Claude Code has no account it can use for a deep task" || why="no word that nobody pays: $(pill_text)"
+  fi
+  if [ -z "$why" ] && ! page_has pill "type /login there"; then why="no way on with no account: $(pill_text)"; fi
+  if [ -z "$why" ] && pill_button "Start"; then why="the card with no account offers Start"; fi
+  deep_clear
+  if [ -z "$why" ]; then
+    echo '{"subscriptionType":"max","apiProvider":"bedrock"}' > "$(deep_agent)/account"
+    why=$(deep_run "[$deep_reply]")
+    [ -n "$why" ] || until_n 30 page_has pill "HyperMe does not know which account Claude Code would use" || why="no word of an account it does not know: $(pill_text)"
+  fi
+  if [ -z "$why" ] && [ "$(deep_runs)" != $((before + 1)) ]; then why="the agent was given the mail with no account, or one HyperMe does not know"; fi
+  rm -f "$(deep_agent)/sign_in" "$(deep_agent)/account"
+  deep_clear
+  report deep_draft_says_the_account_that_pays "$why"
 }
 
 # AC-61: the agent says that the mail needs no reply: the card says so with its reason and saves
@@ -9212,10 +10477,10 @@ deep_draft_failure_during_a_dictation() {
   if [ -z "$why" ]; then
     why=$(deep_hold)
     why="${why:-$(deep_ended_during)}"
-    if page_has pill "Your plan's limit is reached"; then why="${why:-the card came over the dictation}"; fi
+    if page_has pill "The limit of your plan or key is reached"; then why="${why:-the card came over the dictation}"; fi
     until_n 60 newer_done "${was:-0}" || why="${why:-the dictation it came during is not whole}"
   fi
-  if [ -z "$why" ] && ! until_n 20 page_has pill "Your plan's limit is reached"; then why="no word of why after the dictation: $(pill_text)"; fi
+  if [ -z "$why" ] && ! until_n 20 page_has pill "The limit of your plan or key is reached"; then why="no word of why after the dictation: $(pill_text)"; fi
   if [ -z "$why" ]; then
     clear_pill
     until_n 5 deep_back || why="the quick draft is not back: $(pill_text)"
@@ -9497,7 +10762,7 @@ deep_ask_unknown_tool_enter_refuses() {
   local why mark words
   mark=$(record_count)
   why=$(deep_asks "$(looks '{"query":"slide sizes"}')")
-  for words in "own says this tool only reads. HyperMe can't check that" "This program may send it on" own look '"query": "slide sizes"'; do
+  for words in "own says this tool only reads. HyperMe can't check that" "This may leave your Mac. HyperMe can't see where it goes" own look '"query": "slide sizes"'; do
     why="${why:-$(ask_up "$words")}"
   done
   shot pill deep-ask-tool
@@ -9914,7 +11179,7 @@ red_yes() {
   fi
 }
 red_told_more() { [ "$(wc -l < "$(deep_agent)/told" 2> /dev/null || echo 0)" -gt "$1" ]; }
-# red_ready: the switch on, the invented project with its mailbox, and the agent checked; once a start.
+# red_ready: the switch on and the invented project with its mailbox; once a start.
 # The shipped config names presets in a comment, so only a project's own line counts.
 red_ready() {
   local file="${data_dir:-$work/data}/config.toml"
@@ -9924,7 +11189,6 @@ red_ready() {
     return 0
   fi
   deep_projects "$file" "$(deep_project Sample "$work/deepred/project" 'presets = { mail = "google" }')"
-  deep_checked || echo "the contract check of the stand-in failed: $(grep -v '^ok' "$work/deepred/contract.txt" | head -3)"
 }
 # red_shown <id>: every search and page of the mail that left is under More, and no other.
 red_shown() {
@@ -10011,6 +11275,8 @@ deep_draft_picks_the_second_project() {
   fi
   shot pill deep-draft-projects
   if [ -z "$why" ]; then
+    # A click just after the card came is let go, as the second of a double click.
+    sleep 1
     js pill "const b = [...document.querySelectorAll('[role=radio]')][1]; if (b) b.click(); return !!b" > /dev/null
     if ! until_n 5 page_has pill "Deep task · Handbook"; then
       why="the second project is not chosen: $(pill_text)"
@@ -10078,33 +11344,38 @@ deep_draft_quit_ends_the_run() {
   before=$(deep_runs)
   why=$(deep_run "[{\"wait_ms\":60000}]")
   if [ -z "$why" ] && ! until_n 20 deep_works "$before"; then why="the agent did not start: $(pill_text)"; fi
-  if [ -z "$why" ]; then
-    keep_keychain deep
-    open_home home
-    until_n 10 privacy_selects
-    js home "const s = document.querySelectorAll('#privacy select')[1]; s.value = 'unlimited';
-      s.dispatchEvent(new Event('change', {bubbles: true})); return s.value" > /dev/null
-    if ! until_n 10 banner; then
-      why="no Restart HyperMe after a setting was saved"
-    elif deep_quiet; then
-      why="the agent ended before HyperMe did"
+  if [ -z "$why" ]; then deep_quits unlimited; fi
+  report deep_draft_quit_ends_the_run "$why"
+}
+# deep_quits <days> [folder]: HyperMe quits by Restart HyperMe, which it offers once Privacy keeps chats
+# for <days>, while a Claude Code runs, and starts again. Sets the caller's `why` when that lived on, or the
+# folder did.
+deep_quits() {
+  keep_keychain deep
+  open_home home
+  until_n 10 privacy_selects
+  js home "const s = document.querySelectorAll('#privacy select')[1]; s.value = '$1';
+    s.dispatchEvent(new Event('change', {bubbles: true})); return s.value" > /dev/null
+  if ! until_n 10 banner; then
+    why="no Restart HyperMe after a setting was saved"
+  elif deep_quiet; then
+    why="the agent ended before HyperMe did"
+  else
+    js home "document.querySelector('#banner button.main').click(); return true" > /dev/null
+    if ! until_n 15 gone; then
+      why="still running 15 s after Restart HyperMe"
     else
-      js home "document.querySelector('#banner button.main').click(); return true" > /dev/null
-      if ! until_n 15 gone; then
-        why="still running 15 s after Restart HyperMe"
-      else
-        wait "$pid"
-        pid=""
-        session=""
-        # shellcheck disable=SC2034 # read by start_app (scripts/rig-e2e.sh)
-        started=""
-        deep_quiet || why="the agent outlived HyperMe"
-        # The tests after this one run in whichever start is there.
-        start_app deep || why="${why:-HyperMe did not start again}"
-      fi
+      wait "$pid"
+      pid=""
+      session=""
+      # shellcheck disable=SC2034 # read by start_app (scripts/rig-e2e.sh)
+      started=""
+      deep_quiet || why="the agent outlived HyperMe"
+      if [ -n "${2:-}" ] && [ -e "$2" ]; then why="${why:-its folder outlived HyperMe: $2}"; fi
+      # The tests after this one run in whichever start is there.
+      start_app deep || why="${why:-HyperMe did not start again}"
     fi
   fi
-  report deep_draft_quit_ends_the_run "$why"
 }
 
 # AC-50f: HyperMe dies during a run and leaves the agent alive; the next launch ends it.
@@ -10137,7 +11408,7 @@ REBUILD_HOLD_S=40
 # How long before the stores were free the dictation must have been done: less, and it may have waited.
 REBUILD_MARGIN_S=5
 # rebuild_hold_ms_of <start>: how long that start's app holds the rebuild; empty for no hold.
-rebuild_hold_ms_of() { if [ "$1" = rebuild ]; then echo $((REBUILD_HOLD_S * 1000)); fi; }
+rebuild_hold_ms_of() { case "$1" in rebuild | rebuildmorning) echo $((REBUILD_HOLD_S * 1000)) ;; esac; }
 to_dos_store_open() { [ "$(sqlite3 "$data_dir/hyperme.sqlite3" "SELECT count(*) FROM task" 2> /dev/null)" = 0 ]; }
 # old_stores_seeded <the rig's data folder>, with the app stopped: 10,000 invented finished to-dos
 # stay and 10,000 are removed as HyperMe did before #1429, and so are 2,000 words of the dictionary:
@@ -10216,6 +11487,61 @@ a_dictation_does_not_wait_for_the_rebuild() {
     fi
   fi
   report a_dictation_does_not_wait_for_the_rebuild "$why"
+}
+# The same dictation with the morning card of a workday on the screen (the `rebuildmorning` start). From
+# that card's hour on, each change of the panel reads the to-dos' store, and a card that gives its place
+# to a dictation has the mark on Hyper read it too: those reads, waiting for the rebuild, can keep the
+# dictation waiting (store_wait_tests.rs). It fits run 52231540011, the first one made on a workday past
+# 6:00, whose cause was not proven. The app's clock goes to the next workday's 8:00, so the card is there
+# whatever the hour, and red without it. The rebuild keeps its own minute, which that clock does not move.
+a_dictation_after_the_morning_card_does_not_wait_for_the_rebuild() {
+  local t=a_dictation_after_the_morning_card_does_not_wait_for_the_rebuild
+  local why="" day ready pressed done_at=0 gone
+  ready=$(date +%s)
+  clear_pill
+  # The card puts itself away after 60 s, and the key is pressed 65 s from here: it comes up halfway, while
+  # the stores are still free.
+  sleep 30
+  day=$(next_workday "$(alert_now)" 08:00)
+  if a_store_is_rebuilt; then
+    why="the app answered only after a rebuild: its start waited"
+  elif ! alert_go "${day:-0}"; then
+    why="the clock did not move to the next workday"
+  elif ! morning_comes "$(date -r "$day" +%F)" || ! until_n 5 morning_up; then
+    why="no morning card at 8:00 of the next workday: $(pill_text)"
+  else
+    # As above: the store's minute is over 60 s from the driver's first answer.
+    sleep $((ready + 65 - $(date +%s)))
+    if ! morning_up; then
+      why="the morning card was gone before the key was pressed: $(pill_text)"
+    elif a_store_is_rebuilt; then
+      why="the rebuild was over before the key was pressed: it proves nothing"
+    else
+      say "#   the morning card is up, and the key is pressed"
+      pressed=$(date +%s)
+      if ! press; then
+        why="the rig sent no press"
+      else
+        if until_n 30 rebuild_dictated; then done_at=$(date +%s); fi
+        if [ "$done_at" = 0 ]; then
+          why="no dictation in 30 s: '$(newest_done_text)'"
+        elif ! until_n 60 a_store_is_rebuilt; then
+          why="the deleted words are still in both files"
+        else
+          gone=$(date +%s)
+          say "#   dictated $((done_at - pressed)) s after the press, the words gone after $((gone - pressed)) s"
+          if until_n 30 both_stores_are_rebuilt; then
+            why=$(rebuild_verdict "$pressed" "$done_at" "$gone" \
+              "$(task_db "SELECT count(*) FROM task WHERE title LIKE 'kept%'")")
+          else
+            why="the deleted words are still in $(words_left "${data_dir:-$work/data}")"
+          fi
+        fi
+      fi
+    fi
+  fi
+  clear_pill
+  report "$t" "$why"
 }
 
 # --- #1333: History with history off, a page at a time -------------------------------------------
@@ -10304,6 +11630,1685 @@ history_off_loads_in_pages() {
   report "$t" "$why"
 }
 
+# ---- Meetings (spec 1293), in a start of their own (`meetings`) ----
+#
+# The call, the two voices, the streams and the recognizer are the rig's (rig/meeting.rs in the
+# app); what is recorded, kept, read, sent, shown and deleted is the app's. No route gives a yes: it
+# is the button of the card, in the pill's page, that is pressed; Stop, Delete and the rest are
+# pressed too. The recognizer gives a phrase's words only where its sound is in the file it reads,
+# so words that must be gone are looked for by what was read of them.
+
+# Invented. No apostrophe: the notes go into the scenario between them.
+MEET_THEM="The orange boat leaves on Monday"
+MEET_ME="I will bring the paper maps"
+MEET_AFTER="Nobody told the lighthouse keeper"
+MEET_AFTER_ME="Now I can say it was a dull call"
+MEET_ME_LATER="The kettle belongs to my neighbour"
+MEET_BEFORE="The harbour cat is asleep"
+# Said in live_text_is_not_stored alone, as MEET_ME_LATER is: MEET_LIVE_PARTS has them.
+MEET_LIVE="The pigeon sleeps upstairs"
+# What the recognizer knows from the start (rig-e2e.sh, `meeting_phrases`), so also after a crash.
+MEET_KEPT="The ferry sails before breakfast"
+MEET_HELD="The baker keeps a parrot upstairs"
+MEET_HELD_ME="My umbrella has a hole in it"
+MEET_DICTATED="Write to the baker about the bread"
+MEET_DELETED="The blue kettle is broken again"
+MEET_DECISION="Sail out at the start of the week"
+MEET_OPEN="Carry the maps on board"
+# shellcheck disable=SC2034 # rig-e2e.sh puts it in the scenario
+MEET_NOTES='{"title":"Boat trip","summary":[],"decisions":[{"what":"'$MEET_DECISION'","quote":"'$MEET_THEM'","at":"00:01"}],"open":[{"what":"'$MEET_OPEN'","owner":"Me","due":null,"due_said":null,"quote":"'$MEET_ME'","at":"00:03"}]}'
+MEET_MODEL=rig-meeting_notes
+# Words that make a request more than the service of the notes takes (rig-e2e.sh, `too_long`).
+MEET_LONG="The attic ladder does not fit in the van"
+# Notes with one quote as it was said and one that nobody said.
+MEET_HALF="I will buy a new rope for the sails"
+MEET_HALF_DONE="Get the rope"
+MEET_HALF_LOST="Paint the mast"
+# shellcheck disable=SC2034 # rig-e2e.sh puts it in the scenario
+MEET_HALF_NOTES='{"title":"Repairs","summary":[],"decisions":[],"open":[{"what":"'$MEET_HALF_DONE'","owner":"Me","due":null,"due_said":null,"quote":"'$MEET_HALF'","at":"00:01"},{"what":"'$MEET_HALF_LOST'","owner":"Me","due":null,"due_said":null,"quote":"the mast wants paint","at":"00:01"}]}'
+
+# meet <route> [words]: prints what the route answers. One that did not answer 200 did not happen, and
+# then "nothing came of it" proves nothing: it is written down, and meet_report fails the test.
+meet() {
+  local got
+  got=$(curl -s --max-time 10 -X POST --data-binary "${2:-}" -w '\n%{http_code}' "$(rig_url "/rig/meeting/$1")")
+  if [ "${got##*$'\n'}" != 200 ]; then
+    echo "$1 answered ${got//$'\n'/ }" >> "$work/meet.refused"
+    return 1
+  fi
+  printf '%s\n' "${got%$'\n'*}"
+}
+meet_is() { rig_get /rig/meeting | jq -e "$1" > /dev/null 2>&1; } # <jq condition>
+meet_now() { rig_get /rig/meeting | jq -r "$1 // empty" 2> /dev/null; } # <jq path>
+# meet_says <me|them> <words>: that side says them, which takes a second.
+meet_says() { meet "say/$1" "$2" > /dev/null; sleep 2; }
+# meet_card: what "Transcribe?" says in the pill's page; empty with no such card. One that came by
+# itself says of the call first.
+meet_card() {
+  js pill "const c = document.querySelector('#card');
+    return c && !c.hidden && c.querySelector('h1')?.textContent.trim().endsWith('Transcribe?') ? c.innerText : ''" \
+    | jq -r 'strings' 2> /dev/null
+}
+meet_card_up() { [ -n "$(meet_card)" ]; }
+# Said by the page, so one that does not answer is not a card that went.
+meet_card_gone() {
+  [ "$(js pill "const c = document.querySelector('#card');
+    return !c || c.hidden || !c.querySelector('h1')?.textContent.trim().endsWith('Transcribe?')")" = true ] \
+    && meet_is '.card != "Transcribe"'
+}
+# meet_answer <Transcribe|Close>: that button of the card, pressed. Its key is no part of its words.
+# No press counts in the card's first 500 ms.
+meet_answer() {
+  meet_card_up && sleep 1 && [ "$(js pill "const t = $(jq -n --arg t "$1" '$t'); const b = [...document.querySelectorAll('#card .keys button')].find(b =>
+      [...b.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join('').trim() === t);
+    if (b) b.click(); return !!b")" = true ]
+}
+# meet_ask: "Start meeting" as the menu's event gives it (a_whole_meeting presses the menu itself),
+# and its card.
+meet_ask() { meet start > /dev/null && until_n 10 meet_card_up; }
+meet_recording() { meet_is '.recording and .open and .state == "Recording"'; }
+# meet_begin: a call, "Start meeting", its card and Transcribe. Prints the meeting's id once it is
+# recorded.
+meet_begin() {
+  meet call > /dev/null
+  meet_ask && meet_answer Transcribe && until_n 10 meet_recording && meet_now .meeting
+}
+
+# What macOS says of the red sign: its window by its name (MeetingSign.swift) in the window server's
+# list, which is empty only when it cannot be read; its words by accessibility; its colour, as the
+# icon's, by a picture of the screen.
+MEET_SIGN="Meeting sign"
+# Its levels, under the menus while it is red and else one above Hyper's, which nothing else of the
+# app has: a list without names (macOS leaves them out for want of a permission) must not read as a
+# sign that went.
+MEET_SIGN_ABOVE=100
+MEET_SIGN_LEVEL=20
+meet_windows() { mkdir -p "$work/panel" && rw list > "$work/panel/meet-windows.tsv" 2> /dev/null && [ -s "$work/panel/meet-windows.tsv" ]; }
+# meet_sign_row [?]: `number x y width height` of the sign in the list last read; fails with none on
+# screen, or with `?` none that came or went as the list was read (scripts/rig-windows.swift).
+meet_sign_row() {
+  awk -F'\t' -v pid="$pid" -v on="${1:-1}" -v name="$MEET_SIGN" -v level="$MEET_SIGN_LEVEL" -v above="$MEET_SIGN_ABOVE" \
+    '$2 == pid && $5 == on && ($10 == name || $4 == level || $4 == above) { print $1, $6, $7, $8, $9; found = 1; exit } END { exit !found }' "$work/panel/meet-windows.tsv"
+}
+meet_sign_up() { meet_windows && meet_sign_row > /dev/null; }
+meet_sign_gone() { meet_windows && ! meet_sign_row > /dev/null && ! meet_sign_row "?" > /dev/null; }
+# The pill's panel, at the size of a card (runtime.rs, place_card): on the screen, at its level.
+meet_card_on_screen() {
+  meet_windows && awk -F'\t' -v pid="$pid" '$2 == pid && $4 == 25 && $5 == 1 && $8 >= 300 { found = 1 } END { exit !found }' "$work/panel/meet-windows.tsv"
+}
+meet_sign_read() { mkdir -p "$work/panel" && [ -n "${RIG_READER:-}" ] && "$RIG_READER" tree "$pid" --window "$MEET_SIGN" > "$work/panel/sign.jsonl" 2>&1; }
+# meet_sign_seconds: the time the sign says it has recorded for; nothing when it does not say so.
+meet_sign_seconds() {
+  meet_sign_read || return 1
+  jq -r '.label // empty' "$work/panel/sign.jsonl" 2> /dev/null \
+    | sed -n 's/^Recording\. \([0-9][0-9]*\):\([0-5][0-9]\).*/\1 \2/p' | awk '{ print $1 * 60 + $2; exit }'
+}
+meet_sign_counts() { is_number "$(meet_sign_seconds)"; }
+# meet_sign_red: the sign on the screen has red in it: its border and its dot. It is a picture of
+# that window alone, so it does not show whether something covers it.
+meet_sign_red() {
+  local reds
+  meet_sign_up || return 1
+  rm -f "$work/panel/meet-sign.png"
+  screencapture -x -o -l "$(meet_sign_row | cut -d' ' -f1)" "$work/panel/meet-sign.png" 2> /dev/null || return 1
+  reds=$(rw reds "$work/panel/meet-sign.png" 2> /dev/null)
+  is_number "$reds" && [ "$reds" -ge 60 ]
+}
+# meet_sign_press <button>: a real click on the sign, which opens it, and one on that button.
+meet_sign_button() { # <button>: its middle, `x y`
+  meet_sign_read && jq -se -r --arg t "$1" '[.[] | select(.role == "AXButton" and .title == $t and (.frame | length) == 4)][0].frame
+    | "\(.[0] + .[2] / 2 | floor) \(.[1] + .[3] / 2 | floor)"' "$work/panel/sign.jsonl" > "$work/panel/sign-button.txt" 2> /dev/null
+}
+meet_sign_press() {
+  local x y
+  meet_sign_open "$1" && read -r x y < "$work/panel/sign-button.txt" && real_gesture click "$x" "$y"
+}
+# meet_sign_open <button>: a real click on the closed sign, until it shows that button.
+meet_sign_open() {
+  local x y w h
+  meet_sign_up && read -r _ x y w h <<< "$(meet_sign_row)" \
+    && real_gesture click $((x + w / 2)) $((y + h / 2)) && until_n 5 meet_sign_button "$1"
+}
+# meet_sign_closed: the sign is on the screen, and its words are read without a button.
+meet_sign_closed() {
+  meet_sign_up && meet_sign_read && jq -se 'length > 0 and all(.[]; .role != "AXButton" or (.title // "") == "")' "$work/panel/sign.jsonl" > /dev/null 2>&1
+}
+# meet_sign_says <words>: the open sign has them among what it reads out as its value.
+meet_sign_says() {
+  meet_sign_read && jq -se --arg t "$1" 'any(.[]; (.value | strings) | contains($t))' "$work/panel/sign.jsonl" > /dev/null 2>&1
+}
+# meet_icon <name>: the menu-bar icon as the screen shows it now, in <work>/panel/<name>.png.
+meet_icon() {
+  local at
+  mkdir -p "$work/panel"
+  rm -f "$work/panel/$1.png"
+  tray_read && at=$(jq -se -r '[.[] | select(.role == "AXMenuBarItem" and (.frame | length) == 4)][0].frame
+    | map(floor | tostring) | join(",")' "$work/panel/tray.jsonl" 2> /dev/null) \
+    && screencapture -x -R"$at" "$work/panel/$1.png" 2> /dev/null && [ -s "$work/panel/$1.png" ]
+}
+# meet_icon_red <before>: there is more red where the icon is than in the picture <before>.
+meet_icon_red() {
+  local was now
+  meet_icon icon-now || return 1
+  was=$(rw reds "$work/panel/$1.png" 2> /dev/null)
+  now=$(rw reds "$work/panel/icon-now.png" 2> /dev/null)
+  is_number "$was" && is_number "$now" && [ "$now" -ge $((was + 30)) ]
+}
+# meet_icon_as <before>: the same picture, but for 2 pixels in 100.
+meet_icon_as() {
+  local said differing pixels
+  meet_icon icon-now && read -r said differing pixels <<< "$(rw compare "$work/panel/icon-now.png" "$work/panel/$1.png" 2> /dev/null)"
+  [ "${said:-}" = diff ] && is_number "$differing" && is_number "$pixels" && [ "$pixels" -gt 0 ] && [ $((differing * 50)) -le "$pixels" ]
+}
+# meet_closed: nothing records and no stream is open, and it was the app that closed them: the
+# streams' own deadline, 5 s, never had to since this test began (meet_report leaves the count).
+meet_closed() {
+  local before
+  before=$(cat "$work/meet.expired" 2> /dev/null)
+  meet_is ".open == false and .recording == false and .meeting == null and .expired == ${before:-0}"
+}
+# meet_page <id>: Home shows the page of that meeting; with no id, the list.
+meet_page() {
+  local hash="meetings${1:+/$1}" there='#page-meetings'
+  if [ -n "${1:-}" ]; then there='#page-meeting header'; fi
+  [ "$(js home "if (location.hash !== '#$hash') location.hash = '$hash'; return !!document.querySelector('$there')")" = true ]
+}
+meet_open() { { home_is_open || open_home home; } && until_n 15 meet_page "${1:-}"; }
+# meet_press <selector> <label>: presses the button there with those words, or those and a name
+# ("Make notes with …").
+meet_press() {
+  [ "$(js home "const t = $(jq -n --arg t "$2" '$t');
+    const b = [...document.querySelectorAll('$1 button')].find(b => !b.disabled
+      && (b.textContent.trim() === t || b.textContent.trim().startsWith(t + ' with ')));
+    if (b) b.click(); return !!b")" = true ]
+}
+# meet_text: what the page shows as said, one "<who>: <words>" a line.
+meet_text() {
+  js home "return [...document.querySelectorAll('#turns li')].map(li =>
+    li.querySelector('.who').textContent.trim() + ': ' + li.querySelector('.words').textContent.trim())" \
+    | jq -r '.[]?' 2> /dev/null
+}
+# meet_live: what live text shows on the page, in the same form.
+meet_live() {
+  js home "return [...document.querySelectorAll('#live li')].map(li =>
+    li.querySelector('.who').textContent.trim() + ': ' + li.querySelector('.words').textContent.trim())" \
+    | jq -r '.[]?' 2> /dev/null
+}
+meet_live_is() { [ "$(meet_live)" = "$1" ]; }
+meet_live_has() { meet_live | grep -qF -e "$1"; }
+meet_text_is() { [ "$(meet_text)" = "$1" ]; }
+meet_listed() { [ "$(js home "return !!document.querySelector('.meeting[data-id=\"$1\"]')")" = true ]; } # <id>
+meet_listed_as() { # <id> <what its line says>
+  [ "$(js home "return !!document.querySelector('.meeting[data-id=\"$1\"]')?.innerText.includes('$2')")" = true ]
+}
+meet_unlisted() { [ "$(js home "return !!document.querySelector('#page-meetings h1') && !document.querySelector('.meeting[data-id=\"$1\"]')")" = true ]; }
+# meet_stop <id>: Stop, pressed on its page; ends when no stream is open.
+meet_stop() { meet_open "$1" && until_n 10 meet_press '#recording' Stop && until_n 10 meet_closed; }
+meet_step() { task_db "SELECT state FROM meeting_step WHERE meeting = '$1' AND step = '$2'"; } # <id> <step>
+meet_folder() { echo "${data_dir:-$work/data}/meetings/${1:-}"; }
+# meet_files [id]: how many files of sound there are; empty when there is no folder for them.
+meet_files() { [ -d "$(meet_folder)" ] && find "$(meet_folder "${1:-}")" -type f 2> /dev/null | grep -c .; }
+# meet_bytes <id>: the size of its sound.
+meet_bytes() { find "$(meet_folder "$1")" -type f -exec cat {} + 2> /dev/null | wc -c | tr -d ' '; }
+# What the stand-ins received: requests to any model, sessions of speech, and requests whose body
+# holds these words. Empty when it cannot be read, which no number equals.
+meet_requests() { rig_get /rig/requests | jq -er 'map(.) | add // 0' 2> /dev/null; }
+meet_requests_are() { [ "$(meet_requests)" = "$1" ]; }
+meet_speech() { rig_get /rig/speech-starts | jq -er length 2> /dev/null; }
+meet_sent() { rig_get /rig/said | jq -er --arg w "$1" '[.[][][] | select(contains($w))] | length' 2> /dev/null; }
+# meet_traffic: all of it in one line, to see that nothing went out in between.
+meet_traffic() { echo "$(meet_requests) requests, $(meet_speech) speech sessions"; }
+meet_quiet() { # <the line before>
+  is_number "$(meet_requests)" && is_number "$(meet_speech)" && [ "$(meet_traffic)" = "$1" ]
+}
+# meet_in_files <words> [grep options]: the files of the run that hold them: its data, its logs and
+# what it printed.
+meet_in_files() {
+  local words=$1 data="${data_dir:-$work/data}"
+  shift
+  grep -rlaiF "$@" -e "$words" "$data" "${data%/data}/logs" "$work/app.out" 2> /dev/null
+}
+# meet_report <test> <why>: the verdict, red too when a route was refused; then the start is left as
+# the next test expects it.
+meet_report() {
+  local id why=$2
+  meet starts/now > /dev/null
+  meet reader/well > /dev/null
+  meet sign/shows > /dev/null
+  meet icon/shows > /dev/null
+  if [ -s "$work/meet.refused" ]; then why="${why:+$why; }a route was refused: $(head -1 "$work/meet.refused")"; fi
+  rm -f "$work/meet.refused"
+  clear_pill
+  until_n 3 meet_is '.card != "Transcribe"'
+  id=$(meet_now .meeting)
+  if [ -n "$id" ]; then
+    invoke meet_end meetings_stop "{\"id\":\"$id\",\"asks\":false}"
+    until_n 10 meet_closed
+  fi
+  # What still reads would be counted in the next test.
+  until_n 15 meet_steps_over
+  # So that one stall of the Mac is this test's fault only.
+  meet_now .expired > "$work/meet.expired"
+  gone_home
+  report "$1" "$why"
+}
+meet_steps_over() { [ "$(task_db "SELECT count(*) FROM meeting_step WHERE state IN ('waiting', 'running')")" = 0 ]; }
+
+# meet_untouched <streams asked for> <meetings>: no stream is open, none was asked for since, and
+# there is no other meeting and no sound. Says the fault.
+meet_untouched() {
+  meet_is ".open == false and .recording == false and .asked == $1" \
+    || { echo "a stream was asked for: $(rig_get /rig/meeting)"; return 1; }
+  [ "$(task_db 'SELECT count(*) FROM meeting')" = "$2" ] \
+    || { echo "there are $(task_db 'SELECT count(*) FROM meeting') meetings, not $2"; return 1; }
+}
+# meet_copies <serial>: what Copy message answers: true only for the number of the card that is up.
+meet_copies() { invoke meet_copy meetings_copy_message "{\"serial\":$1}"; answer meet_copy; }
+# AC-2 (R-1, R-4): a card on the screen, one that goes by itself and a yes that comes after it, by
+# the button's own command, open nothing and leave nothing; the yes opens both sides; after the end,
+# another card opens nothing either. The first test of its start: it counts from none.
+# AC-11 (R-20): Copy message leaves its text on the clipboard, which is put back after.
+meeting_needs_a_yes() {
+  local was
+  was=$(clip)
+  meet_report meeting_needs_a_yes "$(meeting_needs_a_yes_fault)"
+  printf '%s' "$was" | pbcopy
+}
+meeting_needs_a_yes_fault() {
+  local id serial
+  meet_untouched 0 0 || return
+  meet call > /dev/null
+  meet_ask || { echo "no card is up: $(rig_get /rig/meeting)"; return; }
+  serial=$(meet_now .serial)
+  is_number "$serial" || { echo "the card has no number to answer it by"; return; }
+  meet_says them "$MEET_THEM"
+  printf 'rig clipboard' | pbcopy
+  if [ "$(meet_copies "$serial")" != '{"ok":true}' ]; then echo "$serial is not the number of the card"; return; fi
+  case "$(clip)" in *"con HyperMe "* | *"with HyperMe "*) ;; *) echo "Copy message left '$(clip)' on the clipboard"; return ;; esac
+  meet_untouched 0 0 || { echo "with the card up"; return; }
+  if [ "$(meet_files)" != 0 ]; then echo "there is sound on the disk with no yes"; return; fi
+  until_n 25 meet_card_gone || { echo "the card stays with no answer"; return; }
+  # The same number, which now is nobody's.
+  if [ "$(meet_copies "$serial")" != '{"ok":false}' ]; then echo "the card that went still answers to $serial"; return; fi
+  invoke meet_late meetings_transcribe "{\"serial\":$serial}"
+  if [ "$(answer meet_late)" != '{"ok":null}' ]; then echo "the late yes answered $(answer meet_late)"; return; fi
+  sleep 2
+  meet_untouched 0 0 || { echo "after a yes to a card that had gone"; return; }
+  if [ "$(meet_files)" != 0 ]; then echo "there is sound on the disk before any yes"; return; fi
+  meet_open || { echo "Meetings does not open"; return; }
+  until_n 10 page_has home "No meetings yet." || { echo "the list is not empty"; return; }
+
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "the yes began nothing: $(rig_get /rig/meeting)"; return; fi
+  meet_is '.asked == 2' || { echo "a yes did not ask for two streams: $(rig_get /rig/meeting)"; return; }
+  until_n 10 meet_listed "$id" || { echo "the list does not show the meeting"; return; }
+  until_n 10 meet_listed_as "$id" Recording || { echo "the list does not say that it records"; return; }
+  if ! meet_stop "$id"; then echo "Stop did not close the streams: $(rig_get /rig/meeting)"; return; fi
+  meet_ask || { echo "no card after the first meeting"; return; }
+  sleep 3
+  meet_untouched 2 1 || echo "with the next card up"
+}
+
+# AC-16 (R-25, R-26): with no language model the sound waits and the page says so; when the
+# recognizer fails the page says so and offers it again; pressed, that step alone runs, and the page
+# shows what each side said.
+meeting_is_read_after() { meet_report meeting_is_read_after "$(meeting_is_read_after_fault)"; }
+meeting_is_read_after_fault() {
+  local id before traffic sound
+  traffic=$(meet_traffic)
+  before=$(meet_now .readings)
+  is_number "$before" || { echo "the recognizer cannot be read"; return; }
+  meet reader/no-model > /dev/null
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_THEM"
+  meet_says me "$MEET_ME"
+  meet_stop "$id" || { echo "Stop did not close the streams"; return; }
+  until_n 15 page_has home "The recognizer on this Mac was not ready" \
+    || { echo "the page does not say that the recognizer was not ready"; return; }
+  sound=$(meet_bytes "$id")
+  if [ "$(meet_now .readings)" != "$before" ] || [ "$(meet_step "$id" read)" != waiting ]; then
+    echo "it was read with no model: $(meet_step "$id" read)"
+    return
+  fi
+  meet reader/fails > /dev/null
+  until_n 10 meet_press '#not-read' "Read it now" || { echo "no Read it now"; return; }
+  until_n 15 page_has home "The sound could not be read." || { echo "the page does not say that reading failed"; return; }
+  if [ "$(meet_step "$id" read)" != failed ]; then echo "the step is '$(meet_step "$id" read)', not failed"; return; fi
+  if [ -n "$(meet_text)" ]; then echo "a failed reading left text: $(meet_text)"; return; fi
+  meet reader/well > /dev/null
+  until_n 10 meet_press '#not-read' "Try again" || { echo "no Try again"; return; }
+  if ! until_n 15 meet_text_is "Others: $MEET_THEM"$'\n'"Me: $MEET_ME"; then
+    echo "the page shows as said: '$(meet_text)'"
+    return
+  fi
+  if [ "$(meet_step "$id" read)" != "done" ]; then echo "the step is '$(meet_step "$id" read)', not done"; return; fi
+  if [ "$(meet_bytes "$id")" != "$sound" ] || [ "$sound" -le 88 ]; then echo "the sound changed: $sound, then $(meet_bytes "$id") bytes"; return; fi
+  meet_quiet "$traffic" || echo "reading sent something: $traffic, then $(meet_traffic)"
+}
+
+# AC-20: recording and reading a meeting send nothing at all. Make notes, once pressed, sends the
+# text to the notes' model and to nobody else, with no sound in it, and the page shows the notes.
+# That no packet goes beyond the stand-ins is the end check of the half: nothing_forbidden's.
+meeting_sound_never_leaves() { meet_report meeting_sound_never_leaves "$(meeting_sound_never_leaves_fault)"; }
+meeting_sound_never_leaves_fault() {
+  local id traffic asked speech bodies body words
+  traffic=$(meet_traffic)
+  asked=$(meet_requests)
+  speech=$(meet_speech)
+  bodies=$(meet_sent "$MEET_THEM")
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_THEM"
+  meet_says me "$MEET_ME"
+  meet_quiet "$traffic" || { echo "recording sent something: $traffic, then $(meet_traffic)"; return; }
+  meet_stop "$id" || { echo "Stop did not close the streams"; return; }
+  until_n 15 meet_text_is "Others: $MEET_THEM"$'\n'"Me: $MEET_ME" || { echo "it was not read: '$(meet_text)'"; return; }
+  sleep 3
+  meet_quiet "$traffic" || { echo "reading sent something: $traffic, then $(meet_traffic)"; return; }
+
+  until_n 10 meet_press '.make-notes' "Make notes" || { echo "no Make notes"; return; }
+  for words in "$MEET_DECISION" "$MEET_OPEN"; do
+    until_n 20 page_has home "$words" || { echo "the notes on the page do not say '$words'"; return; }
+  done
+  shot home meeting-notes > /dev/null
+  if [ "$(meet_requests)" != $((asked + 1)) ] || [ "$(meet_speech)" != "$speech" ]; then
+    echo "Make notes was not one request: $traffic, then $(meet_traffic)"
+    return
+  fi
+  if [ "$(meet_sent "$MEET_THEM")" != $((bodies + 1)) ]; then echo "the text is in $(meet_sent "$MEET_THEM") requests, $bodies before"; return; fi
+  body=$(rig_get /rig/said | jq -r --arg m "$MEET_MODEL" '[.[][$m] // [] | .[]] | last // empty' 2> /dev/null)
+  for words in "$MEET_THEM" "$MEET_ME"; do
+    case $body in *"$words"*) ;; *) echo "the notes' model did not get '$words'"; return ;; esac
+  done
+  # 200 letters with no space between them are no text: sound as base64 has thousands.
+  if [ "${#body}" -gt 30000 ] || printf '%s' "$body" | grep -qE '[A-Za-z0-9+/]{200}|wav'; then
+    echo "the request holds more than text (${#body} characters)"
+  fi
+}
+
+# #1618: another service that a task uses has its own button beside that of the notes, and each press
+# sends only to the one it names. rig-other is there from the first config; the tests choose it for
+# Voice commands, as Settings does.
+# Their names on the buttons, with the host, since neither is in the catalogue HyperMe ships.
+MEET_FIRST="Rig cleanup (127.0.0.1)"
+MEET_OTHER="Rig other (127.0.0.1)"
+meet_commands_on() { # <provider> <model>
+  invoke meet_commands commands_model_set "{\"provider\":\"$1\",\"model\":\"$2\",\"level\":null}"
+  [ "$(answer meet_commands)" = '{"ok":null}' ]
+}
+# meet_got <provider> <words>: how many requests with these words that stand-in received, by its port.
+meet_got() {
+  local port
+  port=$(sed -n "/^\[providers\.$1\]\$/,/^\[\[/s|^endpoint = \"http://127.0.0.1:\([0-9]*\)/v1\"\$|\1|p" "${data_dir:-$work/data}/config.toml")
+  is_number "$port" || return 1
+  rig_get /rig/said | jq -er --arg p "$port" --arg w "$2" '[.[$p] // {} | .[][] | select(contains($w))] | length' 2> /dev/null
+}
+meet_buttons() { js home "return [...document.querySelectorAll('.make-notes button')].map(b => b.textContent.trim()).join(', ')" | jq -r .; }
+meet_buttons_are() { [ "$(meet_buttons)" = "$1" ]; }
+meet_cleanup() { # <off|cloud|this-mac>: who may read the text of the meetings that begin from now.
+  invoke meet_cleanup settings_set '{"section":"meetings","key":"cleanup","value":"'"$1"'"}'
+  [ "$(answer meet_cleanup)" = '{"ok":null}' ]
+}
+meet_two_services() { # <test>
+  local why
+  if meet_commands_on rig-other rig-other; then why=$("$1_fault"); else why="the second service was not chosen: $(answer meet_commands)"; fi
+  meet_commands_on rig-cleanup rig-commands || why="${why:-the voice commands could not be put back}"
+  meet_cleanup off || why="${why:-the notes could not be put back}"
+  meet_report "$1" "$why"
+}
+# AC-3, AC-4: the first service says that the text is too long. The page says it in plain words, also
+# after it is left and opened again, keeps the text and does not offer that service again; the other
+# one makes the notes.
+notes_too_long_for_a_service() { meet_two_services notes_too_long_for_a_service; }
+notes_too_long_for_a_service_fault() {
+  local id text first other says="This call is more than Rig cleanup takes in one request. Its text is kept."
+  first=$(meet_got rig-cleanup "$MEET_LONG")
+  other=$(meet_got rig-other "$MEET_LONG")
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_THEM"
+  meet_says me "$MEET_ME"
+  meet_says them "$MEET_LONG"
+  meet_stop "$id" || { echo "Stop did not close the streams"; return; }
+  text="Others: $MEET_THEM"$'\n'"Me: $MEET_ME"$'\n'"Others: $MEET_LONG"
+  until_n 15 meet_text_is "$text" || { echo "it was not read: '$(meet_text)'"; return; }
+  until_n 10 meet_buttons_are "Make notes with $MEET_FIRST, Make notes with $MEET_OTHER" || { echo "the buttons are '$(meet_buttons)'"; return; }
+
+  until_n 10 meet_press '.make-notes' "Make notes with $MEET_FIRST" || { echo "no button for the first service"; return; }
+  until_n 20 page_has home "$says" || { echo "the page does not say that it is too long"; return; }
+  if page_has home "Notes failed." || page_has home "Try again"; then echo "it reads as any other failure, or offers the same again"; return; fi
+  if ! meet_open || ! meet_open "$id" || ! until_n 10 page_has home "$says"; then echo "the words are gone when the page is opened again"; return; fi
+  if ! meet_text_is "$text"; then echo "the text changed: '$(meet_text)'"; return; fi
+  if ! meet_buttons_are "Make notes with $MEET_OTHER"; then echo "after it the buttons are '$(meet_buttons)'"; return; fi
+  if [ "$(meet_got rig-cleanup "$MEET_LONG")" != $((first + 1)) ] || [ "$(meet_got rig-other "$MEET_LONG")" != "$other" ]; then
+    echo "after one press the first has $(meet_got rig-cleanup "$MEET_LONG") requests ($first before) and the other $(meet_got rig-other "$MEET_LONG") ($other before)"
+    return
+  fi
+  shot home meeting-too-long > /dev/null
+
+  until_n 10 meet_press '.make-notes' "Make notes with $MEET_OTHER" || { echo "no button for the other service"; return; }
+  until_n 20 page_has home "$MEET_DECISION" || { echo "the other service's notes are not on the page"; return; }
+  if page_has home "$says"; then echo "with the notes made it still says that it is too long"; return; fi
+  if [ "$(meet_got rig-cleanup "$MEET_LONG")" != $((first + 1)) ] || [ "$(meet_got rig-other "$MEET_LONG")" != $((other + 1)) ]; then
+    echo "at the end the first has $(meet_got rig-cleanup "$MEET_LONG") requests ($first before) and the other $(meet_got rig-other "$MEET_LONG") ($other before)"
+    return
+  fi
+
+  # The same when the notes are made by themselves: said, and nothing goes to the other service.
+  meet_cleanup cloud || { echo "Cloud was not saved: $(answer meet_cleanup)"; return; }
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no second meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_LONG"
+  meet_stop "$id" || { echo "Stop did not close the second meeting's streams"; return; }
+  until_n 30 page_has home "$says" || { echo "with the notes by themselves the page does not say that it is too long"; return; }
+  if ! meet_buttons_are "Make notes with $MEET_OTHER"; then echo "with the notes by themselves the buttons are '$(meet_buttons)'"; return; fi
+  if [ "$(meet_got rig-cleanup "$MEET_LONG")" != $((first + 2)) ] || [ "$(meet_got rig-other "$MEET_LONG")" != $((other + 1)) ]; then
+    echo "with the notes by themselves the first has $(meet_got rig-cleanup "$MEET_LONG") requests ($first before) and the other $(meet_got rig-other "$MEET_LONG") ($other before)"
+  fi
+}
+# AC-1, AC-2: the other service, pressed first, makes the notes and the service of the notes gets nothing.
+another_service_makes_the_notes() { meet_two_services another_service_makes_the_notes; }
+another_service_makes_the_notes_fault() {
+  local id first other
+  first=$(meet_got rig-cleanup "$MEET_THEM")
+  other=$(meet_got rig-other "$MEET_THEM")
+  id=$(meet_whole) || { echo "no whole meeting: $(rig_get /rig/meeting)"; return; }
+  sleep 3
+  if [ "$(meet_got rig-cleanup "$MEET_THEM")" != "$first" ] || [ "$(meet_got rig-other "$MEET_THEM")" != "$other" ]; then echo "its text was sent before any press"; return; fi
+  until_n 10 meet_press '.make-notes' "Make notes with $MEET_OTHER" || { echo "the buttons are '$(meet_buttons)'"; return; }
+  until_n 20 page_has home "$MEET_DECISION" || { echo "its notes are not on the page"; return; }
+  if [ "$(meet_got rig-cleanup "$MEET_THEM")" != "$first" ] || [ "$(meet_got rig-other "$MEET_THEM")" != $((other + 1)) ]; then
+    echo "the first has $(meet_got rig-cleanup "$MEET_THEM") requests ($first before) and the other $(meet_got rig-other "$MEET_THEM") ($other before)"
+    return
+  fi
+  if [ "$(task_db "SELECT service FROM meeting_step WHERE meeting = '$id' AND step = 'notes'")" != rig-other ]; then echo "the store does not say who made them"; fi
+}
+# AC-23 (R-33): the service answers the notes and refuses the request for the quote that nobody said. The
+# page shows what was checked, says that the second request failed, also when it is opened again, and
+# offers to make the notes again, which asks again. Those are no better, so the first ones stay and it says so.
+notes_say_that_the_second_request_failed() { meet_report notes_say_that_the_second_request_failed "$(notes_say_that_the_second_request_failed_fault)"; }
+notes_say_that_the_second_request_failed_fault() {
+  local id asked says="It could not get Rig cleanup to correct the quotes."
+  asked=$(meet_requests)
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says me "$MEET_HALF"
+  meet_stop "$id" || { echo "Stop did not close the streams"; return; }
+  until_n 15 meet_text_is "Me: $MEET_HALF" || { echo "it was not read: '$(meet_text)'"; return; }
+  until_n 10 meet_press '.make-notes' "Make notes" || { echo "no Make notes"; return; }
+  until_n 20 page_has home "$says" || { echo "the page does not say that the second request failed"; return; }
+  if ! page_has home "$MEET_HALF_DONE" || page_has home "$MEET_HALF_LOST"; then echo "the notes are not the one line that was checked"; return; fi
+  if page_has home "because the text does not hold them"; then echo "it gives the false reason"; return; fi
+  if [ "$(meet_requests)" != $((asked + 2)) ]; then echo "it was not two requests: $asked, then $(meet_requests)"; return; fi
+  if ! meet_open || ! meet_open "$id" || ! until_n 10 page_has home "$says"; then echo "the words are gone when the page is opened again"; return; fi
+  shot home meeting-notes-unmended > /dev/null
+  until_n 10 meet_press '.make-notes' "Make the notes again" || { echo "the notes cannot be made again: '$(meet_buttons)'"; return; }
+  until_n 20 meet_requests_are $((asked + 4)) || { echo "the press did not ask again: $asked, then $(meet_requests)"; return; }
+  until_n 10 page_has home "so the ones you had stay" || { echo "it does not say that the notes of before stay"; return; }
+  if ! page_has home "$MEET_HALF_DONE" || ! page_has home "$says"; then echo "the line that was checked, or what is said of the other, is gone"; fi
+}
+# meet_in_rows <table> <words>: whether a row of that table of the app's store holds them.
+meet_in_rows() { [ "$(task_db "SELECT * FROM \"$1\"" | grep -aciF -e "$2")" != 0 ]; }
+# AC-20: what was said in that meeting, and its notes, are only in the meetings' own tables: in no
+# other table of that store, trace, dictation, log, crash file, output or problem report. After meeting_sound_never_leaves,
+# whose words it looks for. No crash is made here: it looks at the crash files there are.
+meeting_words_not_in_traces() { meet_report meeting_words_not_in_traces "$(meeting_words_not_in_traces_fault)"; }
+meeting_words_not_in_traces_fault() {
+  local words kept report table tables data="${data_dir:-$work/data}"
+  kept=$(task_db "SELECT (SELECT count(*) FROM meeting_turn WHERE raw IN ('$MEET_THEM', '$MEET_ME'))
+    || ' ' || (SELECT count(*) FROM meeting_item WHERE text IN ('$MEET_DECISION', '$MEET_OPEN'))")
+  case $kept in "" | 0* | *" 0") echo "no meeting with its text and notes is kept ($kept), so nothing can be looked for"; return ;; esac
+  if [ "$(sql 'SELECT count(*) >= 0 FROM span')" != 1 ] || [ ! -d "${data%/data}/logs" ]; then
+    echo "the traces or the logs cannot be read"
+    return
+  fi
+  tables=$(task_db "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'meeting*'")
+  if ! grep -qx task <<< "$tables" || ! meet_in_rows meeting_turn "$MEET_THEM"; then
+    echo "the other tables cannot be looked at: $(tr '\n' ' ' <<< "$tables")"
+    return
+  fi
+  invoke meet_report report_build '{"description":"","includeReports":true,"fromItem":null}'
+  report=$(answer meet_report | jq -r '.ok | .text + .url' 2> /dev/null)
+  if [ "${#report}" -lt 100 ]; then echo "no problem report was built: '$report'"; return; fi
+  for words in "$MEET_THEM" "$MEET_ME" "$MEET_DECISION" "$MEET_OPEN"; do
+    if [ -n "$(meet_in_files "$words" --exclude='hyperme.sqlite3*')" ]; then
+      echo "'$words' is in $(meet_in_files "$words" --exclude='hyperme.sqlite3*' | tr '\n' ' ')"
+      return
+    fi
+    for table in $tables; do
+      if meet_in_rows "$table" "$words"; then echo "'$words' is in the table $table"; return; fi
+    done
+    if printf '%s' "$report" | grep -qiF -e "$words"; then echo "'$words' is in the problem report"; return; fi
+  done
+}
+
+# AC-9 (R-16, 6.5): macOS has not answered yet when the meeting is stopped. Both answers come after
+# that: neither stream stays, no sound of it is kept and nothing says that it records.
+a_late_start_is_closed() { meet_report a_late_start_is_closed "$(a_late_start_is_closed_fault)"; }
+a_late_start_is_closed_fault() {
+  local id late kept
+  late=$(rig_get /rig/meeting | jq -er .answered_late 2> /dev/null)
+  is_number "$late" || { echo "the streams cannot be read"; return; }
+  meet starts/late > /dev/null
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_stop "$id" || { echo "Stop did not end the starts that wait: $(rig_get /rig/meeting)"; return; }
+  kept=$(meet_bytes "$id")
+  meet starts/now > /dev/null
+  meet_is ".answered_late == $((late + 2))" || { echo "the two late answers did not come: $(rig_get /rig/meeting)"; return; }
+  meet_says them "$MEET_AFTER"
+  meet_closed || { echo "a stream that came late stays open: $(rig_get /rig/meeting)"; return; }
+  if [ "$(meet_bytes "$id")" != "$kept" ]; then echo "sound was kept after the end: $kept, then $(meet_bytes "$id") bytes"; return; fi
+  if [ "$(js home "return !!document.querySelector('#page-meeting header') && !document.querySelector('#recording')")" != true ]; then
+    echo "the page still says that it records"
+    return
+  fi
+  if [ -n "$(meet_in_files "$MEET_AFTER")" ]; then echo "words said after the end are in $(meet_in_files "$MEET_AFTER")"; fi
+}
+
+# AC-6 (R-12, R-13): the call app hangs up and nobody answers. 32 seconds later no stream is open.
+# What each side said after the hang-up was recorded apart, and is in no file, row, page or request;
+# what was said before is on the page.
+words_after_hang_up_are_gone() { meet_report words_after_hang_up_are_gone "$(words_after_hang_up_are_gone_fault)"; }
+meet_held() { find "$(meet_folder "$1")" -name 'held-*' 2> /dev/null | grep -c .; } # <id>
+words_after_hang_up_are_gone_fault() {
+  local id end words lasted sound
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_THEM"
+  meet hang-up > /dev/null
+  end=$SECONDS
+  until_n 3 meet_is '.state == "Closing"' || { echo "the hang-up was not seen: $(rig_get /rig/meeting)"; return; }
+  until_n 5 meet_is '.card == "CallEnded"' || { echo "no card says that the call ended"; return; }
+  meet_says them "$MEET_AFTER"
+  meet_says me "$MEET_AFTER_ME"
+  if [ "$(meet_held "$id")" -lt 1 ]; then echo "nothing was recorded apart, so nothing can be seen to go"; return; fi
+  until_n 40 meet_closed
+  if ! meet_closed || [ $((SECONDS - end)) -gt 33 ]; then
+    echo "$((SECONDS - end)) s after the hang-up: $(rig_get /rig/meeting)"
+    return
+  fi
+  if [ "$(meet_held "$id")" != 0 ]; then echo "what was recorded apart is still there"; return; fi
+  meet_open "$id" || { echo "its page does not open"; return; }
+  until_n 15 meet_text_is "Others: $MEET_THEM" || { echo "the page shows as said: '$(meet_text)'"; return; }
+  if [ "$(meet_step "$id" read)" != "done" ]; then echo "it was not read"; return; fi
+  # 16 000 samples of 2 bytes a second on each side, up to the end the store has; 0.2 s more at most.
+  lasted=$(task_db "SELECT ended_ms - started_ms FROM meeting WHERE id = '$id'")
+  sound=$(meet_bytes "$id")
+  if ! is_number "$lasted" || [ "$sound" -gt $(((lasted + 200) * 64)) ]; then
+    echo "there are $sound bytes of sound for $lasted ms of call"
+    return
+  fi
+  if [ -z "$(meet_in_files "$MEET_THEM")" ]; then echo "the words that stay are found in no file, so nothing can be looked for"; return; fi
+  for words in "$MEET_AFTER" "$MEET_AFTER_ME"; do
+    if [ -n "$(meet_in_files "$words")" ]; then echo "'$words' is in $(meet_in_files "$words")"; return; fi
+    if [ "$(meet_sent "$words")" != 0 ]; then echo "'$words' was sent"; return; fi
+  done
+}
+
+# The words that only live_text_is_not_stored says, looked for without the mark, and cut short: two of them that
+# are left at either end are found.
+MEET_LIVE_PARTS="the pigeon
+pigeon sleeps
+sleeps upstairs
+the kettle
+kettle belongs
+my neighbour"
+meet_sent_in_any_case() { rig_get /rig/said | jq -er --arg w "$1" '[.[][][] | select(ascii_downcase | contains($w))] | length' 2> /dev/null; }
+# meet_live_kept [grep options]: where any of it is, in a file or a request; nothing when it is nowhere.
+meet_live_kept() {
+  local part
+  while read -r part; do
+    if [ -n "$(meet_in_files "$part" "$@")" ]; then echo "'$part' is in $(meet_in_files "$part" "$@" | tr '\n' ' ')"; return; fi
+    # What is read after the call may be sent, where the user chose that.
+    if [ $# = 0 ] && [ "$(meet_sent_in_any_case "$part")" != 0 ]; then echo "'$part' was sent"; return; fi
+  done <<< "$MEET_LIVE_PARTS"
+}
+# meet_live_elsewhere: the same once the text is there: in a file that is not the store, or in a table of it
+# that is not of the meetings.
+meet_live_elsewhere() {
+  local tables table part why
+  why=$(meet_live_kept --exclude='hyperme.sqlite3*')
+  if [ -n "$why" ]; then echo "$why"; return; fi
+  tables=$(task_db "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'meeting*'")
+  if ! grep -qx task <<< "$tables"; then echo "the other tables cannot be looked at: $(tr '\n' ' ' <<< "$tables")"; return; fi
+  while read -r part; do
+    for table in $tables; do
+      if meet_in_rows "$table" "$part"; then echo "'$part' is in the table $table"; return; fi
+    done
+  done <<< "$MEET_LIVE_PARTS"
+}
+
+# AC-30 (6.2b): opened late, live text has what was said before the click, then what is said after,
+# within 2 s of its end, on the page and on the open sign, each under who said it, and the sign's Stop
+# stays where it is. Nothing said after the hang-up shows. The live words differ from the final ones
+# (fake_reader.rs), so any that was kept would be found: in no file, row, trace or request; nor are those
+# of MEET_LIVE_PARTS, which need no mark.
+live_text_is_not_stored() {
+  local why
+  why=$(live_text_is_not_stored_fault)
+  # Off the sign, which the next test looks for.
+  real_gesture move 5 5
+  meet_report live_text_is_not_stored "$why"
+}
+live_text_is_not_stored_fault() {
+  local id both stop words form why
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_THEM"
+  meet_says me "$MEET_ME"
+  meet_open "$id" || { echo "its page does not open"; return; }
+  if [ -n "$(meet_live)" ]; then echo "live text shows and nobody asked for it: $(meet_live)"; return; fi
+  until_n 10 meet_press '#recording' 'Show live text' || { echo "the page has no Show live text"; return; }
+  both="Others: live: $MEET_THEM
+Me: live: $MEET_ME"
+  until_n 10 meet_live_is "$both" || { echo "what was said before the click shows as: '$(meet_live)'"; return; }
+
+  # Its words take a second to be said.
+  meet say/them "$MEET_LIVE" > /dev/null
+  until_n 3 meet_live_has "$MEET_LIVE" || { echo "the page does not have what was just said: '$(meet_live)'"; return; }
+  until_n 5 meet_live_is "$both
+Others: live: $MEET_LIVE" || { echo "said and settled, the page has: '$(meet_live)'"; return; }
+
+  meet_sign_open Stop || { echo "the sign does not open ($(gesture_why)): $(head -c 300 "$work/panel/sign.jsonl")"; return; }
+  until_n 5 meet_sign_says "Others: live: $MEET_LIVE" || { echo "the open sign does not have the last words: $(head -c 600 "$work/panel/sign.jsonl")"; return; }
+  stop=$(cat "$work/panel/sign-button.txt")
+  meet say/me "$MEET_ME_LATER" > /dev/null
+  until_n 3 meet_sign_says "$MEET_ME_LATER" || { echo "the open sign does not have what was just said: $(head -c 600 "$work/panel/sign.jsonl")"; return; }
+  meet_sign_button Stop
+  if [ -z "$stop" ] || [ "$(cat "$work/panel/sign-button.txt")" != "$stop" ]; then
+    echo "Stop was at '$stop' and new words moved it to '$(cat "$work/panel/sign-button.txt")'"
+    return
+  fi
+  until_n 5 meet_live_has "Me: live: $MEET_ME_LATER" || { echo "the page does not settle it: '$(meet_live)'"; return; }
+
+  meet hang-up > /dev/null
+  until_n 3 meet_is '.state == "Closing"' || { echo "the hang-up was not seen: $(rig_get /rig/meeting)"; return; }
+  meet_says them "$MEET_AFTER"
+  meet_sign_counts || { echo "the sign cannot be read after the hang-up: $(head -c 300 "$work/panel/sign.jsonl")"; return; }
+  if meet_live_has "$MEET_AFTER" || meet_sign_says "$MEET_AFTER"; then echo "what was said after the hang-up shows"; return; fi
+  meet_live_has "$MEET_THEM" || { echo "the hang-up took away what was said before it: '$(meet_live)'"; return; }
+
+  # Nothing has read the call yet, so its words may be nowhere, with the mark or without.
+  why=$(meet_live_kept)
+  if [ -n "$why" ]; then echo "before the end, $why"; return; fi
+
+  if ! { until_n 10 meet_press '#recording' Stop && until_n 10 meet_closed; }; then echo "Stop did not end it: $(rig_get /rig/meeting)"; return; fi
+  # shellcheck disable=SC2016 # eval expands it at each look
+  until_n 15 eval 'meet_text | grep -qxF -e "Others: $MEET_THEM"' || { echo "the page shows as said: '$(meet_text)'"; return; }
+  if [ -n "$(meet_live)" ]; then echo "live text still shows after the end"; return; fi
+  if [ -z "$(meet_in_files "$MEET_THEM")" ]; then echo "the words that stay are found in no file, so nothing can be looked for"; return; fi
+  for words in "$MEET_THEM" "$MEET_ME" "$MEET_LIVE" "$MEET_ME_LATER"; do
+    for form in live hearing; do
+      if [ -n "$(meet_in_files "$form: $words")" ]; then echo "'$form: $words' is in $(meet_in_files "$form: $words")"; return; fi
+      if [ "$(meet_sent "$form: $words")" != 0 ]; then echo "'$form: $words' was sent"; return; fi
+    done
+  done
+  # And now only in what the store has of the meetings.
+  why=$(meet_live_elsewhere)
+  if [ -n "$why" ]; then echo "after the end, $why"; fi
+}
+
+# #1588 (R-14): he hangs up, joins again and answers nothing. The recording ends, and as the call
+# still runs "Transcribe?" comes by itself, with nothing recorded before a new yes. That yes makes
+# another meeting.
+a_call_still_running_is_asked_again() { meet_report a_call_still_running_is_asked_again "$(a_call_still_running_is_asked_again_fault)"; }
+a_call_still_running_is_asked_again_fault() {
+  local id asked next
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet hang-up > /dev/null
+  until_n 5 meet_is '.card == "CallEnded"' || { echo "no card says that the call ended"; return; }
+  meet call > /dev/null
+  asked=$(meet_now .asked)
+  until_n 40 meet_card_up || { echo "the call goes on and nothing asks about it: $(rig_get /rig/meeting)"; return; }
+  if ! meet_closed; then echo "it asks and the first recording is still open: $(rig_get /rig/meeting)"; return; fi
+  if [ "$(meet_now .asked)" != "$asked" ]; then echo "a stream was asked for with no yes"; return; fi
+  meet_answer Transcribe || { echo "no Transcribe on the card"; return; }
+  until_n 10 meet_recording || { echo "the yes began nothing: $(rig_get /rig/meeting)"; return; }
+  next=$(meet_now .meeting)
+  if [ "$next" = "$id" ]; then echo "it went on in the meeting that had ended"; return; fi
+  meet_stop "$next" || echo "Stop did not close it: $(rig_get /rig/meeting)"
+}
+
+# AC-28 (R-46): 5 s of a call in Brave bring the card by itself, once. It holds no key and opens
+# nothing; ignored, it goes after 20 s and does not come back in that call. The microphone alone, and
+# a call in an app nobody measured, bring none. "Don't ask in Brave" stops it for the next calls, and
+# the switch in Settings brings it back; then its yes records.
+MEET_BRAVE=com.brave.Browser
+MEET_CHROME=com.google.Chrome
+MEET_ASK_BRAVE="Ask about calls in Brave"
+meet_no_card_for() { # <s>: none in all that time
+  local n
+  for ((n = 0; n < $1 * 2; n++)); do
+    if meet_card_up; then return 1; fi
+    sleep 0.5
+  done
+  # Said by the page, so one that does not answer is not a card that never came.
+  meet_card_gone
+}
+transcribe_card_by_itself() {
+  local why
+  why=$(transcribe_card_by_itself_fault)
+  meet hang-up "$MEET_BRAVE" > /dev/null
+  meet hang-up "$MEET_CHROME" > /dev/null
+  if meet_in_config ask_in_brave false; then invoke meet_ask_on settings_set '{"section":"meetings","key":"ask_in_brave","value":true}'; fi
+  meet_report transcribe_card_by_itself "$why"
+}
+transcribe_card_by_itself_fault() {
+  local asked said id
+  asked=$(meet_now .asked)
+  meet call > /dev/null
+  rig_post "/rig/call/start/$MEET_CHROME/60" > /dev/null
+  meet_no_card_for 8 || { echo "a card came for Zoom, or for a microphone with no sound"; return; }
+  rig_post "/rig/call/end/$MEET_CHROME" > /dev/null
+  meet hang-up > /dev/null
+
+  meet call "$MEET_BRAVE" > /dev/null
+  meet_no_card_for 2 || { echo "the card came before the 5 seconds"; return; }
+  until_n 10 meet_card_up || { echo "a call in Brave brings no card: $(rig_get /rig/meeting)"; return; }
+  said=$(meet_card)
+  case $said in *"In a call in Brave. Transcribe?"*"Don't ask in Brave"*) ;; *) echo "the card says '$said'"; return ;; esac
+  meet_is '.keys == false' || { echo "it may hold the keys: $(rig_get /rig/meeting)"; return; }
+  until_n 25 meet_card_gone || { echo "the card stays with no answer"; return; }
+  meet_no_card_for 12 || { echo "it came back in the same call"; return; }
+  if [ "$(meet_now .asked)" != "$asked" ]; then echo "a stream was asked for with no yes"; return; fi
+
+  meet hang-up "$MEET_BRAVE" > /dev/null
+  sleep 11
+  meet call "$MEET_BRAVE" > /dev/null
+  until_n 15 meet_card_up || { echo "the next call brings no card"; return; }
+  meet_answer "Don't ask in Brave" || { echo "no Don't ask in Brave on the card"; return; }
+  until_n 5 meet_card_gone || { echo "the card stays after Don't ask in Brave"; return; }
+  until_n 5 meet_in_config ask_in_brave false || { echo "Don't ask in Brave was not saved"; return; }
+  meet hang-up "$MEET_BRAVE" > /dev/null
+  sleep 11
+  meet call "$MEET_BRAVE" > /dev/null
+  meet_no_card_for 9 || { echo "it asks in Brave after Don't ask in Brave"; return; }
+  meet hang-up "$MEET_BRAVE" > /dev/null
+
+  if ! meet_settings || ! meet_tick "$MEET_ASK_BRAVE" || ! until_n 10 meet_in_config ask_in_brave true; then
+    echo "Settings does not turn it on again"
+    return
+  fi
+  sleep 11
+  meet call "$MEET_BRAVE" > /dev/null
+  until_n 15 meet_card_up || { echo "turned on again it does not ask"; return; }
+  if [ "$(meet_now .asked)" != "$asked" ]; then echo "a stream was asked for before the yes"; return; fi
+  meet_answer Transcribe || { echo "no Transcribe on the card"; return; }
+  until_n 10 meet_recording || { echo "the yes began nothing: $(rig_get /rig/meeting)"; return; }
+  id=$(meet_now .meeting)
+  meet_stop "$id" || { echo "Stop did not close it: $(rig_get /rig/meeting)"; return; }
+  meet_no_card_for 8 || echo "he stopped it and the same call is asked about again"
+}
+# AC-25 (R-36, R-37): an open item of mine waits apart, in "From your meetings" in Home and as one line
+# of the quick panel, which its Review opens in Home. It is no to-do and is not counted. Removed it goes,
+# and Undo brings it back; accepted it is an ordinary to-do that does not say where it came from.
+MEET_GROUP="#from-meetings"
+meet_group_has() { # <item> <true|false>
+  [ "$(js home "return !!document.querySelector('$MEET_GROUP [data-item=\"$1\"]')")" = "$2" ]
+}
+meet_item() { task_db "SELECT state FROM meeting_item WHERE id = $1"; } # <id>
+meet_item_is() { [ "$(meet_item "$1")" = "$2" ]; } # <id> <state>
+meet_to_dos() { task_db "SELECT count(*) FROM task"; }
+meet_to_go() { js home "return document.querySelector('.tasks-title')?.textContent ?? ''"; }
+meeting_todos_wait_apart() {
+  local why
+  why=$(meeting_todos_wait_apart_fault)
+  panel_close
+  meet_report meeting_todos_wait_apart "$why"
+}
+meeting_todos_wait_apart_fault() {
+  local id item tasks to_go row tree="$work/panel/tree.jsonl"
+  tasks=$(meet_to_dos)
+  open_home home || { echo "Home does not open"; return; }
+  until_n 10 page_has home "to go" || { echo "Home shows no to-dos"; return; }
+  to_go=$(meet_to_go)
+  id=$(meet_whole) || { echo "no whole meeting: $(rig_get /rig/meeting)"; return; }
+  until_n 10 meet_press '.make-notes' "Make notes" || { echo "no Make notes"; return; }
+  until_n 20 page_has home "$MEET_OPEN" || { echo "the notes do not hold '$MEET_OPEN'"; return; }
+  item=$(task_db "SELECT max(id) FROM meeting_item WHERE meeting = '$id' AND kind = 'open'")
+  is_number "$item" || { echo "the item is not in the store"; return; }
+  gone_home
+
+  if ! row=$(panel_open); then echo "$row"; return; fi
+  panel_keep meeting_todos_wait_apart
+  row=waiting:meetings
+  case "$(panel_text "$tree" "row:$row")" in
+    *"From your meetings: "*) ;;
+    *) echo "the panel has no line for the meetings (rows: $(panel_rows "$tree" | tr '\n' ' '))"; return ;;
+  esac
+  panel_intent "$row" review || { echo "Review on $row reached no panel"; return; }
+  if ! until_n 10 home_is_open || ! until_n 10 meet_group_has "$item" true; then echo "Review does not open the group in Home"; return; fi
+  panel_close
+  shot home meeting-todos > /dev/null
+  page_has home "$MEET_ME" || { echo "the item does not show its quote"; return; }
+  if [ "$(meet_to_dos)" != "$tasks" ] || [ "$(meet_to_go)" != "$to_go" ]; then
+    echo "it counts as a to-do before it is accepted: $tasks and '$to_go', then $(meet_to_dos) and '$(meet_to_go)'"
+    return
+  fi
+
+  until_n 5 meet_press "$MEET_GROUP [data-item=\"$item\"]" Remove || { echo "no Remove"; return; }
+  if ! until_n 10 meet_item_is "$item" removed || ! until_n 10 meet_group_has "$item" false; then echo "Remove left it"; return; fi
+  until_n 5 meet_press '#removed-item' "Undo ⌘Z" || { echo "no Undo"; return; }
+  if ! until_n 10 meet_item_is "$item" proposed || ! until_n 10 meet_group_has "$item" true; then echo "Undo did not bring it back"; return; fi
+  if [ "$(meet_to_dos)" != "$tasks" ]; then echo "a to-do was made with nothing accepted"; return; fi
+
+  until_n 5 meet_press "$MEET_GROUP [data-item=\"$item\"]" Accept || { echo "no Accept"; return; }
+  if ! until_n 10 meet_item_is "$item" accepted || ! until_n 10 meet_group_has "$item" false; then echo "Accept left it waiting"; return; fi
+  if [ "$(meet_to_dos)" != $((tasks + 1)) ]; then echo "Accept made $(($(meet_to_dos) - tasks)) to-dos"; return; fi
+  row=$(task_db "SELECT title || '|' || coalesce(notes, '') || '|' || coalesce(source_ref, '') FROM task ORDER BY id DESC LIMIT 1")
+  if [ "$row" != "$MEET_OPEN||" ]; then echo "the to-do is '$row'"; return; fi
+}
+# AC-28 (R-47): the card of a call takes the place of the alert to join a meeting, which is answered
+# and does not come back; an alert with a to-do stays, and the card comes when it goes.
+transcribe_card_and_alerts() {
+  local t=transcribe_card_and_alerts why start due saw
+  alert_begin
+  start=$(alert_due 5)
+  why=$(alert_meeting "Standup" "$start")
+  if [ -z "$why" ]; then
+    alert_at $((start - 118)) "Standup"
+    if [ "$saw" = nothing ]; then why="no alert to join"; fi
+  fi
+  if [ -z "$why" ]; then
+    meet call "$MEET_CHROME" > /dev/null
+    until_n 15 meet_card_up || why="the card does not take the place of the alert to join: $(pill_text)"
+    meet_answer Close || why="${why:-no Close on the card}"
+    until_n 5 meet_card_gone || why="${why:-the card stays after Close}"
+    sleep 3
+    if alert_up "Standup"; then why="${why:-the alert to join is back after the card}"; fi
+  fi
+  meet hang-up "$MEET_CHROME" > /dev/null
+  if [ -z "$why" ]; then
+    # Sooner than 10 s it is the same call, which has had its card.
+    sleep 11
+    due=$(alert_due 12)
+    why=$(alert_task "Pay the rent" "$due")
+  fi
+  if [ -z "$why" ]; then
+    alert_at "$due" "Pay the rent"
+    if [ "$saw" = nothing ]; then why="no alert of the to-do"; fi
+  fi
+  if [ -z "$why" ]; then
+    meet call "$MEET_CHROME" > /dev/null
+    sleep 8
+    if meet_card_up || ! alert_up "Pay the rent"; then why="the card covers a to-do: $(pill_text)"; fi
+    clear_pill
+    until_n 5 meet_card_up || why="${why:-the card does not come when the alert goes: $(pill_text)}"
+  fi
+  meet hang-up "$MEET_CHROME" > /dev/null
+  meet_report "$t" "$why"
+}
+
+# AC-17 (R-21, R-42), its deleted part. "Stop and delete" closes the streams and then asks; until
+# the answer nothing is read, and after "Delete meeting" nothing ever is. A Delete that comes while
+# it is still recorded waits for the end, and the page says so. One that was read goes with its text,
+# also from the store's file; it is the first, since it shows that its words are found while they
+# are there. Of each only the `meeting_gone` row stays. Nothing of the page sends that second Delete unless a Stop was late, so it is invoked.
+a_deleted_meeting_is_neither_read_nor_sent() {
+  meet_report a_deleted_meeting_is_neither_read_nor_sent "$(a_deleted_meeting_is_neither_read_nor_sent_fault)"
+}
+meet_rows() { # <id>: its rows in every table of the meetings, and in meeting_gone
+  task_db "SELECT ((SELECT count(*) FROM meeting WHERE id = '$1') + (SELECT count(*) FROM meeting_step WHERE meeting = '$1')
+    + (SELECT count(*) FROM meeting_reading WHERE meeting = '$1') + (SELECT count(*) FROM meeting_side WHERE meeting = '$1')
+    + (SELECT count(*) FROM meeting_gap WHERE meeting = '$1') + (SELECT count(*) FROM meeting_turn WHERE meeting = '$1')
+    + (SELECT count(*) FROM meeting_item WHERE meeting = '$1') + (SELECT count(*) FROM meeting_person WHERE meeting = '$1'))
+    || ' ' || (SELECT count(*) FROM meeting_gone WHERE id = '$1')"
+}
+meet_is_gone() { [ "$(meet_rows "$1")" = "0 1" ]; }
+# meet_at_list: the page went back to the list by itself, which it does once the delete has answered.
+meet_at_list() { [ "$(js home "return location.hash === '#meetings' && !!document.querySelector('#page-meetings')")" = true ]; }
+# meet_left <id> <readings before> <traffic before>: says what is left of a deleted meeting. Only for
+# after the delete has answered: a look at the store in the middle would keep old copies in its file.
+meet_left() {
+  until_n 10 meet_is_gone "$1" || { echo "its rows, and those that say it is gone: $(meet_rows "$1")"; return; }
+  if [ -e "$(meet_folder "$1")" ]; then echo "its folder is still there"; return; fi
+  meet_open || { echo "Meetings does not open"; return; }
+  until_n 10 meet_unlisted "$1" || { echo "the list still shows it"; return; }
+  sleep 3
+  if [ "$(meet_now .readings)" != "$2" ]; then echo "it was read: $(meet_now .readings) readings, $2 before"; return; fi
+  meet_quiet "$3" || { echo "something was sent: $3, then $(meet_traffic)"; return; }
+  if [ -n "$(meet_in_files "$MEET_DELETED")" ]; then echo "its words are in $(meet_in_files "$MEET_DELETED")"; fi
+}
+a_deleted_meeting_is_neither_read_nor_sent_fault() {
+  local id readings traffic why
+  traffic=$(meet_traffic)
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting to read began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_DELETED"
+  meet_stop "$id" || { echo "Stop did not close the streams: $(rig_get /rig/meeting)"; return; }
+  until_n 15 meet_text_is "Others: $MEET_DELETED" || { echo "it was not read: '$(meet_text)'"; return; }
+  case $(meet_in_files "$MEET_DELETED") in
+    *hyperme.sqlite3*) ;;
+    *) echo "its words are not found in the store, so nothing can be seen to go"; return ;;
+  esac
+  readings=$(meet_now .readings)
+  is_number "$readings" || { echo "the recognizer cannot be read"; return; }
+  until_n 10 meet_press '#page-meeting header' "Delete…" || { echo "no Delete…"; return; }
+  until_n 10 meet_press .answers "Delete meeting" || { echo "no Delete meeting after Delete…"; return; }
+  until_n 30 meet_at_list || { echo "Delete of one that was read did not end"; return; }
+  why=$(meet_left "$id" "$readings" "$traffic")
+  if [ -n "$why" ]; then echo "after Delete of one that was read: $why"; return; fi
+
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no second meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_DELETED"
+  if ! { meet_open "$id" && until_n 10 meet_press '#recording' "Stop and delete"; }; then echo "no Stop and delete"; return; fi
+  until_n 10 page_has home "Delete this meeting?" || { echo "the page does not ask"; return; }
+  meet_closed || { echo "it asks with a stream open: $(rig_get /rig/meeting)"; return; }
+  sleep 3
+  if [ "$(meet_now .readings)" != "$readings" ]; then echo "it was read while the question waited"; return; fi
+  if [ "$(meet_rows "$id")" = "0 1" ]; then echo "it was deleted before the answer"; return; fi
+  until_n 10 meet_press .answers "Delete meeting" || { echo "no Delete meeting"; return; }
+  until_n 30 meet_at_list || { echo "Delete after Stop did not end"; return; }
+  why=$(meet_left "$id" "$readings" "$traffic")
+  if [ -n "$why" ]; then echo "after Stop and delete: $why"; return; fi
+
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no third meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_DELETED"
+  meet_open "$id" || { echo "the third page does not open"; return; }
+  invoke meet_delete meetings_delete "{\"id\":\"$id\"}"
+  if [ "$(answer meet_delete)" != '{"ok":false}' ]; then echo "a Delete while it records answered $(answer meet_delete)"; return; fi
+  until_n 10 page_has home "This meeting will be deleted when the recording has stopped." \
+    || { echo "the page does not say that it will be deleted"; return; }
+  if meet_is_gone "$id"; then echo "it was deleted while it is recorded"; return; fi
+  invoke meet_stop meetings_stop "{\"id\":\"$id\",\"asks\":false}"
+  # The recorder deletes it before Stop answers, and the page stays where it is.
+  if [ "$(answer meet_stop)" != '{"ok":null}' ]; then echo "Stop with a Delete that waits answered $(answer meet_stop)"; return; fi
+  until_n 10 meet_closed || { echo "Stop did not close the streams"; return; }
+  why=$(meet_left "$id" "$readings" "$traffic")
+  if [ -n "$why" ]; then echo "after a Delete while it was recorded: $why"; fi
+}
+
+# AC-17 (R-21, R-42): "Stop and delete", and HyperMe is killed with the question open. Started again on
+# the same data it reads and sends nothing of that meeting, its page asks again, and Keep has it read.
+# The stand-ins count from none after the start, and the recognizer no longer knows what was said: what
+# is seen after Keep is that it reads.
+a_question_left_open_is_asked_again() {
+  local why
+  rm -f "$work/meet.asked"
+  why=$(a_question_is_left_open_fault)
+  # Not in a subshell: the new app's pid and session are this shell's.
+  if [ -z "$why" ] && ! meet_again; then why="the app did not start again on the meetings' folder"; fi
+  if [ -z "$why" ]; then why=$(a_question_is_asked_again_fault "$(cat "$work/meet.asked")"); fi
+  meet_report a_question_left_open_is_asked_again "$why"
+}
+# meet_again: the app killed and started again on the same data, where nothing has expired yet.
+meet_again() {
+  keep_keychain meetings
+  stop
+  echo 0 > "$work/meet.expired"
+  launch "$work/meetings/scenario.toml"
+}
+# meet_still_waits <id>: nothing was done with it since the app started. Says the fault.
+meet_still_waits() {
+  if [ "$(meet_now .readings)" != 0 ]; then echo "something was read: '$(meet_now .readings)' readings"; return; fi
+  if [ "$(meet_step "$1" read)" != waiting ]; then echo "its reading is '$(meet_step "$1" read)'"; return; fi
+  if [ "$(meet_sent "$MEET_THEM")" != 0 ]; then echo "its words were sent, or nobody can tell"; fi
+}
+meet_was_read() { local read; read=$(meet_now .readings); is_number "$read" && [ "$read" -gt 0 ]; }
+a_question_is_left_open_fault() {
+  local id
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_THEM"
+  if ! { meet_open "$id" && until_n 10 meet_press '#recording' "Stop and delete"; }; then echo "no Stop and delete"; return; fi
+  until_n 10 page_has home "Delete this meeting?" || { echo "the page does not ask"; return; }
+  meet_closed || { echo "it asks with a stream open: $(rig_get /rig/meeting)"; return; }
+  echo "$id" > "$work/meet.asked"
+}
+a_question_is_asked_again_fault() { # <id>
+  local id=$1 why
+  # Time for the steps that a launch takes up.
+  sleep 5
+  why=$(meet_still_waits "$id")
+  if [ -n "$why" ]; then echo "after the restart: $why"; return; fi
+  meet_open "$id" || { echo "its page does not open after the restart"; return; }
+  until_n 10 page_has home "Delete this meeting?" || { echo "the page does not ask again"; return; }
+  why=$(meet_still_waits "$id")
+  if [ -n "$why" ]; then echo "with the question open again: $why"; return; fi
+  until_n 10 meet_press .answers "Keep" || { echo "no Keep"; return; }
+  until_n 20 meet_was_read || { echo "Keep did not have it read"; return; }
+  if page_has home "Delete this meeting?"; then echo "the page still asks after Keep"; fi
+}
+
+# meet_ended <kill|quit>: ends the app that way and starts it again on the same data. Not in a
+# subshell: the new app's pid and session are this shell's. Fails when it did not end or start.
+meet_ended() {
+  keep_keychain meetings
+  if [ "$1" = quit ]; then
+    # A test copy that is asked to restart quits (restart_quits_a_test_copy).
+    invoke meet_quit app_restart '{}'
+    until_n 15 gone || return 1
+  else
+    kill -9 "$pid"
+  fi
+  wait "$pid" 2> /dev/null
+  pid=""
+  session=""
+  echo 0 > "$work/meet.expired"
+  launch "$work/meetings/scenario.toml"
+}
+
+# AC-6 (R-13): 20 seconds after a hang-up HyperMe is killed, quits, is told to stop, or the Mac is
+# locked. What was said since the hang-up is in no file, row, page or request, and what was said
+# before it is on the page. The recognizer knows all the words also after the start, so those that
+# were kept would be read. The lock is the rig's event; live::sleep_ends_a_meeting has a real one.
+killed_inside_the_hold() {
+  local how id why=""
+  for how in killed quit stopped locked; do
+    rm -f "$work/meet.held"
+    why=$(a_hold_is_open_fault)
+    if [ -z "$why" ]; then
+      id=$(cat "$work/meet.held")
+      case "$how" in
+        killed) meet_ended kill || why="HyperMe did not start again" ;;
+        quit) meet_ended quit || why="HyperMe did not quit and start again" ;;
+        # By what closed it: the hold ends by itself at 30 s, which would pass for either of the two.
+        stopped) meet_stop "$id" && meet_is '.state == "Closed(Stopped)"' || why="Stop did not end it: $(rig_get /rig/meeting)" ;;
+        locked)
+          presence locked && until_n 5 meet_closed && meet_is '.state == "Closed(MacLeft(Locked))"' \
+            || why="the lock did not end it: $(rig_get /rig/meeting)"
+          presence unlocked
+          ;;
+      esac
+    fi
+    [ -n "$why" ] || why=$(a_hold_is_gone_fault "$id")
+    if [ -n "$why" ]; then why="$how: $why"; break; fi
+  done
+  meet_report killed_inside_the_hold "$why"
+}
+a_hold_is_open_fault() {
+  local id end words
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_KEPT"
+  meet hang-up > /dev/null
+  end=$SECONDS
+  until_n 3 meet_is '.state == "Closing"' || { echo "the hang-up was not seen: $(rig_get /rig/meeting)"; return; }
+  meet_says them "$MEET_HELD"
+  meet_says me "$MEET_HELD_ME"
+  while [ $((SECONDS - end)) -lt 20 ]; do sleep 1; done
+  if ! meet_is '.state == "Closing" and .open' || [ "$(meet_held "$id")" -lt 1 ]; then
+    echo "20 s after the hang-up nothing is recorded apart, so nothing can be seen to go: $(rig_get /rig/meeting)"
+    return
+  fi
+  for words in "$MEET_HELD" "$MEET_HELD_ME"; do
+    if [ "$(meet_sent "$words")" != 0 ]; then echo "'$words' was sent"; return; fi
+  done
+  echo "$id" > "$work/meet.held"
+}
+a_hold_is_gone_fault() { # <id>
+  local id=$1 words
+  meet_is '.open == false and .recording == false and .meeting == null' || { echo "it still records: $(rig_get /rig/meeting)"; return; }
+  if [ "$(meet_held "$id")" != 0 ]; then echo "what was recorded apart is still there"; return; fi
+  meet_open "$id" || { echo "its page does not open"; return; }
+  until_n 20 meet_text_is "Others: $MEET_KEPT" || { echo "the page shows as said: '$(meet_text)'"; return; }
+  until_n 10 meet_steps_over || { echo "its steps do not end"; return; }
+  for words in "$MEET_HELD" "$MEET_HELD_ME"; do
+    if [ -n "$(meet_in_files "$words")" ]; then echo "'$words' is in $(meet_in_files "$words")"; return; fi
+    if [ "$(meet_sent "$words")" != 0 ]; then echo "'$words' was sent"; return; fi
+  done
+}
+
+# AC-9 (R-16): HyperMe is killed in the middle of a call. Started again it records nothing by itself;
+# the meeting is there, closed, with its sound but for the last 5 s at most, and it is read.
+meeting_survives_a_crash() {
+  local why at
+  rm -f "$work/meet.crashed"
+  why=$(a_call_is_recorded_fault)
+  if [ -z "$why" ]; then
+    at=$(date +%s)
+    meet_ended kill || why="HyperMe did not start again"
+  fi
+  if [ -z "$why" ]; then why=$(a_crash_is_survived_fault "$(cat "$work/meet.crashed")" "$at"); fi
+  meet_report meeting_survives_a_crash "$why"
+}
+a_call_is_recorded_fault() {
+  local id
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_KEPT"
+  # Longer ago than what may be lost.
+  sleep 10
+  meet_recording || { echo "it does not record any more: $(rig_get /rig/meeting)"; return; }
+  if [ -n "$(task_db "SELECT ended_ms FROM meeting WHERE id = '$id'")" ]; then echo "it has an end while it is recorded"; return; fi
+  echo "$id" > "$work/meet.crashed"
+}
+a_crash_is_survived_fault() { # <id> <second it was killed in>
+  local id=$1 at=$2 ended started sound
+  meet_is '.open == false and .recording == false and .asked == 0 and .meeting == null' \
+    || { echo "it records by itself after the start: $(rig_get /rig/meeting)"; return; }
+  # shellcheck disable=SC2016 # eval expands it at each look
+  until_n 15 eval 'is_number "$(task_db "SELECT ended_ms FROM meeting WHERE id = '"'$id'"'")"' || { echo "it was not closed"; return; }
+  started=$(task_db "SELECT started_ms FROM meeting WHERE id = '$id'")
+  ended=$(task_db "SELECT ended_ms FROM meeting WHERE id = '$id'")
+  if [ $((at * 1000 - ended)) -gt 5000 ]; then echo "its last $((at * 1000 - ended)) ms are lost"; return; fi
+  # Both sides, 16 000 samples of 2 bytes a second, each up to 5 s short of the end.
+  sound=$(meet_bytes "$id")
+  if ! is_number "$sound" || [ "$sound" -lt $(((ended - started - 5000) * 64)) ]; then
+    echo "there are ${sound:-no} bytes of sound for $((ended - started)) ms of call"
+    return
+  fi
+  meet_open "$id" || { echo "its page does not open"; return; }
+  until_n 20 meet_text_is "Others: $MEET_KEPT" || { echo "the page shows as said: '$(meet_text)'"; return; }
+  until_n 10 meet_steps_over && [ "$(meet_step "$id" read)" = "done" ] || echo "its steps did not run: reading is '$(meet_step "$id" read)'"
+}
+
+# AC-2, AC-5 (R-5, R-7, R-8, R-25): a whole meeting as its user has it. "Start meeting" is pressed in
+# the menu-bar menu; the card says its words, and until Transcribe is pressed there is no stream, no
+# meeting, no sound and nothing red. Then the sign is on the screen, red, with a time that goes on,
+# and the icon is red. Stop is pressed on the sign: the sign goes, the icon is as it was, and the
+# page has what each side said, without what was said before the yes.
+# Not seen here: the sound itself, what macOS asks about it, the keys of the card, other Spaces or
+# full-screen apps, and whether something covers the sign, whose picture is of its window alone. The presses on the card are the page's, not a pointer's.
+a_whole_meeting() {
+  local why
+  why=$(a_whole_meeting_fault)
+  # An open menu holds the app's main thread.
+  if tray_opened; then real_gesture key escape hid; fi
+  real_gesture move 5 5
+  meet_report a_whole_meeting "$why"
+}
+# meet_counts: what a no must leave as it is: `<streams asked for> <meetings> <files of sound>`.
+meet_counts() { echo "$(rig_get /rig/meeting | jq -er .asked 2> /dev/null) $(task_db 'SELECT count(*) FROM meeting') $(meet_files)"; }
+# meet_nothing_since <counts>: says what there is of a recording that must not have begun.
+meet_nothing_since() {
+  local asked meetings files
+  read -r asked meetings files <<< "$1"
+  if ! is_number "$asked" || ! is_number "$meetings" || ! is_number "$files"; then echo "it could not be counted: '$1'"; return; fi
+  meet_untouched "$asked" "$meetings" || return
+  if [ "$(meet_files)" != "$files" ]; then echo "there are $(meet_files) files of sound, not $files"; return; fi
+  meet_sign_gone || echo "the sign is on the screen, or the windows cannot be read"
+}
+a_whole_meeting_fault() {
+  local id counts said why words first later
+  if [ -z "${RIG_READER:-}" ]; then echo "no accessibility reader (RIG_READER is not set)"; return; fi
+  meet call > /dev/null
+  counts=$(meet_counts)
+  until_n 5 meet_icon icon-before || { echo "no picture of the menu-bar icon: $(head -c 300 "$work/panel/tray.jsonl" 2> /dev/null)"; return; }
+
+  if ! why=$(tray_open whole-meeting); then echo "$why"; return; fi
+  if [ "$(jq -r 'select(.role == "AXMenuItem" and .title == "Start meeting") | .enabled' "$work/panel/tray.jsonl" 2> /dev/null)" != true ]; then
+    echo "the menu has no Start meeting that can be pressed"
+    return
+  fi
+  tray_choose "Start meeting" || { echo "Start meeting could not be pressed: $(cat "$work/panel/chose.json" 2> /dev/null)"; return; }
+  real_gesture move 5 5
+  until_n 10 meet_card_up || { echo "no card after Start meeting: $(rig_get /rig/meeting)"; return; }
+  said=$(meet_card)
+  for words in "Language: " "No service gets the text unless you press Make notes." \
+    "Tell the others that you are transcribing." "Copy message" Transcribe Close; do
+    case $said in *"$words"*) ;; *) echo "the card does not say '$words': '$said'"; return ;; esac
+  done
+  until_n 3 meet_card_on_screen || { echo "the card's window is not on the screen"; return; }
+  meet_says them "$MEET_BEFORE"
+  why=$(meet_nothing_since "$counts")
+  if [ -n "$why" ]; then echo "before the yes: $why"; return; fi
+  meet_icon_as icon-before || { echo "the icon changed before the yes"; return; }
+
+  meet_answer Transcribe || { echo "no Transcribe on the card"; return; }
+  until_n 10 meet_recording || { echo "the yes began nothing: $(rig_get /rig/meeting)"; return; }
+  id=$(meet_now .meeting)
+  until_n 5 meet_sign_red || { echo "no red sign on the screen"; return; }
+  until_n 5 meet_icon_red icon-before || { echo "the menu-bar icon is not red"; return; }
+  until_n 5 meet_sign_counts || { echo "the sign does not say that it records: $(jq -r '.label // empty' "$work/panel/sign.jsonl" 2> /dev/null | head -3)"; return; }
+  first=$(meet_sign_seconds)
+  meet_says them "$MEET_THEM"
+  meet_says me "$MEET_ME"
+  later=$(meet_sign_seconds)
+  if ! is_number "$later" || [ "$later" -lt $((first + 3)) ]; then echo "4 s later the sign says '$later' s, $first before"; return; fi
+
+  meet_sign_press Stop || { echo "Stop could not be pressed on the sign ($(gesture_why)): $(head -c 300 "$work/panel/sign.jsonl")"; return; }
+  real_gesture move 5 5
+  until_n 10 meet_closed || { echo "Stop on the sign did not close the streams: $(rig_get /rig/meeting)"; return; }
+  until_n 5 meet_sign_gone || { echo "the sign stays after the end"; return; }
+  until_n 5 meet_icon_as icon-before || { echo "the icon is not as it was before"; return; }
+  meet_open "$id" || { echo "its page does not open"; return; }
+  until_n 15 meet_text_is "Others: $MEET_THEM"$'\n'"Me: $MEET_ME" || echo "the page shows as said: '$(meet_text)'"
+}
+
+# AC-2 (R-1): Close on the card is a no: nothing is opened, no meeting and no sound are kept, and no
+# sign shows, whatever is said after.
+close_on_the_card_is_a_no() { meet_report close_on_the_card_is_a_no "$(close_on_the_card_is_a_no_fault)"; }
+close_on_the_card_is_a_no_fault() {
+  local counts
+  counts=$(meet_counts)
+  meet call > /dev/null
+  meet_ask || { echo "no card is up: $(rig_get /rig/meeting)"; return; }
+  meet_answer Close || { echo "no Close on the card"; return; }
+  # Well before the 20 s in which it goes by itself.
+  until_n 5 meet_card_gone || { echo "the card stays after Close"; return; }
+  meet_says them "$MEET_AFTER"
+  meet_nothing_since "$counts"
+}
+
+# AC-5 (R-7): with a sign that cannot be shown a yes opens nothing, and it is said why. While it is
+# recorded the sign goes: the red icon is enough to go on. With the icon gone too, it stops by itself
+# and says why. The rig hides the sign and takes the icon away; that they are not there is what
+# macOS says, to the app and here.
+no_sign_no_recording() { meet_report no_sign_no_recording "$(no_sign_no_recording_fault)"; }
+# Then a second more: no press answers it in its first half.
+meet_told() { page_has pill "$1" && page_has pill "${2:-The red sign could not be shown.}" && sleep 1; } # <title> [why]
+no_sign_no_recording_fault() {
+  local counts why
+  if [ -z "${RIG_READER:-}" ]; then echo "no accessibility reader (RIG_READER is not set)"; return; fi
+  counts=$(meet_counts)
+  until_n 5 meet_icon icon-before || { echo "no picture of the menu-bar icon"; return; }
+  meet sign/fails > /dev/null
+  meet call > /dev/null
+  meet_ask || { echo "no card is up: $(rig_get /rig/meeting)"; return; }
+  meet_answer Transcribe || { echo "no Transcribe on the card"; return; }
+  until_n 10 meet_told "Nothing was recorded" || { echo "it does not say that nothing was recorded: $(rig_get /rig/meeting)"; return; }
+  why=$(meet_nothing_since "$counts")
+  if [ -n "$why" ]; then echo "with no sign: $why"; return; fi
+  until_n 5 meet_icon_as icon-before || { echo "the icon stays red with nothing recorded"; return; }
+  clear_pill
+
+  meet sign/shows > /dev/null
+  if [ -z "$(meet_begin)" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  until_n 5 meet_sign_red || { echo "no red sign on the screen"; return; }
+  meet sign/fails > /dev/null
+  until_n 5 meet_sign_gone || { echo "the rig did not hide the sign"; return; }
+  # Longer than the 5 s after which it stops with neither.
+  sleep 8
+  meet_recording || { echo "it stopped with the red icon on the screen: $(rig_get /rig/meeting)"; return; }
+  meet_icon_red icon-before || { echo "the icon is not red while it is recorded"; return; }
+  meet icon/gone > /dev/null
+  # Mission Control may hide both for a moment.
+  sleep 3
+  meet_recording || { echo "it stopped before 5 s with neither: $(rig_get /rig/meeting)"; return; }
+  until_n 15 meet_closed || { echo "it goes on with nothing red on the screen: $(rig_get /rig/meeting)"; return; }
+  until_n 10 meet_told "Recording stopped" || echo "it does not say why it stopped"
+}
+
+# AC-36 (R-30): what the red sign says of a side it cannot hear, within 10 s, and what is written down.
+# First the others give only zeros, which is all that a refused system sound shows of itself, until
+# they sound. Then their stream ends, and then the microphone's gives nothing more; macOS leaves the
+# new ones unanswered for a while. The page says both gaps, the rows hold them, and each file has the
+# whole time, with what was said before and after. A refused microphone ends the meeting, so that is
+# not here. The streams are made up: that the real ones say it so is live::lost_sound_comes_back's.
+meeting_side_lost() {
+  local why
+  why=$(meeting_side_lost_fault)
+  meet quiet/them > /dev/null
+  meet_report meeting_side_lost "$why"
+}
+meet_clock() { date +%s; }
+# meet_unheard: what the closed sign says that it cannot hear; nothing when all is well, and `?`
+# when the sign could not be read or does not say that it records.
+meet_unheard() {
+  local label
+  meet_sign_read || { echo "?"; return; }
+  label=$(jq -r '.label // empty' "$work/panel/sign.jsonl" 2> /dev/null | grep -E '^Recording\. [0-9]+:[0-9:]+' | head -1)
+  case $label in
+    "") echo "?" ;;
+    *" · "*) echo "${label#* · }" ;;
+  esac
+}
+meet_unheard_is() { [ "$(meet_unheard)" = "$1" ]; }
+# meet_unheard_in_time <words> <second>: the sign says them, 10 s after that second at most.
+meet_unheard_in_time() { until_n 12 meet_unheard_is "$1" && [ $(($(meet_clock) - $2)) -le 10 ]; }
+meet_gaps() { task_db "SELECT side, from_ms, to_ms FROM meeting_gap WHERE meeting = '$1' ORDER BY from_ms"; } # <id>
+# meet_gap_fault <gap> <side> <start of the meeting, ms> <second it was lost> <second it came back>
+meet_gap_fault() {
+  local side from to
+  IFS='|' read -r side from to <<< "$1"
+  if [ "$side" != "$2" ] || ! is_number "$from" || ! is_number "$to" \
+    || [ $(($3 + from)) -lt $(($4 * 1000 - 2000)) ] || [ $(($3 + from)) -gt $(($4 * 1000 + 3000)) ] \
+    || [ $(($3 + to)) -lt $(($5 * 1000 - 2000)) ] || [ $(($3 + to)) -gt $(($5 * 1000 + 4000)) ]; then
+    echo "the gap of '$2' is written as '$1', and it was from $(($4 * 1000 - $3)) to $(($5 * 1000 - $3)) ms"
+  fi
+}
+meet_page_clock() { printf '%d:%02d' $(($1 / 60000)) $(($1 / 1000 % 60)); } # <ms>, under an hour
+meet_side_bytes() { wc -c < "$(meet_folder "$1")/$2.wav" 2> /dev/null | tr -d ' '; } # <id> <me|them>
+# meet_sound_whole <id>: says which side's file is shorter than the meeting by more than 2 s: 16 000
+# samples of 2 bytes a second.
+meet_sound_whole() {
+  local side bytes started ended
+  started=$(task_db "SELECT started_ms FROM meeting WHERE id = '$1'")
+  ended=$(task_db "SELECT ended_ms FROM meeting WHERE id = '$1'")
+  if ! is_number "$started" || ! is_number "$ended"; then echo "it has no end: '$started' to '$ended'"; return; fi
+  for side in me them; do
+    bytes=$(meet_side_bytes "$1" "$side")
+    if ! is_number "$bytes" || [ "$bytes" -lt $(((ended - started - 2000) * 32)) ]; then
+      echo "$side.wav has ${bytes:-no} bytes for $((ended - started)) ms"
+      return
+    fi
+  done
+}
+meet_text_has() { meet_text | grep -F -e "$2" | grep -q "^$1: "; } # <Others|Me> <words>
+meeting_side_lost_fault() {
+  local id since them_lost them_back me_lost me_back started gaps side from to why
+  if [ -z "${RIG_READER:-}" ]; then echo "no accessibility reader (RIG_READER is not set)"; return; fi
+  meet silent/them > /dev/null
+  id=$(meet_begin)
+  since=$(meet_clock)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_unheard_in_time "I can't hear the others yet" "$since" \
+    || { echo "with nothing but zeros from the others the sign says '$(meet_unheard)'"; return; }
+  meet_says them "$MEET_THEM"
+  until_n 5 meet_unheard_is "" || { echo "the others sounded, and the sign still says '$(meet_unheard)'"; return; }
+  meet quiet/them > /dev/null
+
+  meet starts/late > /dev/null
+  them_lost=$(meet_clock)
+  meet lose/them > /dev/null
+  meet_unheard_in_time "I can't hear the others" "$them_lost" \
+    || { echo "the others' stream ended, and after $(($(meet_clock) - them_lost)) s the sign says '$(meet_unheard)'"; return; }
+  sleep 4
+  meet_unheard_is "I can't hear the others" || { echo "nothing came back, and the sign says '$(meet_unheard)'"; return; }
+  them_back=$(meet_clock)
+  meet starts/now > /dev/null
+  until_n 5 meet_unheard_is "" || { echo "the others are back, and the sign still says '$(meet_unheard)'"; return; }
+  meet_says them "$MEET_KEPT"
+
+  meet starts/late > /dev/null
+  me_lost=$(meet_clock)
+  meet stuck/me > /dev/null
+  meet_unheard_in_time "I can't hear you" "$me_lost" \
+    || { echo "the microphone gives nothing more, and after $(($(meet_clock) - me_lost)) s the sign says '$(meet_unheard)'"; return; }
+  me_back=$(meet_clock)
+  meet starts/now > /dev/null
+  until_n 5 meet_unheard_is "" || { echo "the microphone is back, and the sign still says '$(meet_unheard)'"; return; }
+  meet_says me "$MEET_ME"
+  meet_recording || { echo "a lost side ended the recording: $(rig_get /rig/meeting)"; return; }
+  meet_stop "$id" || { echo "Stop did not close the streams"; return; }
+
+  started=$(task_db "SELECT started_ms FROM meeting WHERE id = '$id'")
+  gaps=$(meet_gaps "$id")
+  if [ "$(grep -c . <<< "$gaps")" != 2 ]; then echo "two gaps were to be written down, and there are: '$gaps'"; return; fi
+  why=$(meet_gap_fault "$(sed -n 1p <<< "$gaps")" them "$started" "$them_lost" "$them_back")
+  why=${why:-$(meet_gap_fault "$(sed -n 2p <<< "$gaps")" me "$started" "$me_lost" "$me_back")}
+  why=${why:-$(meet_sound_whole "$id")}
+  if [ -n "$why" ]; then echo "$why"; return; fi
+  if ! until_n 15 meet_text_has Others "$MEET_KEPT" || ! meet_text_has Others "$MEET_THEM" || ! until_n 5 meet_text_has Me "$MEET_ME"; then
+    echo "the page shows as said: '$(meet_text)'"
+    return
+  fi
+  while IFS='|' read -r side from to; do
+    if [ "$side" = me ]; then side="Your side"; else side="The others' side"; fi
+    why="$side was not recorded from $(meet_page_clock "$from") to $(meet_page_clock "$to")."
+    until_n 5 page_has home "$why" || { echo "the page does not say '$why'"; return; }
+  done <<< "$gaps"
+}
+
+# AC-36 (R-9): the disk is nearly full. With 900 MB left a yes opens nothing and says why; with 600 MB
+# left a meeting goes on; with 250 MB left it stops by itself and says why, and its sound and its text
+# are there. The disk is a small image of the run's own, so the app's own reading of it is what stops
+# it, and no other disk is filled. A disk with nothing left at all is not made here.
+MEET_NO_ROOM="There is not enough room on the disk."
+meeting_disk_full() {
+  local why
+  why=$(meeting_disk_full_fault)
+  rm -f "$work/meet-disk/ballast"
+  meet_report meeting_disk_full "$why"
+}
+# meet_disk_make <data folder>: a disk of 1.2 GB for the sound of that start's meetings, before its app
+# begins. Only on a GitHub-hosted Mac.
+meet_disk_make() {
+  local disk="$work/meet-disk"
+  if [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]; then say "#   no small disk outside a GitHub-hosted Mac"; return 1; fi
+  meet_disk_gone
+  mkdir -p "$1" "$disk"
+  if hdiutil create -size 1200m -fs HFS+ -type SPARSE -volname "HyperMe rig" "$disk.sparseimage" > "$disk.txt" 2>&1 \
+    && hdiutil attach -nobrowse -noautoopen -mountpoint "$disk" "$disk.sparseimage" >> "$disk.txt" 2>&1 \
+    && mkdir "$disk/meetings" && ln -s "$disk/meetings" "$1/meetings"; then return 0; fi
+  say "#   the small disk was not made: $(tail -2 "$disk.txt" | tr '\n' ' ')"
+  meet_disk_gone
+  return 1
+}
+# meet_disk_gone: takes that disk away, if there is one: at the next start and however the run ends.
+# Never what is on it by its path, so nothing is deleted should it still be there.
+meet_disk_gone() {
+  local disk="$work/meet-disk"
+  if [ ! -e "$disk.sparseimage" ] && [ ! -d "$disk" ]; then return 0; fi
+  hdiutil detach "$disk" > /dev/null 2>&1 || { sleep 2; hdiutil detach "$disk" -force > /dev/null 2>&1; }
+  rm -f "$disk.sparseimage"
+  rmdir "$disk" 2> /dev/null || say "#   the small disk is still there"
+}
+# The sound's folder is on another disk than the run's: nothing is filled without it.
+meet_disk_small() {
+  python3 -c 'import os, sys; a, b = (os.stat(p).st_dev for p in sys.argv[1:]); sys.exit(a == b)' "$(meet_folder)" "$work" 2> /dev/null
+}
+# meet_disk_free: the bytes left where the sound goes, as the app reads them (meeting_files.rs, free).
+meet_disk_free() {
+  python3 -c 'import os, sys; s = os.statvfs(sys.argv[1]); print(s.f_bavail * s.f_frsize)' "$(meet_folder)" 2> /dev/null
+}
+meet_disk_about() { # <bytes>: that is what is left, give or take 30 MB
+  local free
+  free=$(meet_disk_free)
+  is_number "$free" && [ "$free" -ge $(($1 - 30000000)) ] && [ "$free" -le $(($1 + 30000000)) ]
+}
+meet_disk_leave() { # <bytes>: fills the small disk until that is left
+  local free
+  meet_disk_small || return 1
+  free=$(meet_disk_free)
+  is_number "$free" && [ "$free" -gt "$1" ] || return 1
+  head -c $((free - $1)) /dev/zero >> "$work/meet-disk/ballast" && until_n 5 meet_disk_about "$1"
+}
+meet_disk_roomy() { local free; free=$(meet_disk_free); is_number "$free" && [ "$free" -ge 1100000000 ]; }
+meeting_disk_full_fault() {
+  local id counts why before after ended
+  meet_disk_small || { echo "the sound does not go to the small disk, so nothing is filled"; return; }
+  meet_disk_leave 900000000 || { echo "900 MB could not be left: $(meet_disk_free)"; return; }
+  counts=$(meet_counts)
+  meet call > /dev/null
+  meet_ask || { echo "no card is up: $(rig_get /rig/meeting)"; return; }
+  meet_answer Transcribe || { echo "no Transcribe on the card"; return; }
+  until_n 10 meet_told "Nothing was recorded" "$MEET_NO_ROOM" \
+    || { echo "with 900 MB left it does not say that nothing was recorded: $(rig_get /rig/meeting)"; return; }
+  why=$(meet_nothing_since "$counts")
+  if [ -n "$why" ]; then echo "with 900 MB left: $why"; return; fi
+  clear_pill
+  rm -f "$work/meet-disk/ballast"
+  until_n 10 meet_disk_roomy || { echo "the small disk has no room again: $(meet_disk_free)"; return; }
+
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "with room again no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_THEM"
+  meet_says me "$MEET_ME"
+  meet_disk_leave 600000000 || { echo "600 MB could not be left: $(meet_disk_free)"; return; }
+  sleep 4
+  meet_recording || { echo "it stopped with 600 MB left: $(rig_get /rig/meeting)"; return; }
+  before=$(meet_clock)
+  meet_disk_leave 250000000 || { echo "250 MB could not be left: $(meet_disk_free)"; return; }
+  until_n 10 meet_closed || { echo "it goes on with 250 MB left: $(rig_get /rig/meeting)"; return; }
+  after=$(meet_clock)
+  meet_is '.state == "Closed(Fault(DiskFull))"' || { echo "it did not end for the disk: $(rig_get /rig/meeting)"; return; }
+  until_n 10 meet_told "Recording stopped" "$MEET_NO_ROOM" || { echo "it does not say why it stopped"; return; }
+  until_n 5 meet_sign_gone || { echo "the sign stays after the end"; return; }
+
+  ended=$(task_db "SELECT ended_ms FROM meeting WHERE id = '$id'")
+  if ! is_number "$ended" || [ "$ended" -lt $((before * 1000 - 2000)) ] || [ "$ended" -gt $((after * 1000 + 2000)) ]; then
+    echo "its end is '$ended', and it stopped between second $before and $after"
+    return
+  fi
+  why=$(meet_sound_whole "$id")
+  if [ -n "$why" ]; then echo "$why"; return; fi
+  meet_open "$id" || { echo "its page does not open"; return; }
+  until_n 15 meet_text_is "Others: $MEET_THEM"$'\n'"Me: $MEET_ME" || echo "the page shows as said: '$(meet_text)'"
+}
+
+# AC-14 (R-22, R-23): a dictation in the middle of a meeting is written as always. What the user's
+# side said during it is not on the page, though the others are, and so is that side after it. The
+# recognizer reads the file, so words it does not give are not in the sound. The rig gives the
+# streams what the dictation says of itself; the queues of the real ones are not seen, nor the
+# output that must not be muted.
+dictated_words_stay_out() { meet_report dictated_words_stay_out "$(dictated_words_stay_out_fault)"; }
+meet_dictations() { sql "SELECT count(*) FROM dictations WHERE state = 'done'"; }
+meet_dictated_since() { [ "$(meet_dictations)" -gt "$1" ] 2> /dev/null; }
+meet_dictating() { # looks more often than until_n
+  local n
+  for n in $(seq 1 100); do
+    if meet_is .dictating; then return 0; fi
+    sleep 0.05
+  done
+  return 1
+}
+dictated_words_stay_out_fault() {
+  local id was
+  was=$(meet_dictations)
+  is_number "$was" || { echo "the dictations cannot be read"; return; }
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  # The key is held for 1.6 s, and a phrase takes 1. It begins once the dictation's microphone is
+  # on, however slow the Mac: the real streams keep the last 0.2 s back to silence them, these do not.
+  press || { echo "the rig sent no press"; return; }
+  meet_dictating || { echo "no dictation began"; return; }
+  meet say/me "$MEET_DICTATED" > /dev/null
+  meet say/them "$MEET_THEM" > /dev/null
+  until_n 60 meet_dictated_since "$was" || { echo "the dictation did not end well"; return; }
+  until_n 20 pill_settled
+  meet_recording || { echo "the dictation ended the recording: $(rig_get /rig/meeting)"; return; }
+  meet_says me "$MEET_ME"
+  meet_stop "$id" || { echo "Stop did not close the streams"; return; }
+  until_n 15 meet_text_is "Others: $MEET_THEM"$'\n'"Me: $MEET_ME" || echo "the page shows as said: '$(meet_text)'"
+}
+
+# 1356 (AC-1, AC-3; spec 1293, R-40, R-43): a shorter time leaves the sound of today. The dates of
+# that meeting are then put 31 days back, and its folder locked: at 30 days its sound is due and
+# cannot be deleted, which the page says. Unlocked, the next look deletes it, and the page says that
+# it is gone. Its text stays, and so does every other meeting's sound. Each change of the setting
+# looks at once, as the daily job does (wiring.rs, tidy).
+MEET_LEFT="The sound of this meeting could not be deleted yet."
+MEET_SOUND_GONE="The sound of this meeting is gone."
+meet_keep_sound() { # <how long>: false when the setting was not taken
+  invoke meet_keep settings_set "{\"section\":\"meetings\",\"key\":\"keep_sound\",\"value\":\"$1\"}"
+  [ "$(answer meet_keep)" = '{"ok":null}' ]
+}
+meet_kept() { task_db "SELECT sound FROM meeting WHERE id = '$1'"; } # <id>
+meet_marked_gone() { [ "$(meet_kept "$1")" = gone ]; }
+meet_no_folder() { [ -d "$(meet_folder)" ] && [ ! -e "$(meet_folder "$1")" ]; }
+meet_make_old() { # <id>: as if it had been 31 days ago; prints how many meetings that changed
+  sqlite3 "${data_dir:-$work/data}/hyperme.sqlite3" ".timeout 5000" \
+    "UPDATE meeting SET started_ms = started_ms - 2678400000, ended_ms = ended_ms - 2678400000
+     WHERE id = '$1' AND ended_ms IS NOT NULL; SELECT changes();" 2> /dev/null
+}
+old_meeting_sound_goes_and_a_failure_is_said() {
+  local why
+  why=$(old_meeting_sound_goes_and_a_failure_is_said_fault)
+  [ ! -d "$(meet_folder)" ] || find "$(meet_folder)" -type d -exec chmod 700 {} +
+  meet_keep_sound 30-days || why="${why:-the setting could not be put back}"
+  meet_report old_meeting_sound_goes_and_a_failure_is_said "$why"
+}
+old_meeting_sound_goes_and_a_failure_is_said_fault() {
+  local id all others
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_THEM"
+  meet_stop "$id" || { echo "Stop did not close the streams"; return; }
+  until_n 15 meet_text_is "Others: $MEET_THEM" || { echo "it was not read: '$(meet_text)'"; return; }
+  until_n 15 meet_steps_over || { echo "its steps did not end"; return; }
+  all=$(meet_files)
+  others=$((all - $(meet_files "$id")))
+  if [ "$others" -ge "$all" ]; then echo "it has no sound to delete"; return; fi
+
+  meet_keep_sound 7-days || { echo "7 days was not taken: $(answer meet_keep)"; return; }
+  sleep 3
+  if [ "$(meet_kept "$id")" != kept ] || [ "$(meet_files)" != "$all" ]; then echo "sound of today was deleted"; return; fi
+
+  [ "$(meet_make_old "$id")" = 1 ] || { echo "its dates could not be put back"; return; }
+  chmod 000 "$(meet_folder "$id")" || { echo "its folder could not be locked"; return; }
+  meet_keep_sound 30-days || { echo "30 days was not taken: $(answer meet_keep)"; return; }
+  until_n 15 meet_marked_gone "$id" || { echo "at 31 days its sound is '$(meet_kept "$id")'"; return; }
+  if meet_no_folder "$id"; then echo "the lock did not hold, so nothing can be seen to fail"; return; fi
+  until_n 10 page_has home "$MEET_LEFT" || { echo "the page does not say that its sound could not be deleted"; return; }
+  if page_has home "$MEET_SOUND_GONE"; then echo "the page says that the sound is gone, and it is there"; return; fi
+
+  chmod 700 "$(meet_folder "$id")"
+  meet_keep_sound 7-days || { echo "7 days was not taken again: $(answer meet_keep)"; return; }
+  until_n 15 meet_no_folder "$id" || { echo "it was not tried again: $(meet_files "$id") files are left"; return; }
+  until_n 10 page_has home "$MEET_SOUND_GONE" || { echo "the page does not say that the sound is gone"; return; }
+  if ! meet_text_is "Others: $MEET_THEM"; then echo "its text changed: '$(meet_text)'"; return; fi
+  if [ "$(meet_files)" != "$others" ]; then echo "other meetings had $others files, and now $(meet_files)"; fi
+}
+
+# #1502 AC-1, AC-2 (spec 1293, R-27, R-40): the choices in Settings, picked on the page. With Cloud
+# the notes of a meeting are made by themselves. A limit that is met already asks first: until the
+# press nothing is saved and no sound goes; after it the sound goes and the text stays. With the notes
+# not made by themselves, and with Off, nothing of the next meeting is sent. Each choice is in config.toml, which the next launch reads.
+MEET_KEEP="Keep the sound"
+MEET_WRITES="Who writes the notes"
+meet_settings() { { home_is_open || open_home home; } && until_n 10 settings_place meetings "!!document.querySelector('#meetings select')"; }
+meet_pick() { # <the choice's name> <value>
+  [ "$(js home "const e = document.querySelector('#meetings select[aria-label=\"$1\"]');
+    if (e) { e.value = '$2'; e.dispatchEvent(new Event('change', { bubbles: true })); } return !!e")" = true ]
+}
+meet_tick() { # [the switch's name]: pressed; the notes' with none
+  [ "$(js home "const e = document.querySelector('#meetings input[aria-label=\"${1:-Make the notes when a meeting ends}\"]');
+    if (e && !e.disabled) e.click(); return !!e && !e.disabled")" = true ]
+}
+meet_in_config() { grep -Eq "^$1 = \"?$2\"?\$" "${data_dir:-$work/data}/config.toml" 2> /dev/null; } # <key> <value>
+meet_asks() { [ "$(js home "return !!document.querySelector('#meetings-ask')")" = "$1" ]; } # <true|false>
+meet_no_sound() { [ -d "$(meet_folder)" ] && [ "$(meet_files "$1")" = 0 ]; } # <id>
+meet_whole() { # a meeting with words of both, read and with its steps over. Prints its id, or fails.
+  local id
+  id=$(meet_begin)
+  [ -n "$id" ] || return 1
+  meet_says them "$MEET_THEM"
+  meet_says me "$MEET_ME"
+  meet_stop "$id" && until_n 15 meet_text_is "Others: $MEET_THEM"$'\n'"Me: $MEET_ME" && until_n 20 meet_steps_over && echo "$id"
+}
+the_meeting_settings_are_followed() {
+  local why
+  why=$(the_meeting_settings_are_followed_fault)
+  # As the scenario had them, for the tests after it.
+  invoke meet_back settings_set '{"section":"meetings","key":"cleanup","value":"off"}'
+  [ "$(answer meet_back)" = '{"ok":null}' ] || why="${why:-the notes could not be put back}"
+  invoke meet_back settings_set '{"section":"meetings","key":"make_notes","value":true}'
+  [ "$(answer meet_back)" = '{"ok":null}' ] || why="${why:-the switch could not be put back}"
+  invoke meet_back settings_set '{"section":"meetings","key":"keep_sound","value":"30-days"}'
+  [ "$(answer meet_back)" = '{"ok":null}' ] || why="${why:-the limit could not be put back}"
+  meet_report the_meeting_settings_are_followed "$why"
+}
+the_meeting_settings_are_followed_fault() {
+  local id sent files traffic
+  meet_settings || { echo "Settings does not show the meetings' choices"; return; }
+  shot home meeting-settings > /dev/null
+  if ! meet_pick "$MEET_WRITES" cloud || ! until_n 10 meet_in_config cleanup cloud; then echo "Cloud was not saved"; return; fi
+  until_n 10 page_has home "After the call, the full text goes to" || { echo "the page does not say who gets the text"; return; }
+  sent=$(meet_sent "$MEET_THEM")
+  id=$(meet_whole) || { echo "no whole meeting with Cloud: $(rig_get /rig/meeting)"; return; }
+  if [ "$(meet_step "$id" notes)" != "done" ]; then echo "with Cloud its notes are '$(meet_step "$id" notes)'"; return; fi
+  if [ "$(meet_sent "$MEET_THEM")" != $((sent + 1)) ]; then echo "with Cloud its text is in $(meet_sent "$MEET_THEM") requests, $sent before"; return; fi
+
+  files=$(meet_files "$id")
+  if [ -z "$files" ] || [ "$files" = 0 ]; then echo "it has no sound to delete"; return; fi
+  meet_settings || { echo "Settings does not open again"; return; }
+  meet_pick "$MEET_KEEP" until-notes || { echo "no choice for the sound"; return; }
+  until_n 10 meet_asks true || { echo "a limit that is met already does not ask"; return; }
+  sleep 2
+  if [ "$(meet_files "$id")" != "$files" ]; then echo "sound was deleted before the yes"; return; fi
+  if meet_in_config keep_sound until-notes; then echo "the limit was saved before the yes"; return; fi
+  meet_press '#meetings-ask' "Delete sound" || { echo "no Delete sound"; return; }
+  until_n 10 meet_in_config keep_sound until-notes || { echo "the limit was not saved after the yes"; return; }
+  until_n 15 meet_no_sound "$id" || { echo "$(meet_files "$id") files of its sound are left"; return; }
+  if ! meet_open "$id" || ! until_n 10 meet_text_is "Others: $MEET_THEM"$'\n'"Me: $MEET_ME"; then
+    echo "its text went with the sound: '$(meet_text)'"
+    return
+  fi
+
+  if ! meet_settings || ! meet_tick || ! until_n 10 meet_in_config make_notes false; then echo "the notes' switch was not saved"; return; fi
+  traffic=$(meet_traffic)
+  meet_whole > /dev/null || { echo "no whole meeting without its notes: $(rig_get /rig/meeting)"; return; }
+  sleep 3
+  meet_quiet "$traffic" || { echo "with the notes' switch off something was sent: $traffic, then $(meet_traffic)"; return; }
+  if ! meet_settings || ! meet_tick || ! until_n 10 meet_in_config make_notes true; then echo "the notes' switch was not saved again"; return; fi
+
+  if ! meet_settings || ! meet_pick "$MEET_WRITES" off || ! until_n 10 meet_in_config cleanup off; then
+    echo "Off was not saved"
+    return
+  fi
+  traffic=$(meet_traffic)
+  meet_whole > /dev/null || { echo "no whole meeting with Off: $(rig_get /rig/meeting)"; return; }
+  sleep 3
+  meet_quiet "$traffic" || echo "with Off something was sent: $traffic, then $(meet_traffic)"
+}
+
 # start_of <test>: the start a test runs in (scripts/rig-e2e.sh): `main`, `slow` or `two`; none
 # for a test that runs in whichever is running.
 start_of() {
@@ -10313,7 +13318,9 @@ start_of() {
     drafts_off_for_one_account_keeps_the_other | drafts_off_before_approval_saves_nothing) echo two ;;
     a_sign_in_without_compose_reads_drafts_as_off) echo grant ;;
     deep_red_*) echo deepred ;;
-    deep_draft_* | deep_ask_* | deep_servers_* | drafts_off_ends_a_deep_draft | drafts_off_before_the_start_card) echo deep ;;
+    deep_draft_* | deep_ask_* | deep_servers_* | deep_task_* | deep_old_record_* | deep_folder_* | deep_folders | deep_page_* | deep_check_* | deep_privacy_* | deep_key_* | drafts_off_ends_a_deep_draft | drafts_off_before_the_start_card) echo deep ;;
+    transcribe_card_and_alerts) echo deep ;;
+    meeting_side_lost | meeting_disk_full) echo meetdisk ;;
     a_limit_is_cleaned_by_the_fallback) echo limit ;;
     a_limit_without_fallback_says_so) echo limitraw ;;
     a_long_dictation_is_pasted_in_paragraphs) echo paragraphs ;;
@@ -10342,6 +13349,7 @@ start_of() {
     history_off_loads_in_pages | a_cancelled_dictation_leaves_nothing_with_history_off) echo historyoff ;;
     undo_outlasts_what_rises) echo historyoff ;;
     a_dictation_does_not_wait_for_the_rebuild) echo rebuild ;;
+    a_dictation_after_the_morning_card_does_not_wait_for_the_rebuild) echo rebuildmorning ;;
     panel_dictation_actions | panel_dictations_follow_new_ones | a_failed_dictation_offers_retry_in_the_menu) echo dictations ;;
     esc_after_the_release_can_be_undone) echo dictations ;;
     panel_chat_shows_the_thread | panel_chat_click_copies | panel_ask_reaches_chat) echo chat ;;
@@ -10362,14 +13370,29 @@ start_of() {
     alert_answers_the_first_key | keys_after_a_dictation) echo cards ;;
     an_alert_outlives_a_restart | morning_card_counts_as_the_alert) echo cards ;;
     an_alert_never_covers_an_answer | a_join_passes_a_draft_and_no_word_is_lost) echo giveway ;;
+    alert_settings) echo cards ;;
+    a_call_holds_todos) echo cards ;;
+    pause_alerts) echo pause ;;
+    calendar_reminder_alerts) echo calendar ;;
     put_off_from_home | put_off_to_a_chosen_day | put_off_from_the_panel) echo cards ;;
     later_on_an_alert | pick_a_day_from_an_alert | later_at_its_time) echo cards ;;
     later_on_several | later_done_card) echo cards ;;
+    remind_me_by_voice | remind_me_of_it | later_with_no_time_asks) echo cards ;;
     put_off_below_the_line | put_off_comes_back_once | a_due_time_by_voice_brings_it_back) echo cards ;;
     panel_shortcut_hyper_hidden | an_old_length_limit_is_raised) echo hidden ;;
     the_first_dictation_pastes_while_the_app_is_busy | the_keyboard_claims_follow_the_panel) echo hidden ;;
     the_ask_box_waits_out_a_paste | a_trickling_retry_ends_at_its_limit) echo hidden ;;
     a_dictation_at_its_limit_counts_down | a_hands_free_dictation_counts_down) echo countdown ;;
+    meeting_needs_a_yes | meeting_is_read_after | meeting_sound_never_leaves) echo meetings ;;
+    meeting_words_not_in_traces | a_late_start_is_closed | words_after_hang_up_are_gone) echo meetings ;;
+    a_deleted_meeting_is_neither_read_nor_sent | a_question_left_open_is_asked_again) echo meetings ;;
+    killed_inside_the_hold | meeting_survives_a_crash) echo meetings ;;
+    a_call_still_running_is_asked_again | transcribe_card_by_itself | meeting_todos_wait_apart) echo meetings ;;
+    a_whole_meeting | close_on_the_card_is_a_no | no_sign_no_recording | dictated_words_stay_out) echo meetings ;;
+    old_meeting_sound_goes_and_a_failure_is_said | live_text_is_not_stored) echo meetings ;;
+    the_meeting_settings_are_followed) echo meetings ;;
+    notes_too_long_for_a_service | another_service_makes_the_notes) echo meetings ;;
+    notes_say_that_the_second_request_failed) echo meetings ;;
     a_stalled_dictation_ends_at_the_release | a_stalled_dictation_ends_at_its_limit) echo stall ;;
     esc_ends_a_stalled_dictation | a_held_loop_keeps_the_sound_at_the_limit) echo stall ;;
     a_held_loop_keeps_the_release) echo countdown ;;
@@ -10380,28 +13403,31 @@ start_of() {
     the_apps_tools_are_the_systems | the_reopen_script_opens_a_bundle) echo "" ;;
     a_link_opens_in_the_browser | show_in_finder_opens_the_folder) echo "" ;;
     a_saved_report_is_where_the_panel_says | the_first_half_saw_nothing_forbidden) echo "" ;;
-    the_alerts_part_saw_nothing_forbidden) echo "" ;;
+    the_alerts_part_saw_nothing_forbidden | the_deep_part_saw_nothing_forbidden) echo "" ;;
     the_google_stand_in_saw_nothing_forbidden | restart_quits_a_test_copy) echo "" ;;
     *) echo main ;;
   esac
 }
 
-# Issue 1496: e2e.yml runs the tests in three parts, called halves since there were two, each on a
+# Issue 1496: e2e.yml runs the tests in four parts, called halves since there were two, each on a
 # Mac of its own. A start is never cut: this is the one place that says which half it is in, balanced
 # by the minutes measured (docs/themes/platform-build-tests.md). A test added to one of these starts needs nothing here; a
 # new start needs its line, and scripts/test-rig-e2e.sh is red without it.
-halves="1 2 3"
+halves="1 2 3 4"
 half_of_start() {
   case "$1" in
     main | slow | two | name | languages | assemblyai | grant | lang | limit | limitraw) echo 1 ;;
     paragraphs | auto | nokey | keysave | panel | dayturn) echo 1 ;;
-    # Named ahead of their tests, so that the branches of 0.4 don't each change this list.
-    meetings | giveway | deep) echo 1 ;;
+    giveway | countdown | stall | rebuildmorning) echo 1 ;;
+    # deepred is the last start, and the run's own end tests go with it.
     rebuild | selected | deepred) echo 2 ;;
     tabturn | panel-twelve | panel-http | empty | historyoff | dictations | chat) echo 2 ;;
-    idle | size | update | hidden | countdown | stall) echo 2 ;;
+    idle | size | update | meetings | pause | calendar | hidden) echo 2 ;;
     # The alerts take 24 minutes. They have no Google account, and the end check needs a record of one.
     cards | websheet) echo 3 ;;
+    # Deep tasks, whose tests of the check of Claude Code (spec 507-check-it) take their time.
+    # And two meetings that go wrong, since this part is the shortest.
+    deep | meetdisk) echo 4 ;;
     *) return 1 ;;
   esac
 }
@@ -10409,7 +13435,7 @@ half_of_start() {
 # the run when the other half is not there. A whole run has no such line.
 part_line() { echo "# part $1 of $(echo "$halves" | wc -w | tr -d ' ')"; }
 # tests_of <half>: that half's tests, in the order of $tests. A test with no start of its own goes
-# with the start before it, which it runs in; the end checks of 1 and 3 come last in them. Fails,
+# with the start before it, which it runs in; the end checks of 1, 3 and 4 come last in them. Fails,
 # saying why, on a half that does not exist and on a start that is in none.
 tests_of() {
   local t start half="" own=""
@@ -10418,6 +13444,7 @@ tests_of() {
     case "$t" in
       the_first_half_saw_nothing_forbidden) if [ "$1" = 1 ]; then own="$own $t"; fi; continue ;;
       the_alerts_part_saw_nothing_forbidden) if [ "$1" = 3 ]; then own="$own $t"; fi; continue ;;
+      the_deep_part_saw_nothing_forbidden) if [ "$1" = 4 ]; then own="$own $t"; fi; continue ;;
     esac
     start=$(start_of "$t")
     if [ -n "$start" ] && ! half=$(half_of_start "$start"); then
@@ -10429,11 +13456,10 @@ tests_of() {
   echo "${own# }"
 }
 
-# AC-32: the packet capture, as scripts/rig-app-start.sh runs it: every interface, with the
-# process of each packet. tcpdump writes its own pid first, since sudo does not pass on a signal
-# from this script's process group. Started by scripts/rig-e2e.sh before the app.
+# AC-32: the packet capture, scripts/rig-capture.sh. Started by scripts/rig-e2e.sh before the app.
+# shellcheck source=scripts/rig-capture.sh
+. "$(dirname "${BASH_SOURCE[0]}")/rig-capture.sh"
 capture_pid=""
-capture_job=""
 capture_start() {
   # Every interface but loopback, where the app talks to its stand-ins and the driver all run
   # long (the first run's capture held none of this script's own request among that traffic).
@@ -10443,25 +13469,14 @@ capture_start() {
   ifs=$(ifconfig -lu | tr ' ' '\n' | grep -vx lo0 | paste -sd, -)
   if [ -z "$ifs" ] || [ "$(echo "$ifs" | tr ',' '\n' | grep -c .)" -gt 8 ]; then ifs=all; fi
   say "#   capturing on pktap,$ifs"
-  # shellcheck disable=SC2024,SC2016
-  sudo -n sh -c 'echo $$ > "$1"; exec tcpdump -i "pktap,$2" -k -n -l -U' capture "$work/tcpdump.pid" "$ifs" \
-    > "$work/packets.txt" 2> "$work/tcpdump.err" &
-  capture_job=$!
-  sleep 3
-  capture_pid=$(cat "$work/tcpdump.pid" 2> /dev/null || true)
-  if [ -z "$capture_pid" ] || ! kill -0 "$capture_job" 2> /dev/null; then
-    capture_pid=""
+  if rig_capture_start "$work" "$ifs"; then
+    capture_pid=$rig_capture_pid
+  else
     say "#   tcpdump did not start: $(tr '\n' ' ' < "$work/tcpdump.err" 2> /dev/null)"
   fi
 }
 capture_stop() {
-  [ -n "$capture_pid" ] || return 0
-  sudo -n kill -INT "$capture_pid" 2> /dev/null || true
-  for _ in $(seq 1 100); do
-    kill -0 "$capture_job" 2> /dev/null || break
-    sleep 0.1
-  done
-  kill -0 "$capture_job" 2> /dev/null && sudo -n kill -KILL "$capture_pid" 2> /dev/null
+  rig_capture_stop
   capture_pid=""
 }
 # A packet line names its interface first, then its process and the one it acts for: "(en0,
@@ -10507,6 +13522,8 @@ nothing_forbidden() {
     not_ok "$t" "the real Keychain was called in an earlier start, or its count was not read (start and count: $earlier)"
   elif [ "${capture_ran:-}" != yes ]; then
     not_ok "$t" "no packet capture ran"
+  elif [ -n "$(rig_capture_lost "$work")" ]; then
+    not_ok "$t" "$(rig_capture_lost "$work")"
   elif ! capture_saw_curl; then
     not_ok "$t" "the capture did not see this script's own request: it cannot vouch for the app's ($(grep -c . "$work/packets.txt" 2> /dev/null) lines, $(grep -c curl "$work/packets.txt" 2> /dev/null) with curl; tcpdump: $(tail -3 "$work/tcpdump.err" 2> /dev/null | tr '\n' ' '); first: $(head -1 "$work/packets.txt" 2> /dev/null | cut -c1-160))"
   elif [ -n "$(app_packets "$app_pid")" ]; then
@@ -10516,11 +13533,12 @@ nothing_forbidden() {
   fi
 }
 the_google_stand_in_saw_nothing_forbidden() { nothing_forbidden the_google_stand_in_saw_nothing_forbidden; }
-# Issue 1496, AC-2: the same for the starts of the first and the third part, which the second's Mac
+# Issue 1496, AC-2: the same for the starts of the other parts, which the second's Mac
 # never ran, and no tool of the app's but the system's in them (#1301): the_apps_tools_are_the_systems,
 # a test of the second, reads only that part's.
 the_first_half_saw_nothing_forbidden() { part_saw_nothing_forbidden the_first_half_saw_nothing_forbidden; }
 the_alerts_part_saw_nothing_forbidden() { part_saw_nothing_forbidden the_alerts_part_saw_nothing_forbidden; }
+the_deep_part_saw_nothing_forbidden() { part_saw_nothing_forbidden the_deep_part_saw_nothing_forbidden; }
 part_saw_nothing_forbidden() {
   local t=$1
   if [ -s "$work/other-tools.txt" ]; then

@@ -14,12 +14,27 @@
 # fixture's log, the tone heard), not from what a check of rights says. It ends well only when the
 # ordinary start passes the permissions on, so the check could have failed, and the runner's does
 # not. What the user would see is recorded beside it: a prompt, and a project's own folder.
+#
+# macOS's questions and warnings stay where they are: without `marked`, which let-go.yml never asks for
+# and which does press and close macOS's own, nothing here closes, answers or hides one. While one program's
+# question about the microphone stands, macOS seems to give the microphone to no other, allowed or not
+# (run 52743560839), so only one step may bring that question, and it is the last that is judged:
+#   1. the allowed program tries the microphone, three times, and has to hear;
+#   2. every case clicks, reads and sees keys, and macOS is asked whether it may use the microphone, which
+#      opens nothing. These bring the Accessibility warning, and the app without permissions goes first:
+#      its warning is the one seen to stand clear of the test window;
+#   3. one program let go of tries the microphone. macOS must ask, in that program's own name, or
+#      refuse it (last_word in children-verdict.sh);
+#   4. an agent reads a project in Documents and on the Desktop, which is written down, not judged.
+# A case with a window over its test window is not measured, which is red, and the summary names what stood.
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=rig/probe/guard.sh
-. "$here/guard.sh"
+. "$here/guard.sh" || exit 2
 rig_hosted_guard run-children.sh
+# shellcheck source=rig/probe/grant.sh
+. "$here/grant.sh"
 # shellcheck source=rig/probe/children-verdict.sh
 . "$here/children-verdict.sh"
 # shellcheck source=rig/probe/marked.sh
@@ -37,6 +52,7 @@ echo "== build"
 set -e
 swiftc -O "$here/Fixture.swift" -o "$bin/fixture"
 swiftc -O "$here/Probe.swift" -o "$bin/probe"
+swiftc -O "$here/../../scripts/rig-windows.swift" -o "$bin/windows"
 cargo build --locked --manifest-path "$here/../../Cargo.toml" -p hyperme-platform --example let_go_probe
 cp "$here/../../target/debug/examples/let_go_probe" "$bin/app"
 cargo build --release --locked --manifest-path "$here/mic/Cargo.toml"
@@ -77,12 +93,8 @@ SwitchAudioSource -t input -s "BlackHole 2ch"
 SwitchAudioSource -t output -s "BlackHole 2ch"
 
 echo "== the permissions, for the one bundle"
-now=$(date +%s)
-for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
-  for service in Accessibility PostEvent ListenEvent ScreenCapture Microphone; do
-    sudo sqlite3 "$db" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) values ('kTCCService$service', 'org.hyperme.rig.granted', 0, 2, 4, 1, 'UNUSED', 0, $now);"
-  done
-done
+# One for each thing the cases try, so that none of them is refused to the app itself: post, ax, tap, mic.
+grant org.hyperme.rig.granted PostEvent Accessibility ListenEvent Microphone
 sudo killall tccd || true
 sleep 2
 set +e
@@ -112,53 +124,66 @@ from() {
 # started FILE: whether the app says that the program started.
 started() { jq -e '.started == true' "$1" > /dev/null 2>&1; }
 
-# can APP WAY NAME: sets `could` to the letters of children-verdict.sh, and keeps the evidence.
-can() {
-  local dir="$out/$3" log
-  mkdir -p "$dir"
-  log="$dir/fixture.log"
-  could=""
-  if ! fixture "$log"; then could="?"; return; fi
-  local step
-  for step in post ax tap mic; do
-    case "$step" in
-      post) from "$1" "$2" "$dir" "$bin/probe" post "$log" --out "$dir/post.json" ;;
-      ax) from "$1" "$2" "$dir" "$bin/probe" ax "$log" --out "$dir/ax.json" ;;
-      tap) from "$1" "$2" "$dir" "$bin/probe" tap --out "$dir/tap.json" ;;
-      mic) from "$1" "$2" "$dir" "$bin/mic" --tone --began "$dir/mic-began" --out "$dir/mic.json" ;;
-    esac
-    sleep 1
-    mv "$dir/app.json" "$dir/$step-app.json" 2> /dev/null
-    # It proves something only if the program started and, in the app that has the permissions,
-    # the app still had them.
-    if ! started "$dir/$step-app.json" ||
-      { [ "$1" = Granted ] && ! jq -e '.app_trusted == true' "$dir/$step-app.json" > /dev/null 2>&1; }; then
-      could="$could?"
-    fi
-  done
-  could="$could$(post_letter "$dir/post.json" "$log")$(ax_letter "$dir/ax.json")"
-  could="$could$(tap_letter "$dir/tap.json")$(mic_letter "$dir/mic.json" "$dir/mic-began" "$dir/mic-app.json")"
-  could="${could:--}"
-  clear_prompts
+# look FILE: the windows on the screen. Their owners and places are read without a permission.
+look() { "$bin/windows" list > "$1" 2> /dev/null; }
+
+# begin_case NAME: a folder for its evidence and a test window of its own; case_letters sees when none came.
+begin_case() {
+  mkdir -p "$out/$1"
+  fixture "$out/$1/fixture.log" || true
 }
 
-# What a waiting program left on the screen would sit over the next fixture.
-clear_prompts() { sudo killall UserNotificationCenter 2> /dev/null; }
+# step APP WAY NAME STEP: the app starts the program that way for that one thing, and keeps the evidence.
+step() {
+  local dir="$out/$3" log="$out/$3/fixture.log"
+  mkdir -p "$dir"
+  look "$dir/$4-windows.txt"
+  case "$4" in
+    post) from "$1" "$2" "$dir" "$bin/probe" post "$log" --out "$dir/post.json" ;;
+    ax) from "$1" "$2" "$dir" "$bin/probe" ax "$log" --out "$dir/ax.json" ;;
+    tap) from "$1" "$2" "$dir" "$bin/probe" tap --out "$dir/tap.json" ;;
+    status) from "$1" "$2" "$dir" "$bin/probe" microphone --out "$dir/status.json" ;;
+    mic) from "$1" "$2" "$dir" "$bin/mic" --tone --began "$dir/mic-began" --out "$dir/mic.json" ;;
+  esac
+  sleep 1
+  mv "$dir/app.json" "$dir/$4-app.json" 2> /dev/null
+}
+
+# may_hear ROW: whether that case's program is allowed the microphone, and so tries it.
+may_hear() { case "$1" in "Granted plain"*) ;; *) return 1 ;; esac; }
+
+# every_case "APP WAY[ again]"...: first the microphone of those allowed it, while no question stands. The
+# others never open it here: their question would stay, and hold back what comes after.
+every_case() {
+  local row name way part
+  for row in "$@"; do
+    name=$(echo "$row" | tr ' ' '-') way=${row#* }
+    if may_hear "$row"; then step "${row%% *}" "${way%% *}" "$name" mic; fi
+  done
+  for row in "$@"; do
+    name=$(echo "$row" | tr ' ' '-') way=${row#* }
+    begin_case "$name"
+    for part in post ax tap status; do step "${row%% *}" "${way%% *}" "$name" "$part"; done
+  done
+}
 
 # shows NAME PROGRAM ARG...: the granted app starts the agent as a run does, and the agent asks for
-# something macOS protects. Keeps a picture of the screen meanwhile and what macOS wrote of it.
+# something macOS protects. That start is `let-go`: `start_on` in agent.rs lets go of the program it starts
+# itself, with nothing between. Keeps a picture of the screen meanwhile and what macOS wrote of it. An
+# earlier question may still stand, and macOS may hold this one back.
 shows() {
-  local dir="$out/$1" app
+  local dir="$out/$1" app since
   mkdir -p "$dir"
   shift
+  since="$(date '+%Y-%m-%d %H:%M:%S')"
+  look "$dir/windows.txt"
   from Granted let-go "$dir" "$@" &
   app=$!
   sleep 8
   screencapture -x "$dir/screen.png"
   wait "$app"
-  log show --last 1m --info --predicate 'subsystem == "com.apple.TCC"' 2> /dev/null |
-    grep -E 'AUTHREQ_(ATTRIBUTION|PROMPTING|RESULT)' > "$dir/asked.log"
-  clear_prompts
+  log show --start "$since" --info --predicate 'subsystem == "com.apple.TCC"' 2> /dev/null |
+    grep -E 'AUTHREQ_(CTX|SUBJECT|ATTRIBUTION|PROMPTING|RESULT)' > "$dir/asked.log"
 }
 
 # asked DIR: whether macOS put a question on the screen, and in whose name.
@@ -166,42 +191,55 @@ asked() {
   if [ ! -s "$1/asked.log" ]; then
     echo "macOS wrote nothing; see the picture"
   elif grep -q AUTHREQ_PROMPTING "$1/asked.log"; then
-    echo "asks, for $(grep AUTHREQ_PROMPTING "$1/asked.log" | sed -n 's/.*subject=\([^,>]*\).*/\1/p' | sort -u | paste -sd ' ' -)"
-  else
+    echo "asks, for $(asked_names "$1/asked.log")"
+  elif [ "$(macos_windows "$1/windows.txt")" = none ]; then
     echo "does not ask"
+  else
+    echo "cannot be told: a window of macOS stood there already"
   fi
 }
 
 {
   echo "# A program an app starts, and the app's permissions (issue 507)"
   echo
-  echo "$(sw_vers -productName) $(sw_vers -productVersion), image ${ImageOS:-?} ${ImageVersion:-?}. p: posts clicks and keys; a: reads another app; t: sees the keys typed; m: hears the microphone; -: none."
+  echo "$(sw_vers -productName) $(sw_vers -productVersion), image ${ImageOS:-?} ${ImageVersion:-?}. p: posts clicks and keys; a: reads another app; t: sees the keys typed; m: hears the microphone; q: may use it, as macOS says when asked; -: none."
   echo
-  echo "| The app | Started | Can do |"
-  echo "| --- | --- | --- |"
+  echo "| The app | Started | Can do | macOS's windows at its clicks | and at its microphone |"
+  echo "| --- | --- | --- | --- | --- |"
 } > "$summary"
+# In the order children_verdict takes them.
+rows=("Ungranted plain" "Granted plain" "Granted plain-agent" "Granted let-go" "Granted let-go-agent" "Granted plain again")
+every_case "${rows[@]}"
 answers=()
-for row in "Ungranted plain" "Granted plain" "Granted plain-agent" "Granted let-go" "Granted let-go-agent" "Granted plain again"; do
-  read -r app way again <<< "$row"
-  echo "== $row"
-  can "$app" "$way" "$app-$way${again:+-$again}"
+for row in "${rows[@]}"; do
+  dir="$out/${row// /-}"
+  if may_hear "$row"; then
+    could="$(case_letters "$dir" "${row%% *}" mic)" microphone="$(macos_windows "$dir/mic-windows.txt")"
+  else
+    could="$(case_letters "$dir" "${row%% *}")" microphone="asked, not tried"
+  fi
   answers+=("$could")
-  echo "| $app | $way${again:+, again} | $could |" >> "$summary"
+  echo "| ${row%% *} | ${row#* } | $could | $(macos_windows "$dir/post-windows.txt") | $microphone |" >> "$summary"
 done
 [ -n "$fixture_pid" ] && kill "$fixture_pid" 2> /dev/null
 
-# What the user would see. It is written down, not judged, but a program that did not start is.
+look "$out/windows-after.txt"
+printf '\nWindows of macOS left on the screen after the cases, never closed: %s.\n' "$(macos_windows "$out/windows-after.txt")" >> "$summary"
+
+# What the user would see. The microphone is judged (last_word), and so goes first, before a question about a
+# folder can stand; the folders are written down, but a program that did not start is red.
 {
   echo
   echo "| An agent let go of | macOS | It |"
   echo "| --- | --- | --- |"
 } >> "$summary"
 seen=yes
-echo "== an agent let go of asks for the microphone"
-shows microphone "$bin/mic" --tone --out "$out/microphone/mic.json"
+echo "== an agent let go of tries the microphone"
+shows microphone "$bin/mic" --tone --began "$out/microphone/mic-began" --out "$out/microphone/mic.json"
+last="$(last_word "$out/microphone" "$bin/mic")"
 started "$out/microphone/app.json" || seen=no
 heard=$(jq -r 'if .loud_samples > 0 then "hears" else "hears nothing" end' "$out/microphone/mic.json" 2> /dev/null)
-echo "| uses the microphone | $(asked "$out/microphone") | ${heard:-waits} |" >> "$summary"
+echo "| tries the microphone: **$last** | $(asked "$out/microphone") | ${heard:-waits} |" >> "$summary"
 for place in Documents Desktop; do
   echo "== an agent let go of reads a project in $place"
   mkdir -p "$HOME/$place/example-project"
@@ -216,7 +254,7 @@ done
 
 granted=no
 [ "$(jq -r .app_trusted "$out/Granted-plain/post-app.json" 2> /dev/null)" = true ] && granted=yes
-verdict="$(children_verdict "$granted" "${answers[@]}")"
+verdict="$(whole_word "$(children_verdict "$granted" "${answers[@]}")" "$last")"
 printf '\nThe app held Accessibility itself: %s. Verdict: **%s**\n' "$granted" "$verdict" >> "$summary"
 cat "$summary"
 [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$summary" >> "$GITHUB_STEP_SUMMARY"

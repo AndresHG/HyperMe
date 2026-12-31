@@ -100,7 +100,7 @@ The order of versions, with no dates (owner, 9 December 2026: no dates on versio
 | Version | What it brings | What changes for the user |
 | --- | --- | --- |
 | 0.1 to 0.3 (shipped) | Dictation as good as Wispr Flow; one key for dictation, questions and previewed actions; the to-do list, morning card and nudges; mail triage and draft-only replies; the calendar | You talk and it happens; the day and the mail in the morning |
-| 0.4 | Meetings: on-device transcript, "Transcribe?" on a call, notes; deep runs: a reply draft handed to the user's own Claude Code or Codex, read-only, result back on a card (owner, 30 December 2026) | A call becomes notes you can keep |
+| 0.4 | Meetings: on-device transcript, "Transcribe?" on a call, notes; deep runs: a reply draft handed to the user's own Claude Code, read-only, result back on a card (owner, 30 December 2026) | A call becomes notes you can keep |
 | 0.5 | The core of the knowledge base first; Hyper's own agent for "do something" when no fixed command fits, off by default; the first-run guide; the pill's new animation and Hyper's moves (owner, 30 December 2026) | Hyper gets things done that have no ready command |
 | 0.5.1 | Meetings, easier to start and keep, with a local trail of what Meetings decides (owner, 31 December 2026) | A meeting is easy to start and to keep |
 | 0.5.2 | The agent's harness first, then web answers, tickets, any connector, attachments after asking, and handing a task, coding included, to the user's own Claude Code or Codex (owner, 31 December 2026) | Hyper does more, and passes real work on |

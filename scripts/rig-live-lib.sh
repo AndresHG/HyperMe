@@ -805,11 +805,22 @@ warm_verdict() { # <port> <model> <after_fn> <after_command>
 # key that ends HyperMe's key filter, no Escape leaked or swallowed after it (`after`), and a filter
 # made at once behind another takes its own (`again`). A round left out (the filter went early, a
 # press not taken) proves nothing: at least 40 of 48, and 6 of 8 of each Escape round, must count.
+# An Escape round that was not clean says what came of its press in the 3 s after its result; whatever
+# came, it is red.
 key_filter_verdict() {
   [ -r "$1" ] || { echo "#1559: the key filter's rounds were not made"; return 1; }
   awk -F'\t' '
+    function arrival(   s) {
+      if ($6 == "never") s = "neither reported by the filter nor seen behind it in 3 s"
+      else if ($6 == "filter" || $6 == "behind") {
+        s = sprintf("came %s ms after its post, %s", $7, $6 == "filter" ? "taken by the filter" : "behind the filters")
+        if ($8 > 300 && $7 <= 300) s = s ", its report read at " $8 " ms"
+      }
+      if (s != "") s = ": " ($1 == "again" ? "its second press " : "") s
+      return s ($9 == "yes" ? "; the helper may have dropped the filter" : "")
+    }
     NR == 1 || NF < 3 { next }
-    $1 == "after" || $1 == "again" { if ($3 == "clean") clean[$1]++; else if ($3 ~ /^left out/) out++; else bad = bad sprintf("; Escape %s, %s (%s)", $1, $3, $4); next }
+    $1 == "after" || $1 == "again" { if ($3 == "clean") clean[$1]++; else if ($3 ~ /^left out/) out++; else bad = bad sprintf("; Escape %s, %s (%s)%s", $1, $3, $4, arrival()); next }
     $3 == "taken" { taken++; if ($5 + 0 > slow) slow = $5 + 0; next }
     $3 == "lost" { lost++; by[$1]++; next }
     { out++ }
@@ -819,6 +830,254 @@ key_filter_verdict() {
       if (taken < 40 || clean["after"] < 6 || clean["again"] < 6) { printf "#1559: too few rounds: %d taken of 48, %d and %d Escape rounds clean of 8, %d left out\n", taken, clean["after"], clean["again"], out; exit 1 }
       printf "%d clicks and keys behind the key that ends the filter, none lost, the slowest there in %d ms\n", taken, slow
     }' "$1" 2> /dev/null
+}
+# call_noticed_verdict <log of rig/fixture/CallApp.swift> <lines of examples/call_watch.rs>: spec 1291
+# AC-33. Nobody has the microphone before the call app; it is seen within 2 s of having it, is a call
+# 30 s after the moment the sensor gives for its start and not before, and is seen to let go within 2 s.
+call_noticed_verdict() {
+  [ -s "$1" ] || { echo "AC-33: the call app did nothing"; return 1; }
+  [ -s "$2" ] || { echo "AC-33: the sensor said nothing"; return 1; }
+  awk -F'\t' '
+    NR == FNR { at[$1] = $2; next }
+    $1 < at["opening"] { before = $2; next }
+    !seen && $2 != "-" && $2 != "unreadable" { seen = $1; who = $2 }
+    !call && $3 == "call" { call = $1; since = $4 }
+    seen && !gone && ($2 == "-" || $2 == "unreadable") { gone = $1; how = $2; after = $3 }
+    END {
+      if (!at["opened"] || !at["closed"]) bad = "; the call app did not hold the microphone to the end"
+      else if (before != "-") bad = "; before it, the sensor said: " (before == "" ? "nothing" : before)
+      else if (!seen) bad = "; the call app was never seen"
+      else {
+        if (seen > at["opened"] + 2000) bad = bad sprintf("; seen %d ms after it had the microphone", seen - at["opened"])
+        if (!call) bad = bad "; never a call"
+        else if (since !~ /^[0-9]+$/) bad = bad "; a call with no moment for its start"
+        else if (call < since + 30000 || call > since + 31500) bad = bad sprintf("; a call after %d ms, not 30 s", call - since)
+        if (!gone) bad = bad "; never seen to let go"
+        else if (gone < at["closing"]) bad = bad sprintf("; lost (%s) %d ms before it let go", how, at["closing"] - gone)
+        else if (gone > at["closed"] + 2000) bad = bad sprintf("; seen to let go %d ms late", gone - at["closed"])
+        else if (how != "-" || after != "no") bad = bad "; let go, it said: " how ", " after
+      }
+      if (bad != "") { print "AC-33: " substr(bad, 3); exit 1 }
+      printf "%s: seen %d ms after it started to open the microphone, a call %d ms after its start, seen to let go %d ms after it began to\n", who, seen - at["opening"], call - since, gone - at["closing"]
+    }' "$1" "$2" 2> /dev/null
+}
+# call_rest_verdict <% at rest> <% with sound that starts and stops> <readings meanwhile> <KiB before the
+# sensor has a reader, after the rest and after the sounds>: spec 1291 AC-33, the sensor alone, in per
+# cent of one core, and the memory it adds, 2 MB at most (spec 1293 AC-10). Fewer than 20 readings in the 30 s of sound (150 starts)
+# prove nothing about them. The cost with sounds is said and not judged: no run has given a number to
+# set its limit from.
+CALL_REST_CPU=0.50
+CALL_ADDS_KIB=2048
+call_rest_verdict() {
+  local number='^[0-9]+(\.[0-9]+)?$' before rest busy bad=0
+  read -r before rest busy <<< "${4:-}"
+  if ! [[ "$1" =~ $number ]] || ! [[ "$2" =~ $number ]] || ! is_count "$3" || [ "$3" -lt 20 ] \
+    || ! is_count "$before" || ! is_count "$rest" || ! is_count "$busy"; then
+    echo "not measured: at rest '$1'%, with sound that starts and stops '$2'%, '$3' readings, '${4:-}' KiB"
+    return 3
+  fi
+  echo "the sensor: $1% at rest; $2% with sound that starts and stops, not judged yet ($3 readings in 30 s)"
+  awk -v r="$1" -v l="$CALL_REST_CPU" 'BEGIN { exit !(r <= l) }' || { echo "over $CALL_REST_CPU% at rest"; bad=1; }
+  echo "it adds $((rest - before)) KiB at rest and $((busy - before)) KiB after the sounds, to $before KiB"
+  if [ $((rest - before)) -gt "$CALL_ADDS_KIB" ] || [ $((busy - before)) -gt "$CALL_ADDS_KIB" ]; then
+    echo "over $CALL_ADDS_KIB KiB"
+    bad=1
+  fi
+  return "$bad"
+}
+# sense_reads <samples of the sensor's thread> <starts>: spec 1291. The samples are scripts/rig-thread-time.py's.
+# A start is key-down to recording in microseconds, and key-down in milliseconds since 1970. Prints each start's
+# microseconds, how many times the sensor read before the recording was there, and how many in the 2 s after
+# key-down but later; `-` when its thread was not watched by then, or the main thread was (`main`).
+# Growths up to 20 ms apart are one reading. A start's moment is worked out from its end, so 20 ms are allowed on either side.
+sense_reads() {
+  awk -F'\t' '
+    FILENAME == ARGV[1] { if ($1 == "thread") { if (!watched) watched = $2 } else if ($1 != "main") t[++n] = $1; next }
+    {
+      from = $2 - 20
+      ready = $2 + $1 / 1000 + 20
+      during = later = last = 0
+      for (i = 1; i <= n; i++) {
+        if (t[i] < from || t[i] > $2 + 2000) continue
+        if (!last || t[i] - last > 20) { if (t[i] <= ready) during++; else later++ }
+        last = t[i]
+      }
+      if (watched && watched <= from) print $1 "\t" during "\t" later
+      else print $1 "\t-\t-"
+    }' "$1" "$2"
+}
+# sense_starts_verdict <rows> <sound processes listed>: spec 1291, whether the Mac's sensor of who uses
+# the microphone delays a dictation. A row: `with` or `without` it, the start of the app, `first` after
+# that launch or `later`, then the three of sense_reads. Written before the first run: with it, the median
+# may be 5 ms longer and the 90th percentile 10 ms, and the first after a launch 10 ms at the median, which is
+# the upper middle value. It needs 8 launches of each kind, 40 later dictations of each (fewer say
+# nothing of a 90th percentile) and 20 processes listed (30 took 12 ms to read by hand). And the sensor
+# must have been reading at half of the starts beside it, and at half of the first ones after a launch,
+# or the run is at fault: its quick sounds are there to make it read.
+SENSE_LATER_MS=5
+SENSE_TAIL_MS=10
+SENSE_FIRST_MS=10
+SENSE_LAUNCHES=8
+SENSE_LATER_COUNT=40
+# STARTS_AWK: what the two comparisons of a dictation's start share. v[kind, i] are a kind's values from the
+# shortest, n[kind] how many there are.
+STARTS_AWK='
+    function middle(k) { return v[k, int(n[k] / 2) + 1] }
+    function ninetieth(k,  i) { i = int(n[k] * 0.9); if (i < n[k] * 0.9) i++; return v[k, i] }
+    function longer(what, without, with, limit) {
+      printf "%s: %.1f ms without, %.1f with\n", what, without / 1000, with / 1000
+      if (with - without > limit * 1000) bad = bad sprintf("; %s is over %d ms longer", what, limit)
+    }'
+sense_starts_verdict() {
+  sort -t "$(printf '\t')" -k4,4n "$1" 2> /dev/null | awk -F'\t' -v listed="${2:-}" -v later="$SENSE_LATER_MS" \
+    -v tail="$SENSE_TAIL_MS" -v first="$SENSE_FIRST_MS" -v launches="$SENSE_LAUNCHES" -v rows="$SENSE_LATER_COUNT" "$STARTS_AWK"'
+    $4 ~ /^[0-9]+$/ {
+      k = $1 " " $3
+      v[k, ++n[k]] = $4
+      said[k] = said[k] sprintf(" %.1f", $4 / 1000)
+      all[$1]++
+      if ($4 > 50000) slow[$1]++
+      if ($1 == "with" && $5 ~ /^[0-9]+$/) {
+        watched++
+        if ($5 > 0) during++
+        if ($6 > 0) after++
+        if ($3 == "first") { firsts++; if ($5 > 0) atfirst++ }
+      }
+    }
+    END {
+      print "key-down to recording in ms, " (listed == "" ? "no" : listed) " sound processes listed"
+      split("without with", kinds, " ")
+      for (i = 1; i <= 2; i++) {
+        k = kinds[i]
+        printf "%s the sensor: first after a launch%s; later%s; %d of %d over 50 ms\n", k, said[k " first"], said[k " later"], slow[k], all[k]
+      }
+      printf "the sensor was reading before the recording was there in %d of %d starts, %d of %d of the first after a launch, and after it in %d\n", during, watched, atfirst, firsts, after
+      if (n["with first"] < launches || n["without first"] < launches || n["with later"] < rows || n["without later"] < rows || listed + 0 < 20) {
+        printf "not measured: it needs %d launches and %d later dictations of each kind, and 20 sound processes\n", launches, rows
+        exit 3
+      }
+      longer("the median", middle("without later"), middle("with later"), later)
+      longer("the 90th percentile", ninetieth("without later"), ninetieth("with later"), tail)
+      longer("the first after a launch", middle("without first"), middle("with first"), first)
+      if (bad != "") { print "a dictation starts later beside the sensor: " substr(bad, 3); exit 1 }
+      if (watched < all["with"]) { printf "not measured: the thread of the sensor was watched in %d of %d starts\n", watched, all["with"]; exit 3 }
+      if (during * 2 < watched || atfirst * 2 < firsts) {
+        printf "not measured: the sensor read at %d of %d starts and at %d of %d of the first after a launch, and it takes half of each: the quick sounds of this run did not make it read, and these times say nothing of what a reading costs\n", during, watched, atfirst, firsts
+        exit 3
+      }
+    }'
+}
+# busy_rows: #1293, the done dictations with sound of the start that `data_dir` names, in order: the number of
+# its recording, the microseconds from the press to recording and the ms the key was held. Both count the
+# press's wait for the engine, where a busy Mac may be late too; without it a dictation gives no row.
+busy_rows() {
+  sql "SELECT d.id || char(9) || (w.wait + m.duration_us) || char(9) || ((w.wait + c.duration_us) / 1000)
+    FROM dictations d JOIN trace t ON t.history_id = d.id AND t.kind = 'dictation'
+    JOIN (SELECT trace_id, json_extract(fields, '\$.press_wait_us') AS wait FROM span WHERE name = 'dictation') w ON w.trace_id = t.id
+    JOIN span m ON m.trace_id = t.id AND m.name = 'mic_start' AND coalesce(json_extract(m.fields, '\$.no_audio'), 0) = 0
+    JOIN span c ON c.trace_id = t.id AND c.name = 'capture'
+    WHERE d.state = 'done' AND w.wait IS NOT NULL ORDER BY t.started_ms, d.id"
+}
+# busy_join <with|without> <start> <hundredths of a core> <dictations>: the rows of one start for
+# busy_starts_verdict, from its recordings: start, held, the five of rig-tone.py and whose the holes are. With fewer than all of
+# them, one row `lost`: a dictation that is not there is never left out in silence.
+busy_join() {
+  awk -F'\t' -v s="$1" -v n="$2" -v c="$3" -v want="$4" '
+    NF == 8 { r++; row[r] = s "\t" n "\t" (r == 1 ? "first" : "later") "\t" $0 "\t" c }
+    END { if (r != want) print s "\t" n "\tlost\t" want - r; else for (i = 1; i <= r; i++) print row[i] }'
+}
+# busy_whose <n> <recording>: whose the holes of a recording of that start are (rig-tone.py), from the app's
+# database in `data_dir` and what `call-app hear` left in $work. The recording begins with its first sample:
+# the end of `mic_start` less that sample's age then. `unknown` when the other program lost a piece itself.
+# What it heard there is kept as busy-<n>-<recording>-heard.wav, for a person to compare.
+busy_whose() {
+  local rate from at log="$work/heard-$1.tsv"
+  read -r rate from <<< "$(sed -n 's/^hearing \([0-9]*\) \([0-9]*\).*/\1 \2/p' "$log")"
+  at=$(sql "SELECT t.started_ms + (m.duration_us - coalesce(json_extract(m.fields, '\$.first_sample_ago_us'), 0)) / 1000
+    FROM trace t JOIN span m ON m.trace_id = t.id AND m.name = 'mic_start'
+    WHERE t.history_id = $2 AND t.kind = 'dictation'")
+  if [ -z "$from" ] || [ -z "$at" ]; then echo unknown; return; fi
+  at=$(python3 "$root/scripts/rig-tone.py" whose "$data_dir/history/audio/$2.wav" "$log.pcm" "$rate" $((at - from)) \
+    "$work/busy-$1-$2-heard.wav" 2>> "$work/busy-tone.txt") || at=unknown
+  if grep -q '^lost ' "$log"; then echo unknown; else echo "$at"; fi
+}
+# busy_over <rows>: a dictation was lost, or the tone is not in a recording.
+busy_over() { awk -F'\t' '$3 == "lost" || $7 != 1 { over = 1 } END { exit !over }' "$1"; }
+# busy_starts_verdict <rows>: #1293, whether a dictation begun while live text catches up is whole and begins
+# on time. Three busy programs stand in for Apple's recognizer, which no hosted Mac has: they take the
+# processor as it does, and nothing else it may take. A row, tab separated: `with` or `without` them, the
+# start of the app, `first` after that launch or `later`, the press to recording in microseconds, how long the
+# key was held in ms, the five of `scripts/rig-tone.py read`, whose the holes are (its `whose`, or `-` with
+# none), and the hundredths of a core the busy programs used. Written before the first run:
+#   - every dictation done and with sound;
+#   - no hole in any recording beside them, and no beginning over 100 ms shorter than it usually is without
+#     them: less than a short syllable, by estimate;
+#   - the median start at most 20 ms longer, the 90th percentile 50, the median first after a launch 50.
+# It needs as many starts as the sensor's comparison, the tone in every recording, no hole without the busy
+# programs (or the holes are the rig's own), and two cores used in every start beside them.
+# Since its first run, which had one hole on each side, another program hears the same tone: a hole both have
+# is the tone's and is only counted, and one that only HyperMe's recording has is red, busy programs or not.
+BUSY_LATER_MS=20
+BUSY_TAIL_MS=50
+BUSY_FIRST_MS=50
+BUSY_LOST_MS=100
+BUSY_CORES=200
+busy_starts_verdict() {
+  sort -t "$(printf '\t')" -k4,4n "$1" 2> /dev/null | awk -F'\t' -v later="$BUSY_LATER_MS" -v tail="$BUSY_TAIL_MS" \
+    -v first="$BUSY_FIRST_MS" -v most="$BUSY_LOST_MS" -v cores="$BUSY_CORES" -v launches="$SENSE_LAUNCHES" \
+    -v rows="$SENSE_LATER_COUNT" "$STARTS_AWK"'
+    # The middle of the numbers in list[1..count], and the largest in `largest`.
+    function middle_of(list, count,  i, j, t) {
+      for (i = 2; i <= count; i++) { t = list[i]; for (j = i - 1; j > 0 && list[j] > t; j--) list[j + 1] = list[j]; list[j + 1] = t }
+      largest = list[count]
+      return list[int(count / 2) + 1]
+    }
+    $3 == "lost" { gone[$1] += $4; next }
+    NF == 12 && $4 ~ /^[0-9]+$/ {
+      k = $1 " " $3
+      v[k, ++n[k]] = $4
+      said[k] = said[k] sprintf(" %.1f", $4 / 1000)
+      all[$1]++
+      if ($7 != 1) { toneless++; next }
+      # What the key was held for and the recording has not: it begins late, or with silence.
+      lost = $5 - $6 + $8
+      if ($1 == "with") beside[++b] = lost; else alone[++a] = lost
+      if ($9 > 0) {
+        marked[$1]++; holes[$1] += $9; silent[$1] += $10
+        if ($11 == "app") ours++; else if ($11 == "test") tones++; else holed[$1]++
+      }
+      if ($1 == "with" && (idle == "" || $12 < idle)) idle = $12
+    }
+    END {
+      print "the press to recording in ms, beside three busy programs on this Mac"
+      split("without with", kinds, " ")
+      for (i = 1; i <= 2; i++) {
+        k = kinds[i]
+        printf "%s them: first after a launch%s; later%s; %d of %d recordings with a hole, %d holes, %d ms of silence in them\n", k, said[k " first"], said[k " later"], marked[k], all[k], holes[k], silent[k]
+      }
+      if (gone["without"]) { printf "not measured: %d dictations were lost without the busy programs\n", gone["without"]; exit 3 }
+      if (gone["with"]) { printf "a dictation suffers on a busy Mac: %d were lost whole\n", gone["with"]; exit 1 }
+      if (toneless) { printf "not measured: the tone is not in %d of the recordings\n", toneless; exit 3 }
+      if (n["with first"] < launches || n["without first"] < launches || n["with later"] < rows || n["without later"] < rows) {
+        printf "not measured: it needs %d launches and %d later dictations of each kind\n", launches, rows
+        exit 3
+      }
+      printf "recordings with a hole: %d where the tone itself had stopped, %d where only HyperMe has it, %d not known\n", tones, ours, holed["without"] + holed["with"]
+      printf "the busy programs used at least %.1f cores in each start\n", idle / 100
+      usual = middle_of(alone, a)
+      printf "held and not recorded, ms: median %d and at most %d without", usual, largest
+      printf ", median %d", middle_of(beside, b)
+      printf " and at most %d with\n", largest
+      if (largest - usual > most) bad = bad sprintf("; a recording lost over %d ms of its beginning", most)
+      if (ours) bad = bad sprintf("; %d recordings have a hole where another program heard the tone whole", ours)
+      if (holed["with"] && !holed["without"]) bad = bad sprintf("; %d recordings have a hole (they are kept, with what the other program heard)", holed["with"])
+      longer("the median", middle("without later"), middle("with later"), later)
+      longer("the 90th percentile", ninetieth("without later"), ninetieth("with later"), tail)
+      longer("the first after a launch", middle("without first"), middle("with first"), first)
+      if (bad != "") { print "a dictation suffers on a busy Mac: " substr(bad, 3); exit 1 }
+      if (holed["without"]) { print "not measured: recordings have holes without the busy programs too"; exit 3 }
+      if (idle < cores) { printf "not measured: it takes %.1f cores used\n", cores / 100; exit 3 }
+    }'
 }
 # #1224 AC-10: a real press of each key (the dictation key, the command key) traced its wait for
 # the engine. <waits> is one word a dictation: whole microseconds, or `none`. Exactly two, each
@@ -1000,6 +1259,117 @@ alert_key_taken() {
   fi
   if got_key "$d/taken-keys.txt" 36; then echo "the ↵ for the alert reached the fixture"; bad=1; fi
   if [ "$(cat "$d/joined" 2> /dev/null)" != 1 ]; then echo "the ↵ for the alert joined '$(cat "$d/joined" 2> /dev/null)' meetings, not 1"; bad=1; fi
+  return "$bad"
+}
+# meet_state <folder> <moment> <jq condition>: what the rig said of the meeting at that moment holds it.
+meet_state() { [ -s "$1/$2.json" ] && jq -e "$3" "$1/$2.json" > /dev/null 2>&1; }
+# got_keys <keys.txt> <code>: how many times the fixture received that virtual key.
+got_keys() { [ -r "$1" ] || { echo none; return; }; grep -cx "keydown code=$2" "$1"; }
+# meeting_return_verdict <folder>: spec 1293 AC-4 (R-3, R-52). In each of typed (↵ again and again while
+# the card rises), dictated (right after a dictation) and returned (a card that came by itself with nobody
+# at the Mac), every real ↵ sent reached the fixture, no stream was asked for and the card was still up.
+# yes: another card, with none of that, takes a real ↵ and records, so the others could have. ended: with
+# "Call ended" up a real ↵ and Esc reached the fixture, the card stayed, and the meeting closed by itself.
+# Says each fault.
+meeting_return_verdict() {
+  local d=$1 bad=0 n sent got
+  [ -r "$d/started" ] || { echo "not measured: the app did not start for the meeting's card"; return 3; }
+  for n in typed dictated returned; do
+    if ! meet_state "$d" "$n-before" '.card == "Transcribe" and .recording == false'; then
+      echo "$n: no Transcribe? was up as the ↵ came: '$(head -c 200 "$d/$n-before.json" 2> /dev/null)'"
+      bad=1
+    fi
+    if ! meet_state "$d" "$n-after" '.card == "Transcribe" and .recording == false and .open == false'; then
+      echo "$n: after the ↵ the card is not as it was: '$(head -c 200 "$d/$n-after.json" 2> /dev/null)'"
+      bad=1
+    fi
+    if [ "$(jq -r .asked "$d/$n-before.json" 2> /dev/null)" != "$(jq -r .asked "$d/$n-after.json" 2> /dev/null)" ]; then
+      echo "$n: the ↵ asked for a stream"
+      bad=1
+    fi
+    sent=$(cat "$d/$n-sent" 2> /dev/null)
+    got=$(got_keys "$d/$n-keys.txt" 36)
+    if ! [ "${sent:-0}" -gt 0 ] 2> /dev/null; then echo "$n: no ↵ was sent"; bad=1; fi
+    if [ "$got" != "${sent:-0}" ]; then echo "$n: the fixture received $got of ${sent:-no} ↵"; bad=1; fi
+  done
+  if ! grep -qx pasted "$d/outcome.txt" 2> /dev/null; then echo "dictated: the dictation was not pasted: '$(cat "$d/outcome.txt" 2> /dev/null)'"; bad=1; fi
+  if ! meet_state "$d" yes-after '.recording and .open'; then
+    echo "yes: a real ↵ on a card that may take it began nothing, so the others prove nothing: '$(head -c 200 "$d/yes-after.json" 2> /dev/null)'"
+    bad=1
+  fi
+  if [ "$(got_keys "$d/yes-keys.txt" 36)" != 0 ]; then echo "yes: the ↵ for the card reached the fixture"; bad=1; fi
+  for n in ended-before ended-after; do
+    if ! meet_state "$d" "$n" '.card == "CallEnded" and .state == "Closing"'; then
+      echo "$n: Call ended is not up: '$(head -c 200 "$d/$n.json" 2> /dev/null)'"
+      bad=1
+    fi
+  done
+  for n in 36 53; do
+    if [ "$(got_keys "$d/ended-keys.txt" "$n")" != 1 ]; then echo "ended: the key $n did not reach the fixture once"; bad=1; fi
+  done
+  if ! meet_state "$d" ended-closed '.open == false and .recording == false and .meeting == null'; then
+    echo "ended: the meeting did not close by itself after those keys: '$(head -c 200 "$d/ended-closed.json" 2> /dev/null)'"
+    bad=1
+  fi
+  return "$bad"
+}
+# say_unseen <run> <warnings.log> <started-ms>: spec 1293 R-7. HyperMe writes a warning when macOS says that its
+# red sign cannot be seen, as it does for the moment after the sign is first drawn; a recording begins only
+# once it can. Says of each how long before a recording that was, or that it came during one. No verdict: the
+# red icon alone is enough to go on, and the sign itself is looked at by recording_sign_verdict.
+say_unseen() {
+  local at start next last n=0
+  while IFS=$'\t' read -r at _; do
+    n=$((n + 1)) next="" last=""
+    while read -r start; do
+      if [ "$start" -ge "$at" ]; then
+        if [ -z "$next" ] || [ "$start" -lt "$next" ]; then next=$start; fi
+      elif [ -z "$last" ] || [ "$start" -gt "$last" ]; then
+        last=$start
+      fi
+    done < <(grep -E '^[0-9]+$' "$3" 2> /dev/null | sort -un)
+    # The app looks for a second before it refuses the yes.
+    if [ -n "$next" ] && [ $((next - at)) -le 1500 ]; then
+      say "#   run $1: the red sign could not be seen yet, $((next - at)) ms before the recording began"
+    elif [ -n "$last" ]; then
+      say "#   run $1: LOOK: the red sign could not be seen $((at - last)) ms after a recording began"
+    else
+      say "#   run $1: LOOK: the red sign could not be seen, and no recording's start is known"
+    fi
+  done < <(grep -F 'the red sign is not on the screen' "$2" 2> /dev/null)
+  # With no recording, or no log, there is nothing to say.
+  if [ "$n" = 0 ] && [ -e "$2" ] && grep -q "[0-9]" "$3" 2> /dev/null; then say "#   run $1: HyperMe never said that its red sign could not be seen"; fi
+}
+# recording_sign_verdict <folder>: spec 1293 AC-5 (R-7, R-8), with Hyper hidden: before the yes no sign
+# (sign-none); then, over the fixture's window (window) and over it in full screen (full), the sign is on
+# the screen, over the fixture and red in a picture of the screen, and the menu-bar icon is red; in both the
+# fixture stays active and key, after a real click on the sign too, which opens it (opened). A real Esc is
+# the fixture's and the recording goes on. After the end there is neither (sign-gone, icon-gone).
+recording_sign_verdict() {
+  local d=$1 bad=0 n reds
+  [ -r "$d/started" ] || { echo "not measured: the app did not start for the red sign"; return 3; }
+  if [ "$(cat "$d/hyper" 2> /dev/null)" != hidden ]; then echo "Hyper was not hidden, so the sign was not seen without it"; bad=1; fi
+  if [ "$(cat "$d/sign-none" 2> /dev/null)" != yes ]; then echo "a sign before the yes, or no list of the windows"; bad=1; fi
+  if ! grep -qx fullscreen "$d/fullscreen.txt" 2> /dev/null; then echo "the fixture did not go into full screen"; bad=1; fi
+  for n in window full; do
+    if ! meet_state "$d" "$n" '.recording and .open'; then echo "$n: nothing was recorded: '$(head -c 200 "$d/$n.json" 2> /dev/null)'"; bad=1; fi
+    if [ "$(cat "$d/$n-over" 2> /dev/null)" != yes ]; then echo "$n: the sign is not on the screen, over the fixture"; bad=1; fi
+    reds=$(cat "$d/$n-reds" 2> /dev/null)
+    if ! [ "${reds:-0}" -ge 60 ] 2> /dev/null; then echo "$n: the screen shows ${reds:-no picture} red where the sign is"; bad=1; fi
+    if [ "$(cat "$d/$n-icon" 2> /dev/null)" != red ]; then echo "$n: the menu-bar icon is not red"; bad=1; fi
+    if [ "$(cat "$d/$n-opened" 2> /dev/null)" != yes ]; then echo "$n: a real click did not open the sign"; bad=1; fi
+    if [ "$(got_keys "$d/$n-keys.txt" 53)" != 1 ]; then echo "$n: the real Esc did not reach the fixture once"; bad=1; fi
+    if ! meet_state "$d" "$n-after" '.recording and .open and .state == "Recording"'; then
+      echo "$n: after the click and Esc it does not record: '$(head -c 200 "$d/$n-after.json" 2> /dev/null)'"
+      bad=1
+    fi
+    for reds in "$n" "$n-clicked"; do
+      if ! in_front "$d/$reds.state"; then echo "$reds: the fixture lost the focus: $(cat "$d/$reds.state" 2> /dev/null)"; bad=1; fi
+    done
+  done
+  if ! meet_state "$d" end '.open == false and .recording == false'; then echo "it was not stopped"; bad=1; fi
+  if [ "$(cat "$d/sign-gone" 2> /dev/null)" != yes ]; then echo "the sign stays after the end"; bad=1; fi
+  if [ "$(cat "$d/icon-gone" 2> /dev/null)" != yes ]; then echo "the icon stays red after the end"; bad=1; fi
   return "$bad"
 }
 # first_key_verdict <folder>: spec 1291 AC-7 (R-13): with nobody there, a real ↵ and Esc reach the
@@ -1378,6 +1748,74 @@ real_esc_verdict() {
   if [ "$got" != 1 ]; then echo "the app in front received '$got' Esc, not 1"; return 1; fi
 }
 
+# Spec 507-check-it, in the same start as the real Esc. Each prints why it failed (deep_live_verdict).
+#
+# AC-12a: Add folder… opens macOS's own panel; a folder's path typed there with real keys ("/" asks for a
+# path), and ↵ twice, bring that folder to the page and the config. The panel opened: the letters would
+# otherwise be the fixture's or the page's, and no folder came.
+deep_folder_panel() {
+  local why folder="$HOME/hyperme-live-recipes"
+  mkdir -p "$folder"
+  deep_page_begin
+  why=$(deep_page)
+  if [ -z "$why" ] && ! until_n 10 deep_press "Add folder…"; then why="no Add folder… on the page: $(deep_page_text)"; fi
+  if [ -z "$why" ]; then
+    sleep 3
+    rw list > "$ask_keys/deep_folder_panel/windows.tsv" 2> /dev/null
+    if ! "$gesture" type / hid || ! sleep 2 || ! "$gesture" type "${folder#/}" hid; then why="the gesture helper typed nothing"; fi
+    sleep 2
+    "$gesture" key return hid
+    sleep 2
+    "$gesture" key return hid
+    until_n 10 deep_says "hyperme-live-recipes" || why="${why:-the folder chosen in the panel is not on the page: $(deep_page_text)}"
+  fi
+  if [ -z "$why" ] && ! grep -q '/hyperme-live-recipes"' "$(deep_config)"; then why="the folder is not in the config"; fi
+  # A panel left open would hold the next check's keys.
+  if [ -n "$why" ]; then "$gesture" key escape hid; "$gesture" key escape hid; fi
+  deep_page_end
+  rmdir "$folder"
+  echo "$why"
+}
+
+# AC-17a: dictations made while Claude Code is checked are whole, and their key-down is measured
+# (deep_dictation_verdict). One counts only when the check runs as its recording begins.
+DEEP_DICTATIONS=5
+deep_is() { invoke deep-is deep_tasks_view '{}'; [ "$(answer deep-is | jq -r '.ok.claude.is // empty')" = "$1" ]; }
+dictation_during_a_check() {
+  local why="" n was tool since
+  tool=$(hm_quality_tool) || why="not measured: no hyperme-quality build"
+  since=$(now_ms)
+  for n in $(seq 1 "$DEEP_DICTATIONS"); do
+    [ -z "$why" ] || break
+    deep_updated
+    was=$(newest_done)
+    invoke check deep_tasks_check '{}'
+    if ! until_n 10 deep_works -1; then why="dictation $n: no program of the check runs"; break; fi
+    if ! press || ! until_fast 30 dictating; then why="dictation $n: the press started no recording"; break; fi
+    deep_is checking || why="dictation $n: not measured: the check was over before it"
+    until_n 60 newer_done "${was:-0}" || why="${why:-dictation $n: it is not whole}"
+    if [ -z "$why" ] && [ "$(sql "SELECT text FROM dictations WHERE id = $(newest_done)")" != "$cleaned" ]; then why="dictation $n: its words are not the ones said"; fi
+    until_n 60 deep_is passed || why="${why:-dictation $n: the check beside it did not pass}"
+  done
+  [ -n "$why" ] || "$tool" budgets --db "$data_dir/history/history.sqlite3" --since-ms "$since" --each key_down > "$ask_keys/dictation_during_a_check/key.txt" 2>&1
+  echo "$why"
+}
+# deep_live_verdict <folder>: as real_esc_verdict, without the keys.
+deep_live_verdict() {
+  if ! [ -e "$1/ran" ]; then echo "the check did not run: $(cat "$(dirname "$1")/why.txt" 2> /dev/null)"; return 1; fi
+  if grep -q . "$1/why.txt"; then cat "$1/why.txt"; return 1; fi
+}
+# deep_dictation_verdict <folder>: and from key-down to recording the middle one of the five is within 50 ms.
+deep_dictation_verdict() {
+  local rows median
+  deep_live_verdict "$1" || return 1
+  rows=$(grep -cE '^[0-9]+(\.[0-9]+)?$' "$1/key.txt" 2> /dev/null || true)
+  if [ "${rows:-0}" -lt "$DEEP_DICTATIONS" ]; then echo "not measured: $rows key-downs of $DEEP_DICTATIONS"; return 1; fi
+  median=$(grep -E '^[0-9]+(\.[0-9]+)?$' "$1/key.txt" | sort -n | awk '{ at[NR] = $1 } END { print at[int((NR + 1) / 2)] }')
+  if awk -v m="$median" 'BEGIN { exit !(m > 50) }'; then echo "key-down to recording during a check: $median ms, over 50"; return 1; fi
+  echo "key-down to recording during a check: $median ms"
+}
+
 # panel_shortcut_held_verdict <ask-box folder>: #1493: a real ⌥Space over the fixture opens the panel
 # and a second one closes it, with a caret in its field (held-caret) and with text selected there
 # (held-selection) or the caret in its password field (held-secure), and closes one a click on Hyper
@@ -1669,14 +2107,16 @@ panel_key_holds_paste_verdict() {
 # (layer 20, over every app) takes a click only on its tiles, and the pointer's takes none: both
 # are passed over. A list cannot tell a window that lets clicks through: HyperMe's empty pill
 # (layer 25, 120x32) is named for a click that reaches the panel under it. Prints "none" when no window holds
-# it, and "unknown" when the point is not two numbers (Hyper's centre can be a half point). A click on the wallpaper lands on the Dock's or Finder's desktop windows (red live nights of
+# it, and "unknown" when the point is not two numbers (Hyper's centre can be a half point) or a
+# window that came or went as the list was read (`?`) holds it. A click on the wallpaper lands on the Dock's or Finder's desktop windows (red live nights of
 # 21 December 2026: something clicked the wallpaper and macOS revealed the desktop).
 window_at() {
   case "$2:$3" in *[!0-9.:-]* | :* | *:) echo unknown; return ;; esac
   [ -r "$1" ] || { echo none; return; }
-  awk -F'\t' -v x="$2" -v y="$3" '$5 == 1 && !($3 == "Dock" && $4 == 20) && !($3 == "Window Server" && $10 == "Cursor") && x >= $6 && x < $6 + $8 && y >= $7 && y < $7 + $9 {
-    printf "%s (%s) layer %s '"'"'%s'"'"'\n", $3, $2, $4, $10; found = 1; exit
-  } END { if (!found) print "none" }' "$1" 2> /dev/null || echo none
+  awk -F'\t' -v x="$2" -v y="$3" '$5 ~ /^[1?]$/ && !($3 == "Dock" && $4 == 20) && !($3 == "Window Server" && $10 == "Cursor") && x >= $6 && x < $6 + $8 && y >= $7 && y < $7 + $9 {
+    if ($5 == "?") { untold = 1; exit }
+    if (!found++) top = sprintf("%s (%s) layer %s '"'"'%s'"'"'", $3, $2, $4, $10)
+  } END { print untold ? "unknown" : found ? top : "none" }' "$1" 2> /dev/null || echo none
 }
 
 # keep_missing_panel <app start> <name>: after a click on Hyper that opened no panel (#1221), what
@@ -1781,6 +2221,11 @@ home_settled() {
 report_check() {
   local name=$1 why status=0
   shift
+  if ! check_wanted "$name"; then
+    # A click missed in a run that nobody reports is no fault of the next one.
+    if [ -s "${missed_clicks:-}" ]; then : > "$missed_clicks.told"; fi
+    return 0
+  fi
   why=$("$@") || status=$?
   # Whatever the verdict read, green too: it may rest on a click that never was.
   if [ -s "${missed_clicks:-}" ]; then
@@ -1880,16 +2325,24 @@ start_click_verdict() {
   esac
 }
 
-# #1233 AC-3: <readings>, one line a capture of Hyper's window while a dictation nears its limit:
-# milliseconds, the window's width and height, the words read in it. Hyper counts down: at least
+# #1233 AC-3, spec 1364 AC-4: <readings>, one line a capture of the window that draws the dictation
+# while it nears its limit: milliseconds, the window's width and height, the words read in it. By
+# <look> (dictation_look) that is Hyper's own, square, or the black pill's, 120 by 32, which is only
+# there while it records: a moment without it is a line with `-` for its size, and ends the count.
+# It counts down: at least
 # four different seconds of the last ten are read, each later one smaller, in a window of one size.
 # The recogniser may miss a capture, so not every second is asked for. No second stays for 3 s, and
 # the last two captures have none: the countdown does not outlive the dictation. No capture at all
 # is not measured.
-bubble_countdown_verdict() { # <readings>
-  [ -s "$1" ] || { echo "Hyper's window was never captured"; return 3; }
-  awk -F'\t' '
-    { size[$2 "x" $3] = 1 }
+bubble_countdown_verdict() { # <readings> <look>
+  case "${2:-}" in black | glass) ;; *) echo "not measured: the app did not say its dictation look"; return 3 ;; esac
+  awk -F'\t' '$2 != "-" { found = 1 } END { exit !found }' "$1" 2> /dev/null \
+    || { echo "the window with the dictation was never captured"; return 3; }
+  awk -F'\t' -v look="$2" '
+    $2 != "-" {
+      size[$2 "x" $3] = 1
+      if (look == "black" ? $2 "x" $3 != "120x32" : $2 != $3) wrong = $2 "x" $3
+    }
     match($4, /0:(10|0[1-9])/) {
       left = substr($4, RSTART + 2, 2) + 0
       if (seen && left > last) { print "the countdown went up, from " last " to " left; bad = 1 }
@@ -1900,11 +2353,270 @@ bubble_countdown_verdict() { # <readings>
     }
     END {
       for (s in size) sizes++
-      if (sizes != 1) { print "Hyper\047s window changed size"; bad = 1 }
+      if (sizes != 1) { print "the window changed size"; bad = 1 }
+      if (wrong != "") { print "a window of " wrong " is not the " look " look\047s"; bad = 1 }
       if (seen && NR - at < 2) { print "the countdown is still there at the last capture"; bad = 1 }
-      if (seen < 4) { print "only " seen + 0 " of the last ten seconds read in Hyper\047s pill"; bad = 1 }
+      if (seen < 4) { print "only " seen + 0 " of the last ten seconds read in the pill"; bad = 1 }
       exit bad
     }' "$1"
+}
+
+# --- Spec 1364: the black dictation pill (run 2i) -------------------------------------------------
+# Each step keeps a folder: window lists (*.tsv, from `rig-windows list`), the fixture's states
+# (*.state) and what else its verdict reads. rig-live.sh reports each check as
+# `black_pill_verdict <step> <look> <pid> <folder> …`.
+
+# dictation_look <the app's output>: `black` or `glass`, as the app says once at start.
+dictation_look() { sed -nE 's/^HyperMe: dictation look: (black|glass)$/\1/p' "$1" 2> /dev/null | head -1; }
+# dictation_window <windows> <pid>: the black pill's window on screen, by its name.
+dictation_window() {
+  local found
+  found=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $10 == "Dictation pill" { print $1 }' "$1" 2> /dev/null)
+  [ -n "$found" ] && [ "$(echo "$found" | grep -c .)" -eq 1 ] || return 1
+  echo "$found"
+}
+# pill_gone <windows> <pid>: a list was read and has no pill on screen, nor one that came or went as
+# it was read (`?`): not finding the pill's window is not enough to write that it is gone.
+pill_gone() { [ -s "$1" ] && ! awk -F'\t' -v pid="$2" '$2 == pid && $5 ~ /^[1?]$/ && $10 == "Dictation pill" { found = 1 } END { exit !found }' "$1"; }
+# frame_of <windows> <pid> <name>: that window's "x y w h" on screen; fails without it.
+frame_of() { awk -F'\t' -v pid="$2" -v name="$3" '$2 == pid && $5 == 1 && $10 == name { print $6, $7, $8, $9; found = 1; exit } END { exit !found }' "$1" 2> /dev/null; }
+# rows_beside_pill <windows> <pid>: Hyper's height, and the pill's top and bottom in it, in points.
+rows_beside_pill() {
+  local y h hyper
+  hyper=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $4 > 0 && $8 == $9 { print $7, $9; exit }' "$1" 2> /dev/null)
+  read -r _ y _ h <<< "$(frame_of "$1" "$2" "Dictation pill")"
+  [ -n "$hyper" ] && [ -n "${h:-}" ] && [ "$y" -ge "${hyper% *}" ] || return 1
+  echo "${hyper#* } $((y - ${hyper% *})) $((y - ${hyper% *} + h))"
+}
+# pill_point <windows> <pid> cancel|finish|middle|outer: the point to click, "x y". ✕ and ✓ are 20 pt
+# across, 8 pt from the ends of the 140 pt pill; their points, and `outer` of the held one, are in
+# the part of the pill that lies outside Hyper's cell. Fails when the pill has no such point.
+pill_point() {
+  local x y w h hyper from
+  read -r x y w h <<< "$(frame_of "$1" "$2" "Dictation pill")"
+  hyper=$(bubble_centre "$1" "$2") || return 1
+  case "$3:$w" in
+    cancel:140) from=12 ;;
+    finish:140) from=128 ;;
+    outer:120) from=6 ;;
+    middle:*) echo "$((x + w / 2)) $((y + h / 2))"; return ;;
+    *) return 1 ;;
+  esac
+  awk -v at="$((x + from))" -v hyper="${hyper%% *}" 'BEGIN { d = at - hyper; exit !(d < -48 || d > 48) }' || return 1
+  echo "$((x + from)) $((y + h / 2))"
+}
+# pill_across <windows> <pid> <width>: the one pill, that wide and 32 pt high, in front of Hyper and
+# across his middle. Says each fault.
+pill_across() {
+  local x y w h hyper n
+  n=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $10 == "Dictation pill"' "$1" 2> /dev/null | grep -c .)
+  if [ "$n" != 1 ]; then echo "$(basename "$1"): $n dictation pills on screen, not one"; return 1; fi
+  if untold "$1" "$2" "Dictation pill"; then echo "$(basename "$1"): a dictation pill came or went as the list was read"; return 1; fi
+  read -r x y w h <<< "$(frame_of "$1" "$2" "Dictation pill")"
+  if [ "$w $h" != "$3 32" ]; then echo "$(basename "$1"): the pill is $w by $h, not $3 by 32"; return 1; fi
+  hyper=$(bubble_centre "$1" "$2") || { echo "$(basename "$1"): no Hyper on screen"; return 1; }
+  if ! near "$((y + 16))" "${hyper#* }"; then echo "$(basename "$1"): the pill is not across Hyper's middle"; return 1; fi
+  if ! awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $10 == "Dictation pill" { pill = NR } $2 == pid && $5 == 1 && $8 == $9 && $4 > 0 { hyper = NR } END { exit !(pill < hyper) }' "$1"; then
+    echo "$(basename "$1"): Hyper is in front of the pill"
+    return 1
+  fi
+}
+# no_pill <windows> <pid>: the pill is gone and Hyper is there.
+no_pill() {
+  if [ -n "$(frame_of "$1" "$2" "Dictation pill")" ]; then echo "$(basename "$1"): the pill is still on screen"; return 1; fi
+  if untold "$1" "$2" "Dictation pill"; then echo "$(basename "$1"): the pill came or went as the list was read"; return 1; fi
+  bubble_centre "$1" "$2" > /dev/null || { echo "$(basename "$1"): no Hyper on screen"; return 1; }
+}
+# no_press <folder>: the fixture's presses were kept, and there were none.
+no_press() {
+  [ -r "$1/presses.txt" ] || { echo "no log of the fixture's presses"; return 1; }
+  if [ -s "$1/presses.txt" ]; then echo "a press came through to the fixture: $(tr '\n' ' ' < "$1/presses.txt")"; return 1; fi
+}
+# same_focus <folder> <state> <before>: the fixture in front, its selection as before.
+same_focus() {
+  if ! in_front "$1/$2.state"; then echo "the fixture lost the keyboard ($2): $(cat "$1/$2.state" 2> /dev/null)"; return 1; fi
+  if [ -z "$(state_of "$1/$3.state" sel)" ] || [ "$(state_of "$1/$2.state" sel)" != "$(state_of "$1/$3.state" sel)" ]; then
+    echo "the fixture's selection changed ($2): $(state_of "$1/$2.state" sel), was $(state_of "$1/$3.state" sel)"
+    return 1
+  fi
+}
+
+# black_pill_verdict <step> <look> <pid> <folder> …: the step's own verdict when the app says its
+# look is black. With the glass one, that no list of the step, taken during a dictation, has the
+# pill's window. Not measured without the app's line or without a list.
+black_pill_verdict() {
+  local step=$1 look=$2 pid=$3 d=$4 lists found
+  shift 4
+  lists=$(find "$d" -name '*.tsv' -size +0 2> /dev/null | grep -c .)
+  [ "$lists" -gt 0 ] || { echo "not measured: no window list at '$d'"; return 3; }
+  case "$look" in
+    black) "pill_${step}_verdict" "$pid" "$d" "$@" ;;
+    glass)
+      found=$(find "$d" -name '*.tsv' -exec grep -l "Dictation pill" {} +)
+      if [ -n "$found" ]; then echo "a dictation pill's window with the glass look: $found"; return 1; fi
+      echo "the look is glass: no pill's window in $lists lists"
+      ;;
+    *) echo "not measured: the app did not say its dictation look"; return 3 ;;
+  esac
+}
+
+# AC-2: held.tsv has the pill, 120 pt and in the middle of Hyper, and no words pill that before.tsv
+# had not; after.tsv has Hyper alone. hyper-held.txt and hyper-after.txt count the colours of
+# Hyper's own window: he is not drawn under the pill, and is again after it.
+pill_held_verdict() {
+  local pid=$1 d=$2 bad=0 x y w h hyper n
+  if pill_across "$d/held.tsv" "$pid" 120; then
+    read -r x y w h <<< "$(frame_of "$d/held.tsv" "$pid" "Dictation pill")"
+    hyper=$(bubble_centre "$d/held.tsv" "$pid")
+    if ! near "$((x + 60))" "${hyper%% *}"; then echo "the pill is at $x $y, not centred on Hyper at $hyper"; bad=1; fi
+  else
+    bad=1
+  fi
+  if [ "$(panel_windows "$d/held.tsv" "$pid" | grep -c .)" -gt "$(panel_windows "$d/before.tsv" "$pid" 2> /dev/null | grep -c '[0-9]')" ]; then
+    echo "another window of HyperMe's came with the pill"
+    bad=1
+  fi
+  no_pill "$d/after.tsv" "$pid" || bad=1
+  for n in held after; do is_count "$(cat "$d/hyper-$n.txt" 2> /dev/null)" || { echo "not measured: Hyper's window was not captured ($n)"; [ "$bad" = 1 ] || return 3; return 1; }; done
+  if [ "$(cat "$d/hyper-held.txt")" -gt 2 ]; then echo "Hyper is drawn under the pill"; bad=1; fi
+  if [ "$(cat "$d/hyper-after.txt")" -le 2 ]; then echo "Hyper is not back after the pill"; bad=1; fi
+  return "$bad"
+}
+
+# AC-3: <text>: in finish/ and cancel/ the pill is 140 pt (free.tsv) and still there after a click
+# between its buttons (middle.tsv), which opened nothing; one click on ✓ left exactly <text> in the
+# fixture's emptied field and one done dictation more (done.txt), one on ✕ nothing and none.
+pill_buttons_verdict() {
+  local pid=$1 d=$2 bad=0 step want n
+  for step in finish cancel; do
+    pill_across "$d/$step/free.tsv" "$pid" 140 || bad=1
+    pill_across "$d/$step/middle.tsv" "$pid" 140 || { echo "$step: a click between the buttons did something"; bad=1; }
+    if [ -n "$(frame_of "$d/$step/middle.tsv" "$pid" "Quick panel")" ] || untold "$d/$step/middle.tsv" "$pid" "Quick panel"; then echo "$step: a click between the buttons opened the panel"; bad=1; fi
+    if [ "$(cat "$d/$step/clicked" 2> /dev/null)" != yes ]; then echo "$step: its button was not clicked: no point of it outside Hyper's cell"; bad=1; continue; fi
+    no_pill "$d/$step/after.tsv" "$pid" || bad=1
+    no_press "$d/$step" || bad=1
+    if [ "$step" = finish ]; then want=$3 n=1; else want="" n=0; fi
+    if ! [ -r "$d/$step/value.txt" ] || [ "$(cat "$d/$step/value.txt")" != "$want" ]; then echo "$step: the fixture's field holds '$(cat "$d/$step/value.txt" 2> /dev/null)', not '$want'"; bad=1; fi
+    if [ "$(cat "$d/$step/done.txt" 2> /dev/null)" != "$n" ]; then echo "$step: '$(cat "$d/$step/done.txt" 2> /dev/null)' dictations done, not $n"; bad=1; fi
+  done
+  return "$bad"
+}
+
+# AC-5: in full/ and reduced/ (motion.txt says what macOS asked for), finish/ and cancel/: two
+# clicks on the button PILL_GAP_MS apart (gap.txt). None reached the fixture (presses.txt); after ✕
+# its selection is as it was, after ✓ the caret is at the end of the pasted words. One more click at
+# the same point, a second or more later, does reach it (later.txt). A gap longer than PILL_GAP_MOST
+# (a release the system took late, #1221) proves nothing: not measured.
+# shellcheck disable=SC2034 # read by rig-live.sh
+PILL_GAP_MS=250
+PILL_GAP_MOST=350
+pill_second_click_verdict() {
+  local d bad=0 unread=0 motion step gap n
+  for motion in full reduced; do
+    if [ "$(cat "$2/$motion/motion.txt" 2> /dev/null)" != "$motion" ]; then echo "not measured: motion is not $motion"; unread=1; continue; fi
+    for step in finish cancel; do
+      d="$2/$motion/$step"
+      gap=$(cat "$d/gap.txt" 2> /dev/null)
+      if ! is_count "$gap"; then echo "not measured: $motion, $step: not clicked twice"; unread=1; continue; fi
+      if [ "$gap" -gt "$PILL_GAP_MOST" ]; then echo "not measured: $motion, $step: the clicks were $gap ms apart"; unread=1; continue; fi
+      no_press "$d" || { echo "($motion, $step)"; bad=1; }
+      if [ "$step" = cancel ]; then
+        same_focus "$d" after before || { echo "($motion, $step)"; bad=1; }
+      else
+        n=$(state_of "$d/after.state" text)
+        if ! in_front "$d/after.state" || ! [ "${n:-0}" -gt 0 ] || [ "$(state_of "$d/after.state" sel)" != "$n,0" ]; then
+          echo "$motion, $step: the caret is not at the end of the pasted words: $(cat "$d/after.state" 2> /dev/null)"
+          bad=1
+        fi
+      fi
+      n=$(grep -c . "$d/later.txt" 2> /dev/null)
+      if [ "$n" != 1 ]; then echo "$motion, $step: a click a second later reached the fixture ${n:-0} times, not once"; bad=1; fi
+    done
+  done
+  [ "$bad" = 0 ] || return 1
+  [ "$unread" = 0 ] || return 3
+}
+
+# AC-8: <text>: Hyper at a side edge with the panel open and the cursor in its box. box/: during a
+# held dictation the pill is 96 pt, clear of the panel (held.tsv), which stays where before.tsv had
+# it; the box then holds <text> (said.txt), the fixture's field nothing. click/: a click on the pill
+# of a second one closes the panel and leaves the pill (clicked.tsv); <text> ends on the clipboard
+# (clip.txt), and neither in the fixture's field nor in the box when it opens again (said.txt).
+pill_beside_panel_verdict() {
+  local pid=$1 d=$2 text=$3 bad=0 pill panel step
+  [ -s "$d/box/before.tsv" ] || { echo "not measured: the panel's box never had the cursor"; return 3; }
+  pill_across "$d/box/held.tsv" "$pid" 96 || bad=1
+  pill=$(frame_of "$d/box/held.tsv" "$pid" "Dictation pill")
+  panel=$(frame_of "$d/box/held.tsv" "$pid" "Quick panel")
+  if [ -z "$panel" ] || [ "$panel" != "$(frame_of "$d/box/before.tsv" "$pid" "Quick panel")" ]; then echo "the panel moved or went: '$panel', was '$(frame_of "$d/box/before.tsv" "$pid" "Quick panel")'"; bad=1; fi
+  if [ -n "$pill" ] && [ -n "$panel" ] && echo "$pill $panel" | awk '{ exit !($1 < $5 + $7 && $5 < $1 + $3 && $2 < $6 + $8 && $6 < $2 + $4) }'; then echo "the pill ($pill) and the panel ($panel) overlap"; bad=1; fi
+  if [ "$(cat "$d/box/said.txt" 2> /dev/null)" != "$text" ]; then echo "the box holds '$(cat "$d/box/said.txt" 2> /dev/null)', not the dictated words"; bad=1; fi
+  pill_across "$d/click/clicked.tsv" "$pid" 96 || { echo "the dictation did not go on after a click on its pill"; bad=1; }
+  if [ -n "$(frame_of "$d/click/clicked.tsv" "$pid" "Quick panel")" ] || untold "$d/click/clicked.tsv" "$pid" "Quick panel"; then echo "a click on the pill left the panel open"; bad=1; fi
+  if [ "$(cat "$d/click/clip.txt" 2> /dev/null)" != "$text" ]; then echo "the clipboard holds '$(cat "$d/click/clip.txt" 2> /dev/null)', not the dictated words"; bad=1; fi
+  if ! [ -r "$d/click/said.txt" ] || [ -n "$(cat "$d/click/said.txt")" ]; then echo "the box, open again, does not read empty: '$(cat "$d/click/said.txt" 2> /dev/null)'"; bad=1; fi
+  for step in box click; do
+    if ! [ -r "$d/$step/value.txt" ] || [ -n "$(cat "$d/$step/value.txt")" ]; then echo "$step: the fixture's field does not read empty: '$(cat "$d/$step/value.txt" 2> /dev/null)'"; bad=1; fi
+  done
+  return "$bad"
+}
+
+# AC-9: frames.tsv (`rig-windows frames … "Dictation pill"`): the pill came up while Hyper was being
+# dragged, moved with him PILL_DRAG_MOST pt or more, and kept its offset within 1 pt in every sample.
+PILL_DRAG_MOST=50
+pill_dragged_verdict() {
+  awk -F'\t' -v most="$PILL_DRAG_MOST" '
+    function abs(v) { return v < 0 ? -v : v }
+    /^#/ || NF < 9 || $2 == "-" { next }
+    { if (!start++) x0 = $2 }
+    $6 == "-" { if (!n) before = abs($2 - x0); next }
+    {
+      if (!n++) { fx = $2; dx = $6 - $2; dy = $7 - $3 }
+      off = abs($6 - $2 - dx) > abs($7 - $3 - dy) ? abs($6 - $2 - dx) : abs($7 - $3 - dy)
+      if (off > worst) worst = off
+      if (abs($2 - fx) > moved) moved = abs($2 - fx)
+    }
+    END {
+      if (!start) { print "not measured: no sample of Hyper"; exit 3 }
+      if (!n) { print "no pill in " start " samples"; exit 1 }
+      if (before < 2 || moved < most) { printf "not measured: Hyper moved %.0f pt before the pill and %.0f pt with it\n", before, moved; exit 3 }
+      printf "%d samples with the pill over %.0f pt; its offset held within %.1f pt\n", n, moved, worst
+      exit worst > 1
+    }' "$2/frames.tsv" 2> /dev/null || return $?
+}
+
+# AC-11: with the pill over the fixture's field: held (held.tsv), a click on its outer part changes
+# nothing (clicked.tsv, clicked.state) and does not reach the fixture; the fixture keeps the
+# keyboard and its selection then (against before.state) and hands-free (free.state against
+# rest.state).
+pill_keeps_focus_verdict() {
+  local pid=$1 d=$2 bad=0
+  pill_across "$d/held.tsv" "$pid" 120 || bad=1
+  if [ "$(cat "$d/clicked" 2> /dev/null)" != yes ]; then echo "the pill was not clicked: no point of it outside Hyper's cell"; bad=1; fi
+  pill_across "$d/clicked.tsv" "$pid" 120 || bad=1
+  if [ -n "$(frame_of "$d/clicked.tsv" "$pid" "Quick panel")" ] || untold "$d/clicked.tsv" "$pid" "Quick panel"; then echo "a click on the pill opened the panel"; bad=1; fi
+  pill_across "$d/free.tsv" "$pid" 140 || bad=1
+  no_press "$d" || bad=1
+  same_focus "$d" held before || bad=1
+  same_focus "$d" clicked before || bad=1
+  same_focus "$d" free rest || bad=1
+  return "$bad"
+}
+
+# AC-15: <width>, the display's: the pill in front of Hyper and of the fixture's window that fills
+# the screen (full.tsv), and still there, in front of Hyper, once the fixture left full screen, which
+# is a change of Space (space.tsv). Not measured when the fixture did not fill the screen or leave.
+pill_full_screen_verdict() {
+  local pid=$1 d=$2 width=$3 bad=0 full
+  full=$(fixture_frame "$d/full.tsv")
+  case "$full" in *" ${width:-none}x"*) ;; *) echo "not measured: the fixture did not fill the screen: $full"; return 3 ;; esac
+  pill_across "$d/full.tsv" "$pid" 120 || bad=1
+  if ! awk -F'\t' -v pid="$pid" '$5 == 1 && $2 == pid && $10 == "Dictation pill" { pill = NR } $5 == 1 && $10 == "Rig live fixture" { fixture = NR } END { exit !(pill && fixture && pill < fixture) }' "$d/full.tsv"; then
+    echo "the pill is not in front of the full-screen window"
+    bad=1
+  fi
+  case "$(fixture_frame "$d/space.tsv")" in none | *" ${width}x"*) echo "not measured: the fixture did not leave full screen"; [ "$bad" = 1 ] || return 3 ;; *) pill_across "$d/space.tsv" "$pid" 120 || bad=1 ;; esac
+  return "$bad"
 }
 
 # The tone plays into the virtual input: <input> and <output> devices, and whether the tone is
@@ -2037,10 +2749,11 @@ secure_verdict() {
 # The bubble's centre in global points, from a window list (`swift scripts/rig-windows.swift list`:
 # number, pid, owner, layer, on screen, x, y, width, height, name), by the rule
 # scripts/rig-app-start.sh checks it with: a window of the app's pid, on screen, above normal
-# windows, square, 64 to 128 points. Prints nothing, and fails, unless exactly one matches.
+# windows, square, 64 to 128 points. Prints nothing, and fails, unless exactly one matches. One that
+# came or went as the list was read (`?`) is neither there nor gone: status 2.
 bubble_centre() {
   local found
-  found=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $4 > 0 && $8 == $9 && $8 >= 64 && $8 <= 128 { print $6 + $8 / 2, $7 + $9 / 2 }' "$1")
+  found=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 ~ /^[1?]$/ && $4 > 0 && $8 == $9 && $8 >= 64 && $8 <= 128 { if ($5 == "?") exit 1; print $6 + $8 / 2, $7 + $9 / 2 }' "$1") || return 2
   [ -n "$found" ] && [ "$(echo "$found" | grep -c .)" -eq 1 ] || return 1
   echo "$found"
 }
@@ -2058,16 +2771,19 @@ bubble_still() {
 
 # AC-31: the window numbers to capture, from the same list: the bubble's (the rule above), and the
 # pill's panel, which holds the pill and the cards (the app's one other window on screen above
-# normal windows). Each prints nothing, and fails, unless exactly one window matches.
+# normal windows, the black dictation pill of spec 1364 apart). Each prints nothing, and fails, unless exactly one window matches.
 bubble_window() {
   local found
-  found=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $4 > 0 && $8 == $9 && $8 >= 64 && $8 <= 128 { print $1 }' "$1")
+  found=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 ~ /^[1?]$/ && $4 > 0 && $8 == $9 && $8 >= 64 && $8 <= 128 { if ($5 == "?") exit 1; print $1 }' "$1") || return 1
   [ -n "$found" ] && [ "$(echo "$found" | grep -c .)" -eq 1 ] || return 1
   echo "$found"
 }
+# panel_windows prints `?` for one that came or went as the list was read.
+panel_windows() { awk -F'\t' -v pid="$2" '$2 == pid && $5 ~ /^[1?]$/ && $4 > 0 && $8 != $9 && $10 != "Dictation pill" { print ($5 == 1 ? $1 : "?") }' "$1"; }
 panel_window() {
   local found
-  found=$(awk -F'\t' -v pid="$2" '$2 == pid && $5 == 1 && $4 > 0 && $8 != $9 { print $1 }' "$1")
+  found=$(panel_windows "$1" "$2")
+  case "$found" in *\?*) return 1 ;; esac
   [ -n "$found" ] && [ "$(echo "$found" | grep -c .)" -eq 1 ] || return 1
   echo "$found"
 }
@@ -2324,10 +3040,34 @@ memory_total() {
 
 # needs_retry <checks> <report> <quarantined>: status 0 when a check the retry runs again is red
 # (not ok, not measured or not reported once), leaving out the quarantined checks and the three the
-# retry leaves out: a red soak gains nothing from a second try (review 2 of PR 962).
+# retry leaves out: a red soak gains nothing from a second try (review 2 of PR 962), nor does a crash file.
 needs_retry() {
   local tap=$2 failures=0
-  ! live_verdict "$1" "$3 $RETRY_LEAVES_OUT" > /dev/null 2>&1
+  ! live_verdict "$1" "$3 $RETRY_LEAVES_OUT crash_files" > /dev/null 2>&1
+}
+
+# with_lock <report of --lock> <the night's report>: the lock's own line goes into the night's, before its
+# exit line; a run that gave none is red (#1630). The check is on no list, so its line alone says it.
+with_lock() {
+  local line
+  line=$(grep -E '^(not )?ok sleep_ends_a_meeting( # SKIP .*)?$' "$1" 2> /dev/null)
+  [ "$(printf '%s\n' "$line" | grep -c .)" = 1 ] || line="not ok sleep_ends_a_meeting"
+  # A try cut short by its step's limit has no exit line.
+  { grep -v '^# exit ' "$2"; echo "$line"; grep '^# exit ' "$2" || true; } > "$2.new" && mv "$2.new" "$2"
+}
+
+# red_by_hand <report> <unreliable> <quarantined>: on a run started by hand no retry turns a red into a pass:
+# each unreliable check is `not ok` in the report again, with the reason, and is named on stdout. A quarantined
+# one is left as it is (R-10); so is an awaiting one, whose `ok` is red already and whose `not ok` would not be.
+red_by_hand() {
+  local t left why="red at the first try and ok on the retry: red on a run started by hand"
+  left=" $(echo "$3" | tr '\n' ' ') $(awaiting_names live 2> /dev/null | tr '\n' ' ') "
+  while read -r t; do
+    if [ -z "$t" ] || [[ "$left" == *" $t "* ]] || ! grep -qx "ok $t" "$1"; then continue; fi
+    awk -v t="$t" -v why="$why" '$0 == "ok " t { print "not ok " t; print "#   " why; next } /^# exit / { $0 = "# exit 1" } { print }' "$1" > "$1.new" \
+      && mv "$1.new" "$1"
+    echo "::error::live::$t was $why"
+  done < "$2"
 }
 
 # judged_quarantine <no soak: true|false> <quarantined>: the checks a verdict leaves out. A hand
@@ -2348,11 +3088,84 @@ crash_files() {
   } | grep -c . || true
 }
 
+# no_crash_files <count>: a line of its own when there are any, or when they could not be counted: for the part
+# that has no soak, whose verdict counts those of its own job (design 9.3). On no list, like the lock's.
+no_crash_files() {
+  if ! is_count "$1"; then not_ok crash_files "the crash files could not be counted ('$1')"
+  elif [ "$1" -gt 0 ]; then not_ok crash_files "$1 crash files during the run"; fi
+}
+
 # The checks the retry leaves out (design 9), each reported as not measured, never ok: a red soak
 # on the first try stays red after merge_reports, since the retry's line is a skip.
 # shellcheck disable=SC2034 # read by scripts/rig-live.sh
 RETRY_LEAVES_OUT="soak idle budgets"
-report_left_out() { report_measured "$1" 3 "not measured: not run on the retry (design 9)"; }
+report_left_out() { ! check_wanted "$1" || report_measured "$1" 3 "not measured: not run on the retry (design 9)"; }
+# #1630: a run of named checks (--only), after a night that was red in a few. Each of these stands on a start
+# of its own, so the other starts are left out; run 1 is always made, since the later ones use what it finds.
+live_only=""
+# live_starts_of <check>: the starts of the app it is read from; fails for one that cannot be run by its name.
+live_starts_of() {
+  case "$1" in
+    bubble_countdown) echo countdown ;;
+    meeting_card_takes_no_stray_return) echo meeting-card ;;
+    recording_sign_is_always_there) echo meeting-sign ;;
+    black_pill_held | black_pill_buttons | black_pill_second_click | black_pill_beside_panel | black_pill_dragged | black_pill_keeps_focus | black_pill_full_screen) echo black-pill black-pill-reduced ;;
+    nothing_recorded_before_yes | each_side_in_its_own_file | dictation_inside_a_meeting | stops_after_hang_up | killed_while_recording) echo real-streams real-streams-killed ;;
+    lost_sound_comes_back) echo real-freeze ;;
+    *) return 1 ;;
+  esac
+}
+# live_ask_only <list> <new list> <names>: writes the list of a run of these checks; fails, saying which, for a
+# name that is on no list, that cannot be run by its name, or that comes twice, and with no name at all.
+live_ask_only() {
+  local t seen=" "
+  : > "$2"
+  for t in $3; do
+    live_names "$1" | grep -qx "$t" || { echo "'$t' is not a check of $1"; return 1; }
+    live_starts_of "$t" > /dev/null || { echo "'$t' cannot be run by its name (live_starts_of)"; return 1; }
+    case "$seen" in *" $t "*) echo "'$t' twice"; return 1 ;; esac
+    seen="$seen$t "
+    echo "live::$t" >> "$2"
+  done
+  [ "$seen" != " " ] || { echo "no check was named"; return 1; }
+  live_only=$seen
+}
+# The night's two parts, each on a Mac of its own, so that each has room for its own retry (design 9.3).
+run_part=""
+# live_part <list> <part>: the lines of that part's checks.
+live_part() { awk -v want="$2" '/^# == part [a-z]+$/ { part = $4; next } part == want && /^live::/' "$1"; }
+# live_part_of_start <start>: the part whose checks stand on it. Run 1 is made in both.
+live_part_of_start() {
+  case "$1" in
+    open-ms-* | run3 | real-streams | real-streams-killed | real-freeze) echo long ;;
+    *) echo desk ;;
+  esac
+}
+# live_ask_part <list> <part> <new list> <new awaiting list>: a run of that part's checks only. What the other
+# part awaits is no fault of this one; a name of no check at all stays, and is red.
+live_ask_part() {
+  local others
+  live_part "$1" "$2" > "$3"
+  [ -s "$3" ] || { echo "no check of $1 is in a part '$2'"; return 1; }
+  run_part=$2
+  live_only=" $(live_names "$3" | tr '\n' ' ')"
+  others=" $(live_names "$1" | grep -vxF "$(live_names "$3")" | tr '\n' ' ')"
+  if [ -r "$AWAITING" ]; then
+    awk -v others="$others" '{ name = $1; sub(/^live::/, "", name) } !(name != $1 && index(others, " " name " "))' "$AWAITING" > "$4"
+    AWAITING=$4
+  fi
+}
+# check_wanted <check>, start_wanted <start>: whether this run is to report it, or to make it.
+check_wanted() { [ -z "$live_only" ] || [[ "$live_only" == *" $1 "* ]]; }
+start_wanted() {
+  local t
+  if [ -z "$live_only" ] || [ "$1" = run1 ]; then return 0; fi
+  if [ -n "$run_part" ]; then [ "$(live_part_of_start "$1")" = "$run_part" ]; return; fi
+  for t in $live_only; do
+    [[ " $(live_starts_of "$t") " == *" $1 "* ]] && return 0
+  done
+  return 1
+}
 # After the soak: settle, then sample the processor time over this long.
 # shellcheck disable=SC2034 # read by scripts/rig-live.sh
 IDLE_SETTLE_S=30
@@ -2459,6 +3272,8 @@ merge_reports() { # <checks> <first> <retry> [no soak: true|false]
       esac
     fi
   done
+  # A crash file at the first try stays: the retry's own run says nothing of it.
+  if grep -qx "not ok crash_files" "$2" 2> /dev/null; then echo "not ok crash_files"; bad=1; fi
   # #1221: how the click in a start ended, on each try: a retry never takes a stuck one away.
   sed -n 's/^#   #1221: /#   #1221, first try: /p' "$2" 2> /dev/null
   sed -n 's/^#   #1221: /#   #1221, retry: /p' "$3" 2> /dev/null

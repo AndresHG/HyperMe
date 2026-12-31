@@ -187,12 +187,18 @@ pub fn change_with(status: &Status, hyper_shown: bool) -> Change {
     }
 }
 
+/// Whether what is on the panel stays while a dictation runs: the sheet or a card (issue 561). The
+/// words of the last dictation do not.
+pub fn stays(kind: Option<&str>) -> bool {
+    matches!(kind, Some("sheet" | "card"))
+}
+
 /// The pill for a dictation's status with `kind` on the panel (issue 561): the sheet or a card
 /// stays, whether or not Hyper is shown (owner, 6 December 2026, Q-2: "Sheet stays"); otherwise
 /// [`change_with`]. A dictation's own result (a command's, question's or edit's card) takes the
 /// panel through its card, not through this; its message goes to [`dictation_message`].
 pub fn dictation_panel(status: &Status, kind: Option<&str>, hyper_shown: bool) -> Change {
-    if matches!(kind, Some("sheet" | "card")) {
+    if stays(kind) {
         Change::Keep
     } else {
         change_with(status, hyper_shown)
@@ -226,7 +232,7 @@ pub fn dictation_message(status: &Status) -> Option<View> {
 /// dictation, and while the sheet or a card is on the panel, which it would replace (issue 561),
 /// or a cancelled dictation can still be undone (#1486).
 pub fn notice_waits(busy: bool, kind: Option<&str>) -> bool {
-    busy || matches!(kind, Some("sheet" | "card" | "undo"))
+    busy || stays(kind) || kind == Some("undo")
 }
 
 /// Whether the pill's page gets the voice level: only without Hyper on screen. With it, Hyper
@@ -955,6 +961,25 @@ pub enum CommandStep {
     Notice,
 }
 
+/// "Transcribe?" (spec 1293, R-5), only with Meetings on: the words are those of
+/// `hyperme_core::meeting_card`, and so is what is started.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename = "MeetingCard")]
+pub struct MeetingView {
+    /// Which card this is: a click and a key answer only this one.
+    pub serial: u64,
+    pub title: String,
+    pub language: String,
+    /// The button that changes it.
+    pub other_language: String,
+    pub who_reads: String,
+    /// The button that stops asking for the app of the call, on a card that came by itself (R-46).
+    pub never: Option<String>,
+    /// Whether it may hold its keys: not beside a dictation nor right after one (R-3).
+    pub keys: bool,
+}
+
 /// A voice command's card (spec 27, slice 6): what was understood, and what the keys do. Its
 /// `Debug` holds none of its lines: a deep draft's are what it asked for (spec 507 R-37).
 #[cfg(target_os = "macos")]
@@ -1531,7 +1556,7 @@ pub fn on_ready(
     kind: Option<&str>,
     own_writing_shown: bool,
 ) -> Ready {
-    let taken = matches!(kind, Some("sheet" | "card" | "undo")) && !own_writing_shown;
+    let taken = (stays(kind) || kind == Some("undo")) && !own_writing_shown;
     match view.draft.as_mut() {
         Some(draft) if busy || taken => {
             draft.restored = true;
@@ -1673,6 +1698,8 @@ pub fn alert_place(
 ) -> hyperme_core::alerts::Place {
     use hyperme_core::alerts::Place;
     let done = matches!(card, Some(Card::Command(view)) if view.step == CommandStep::Done);
+    // It stays until it is answered, so a meeting to join passes it, and it is back after.
+    let stays = own.is_some_and(OwnCard::is_stopped);
     match card {
         None => Place::Free,
         Some(_) if own.is_some_and(OwnCard::is_alert) => Place::Free,
@@ -1689,12 +1716,55 @@ pub fn alert_place(
         },
         Some(card) => Place::Card {
             // Nor a second text: only one is kept.
-            untouched: if card.lingers() || done || (text_waits && card.is_text()) {
+            untouched: if !stays && (card.lingers() || done || (text_waits && card.is_text())) {
                 std::time::Duration::ZERO
             } else {
                 untouched
             },
         },
+    }
+}
+
+/// How long a Draft's form or a deep task's question has had no key and no dictated word before the
+/// notice that a recording stopped takes its place. Long enough to stop and think: the next keys, ↵
+/// among them, would go to the app in front (coordinator, 25 December 2026).
+#[cfg(target_os = "macos")]
+const WRITING_PAUSE: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Whether the user is writing in the card's field, open as `holder` says: the card was last touched
+/// `touched` ago, by a key in it, the pointer or dictated words. Not the keys typed in other apps:
+/// notes taken in a call would hold the notice back for as long as they are written.
+#[cfg(target_os = "macos")]
+pub fn writes_in_a_field(holder: KeyHolder, touched: std::time::Duration) -> bool {
+    matches!(holder, KeyHolder::EditForm | KeyHolder::AskCard) && touched < WRITING_PAUSE
+}
+
+/// Whether the notice that a recording stopped may take the place of `card` (spec 1293): losing part
+/// of a meeting without knowing is lost data, so it does not wait for a card that can stay. A Draft,
+/// a deep task's card and an edit's text give way, since they come back whole, unless the user is
+/// `typing` in them or their place to wait is taken (`parked`, `text_waits`). Any other command's
+/// card, an answer, one that did not rise on its own (`own`) and "Transcribe?" would be lost, and go
+/// by themselves soon. Once it was `seen`, it only comes back to an empty panel.
+#[cfg(target_os = "macos")]
+pub fn stopped_may_show(
+    card: Option<&Card>,
+    own: bool,
+    seen: bool,
+    typing: bool,
+    parked: bool,
+    text_waits: bool,
+) -> bool {
+    match card {
+        None => true,
+        Some(_) if seen => false,
+        Some(Card::Command(view)) if view.sheet_frame => {
+            let comes_back =
+                view.working == Some(Working::Deep) || (view.draft.is_some() && !parked);
+            comes_back && !typing
+        }
+        Some(Card::Command(_) | Card::Meeting(_) | Card::Answer(_)) => false,
+        Some(card) if card.is_text() => !text_waits,
+        Some(_) => own,
     }
 }
 
@@ -1774,6 +1844,8 @@ pub struct SimilarRow {
 pub struct CommandSlot<S> {
     serial: u64,
     held: Option<(u64, S)>,
+    /// When the last card was armed.
+    armed: Option<std::time::Instant>,
 }
 
 #[cfg(target_os = "macos")]
@@ -1782,6 +1854,7 @@ impl<S> Default for CommandSlot<S> {
         CommandSlot {
             serial: 0,
             held: None,
+            armed: None,
         }
     }
 }
@@ -1792,8 +1865,16 @@ impl<S> CommandSlot<S> {
     /// the caller ends (review of PR 355).
     pub fn arm(&mut self, step: S) -> (u64, Option<S>) {
         self.serial += 1;
+        self.armed = Some(std::time::Instant::now());
         let replaced = self.held.replace((self.serial, step)).map(|(_, step)| step);
         (self.serial, replaced)
+    }
+
+    /// The card came so short ago that a click on it may be the second of a double click on the one
+    /// before, as [`AlertUp::just_opened`].
+    pub fn just_armed(&self, now: std::time::Instant) -> bool {
+        self.armed
+            .is_some_and(|at| now.saturating_duration_since(at) < DOUBLE_CLICK)
     }
 
     /// The step, once, if `serial` is the card on screen.
@@ -1878,6 +1959,12 @@ pub fn shows_command(card: Option<&Card>, serial: u64) -> bool {
     matches!(card, Some(Card::Command(view)) if view.serial == serial)
 }
 
+/// Whether "Transcribe?" with this serial is the card on the panel.
+#[cfg(target_os = "macos")]
+pub fn shows_meeting(card: Option<&Card>, serial: u64) -> bool {
+    matches!(card, Some(Card::Meeting(view)) if view.serial == serial)
+}
+
 /// Where the done card `serial` is (issue 1361). Its clock follows the card and not the command, so
 /// no way of ending the command leaves the card up for ever.
 #[cfg(target_os = "macos")]
@@ -1929,6 +2016,10 @@ pub enum CardAnswer {
     CommandMain,
     /// A command card's second action: Paste as text.
     CommandSecond,
+    /// The yes to "Transcribe?" with this serial (spec 1293, R-3).
+    Transcribe(u64),
+    /// ⌘K on it: the other language.
+    MeetingLanguage(u64),
     /// ⇧↵, a command card's third action: Include the selected text (#1567).
     CommandThird,
     /// A pick on a command's choice card, 1 to 3.
@@ -2062,6 +2153,8 @@ pub enum Card {
     Answer(AnswerView),
     #[cfg(target_os = "macos")]
     Command(CommandView),
+    #[cfg(target_os = "macos")]
+    Meeting(MeetingView),
 }
 
 /// A card that rises on its own (spec 391, R-30): the morning card, a nudge, a job that failed
@@ -2079,7 +2172,8 @@ pub struct OwnCard {
     /// What the alert is about (spec 1291), and the to-dos the morning card is the alert of
     /// (R-12). `None` for the other cards that rise on their own.
     pub alert: Option<AlertUp>,
-    /// It is back after an alert took its place: it holds no keys (spec 1291 R-6).
+    /// It holds no keys: it is back after an alert took its place (spec 1291 R-6), or is the notice
+    /// that a recording stopped.
     pub back: bool,
 }
 
@@ -2102,13 +2196,20 @@ pub struct AlertUp {
     pub choosing: Option<std::time::Instant>,
 }
 
+/// Whether the "Transcribe?" of a call may take the place of this alert (spec 1293 R-47): one of a
+/// meeting to join, since the user has joined. Not with to-dos in it, nor under his hands.
+#[cfg(target_os = "macos")]
+pub fn call_card_may_take(up: &AlertUp) -> bool {
+    up.joins.is_some() && up.todos.is_empty() && up.choosing.is_none()
+}
+
 /// The choices of Later close by themselves after this long (spec 1291 R-24).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const CHOOSING_FOR: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// The longest between the two presses of a double click, as macOS has it by default.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(500);
+pub const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(500);
 
 impl AlertUp {
     /// The to-dos a press of Later is about: those it shows now and, for a click, only those the
@@ -2162,6 +2263,8 @@ pub fn alert_mark(key: &str) -> (String, hyperme_core::waiting_mark::WaitingKind
 
 /// The key of the alert of a to-do or a meeting ([`OwnCard::moments`]).
 const MOMENTS: &str = "card:moments";
+/// The key of the notice that a recording stopped ([`OwnCard::stopped`]).
+const STOPPED: &str = "card:recording";
 
 impl OwnCard {
     /// The morning card: its items are in Today. `moments`: the to-dos' moments it is the alert of
@@ -2209,6 +2312,32 @@ impl OwnCard {
         self.key == MOMENTS
     }
 
+    /// The notice that a recording stopped, or did not start (spec 1293). It takes clicks only, so it
+    /// takes no key from what the user is typing.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn stopped() -> Self {
+        OwnCard {
+            key: STOPPED.to_owned(),
+            missed: Some(hyperme_core::waiting_mark::WaitingKind::Meeting),
+            alert: None,
+            back: true,
+        }
+    }
+
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn is_stopped(&self) -> bool {
+        self.key == STOPPED
+    }
+
+    /// Whether it is held while the user paused the alerts (spec 1291 R-61). Not the notice of a
+    /// permission: dictation, which is not paused, does not work without it. Nor that a recording
+    /// stopped (spec 1293), which the user must know then. An alert waits as its open moments.
+    pub fn waits_for_the_pause(&self) -> bool {
+        !self.is_alert()
+            && !self.is_stopped()
+            && self.key != format!("card:{}", crate::permission_notice::CARD_KEY)
+    }
+
     /// Whether it is an alert that names a meeting: the morning card waits for it (spec 1291 R-12).
     pub fn names_a_meeting(&self) -> bool {
         use hyperme_core::alerts::task_of;
@@ -2231,6 +2360,21 @@ impl OwnCard {
     pub fn needs_ok(&self) -> Option<&str> {
         self.key.strip_prefix("card:needs-ok:")
     }
+}
+
+/// Takes out the held cards that are free to rise, and leaves those that wait for a pause of the
+/// alerts, `paused` while it runs (spec 1291 R-61). Dropped, what is taken does not rise later.
+pub fn take_held<C>(held: &mut Vec<(C, OwnCard)>, paused: bool) -> Vec<(C, OwnCard)> {
+    let (waits, free) = std::mem::take(held)
+        .into_iter()
+        .partition(|(_, own)| paused && own.waits_for_the_pause());
+    *held = waits;
+    free
+}
+
+/// Whether [`take_held`] would take any.
+pub fn any_held<C>(held: &[(C, OwnCard)], paused: bool) -> bool {
+    (held.iter()).any(|(_, own)| !(paused && own.waits_for_the_pause()))
 }
 
 /// R-53 (review of PR 535): which held card rises when the sheet closes: the newest that still
@@ -2310,6 +2454,8 @@ impl Card {
             Card::Command(view) if view.keys_until.is_some_and(|until| now_ms >= until.get()) => {
                 vec![]
             }
+            Card::Meeting(view) if !view.keys => vec![],
+            Card::Meeting(_) => vec![CardKey::Return, CardKey::CmdK, CardKey::Escape],
             // Spec 507 R-27a: only Esc, and nothing once the card has the keyboard: the page hears it.
             Card::Command(CommandView { ask: Some(ask), .. }) => match ask.held {
                 true => vec![],
@@ -2380,6 +2526,8 @@ impl Card {
             Card::Command(view) => {
                 !(view.sheet_frame && (view.draft.is_some() || view.working.is_some()))
             }
+            // The recorder closes it, after its own 20 s (spec 1293, R-2).
+            Card::Meeting(_) => false,
             _ => true,
         }
     }
@@ -2420,6 +2568,8 @@ impl Card {
             (Card::Alert(_), CardKey::CmdK) => Some(CardAnswer::Later),
             (Card::Alert(alert), CardKey::Return) if alert.copy.is_some() => Some(CardAnswer::Copy),
             (Card::Alert(_), CardKey::Return) => Some(CardAnswer::Action),
+            (Card::Meeting(view), CardKey::Return) => Some(CardAnswer::Transcribe(view.serial)),
+            (Card::Meeting(view), CardKey::CmdK) => Some(CardAnswer::MeetingLanguage(view.serial)),
             (Card::Command(CommandView { ask: Some(ask), .. }), _) => {
                 (key == CardKey::Escape).then_some(CardAnswer::AskEsc(ask.id))
             }
@@ -2476,6 +2626,15 @@ impl Card {
             Card::Answer(_) => (
                 CARD_WIDTH,
                 2.0 * CARD_PAD + CARD_TITLE + (ANSWER_LINES as f64 + 1.0) * CARD_LINE + CARD_KEYS,
+            ),
+            // The language, who reads the text, the reminder and Copy message.
+            #[cfg(target_os = "macos")]
+            Card::Meeting(view) => (
+                CARD_WIDTH,
+                2.0 * CARD_PAD
+                    + CARD_TITLE
+                    + (3 + text_lines(&view.who_reads)) as f64 * CARD_LINE
+                    + CARD_KEYS,
             ),
             // Spec 27: a line per thing understood, a row per choice (`.task` in the page).
             #[cfg(target_os = "macos")]
@@ -4169,6 +4328,18 @@ mod command_slot_tests {
         assert_eq!(slot.take_for(new), Some("done card"));
     }
 
+    /// Spec 1291 AC-23 (R-41): the second click of a double click on "Which task?" comes with the
+    /// next card just there, and picks no time on it.
+    #[test]
+    fn a_double_click_answers_one_card() {
+        let mut slot = CommandSlot::default();
+        assert!(!slot.just_armed(std::time::Instant::now()));
+        slot.arm("when");
+        let now = std::time::Instant::now();
+        assert!(slot.just_armed(now));
+        assert!(!slot.just_armed(now + super::DOUBLE_CLICK));
+    }
+
     #[test]
     fn a_new_dictation_disarms_the_ticket() {
         // The runtime clears the slot on key-down (`Status::Recording`) and whenever the card
@@ -4884,6 +5055,67 @@ mod draft_card_tests {
         assert!(on_screen.is_some_and(|view| view.draft.unwrap().restored));
     }
 
+    /// Spec 1293 AC-4 (R-3): "Transcribe?" beside a dictation or right after one holds no key, so no
+    /// ↵ is a yes; when it holds them ↵ is the yes to that card alone. Only the recorder closes it.
+    #[test]
+    fn ac4_1293_transcribe_holds_its_keys_only_when_it_may() {
+        use hyperme_platform::card_keys::CardKey;
+        let card = |keys| {
+            Card::Meeting(super::MeetingView {
+                serial: 3,
+                title: "Transcribe?".into(),
+                language: "Language: Spanish".into(),
+                other_language: "Change to English".into(),
+                who_reads: "No service gets the text unless you press Make notes.".into(),
+                never: None,
+                keys,
+            })
+        };
+        assert!(card(false).keys(0).is_empty());
+        assert_eq!(card(false).answer(CardKey::Return, 0), None);
+        let answer = |key| card(true).answer(key, 0);
+        assert_eq!(
+            answer(CardKey::Return),
+            Some(super::CardAnswer::Transcribe(3))
+        );
+        assert_eq!(
+            answer(CardKey::CmdK),
+            Some(super::CardAnswer::MeetingLanguage(3))
+        );
+        assert_eq!(answer(CardKey::Escape), Some(super::CardAnswer::Dismiss));
+        assert!(!card(true).lingers());
+        assert!(super::shows_meeting(Some(&card(true)), 3));
+        assert!(!super::shows_meeting(Some(&card(true)), 4));
+    }
+
+    /// Spec 1293 AC-28 (R-47): the card of a call takes the place of an alert to join, and of no
+    /// other: a to-do in it would go unseen.
+    #[test]
+    fn ac28_1293_a_call_takes_the_place_of_a_join_alone() {
+        let join = super::AlertUp {
+            keys: vec!["meeting".into()],
+            joins: Some(vec!["meeting".into()]),
+            ..Default::default()
+        };
+        assert!(super::call_card_may_take(&join));
+        for other in [
+            super::AlertUp {
+                joins: None,
+                ..join.clone()
+            },
+            super::AlertUp {
+                todos: vec![7],
+                ..join.clone()
+            },
+            super::AlertUp {
+                choosing: Some(std::time::Instant::now()),
+                ..join.clone()
+            },
+        ] {
+            assert!(!super::call_card_may_take(&other), "{other:?}");
+        }
+    }
+
     /// Spec 577 AC-9 (R-8e): a card he called parks a Draft quietly (an edit's text, a question's
     /// answer); an alert he did not call plays the moment.
     #[test]
@@ -5188,6 +5420,81 @@ mod draft_card_tests {
         assert_eq!((freed(true), freed(false)), (Some(Freed::Kept), None));
     }
 
+    /// Spec 1293: the notice that a recording stopped takes at once the place of what comes back
+    /// whole, never of what would be lost or of what the user types in.
+    #[test]
+    fn a_stopped_recording_is_said_over_a_draft_and_a_deep_task() {
+        let shows = |card: &Card, typing, parked| {
+            stopped_may_show(Some(card), false, false, typing, parked, false)
+        };
+        let mut run = crate::mail_draft::writing();
+        run.working = Some(Working::Deep);
+        let run = Card::Command(run);
+        let draft = card(true, "Hi");
+        assert!(stopped_may_show(None, false, true, false, true, true));
+        assert!(shows(&draft, false, false) && shows(&run, false, true));
+        assert!(!shows(&draft, true, false) && !shows(&run, true, false));
+        // Only one Draft can wait: a second would be lost.
+        assert!(!shows(&draft, false, true));
+        for lost in [
+            crate::mail_draft::writing(),
+            crate::mail_draft::saving(),
+            crate::mail_draft::failed_view("No draft", "offline", true),
+        ] {
+            assert!(!shows(&Card::Command(lost), false, false));
+        }
+        let text = super::edited_card("Short.");
+        assert!(stopped_may_show(
+            Some(&text),
+            false,
+            false,
+            false,
+            false,
+            false
+        ));
+        assert!(!stopped_may_show(
+            Some(&text),
+            false,
+            false,
+            false,
+            false,
+            true
+        ));
+        // One that rose on its own is held or leaves its mark; one the user asked for is not.
+        let alert = Card::Alert(AlertView {
+            title: "GitHub needs your OK".into(),
+            detail: String::new(),
+            action: "Open".into(),
+            link: None,
+            copy: None,
+            later: None,
+        });
+        assert!(stopped_may_show(
+            Some(&alert),
+            true,
+            false,
+            false,
+            false,
+            false
+        ));
+        assert!(!shows(&alert, false, false));
+        // Seen once, it covers nothing any more.
+        for on in [&draft, &run, &text] {
+            assert!(!stopped_may_show(Some(on), true, true, false, false, false));
+        }
+        // A pause to think is still writing; with no field open nothing waits.
+        let s = std::time::Duration::from_secs;
+        for holder in [KeyHolder::EditForm, KeyHolder::AskCard] {
+            assert!(writes_in_a_field(holder, s(19)));
+            assert!(!writes_in_a_field(holder, s(20)));
+        }
+        for holder in [KeyHolder::Nobody, KeyHolder::AskBox] {
+            assert!(!writes_in_a_field(holder, s(0)));
+        }
+        let own = OwnCard::stopped();
+        assert!(own.is_stopped() && own.back && !own.is_alert() && own.missed.is_some());
+    }
+
     /// Spec 507 AC-3, spec 27 R-23: a card's second button takes its step by the command's serial,
     /// once, and only from the card on the panel.
     #[test]
@@ -5297,6 +5604,20 @@ mod draft_card_tests {
             }));
             assert_eq!(place(&Card::Command(run.clone()), false), draft(held));
         }
+        // The notice that a recording stopped stays, so a meeting to join passes it (spec 1293).
+        let stopped = OwnCard::stopped();
+        let notice = Card::Alert(AlertView {
+            title: "Recording stopped".into(),
+            detail: String::new(),
+            action: "Open".into(),
+            link: None,
+            copy: None,
+            later: None,
+        });
+        assert_eq!(
+            alert_place(Some(&notice), Some(&stopped), false, false, untouched),
+            Place::Card { untouched }
+        );
         let lingers = Place::Card {
             untouched: std::time::Duration::ZERO,
         };
@@ -5345,6 +5666,12 @@ mod own_card_tests {
         };
         let own = OwnCard::moments(up.clone());
         assert!(own.is_alert() && own.names_a_meeting());
+        // R-61: an alert waits for a pause as its open moments, and a missing permission does not.
+        assert!(!own.waits_for_the_pause());
+        assert!(OwnCard::morning(Vec::new()).waits_for_the_pause());
+        assert!(OwnCard::alert("job:sync").waits_for_the_pause());
+        assert!(!OwnCard::alert(crate::permission_notice::CARD_KEY).waits_for_the_pause());
+        assert!(!OwnCard::stopped().waits_for_the_pause());
         assert_eq!((own.missed, own.alert), (None, Some(up)));
         // R-12: the morning card is an alert only of the to-dos that wait, and never names a
         // meeting.
@@ -5406,6 +5733,28 @@ mod own_card_tests {
         let seen = |_: &str| false;
         assert_eq!(held_rises(held(&cards[..1]), seen, all), None, "seen");
         assert!(held_rises::<usize>(Vec::new(), all, all).is_none());
+    }
+
+    /// Spec 1291 AC-31 (R-61): while alerts are paused only a missing permission counts as held, so
+    /// it rises and nothing else keeps a dictation's message back; the others are there after.
+    #[test]
+    fn a_pause_keeps_the_held_cards_that_wait_for_it() {
+        use super::{any_held, take_held};
+        let permission = OwnCard::alert(crate::permission_notice::CARD_KEY);
+        let mut held = vec![
+            (0, OwnCard::morning(Vec::new())),
+            (1, permission),
+            (2, OwnCard::alert("job:sync")),
+        ];
+        let which = |cards: Vec<(usize, OwnCard)>| -> Vec<usize> {
+            cards.into_iter().map(|(i, _)| i).collect()
+        };
+        assert!(any_held(&held, true));
+        assert_eq!(which(take_held(&mut held, true)), [1]);
+        assert!(!any_held(&held, true));
+        assert!(any_held(&held, false));
+        assert_eq!(which(take_held(&mut held, false)), [0, 2]);
+        assert!(held.is_empty());
     }
 
     /// Spec 1291 R-10: an alert with an "Also" line is one line taller.

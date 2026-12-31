@@ -3,6 +3,9 @@
 # Its numbers hold under a language whose decimal mark is a comma (es_ES): run A on the owner's
 # Mac stopped at "Parse error: bad expression" from bc, because awk printed "1,50" (20 Dec 2026).
 set -u
+# Nothing here reaches this Mac's windows, clipboard, keys or other apps.
+# shellcheck source=scripts/offline-guard.sh
+. "$(dirname "$0")/offline-guard.sh"
 root=$(cd "$(dirname "$0")/.." && pwd)
 fail=0
 check() { # <name> <want> <got>

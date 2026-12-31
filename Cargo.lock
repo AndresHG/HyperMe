@@ -1874,11 +1874,12 @@ dependencies = [
 
 [[package]]
 name = "hyperme-app"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "dispatch2",
  "futures-util",
  "hyperme-core",
+ "hyperme-deep-check",
  "hyperme-devtrace",
  "hyperme-platform",
  "hyperme-providers",
@@ -1908,7 +1909,7 @@ dependencies = [
 
 [[package]]
 name = "hyperme-core"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "futures-util",
  "jsonschema",
@@ -1922,6 +1923,7 @@ dependencies = [
  "time",
  "tokio",
  "toml 1.2.3+spec-1.1.0",
+ "toml_edit 0.25.21+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
  "unicode-general-category",
@@ -1930,8 +1932,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "hyperme-deep-check"
+version = "0.4.0"
+dependencies = [
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "hyperme-core",
+ "hyperme-platform",
+ "libc",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "hyperme-devtrace"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "hyperme-core",
  "opentelemetry",
@@ -1945,23 +1961,26 @@ dependencies = [
 
 [[package]]
 name = "hyperme-platform"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "block2",
  "core-foundation",
  "core-graphics",
  "cpal",
+ "dispatch2",
  "foreign-types 0.5.0",
  "hyperme-core",
  "libc",
  "objc2",
  "objc2-app-kit",
  "objc2-core-audio",
+ "objc2-core-audio-types",
  "objc2-core-foundation",
  "objc2-foundation",
  "objc2-io-kit",
  "proptest",
  "rusqlite",
+ "rustix",
  "security-framework",
  "serde_json",
  "swift-rs",
@@ -1974,7 +1993,7 @@ dependencies = [
 
 [[package]]
 name = "hyperme-providers"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -1985,6 +2004,7 @@ dependencies = [
  "hyperme-standin",
  "reqwest",
  "rmcp",
+ "serde",
  "serde_json",
  "sha2 0.11.0",
  "time",
@@ -1996,7 +2016,7 @@ dependencies = [
 
 [[package]]
 name = "hyperme-quality"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "hyperme-core",
  "hyperme-platform",
@@ -2009,13 +2029,14 @@ dependencies = [
 
 [[package]]
 name = "hyperme-standin"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "http-body-util",
  "hyper",
  "hyper-util",
  "hyperme-core",
+ "hyperme-deep-check",
  "hyperme-platform",
  "rmcp",
  "serde",
@@ -2930,6 +2951,7 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e1eebcea8b0dbff5f7c8504f3107c68fc061a3eb44932051c8cf8a68d969c3b2"
 dependencies = [
+ "block2",
  "dispatch2",
  "objc2",
  "objc2-core-audio-types",

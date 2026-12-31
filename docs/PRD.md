@@ -310,7 +310,7 @@ adds already works (owner, 26 November 2026).
 | 2 | Fewer edits than Wispr Flow on the owner's samples; first public release |
 | 3 | Commands used every day for two weeks |
 | 4 | A week of daily planning and mail drafts relied on |
-| 5 | 5 real meetings with at least 8 of 10 items accepted and none invented, recorded after shipping (owner, 30 December 2026) |
+| 5 | Over 5 real meetings, the owner accepts at least 8 of every 10 of his own proposed items with at most a small edit, and none is invented ([spec 1293](../specs/1293-meetings/spec.md), section 11); recorded after shipping (owner, 30 December 2026). Proposed tickets move to the after-a-meeting work of 0.6.1 |
 
 ### Budgets
 

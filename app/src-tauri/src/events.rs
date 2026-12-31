@@ -109,6 +109,12 @@ pub struct HomeRefresh(pub String);
 #[tauri_specta(event_name = "home://changed")]
 pub struct HomeChanged;
 
+/// What HyperMe knows of the user's Claude Code changed: a check began or ended, or a deep task spoke
+/// against it (specs/507-check-it, R-4).
+#[derive(Clone, Serialize, Type, Event)]
+#[tauri_specta(event_name = "deep-tasks-changed")]
+pub struct DeepTasksChanged;
+
 /// A retry from Home moved on (R-16).
 #[derive(Clone, Serialize, Type, Event)]
 #[tauri_specta(event_name = "home://retry")]

@@ -5,10 +5,13 @@
 #
 #   bash rig/update/test-update-test.sh
 set -euo pipefail
+# Nothing here reaches this Mac's windows, clipboard, keys or other apps.
+# shellcheck source=scripts/offline-guard.sh
+. "$(dirname "$0")/../../scripts/offline-guard.sh"
 
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "$work" "$offline_dir"' EXIT
 failed=0
 ok() { echo "ok $1"; }
 bad() { echo "not ok $1: $2"; failed=1; }

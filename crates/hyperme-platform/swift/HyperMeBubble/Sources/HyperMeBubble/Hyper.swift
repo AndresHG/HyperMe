@@ -551,30 +551,37 @@ final class HyperLayer: CALayer {
             layer.bounds = CGRect(x: 0, y: 0, width: 2 * r, height: 2 * r)
             layer.position = centre
             layer.cornerRadius = r
-            let glyph = CAShapeLayer()
-            glyph.frame = layer.bounds
-            let path = CGMutablePath()
-            if button == .cancel {
-                let a: CGFloat = 3.9
-                path.move(to: CGPoint(x: r - a, y: r - a))
-                path.addLine(to: CGPoint(x: r + a, y: r + a))
-                path.move(to: CGPoint(x: r + a, y: r - a))
-                path.addLine(to: CGPoint(x: r - a, y: r + a))
-            } else {
-                path.move(to: CGPoint(x: r - 4.8, y: r + 0.2))
-                path.addLine(to: CGPoint(x: r - 1.5, y: r + 3.7))
-                path.addLine(to: CGPoint(x: r + 4.8, y: r - 3.9))
-            }
-            glyph.path = path
-            glyph.fillColor = nil
-            glyph.lineWidth = Layout.glyphStroke
-            glyph.lineCap = .round
-            glyph.lineJoin = .round
-            layer.addSublayer(glyph)
+            layer.addSublayer(Self.glyph(button, radius: r))
             layer.opacity = 0
             pose.addSublayer(layer)
         }
         colourButtons()
+    }
+
+    /// A button's ✕ or ✓ in a circle of `radius`, y growing downwards; the black pill draws its own
+    /// with it too (spec 1364).
+    nonisolated static func glyph(_ button: HyperButton, radius r: CGFloat) -> CAShapeLayer {
+        let k = r / Layout.buttonRadius
+        let glyph = CAShapeLayer()
+        glyph.frame = CGRect(x: 0, y: 0, width: 2 * r, height: 2 * r)
+        let path = CGMutablePath()
+        if button == .cancel {
+            let a = 3.9 * k
+            path.move(to: CGPoint(x: r - a, y: r - a))
+            path.addLine(to: CGPoint(x: r + a, y: r + a))
+            path.move(to: CGPoint(x: r + a, y: r - a))
+            path.addLine(to: CGPoint(x: r - a, y: r + a))
+        } else {
+            path.move(to: CGPoint(x: r - 4.8 * k, y: r + 0.2 * k))
+            path.addLine(to: CGPoint(x: r - 1.5 * k, y: r + 3.7 * k))
+            path.addLine(to: CGPoint(x: r + 4.8 * k, y: r - 3.9 * k))
+        }
+        glyph.path = path
+        glyph.fillColor = nil
+        glyph.lineWidth = Layout.glyphStroke * k
+        glyph.lineCap = .round
+        glyph.lineJoin = .round
+        return glyph
     }
 
     private func buttonLayer(_ button: HyperButton) -> CALayer {
@@ -919,15 +926,16 @@ final class HyperLayer: CALayer {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         if left > 0 {
-            countdownText.path = Self.outline(String(format: "0:%02d", left), in: countdownText.bounds)
+            countdownText.path = Self.outline(
+                String(format: "0:%02d", left), size: Layout.countdownFont, in: countdownText.bounds)
         }
         countdownText.opacity = mode == .listening && left > 0 ? 1 : 0
         layoutBars()
     }
 
-    /// `text` as outlines, in the middle of `box`, for a layer whose y grows downwards.
-    private static func outline(_ text: String, in box: CGRect) -> CGPath {
-        let font = NSFont.monospacedDigitSystemFont(ofSize: Layout.countdownFont, weight: .semibold)
+    /// `text` of `size` as outlines, in the middle of `box`, for a layer whose y grows downwards.
+    nonisolated static func outline(_ text: String, size: CGFloat, in box: CGRect) -> CGPath {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold)
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
         let path = CGMutablePath()
         let baseline = box.midY + font.capHeight / 2
@@ -1389,10 +1397,14 @@ final class HyperLayer: CALayer {
 
     @objc private func fakeLevelTick() {
         fakeClock += 1.0 / 30
-        let t = fakeClock
+        setLevel(CGFloat(Self.madeUpLevel(at: fakeClock)))
+    }
+
+    /// The made-up voice's level, `t` seconds in.
+    static func madeUpLevel(at t: Double) -> Double {
         let phrase: Double = (sin(t * 0.9) + 1) / 2 > 0.18 ? 1 : 0.15
         let syllable = pow(abs(sin(t * 5.3) * sin(t * 2.1 + 1.3)), 0.7)
-        setLevel(CGFloat((0.2 + 0.8 * syllable) * phrase))
+        return (0.2 + 0.8 * syllable) * phrase
     }
 
     private func stopLevel() {
@@ -1528,9 +1540,9 @@ let panelSide: CGFloat = {
 ///   260 s, listening with the made-up level until 360 s, then alive for the owner's gestures.
 ///
 /// In both, the dictation's activity from Rust wins over the phase (`HyperActivity`), as in a
-/// normal build: listening shows Hyper's pill, and the time of its first committed frame goes to
-/// `HYPERME_PERF_LOG` as "hyper listening", on the clock of `perf_marks.rs`; idle returns to the
-/// phase. The small movements while waiting are on, as in a normal build, so the gate measures
+/// normal build; idle returns to the phase. The black pill's first frame goes to `HYPERME_PERF_LOG`
+/// as "drawn pill", on the clock of `perf_marks.rs`; with the glass look (`dictationLook`) it is
+/// Hyper's, as "hyper listening", which the gate no longer reads. The small movements while waiting are on, as in a normal build, so the gate measures
 /// them; each one is logged as "gesture-<kind>".
 @MainActor
 final class HyperSpike {
@@ -1581,6 +1593,9 @@ final class HyperSpike {
     /// 70 s late, 3 December 2026). Ended when the plan's last phase starts, since it also keeps
     /// the Mac from sleeping when idle.
     private var activityToken: NSObjectProtocol?
+    /// The made-up voice of the black pill's listening phase, and how far into it we are.
+    private var voice: Timer?
+    private var voiceClock = 0.0
 
     init(
         view: BubbleView, log path: String,
@@ -1635,9 +1650,33 @@ final class HyperSpike {
 
     private func enter(_ name: String, _ mode: HyperMode, fakeLevel: Bool) {
         view.blank = false
-        view.fakeLevel = fakeLevel
-        view.setWaiting(mode)
+        if voice != nil {
+            voice?.invalidate()
+            voice = nil
+            view.controller?.apply(.activity(.idle))
+        }
+        if mode == .listening, dictationLook == .black {
+            dictate()
+        } else {
+            view.fakeLevel = fakeLevel
+            view.setWaiting(mode)
+        }
         mark(name)
+    }
+
+    /// The listening phase with the black pill (spec 1364, AC-13): a held dictation with the made-up
+    /// voice, 30 levels a second, through the commands Rust sends, since Hyper is covered then.
+    private func dictate() {
+        view.controller?.apply(.activity(.listening, pill: NSRect(x: -12, y: 32, width: 120, height: 32)))
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.voiceClock += 1.0 / 30
+                self.view.controller?.apply(.level(Float(HyperLayer.madeUpLevel(at: self.voiceClock))))
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        voice = timer
     }
 
     private func mark(_ phase: String) {

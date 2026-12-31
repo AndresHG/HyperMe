@@ -20,6 +20,9 @@ mod bubble_place;
 // Spec 232: the Calendar section's commands; its range read is pure and tested everywhere.
 #[cfg(any(target_os = "macos", test))]
 mod calendar;
+// The one sensor of who uses the microphone (specs 1291 and 1293).
+#[cfg(target_os = "macos")]
+mod call_sense;
 #[cfg(target_os = "macos")]
 mod chats;
 #[cfg(target_os = "macos")]
@@ -102,7 +105,11 @@ mod gate391;
 // Spec 391, slices 1 and 1a: the native Swift bubble's host. Its pure part uses the platform
 // crate, which the app links on macOS only.
 #[cfg(target_os = "macos")]
+mod deep_check;
+#[cfg(target_os = "macos")]
 mod deep_draft;
+#[cfg(target_os = "macos")]
+mod deep_page;
 #[cfg(target_os = "macos")]
 mod event_card;
 #[cfg(target_os = "macos")]
@@ -112,6 +119,9 @@ mod mail_summary;
 // Spec 381 slice 6, AC-17: the marker-word test over every store and log.
 #[cfg(all(test, target_os = "macos"))]
 mod mail_privacy_tests;
+// Spec 1293: the Meetings section; what a page shows is pure and tested everywhere.
+#[cfg(any(target_os = "macos", test))]
+mod meetings;
 #[cfg(target_os = "macos")]
 mod native_bubble;
 #[cfg(target_os = "macos")]
@@ -148,7 +158,8 @@ pub(crate) fn crash_files(logs: &install::LogFolder) -> hyperme_platform::crash:
 /// refusal when this is the installed app started by a test script
 /// ([`install::REQUIRE_TEST_COPY`] set in the environment): a line on standard error and exit
 /// status [`install::REFUSED_EXIT`], before the crash hook (the first thing that touches a log
-/// folder) and before anything else opens a data folder, the keychain or a log. Otherwise this
+/// folder) and before anything else opens a data folder, the keychain or a log. The same for a
+/// test copy given a folder of its own that it may not use ([`install::DEV_DATA`]). Otherwise this
 /// process's log folder, made here once, with the crash hook installed in it; `main` hands it to
 /// the app as managed state.
 #[cfg(target_os = "macos")]
@@ -162,6 +173,10 @@ fn head() -> install::LogFolder {
             "HyperMe: {} is set, so a test script started this; the installed app does not start for one.",
             install::REQUIRE_TEST_COPY
         );
+        std::process::exit(install::REFUSED_EXIT);
+    }
+    if let Err(why) = install::take_own_data() {
+        eprintln!("HyperMe: {} {why}", install::DEV_DATA);
         std::process::exit(install::REFUSED_EXIT);
     }
     let logs = install::LogFolder::of_this_process();
@@ -336,10 +351,20 @@ fn main() {
                     }
                 });
             }
+            // Spec 1293, R-5: "Start meeting", only where the Mac can have meetings.
+            #[cfg(target_os = "macos")]
+            if meetings::on()
+                && let Err(e) = meetings::ask::add_item(app.handle(), &menu.menu)
+            {
+                tracing::warn!("could not add Start meeting: {e}");
+            }
             #[cfg(target_os = "macos")]
             runtime::start(app.handle(), menu);
             #[cfg(target_os = "macos")]
-            deep_draft::launch(app.handle());
+            {
+                deep_draft::launch(app.handle());
+                deep_page::follow(app.handle());
+            }
             // After start, which installs the log.
             #[cfg(target_os = "macos")]
             {
@@ -347,6 +372,9 @@ fn main() {
                 if limit_raised {
                     tracing::info!("config.toml: dictation.max_length_s raised from 120 to 300");
                 }
+                // Spec 1364, section 8: the live checks read this line and assert that look.
+                let black = hyperme_platform::native_bubble::macos::black_pill();
+                tracing::info!("dictation look: {}", if black { "black" } else { "glass" });
             }
             #[cfg(target_os = "macos")]
             if native_bubble::mac::waiting() {
@@ -362,12 +390,21 @@ fn main() {
             // Spec 391: the bubble's hover label and right-click menu.
             #[cfg(target_os = "macos")]
             bubble::mac::install(app.handle());
+            // Who uses the microphone: before its readers, the alerts first.
+            #[cfg(target_os = "macos")]
+            tauri::Manager::manage(app, call_sense::make());
             // Daily tasks: roll-over, the morning card and the connectors' syncs (#92).
             #[cfg(target_os = "macos")]
             tasks::start(
                 app.handle(),
                 native_bubble::mac::watch_presence(app.handle()),
             );
+            // Spec 1293: Meetings; it keeps its rows beside the to-dos.
+            #[cfg(target_os = "macos")]
+            {
+                meetings::sign::install(app.handle(), meetings::on());
+                meetings::init(app.handle(), meetings::on());
+            }
             // Spec 391, slice 5: what waits at start shows on Hyper as a still mark.
             #[cfg(target_os = "macos")]
             waiting_mark::refresh(app.handle());
@@ -433,6 +470,8 @@ fn main() {
                 deep_draft::quit(&runtime::data_dir(_app));
                 // After the agent has ended: this waits for the clipboard, which another app can hold.
                 hyperme_platform::paste::macos::put_back_now();
+                updater::quits(_app);
+                meetings::quit(_app);
                 #[cfg(feature = "rig")]
                 rig::hold_exit();
                 runtime::flush_exports();
@@ -452,6 +491,15 @@ fn main() {
     });
 }
 
+/// The menu's line that pauses the alerts (specs/1291-alerts, R-61).
+#[cfg(target_os = "macos")]
+pub(crate) const PAUSE_ALERTS_ID: &str = "pause-alerts";
+#[cfg(target_os = "macos")]
+pub(crate) const PAUSE_ALERTS: &str = "Pause alerts for 1 hour";
+/// The same line while a pause runs.
+#[cfg(target_os = "macos")]
+pub(crate) const RESUME_ALERTS: &str = "Resume alerts";
+
 /// The menu items whose text or state changes while the app runs, and the whole menu, which the
 /// bubble's right-click shows too (spec 391, R-5).
 #[cfg(target_os = "macos")]
@@ -462,8 +510,8 @@ pub(crate) struct TrayMenu {
 }
 
 /// The menu-bar icon and its menu (docs/UX.md, "Menu-bar icon"): status, Paste last and Copy
-/// last dictation (R-18), Open HyperMe (spec 98, R-1), Retry (R-31), Settings, Check for
-/// updates, Quit.
+/// last dictation (R-18), Open HyperMe (spec 98, R-1), Retry (R-31), Pause alerts, Dictionary,
+/// Settings, Check for updates, Quit.
 fn tray(app: &AppHandle) -> tauri::Result<Tray> {
     let status = MenuItem::with_id(app, "status", "Starting…", false, None::<&str>)?;
     let paste_last = MenuItem::with_id(
@@ -486,6 +534,9 @@ fn tray(app: &AppHandle) -> tauri::Result<Tray> {
     // No ⌘Q: in a HyperMe window it closes the window. The app menu's Quit shares the id
     // "quit" (lifecycle::QUIT), so this handler serves both.
     let quit = MenuItem::with_id(app, "quit", "Quit HyperMe", true, None::<&str>)?;
+    // Specs/1291-alerts, R-61; on once daily tasks run (`runtime::show_pause`).
+    #[cfg(target_os = "macos")]
+    let pause = MenuItem::with_id(app, PAUSE_ALERTS_ID, PAUSE_ALERTS, false, None::<&str>)?;
     let separator = || PredefinedMenuItem::separator(app);
     let menu = Menu::with_items(
         app,
@@ -497,6 +548,8 @@ fn tray(app: &AppHandle) -> tauri::Result<Tray> {
             &copy_last,
             &retry,
             &separator()?,
+            #[cfg(target_os = "macos")]
+            &pause,
             &dictionary,
             &settings,
             #[cfg(target_os = "macos")]
@@ -676,6 +729,17 @@ mod tests {
     /// environment there, and may exit or install the crash hook without touching this process.
     #[cfg(target_os = "macos")]
     fn in_child(name: &str, home: &std::path::Path, require: Option<&str>) -> std::process::Output {
+        in_child_with(name, home, require, None)
+    }
+
+    /// [`in_child`] with `HYPERME_DEV_DATA` set to `data` (#1575).
+    #[cfg(target_os = "macos")]
+    fn in_child_with(
+        name: &str,
+        home: &std::path::Path,
+        require: Option<&str>,
+        data: Option<&std::path::Path>,
+    ) -> std::process::Output {
         use crate::install::REQUIRE_TEST_COPY;
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
         command
@@ -684,9 +748,13 @@ mod tests {
             .env(CHILD_HOME, home)
             // Should the forced home fail, the real home is the scratch one too.
             .env("HOME", home)
-            .env_remove(REQUIRE_TEST_COPY);
+            .env_remove(REQUIRE_TEST_COPY)
+            .env_remove("HYPERME_DEV_DATA");
         if let Some(value) = require {
             command.env(REQUIRE_TEST_COPY, value);
+        }
+        if let Some(value) = data {
+            command.env("HYPERME_DEV_DATA", value);
         }
         let output = command.output().unwrap();
         let out = String::from_utf8_lossy(&output.stdout);
@@ -845,6 +913,142 @@ mod tests {
                 matches!(path.as_str(), "Library" | "Library/Logs") || path.starts_with(dev),
                 "{path} in {created:?}"
             );
+        }
+    }
+
+    /// The data folder of this process, as the app asks for it.
+    #[cfg(target_os = "macos")]
+    fn data_dir_in_child() -> std::path::PathBuf {
+        let home = std::path::PathBuf::from(std::env::var_os(CHILD_HOME).unwrap());
+        crate::runtime::data_dir_in(home.join("Library").join("Application Support"))
+    }
+
+    /// #1575 AC-1: a test copy given a folder keeps its data there, and its logs and crash files
+    /// in its `logs`; nothing is made under `~/Library`.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_test_copy_keeps_everything_in_the_folder_it_is_given() {
+        use crate::install::Kind;
+        use crate::install::scratch_home::Home;
+        use hyperme_core::traits::TimingLog as _;
+        use hyperme_core::warnings::LineSink as _;
+        if std::env::var_os(CHILD).is_some() {
+            let logs = managed_in_child(head_in_child(Kind::DevApp));
+            crate::runtime::warnings_file(&logs).write_line("a warning");
+            crate::runtime::timing_log(&logs, &Default::default())
+                .record(&crate::install::scratch_home::timing_line());
+            crate::walkthrough::append_permissions(&logs, "accessibility=1");
+            crash_in_child();
+            std::fs::write(data_dir_in_child().join("config.toml"), "").unwrap();
+            return;
+        }
+        let home = Home::new("own-data");
+        let name = "tests::a_test_copy_keeps_everything_in_the_folder_it_is_given";
+        let own = home.path().join("mine").join("copy 1");
+        let output = in_child_with(name, home.path(), Some("1"), Some(&own));
+        assert!(output.status.success(), "{output:?}");
+        let created = home.created();
+        for file in [
+            "config.toml",
+            "logs/warnings.log",
+            "logs/timing.tsv",
+            "logs/permissions.log",
+            "logs/crashes",
+        ] {
+            let file = format!("mine/copy 1/{file}");
+            assert!(created.contains(&file), "{file} not in {created:?}");
+        }
+        assert!(
+            created.iter().all(|path| path.starts_with("mine")),
+            "{created:?}"
+        );
+    }
+
+    /// #1575 AC-2, the costly case: the installed app keeps its own folders with the variable
+    /// set, to a good folder or a bad one, and makes nothing there.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_installed_app_ignores_a_test_copys_folder() {
+        use crate::install::Kind;
+        use crate::install::scratch_home::Home;
+        if std::env::var_os(CHILD).is_some() {
+            let logs = head_in_child(Kind::Installed);
+            assert!(logs.dir().ends_with("Library/Logs/HyperMe"), "{logs:?}");
+            let data = data_dir_in_child();
+            assert!(
+                data.ends_with("Library/Application Support/HyperMe"),
+                "{data:?}"
+            );
+            return;
+        }
+        let home = Home::new("own-data-installed");
+        let name = "tests::the_installed_app_ignores_a_test_copys_folder";
+        for data in [home.path().join("mine"), "not/absolute".into()] {
+            let output = in_child_with(name, home.path(), None, Some(&data));
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(home.created(), Vec::<String>::new(), "{data:?}");
+        }
+    }
+
+    /// #1575 AC-3, the costly case: a test copy whose folder is, holds or is inside a folder of
+    /// either HyperMe, however it is written, or is not a plain absolute path, stops with status
+    /// 3 before it writes anything. It never goes on with another folder.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_test_copy_given_a_real_folder_does_not_start() {
+        use crate::install::Kind;
+        use crate::install::scratch_home::Home;
+        if std::env::var_os(CHILD).is_some() {
+            head_in_child(Kind::DevApp);
+            panic!("the test copy went past the refusal");
+        }
+        let home = Home::new("own-data-refused");
+        let library = home.path().join("Library");
+        let support = library.join("Application Support");
+        for folder in [
+            support.join("HyperMe"),
+            support.join("HyperMe Dev"),
+            library.join("Logs/HyperMe"),
+        ] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let link = home.path().join("link");
+        std::os::unix::fs::symlink(support.join("HyperMe"), &link).unwrap();
+        let nowhere = home.path().join("nowhere");
+        std::os::unix::fs::symlink(support.join("HyperMe/none yet"), &nowhere).unwrap();
+        // A folder of its own, but for one thing in it.
+        for (own, thing, real) in [
+            ("a", "logs", library.join("Logs/HyperMe")),
+            ("b", "config.toml", support.join("HyperMe/config.toml")),
+        ] {
+            let own = home.path().join(own);
+            std::fs::create_dir(&own).unwrap();
+            std::os::unix::fs::symlink(real, own.join(thing)).unwrap();
+        }
+        let before = home.created();
+        let name = "tests::a_test_copy_given_a_real_folder_does_not_start";
+        for data in [
+            support.join("HyperMe"),
+            support.join("HyperMe Dev"),
+            support.join("HyperMe/history"),
+            support.join("hyperme dev/x"),
+            library.join("Logs/HyperMe"),
+            library.join("Logs/HyperMe Dev"),
+            support.clone(),
+            home.path().to_path_buf(),
+            link.join("mine"),
+            nowhere,
+            home.path().join("a"),
+            home.path().join("b"),
+            home.path().join("mine/../mine"),
+            "mine".into(),
+            "".into(),
+        ] {
+            let output = in_child_with(name, home.path(), Some("1"), Some(&data));
+            let err = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(3), "{data:?}: {err}");
+            assert!(err.contains("HYPERME_DEV_DATA"), "{data:?}: {err}");
+            assert_eq!(home.created(), before, "{data:?}");
         }
     }
 
@@ -1221,6 +1425,33 @@ mod tests {
         assert!(adds.is_empty(), "{adds:?}");
     }
 
+    /// Spec 1293 (review of its join with the alerts): "Transcribe?" leaves by a click that may be the
+    /// first of two, so the alert that waited for its place waits a little more, from before the
+    /// panel is empty. Otherwise the second click answers an alert that nobody read.
+    #[test]
+    fn no_alert_rises_under_the_click_that_answers_a_meeting() {
+        let runtime = include_str!("runtime.rs");
+        for path in ["fn close_meeting_card(", "fn dismiss_card_when("] {
+            let body = &runtime[runtime.find(path).expect(path)..];
+            let body = &body[..body.find("\n}\n").expect("end of fn")];
+            let waits = body.find("wait_out_a_double_click(app)").expect(path);
+            assert!(waits < body.find("settle_when(app").expect(path), "{path}");
+        }
+        // Nor does what a card kept: a Draft, a deep task's run, a message.
+        let later = "rises_after_a_double_click(app);";
+        for (path, at_once) in [
+            ("\nfn hide_as(", "match freed {"),
+            ("\nfn settle_when(", "after_kept_panel(app)"),
+        ] {
+            let body = &runtime[runtime.find(path).expect(path)..];
+            let waits = body.find(later).expect(path);
+            assert!(waits < body.find(at_once).expect(path), "{path}");
+        }
+        let rises = &runtime[runtime.find("fn rises_after_a_double_click(").unwrap()..];
+        let sleep = rises.find("sleep(pill::DOUBLE_CLICK)").expect("how long");
+        assert!(sleep < rises.find("after_kept_panel(&app)").expect("then it rises"));
+    }
+
     /// R-2, R-23 (review of PR 405, code 2): the pill's panel can never become key and never
     /// activates the app, and the bubble only clears its Resizable bit
     /// (`hyperme_platform::bubble::Panel::make_non_resizable`, tested there). The panel is an
@@ -1300,6 +1531,26 @@ mod tests {
             let sent = body.find(queued).expect("the model queued");
             let let_go = body.find("drop(guard)").expect("let go");
             assert!(held < sent && sent < let_go, "{head}");
+        }
+        // Spec 1364 AC-7, AC-13: Hyper's place reaches Swift before the pill's, and an activity or
+        // a move is queued with the recording's pill still held, so neither overtakes the other.
+        let bubble = include_str!("native_bubble.rs");
+        let place = &bubble[bubble.find("fn place(app: &AppHandle").expect("place")..];
+        let place = &place[..place.find("\n    }\n").expect("end of fn")];
+        assert!(
+            place.find("super::command(").unwrap() < place.find("runtime::pill_moved(").unwrap()
+        );
+        for (head, held, queued) in [
+            ("fn pill_moved(", "pill", "run_on_main_thread("),
+            ("fn bubble_activity(", "recording", "apply(app);"),
+        ] {
+            let body = &runtime[runtime.find(head).expect(head)..];
+            let body = &body[..body.find("\n}\n").expect("end of fn")];
+            let taken = body
+                .find(&format!("let mut {held} = RECORDING_PILL"))
+                .expect("the pill held by a name");
+            assert!(taken < body.rfind(queued).expect("queued"), "{head}");
+            assert!(!body.contains(&format!("drop({held})")), "{head}");
         }
         let back = &runtime[runtime
             .find("fn native_key_back()")
@@ -1416,8 +1667,9 @@ mod tests {
         for path in ["fn show_when(", "fn show_card_as("] {
             let body = &runtime[runtime.find(path).expect(path)..];
             let body = &body[..body.find("\n}\n").expect("end of fn")];
+            // But for what waits for the pause of the alerts (spec 1291 R-61).
             assert!(
-                body.contains("shared.held.clear()"),
+                body.contains("pill::take_held(&mut shared.held, paused);"),
                 "{path} drops held cards"
             );
             assert!(!body.contains("rise_held("), "{path} does not rise them");
@@ -1546,7 +1798,7 @@ mod tests {
         assert!(read.contains("go_on = || mail_draft::may_draft_now(app, &target.account)"));
         assert!(read.contains("WhileAllowed::new(&caller, &go_on)"));
         let words = deep.find("let words = target.chat.as_ref().map(");
-        assert!(words.is_some() && deep.contains("drive(spec, words, &project"));
+        assert!(words.is_some() && deep.contains("drive(start, words, &project"));
     }
 
     /// Spec 577 AC-7 (R-8, R-8a): the command step is taken to replace its card only through
@@ -1658,6 +1910,12 @@ mod tests {
             let first = closes.find("command_after_undo(app)").expect("it shows");
             assert!(first < closes.find(then).unwrap());
         }
+        // After a meeting's card too, and never over what was opened since.
+        let rises = body(runtime, "fn rises_after_a_double_click(");
+        let first = rises
+            .find("empty && command_after_undo(&app)")
+            .expect("it shows");
+        assert!(first < rises.find("after_kept_panel(&app)").unwrap());
     }
 
     /// Spec 577 AC-14 (R-15c): closing "Writing a draft…" cancels its write and drops a result

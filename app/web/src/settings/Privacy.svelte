@@ -15,14 +15,16 @@
   // Voice edits send the selected text to the cleanup provider (spec 151, AC-16); words said over
   // a selection that no command knows are taken as one.
   const SENT = $derived({
-    speech: 'Your audio',
     cleanup: 'The transcript, the app name, your dictionary and, when Hyper takes your words as an edit, the selected text',
     // What a command sends to the Commands model: the selected text only when its words seem to
     // refer to it, or by the card's key (#1567).
     commands:
       'Your command, the date, time and time zone, the app name, your dictionary, the names of your connected accounts, and the text you have selected if your words seem to refer to it or you choose “Include the selected text”,',
   });
-  const what = (d: Destination) => (d.on_this_mac ? 'Stays on this Mac' : `${SENT[d.role]} go${d.role === 'speech' ? 'es' : ''} to ${d.name}`);
+  // The one speech provider that also takes the dictionary's words (#1043; `set_terms`).
+  const sent = (d: Destination) =>
+    d.role !== 'speech' ? `${SENT[d.role]} go` : d.name === 'AssemblyAI' ? 'Your audio and words from your dictionary go' : 'Your audio goes';
+  const what = (d: Destination) => (d.on_this_mac ? 'Stays on this Mac' : `${sent(d)} to ${d.name}`);
   const when = (d: Destination) =>
     d.fallback_for ? `Only if ${d.fallback_for} fails` : d.role === 'speech' ? 'Dictation speech' : d.role === 'commands' ? 'Voice commands' : 'Dictation cleanup';
 
@@ -64,16 +66,39 @@
     Audio and text go only to the providers listed here, under your keys. Connected accounts follow the rules at the bottom of this page. There is no
     telemetry. A dictation's audio stays on this Mac so a dropped connection never loses it.
   </p>
-  <div data-words="providers speech cleanup fallback where audio text goes privacy">
+  <div data-words="providers speech cleanup fallback where audio text goes privacy meetings notes deep tasks claude code">
     {#each s.view?.destinations ?? [] as d (d.role + d.name + d.fallback_for)}
       <div class="row">
         <div class="what">{d.name}{d.fallback_for ? ' (fallback)' : ''}<small>{when(d)} · {d.model}</small></div>
         <span class="faint">{what(d)}</span>
       </div>
     {/each}
+    <!-- By the rule a new meeting follows (#1578; spec 1293, R-27). With the notes off, Make notes still
+         sends the text, so the line stays and says to whom. -->
+    {#if s.meetings && !s.meetings.too_old}
+      <div class="row" id="privacy-meetings">
+        <div class="what">{s.meetings.notes_go_to || 'Meeting notes'}{#if s.meetings.notes_go_to}<small>Meeting notes</small>{/if}</div>
+        <span class="faint">{s.meetings.who_reads} If a service writes a meeting's notes, it gets the meeting's text, never its sound.</span>
+      </div>
+    {/if}
+    <!-- Only while the switch is on (specs/507-check-it, R-11). -->
+    {#if s.deep?.on}
+      <div class="row" id="privacy-deep-tasks">
+        <div class="what">Claude Code<small>Deep tasks</small></div>
+        <span class="faint"
+          >Up to the last three messages of the email thread, your name, your words, and what a deep task reads, go to your Claude Code and through it to
+          Anthropic, under your own account. Its web searches, the addresses it opens and what it asks your tool servers can leave this Mac too.</span
+        >
+      </div>
+    {/if}
   </div>
   <div class="row" data-words="history dictation audio keep">
-    <div class="what">Dictation history<small>Keeps each dictation's audio and text on this Mac.</small></div>
+    <div class="what">
+      Dictation history<small
+        >Keeps each dictation's audio and text on this Mac. Your commands are kept on this Mac too, with what HyperMe understood, such as a ticket's text,
+        for the time set in “Keep for”. If you turn this off, the ones already kept stay for up to 30 days.</small
+      >
+    </div>
     <Setting section="history" key="enabled" field="history" />
   </div>
   <div class="row" data-words="history retention days unlimited">

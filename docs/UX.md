@@ -61,6 +61,10 @@ The values and rules for building any of this are in [DESIGN.md](DESIGN.md) and
 | Type | SF Pro (the system font) everywhere, macOS text styles: 13 px body, 15 px titles, 11 px meta | Native, no font download; no rounded font ([DESIGN.md](DESIGN.md), 27 November 2026) |
 | Motion | One 180 ms spring from the dot's centre for every size change; level meter at 30 fps | With "Reduce motion", cross-fade only |
 
+While a meeting is recorded a red sign stays beside Hyper, on every Space, and the menu-bar icon is
+red. It takes no key: its buttons are for clicks only ([spec 1293](../specs/1293-meetings/spec.md),
+R-7, R-8).
+
 Colour is never the only signal: each state also has an icon and a word. Contrast of text on the
 surfaces meets WCAG AA. Everything in the cards and Home is reachable by keyboard: Tab between controls,
 Enter to confirm a preview, Esc to close.
@@ -97,8 +101,8 @@ It is hidden while idle.
 | State | Look | Copy | How long |
 | --- | --- | --- | --- |
 | Recording | Red dot, live level bars | none | While held |
-| Hands-free (phase 2) | Live level bars, ✕ at the left, a green ✓ at the right; 140 pt wide. On the Mac with Hyper shown, Hyper's own pill instead: the ✕ in the dot's place, the ✓ mirrored, seven bars between, about 83 pt wide (spec 391, R-51) | none | Until a key press, ✓, ✕ or Esc (#167) |
-| Last 10 seconds before the maximum length ([#1233](https://github.com/AndresHG/hyperme/issues/1233)) | The seconds in the bars' place, in the same pill at the same size, held or hands-free; Hyper's own pill the same. One soft sound as they start | "0:10" to "0:01" | Until release, or the limit |
+| Hands-free (phase 2) | Live level bars, ✕ at the left, a green ✓ at the right; 140 pt wide. On the Mac with Hyper shown, the same pill over Hyper, in a window of its own (spec 1364) | none | Until a key press, ✓, ✕ or Esc (#167) |
+| Last 10 seconds before the maximum length ([#1233](https://github.com/AndresHG/hyperme/issues/1233)) | The seconds in the bars' place, in the same pill at the same size, held or hands-free. One soft sound as they start | "0:10" to "0:01" | Until release, or the limit |
 | Working | The bars settle into a thin line and a violet light runs along it (U-15) | none | Until text or deadline |
 | Done | Green check | "Pasted" | 600 ms, then fades |
 | Raw text | Amber dot | "Raw text" | 2 s; click shows why (cleanup slow or failed, R-20) |
@@ -298,7 +302,7 @@ The **menu-bar menu** grows by phase but stays at 8 rows or fewer:
 | Paste last dictation ⌃⌥V | 1 |
 | Open HyperMe (the Home window) ⌥⌘Space | 2 |
 | Start meeting notes / Stop | 5 |
-| Pause Hyper for 1 hour (no nudges, no jobs; dictation still works) | 4 |
+| **Pause alerts for 1 hour** (no alert or morning card; dictation still works); **Resume alerts** while it runs | 4 |
 | Settings… ⌘, | 1 |
 | Quit HyperMe ⌘Q | 1 |
 
@@ -489,6 +493,9 @@ A to-do put off with **Remind me later**, or planned for another day, stays in t
 thin line and with no heading ([spec 1291](../specs/1291-alerts/spec.md), R-20 to R-34). It is quieter,
 says at its end when it comes back, and a click on it offers new times and Bring back now. When it comes
 back it is the first of today's. Home and the quick panel show three of them and say how many more.
+By voice, "Hyper, remind me to call Ana on Thursday" adds one put off until then, and "Hyper, remind me of
+it on Thursday" puts off the one just seen or said; the card asks which to-do, or when, if that is not
+clear.
 
 ### The command bar
 
@@ -520,6 +527,15 @@ choices are open: another key or a click elsewhere closes them and reaches the a
 seconds close them too. A choice puts off all the to-dos the alert shows, never a meeting, which stays up;
 a card says "Put off to 16:50" with ⌘Z for 10 seconds. Pick a day and time opens the quick panel with the
 cursor in its box, and the alert is back if the panel closes without a day.
+
+**When they come** (R-62): Settings, General, has one Alerts group with three rows. **To-dos with a time**:
+10 minutes before, at the time, 5, 15 or 30 before, or off; a reminder the user asked for comes even with it
+off. **Meeting alerts**: as in Google Calendar and 2 minutes before, only 2 minutes before, or off. **A day
+with no hour means**: 9:00, for any day picked, typed or said without one. Each reaches the next alerts at once.
+
+**In a call** (R-60): once another app has used the microphone for 30 seconds, to-dos show only their mark, and
+one that is up goes. They come when the call ends, or all together when one has waited an hour. Meetings
+come as always.
 
 ```
 +--------------------------------------------------+
@@ -558,8 +574,9 @@ The morning card is drafted in [spec 92](../specs/92-daily-tasks/spec.md), with 
 [ux/daily-cards.svg](ux/daily-cards.svg). The evening card in the same mockup is deferred (owner,
 26 November 2026).
 
-An unanswered alert shrinks back into the dot as its ring and stays in Today. "Pause Hyper for 1
-hour" in the menu holds all alerts; meeting capture indicators are never held. Notion Calendar shows upcoming events in the menu bar
+An unanswered alert shrinks back into the dot as its ring and stays in Today. "Pause alerts for 1
+hour" in the menu holds all alerts and the morning card, and "Resume alerts" ends it early; what came
+meanwhile is then one alert. A missing permission and meeting capture indicators are never held. Notion Calendar shows upcoming events in the menu bar
 and has a system-wide "join meeting" shortcut
 ([help](https://www.notion.com/help/notion-calendar-settings)); HyperMe puts the next meeting in
 the menu header and makes ↵ on the nudge join it and start notes.

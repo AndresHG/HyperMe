@@ -52,6 +52,7 @@ const channels = {
   'chat://progress': events.chatProgress,
   level: events.level,
   'onboarding-level': events.onboardingLevel,
+  'deep-tasks-changed': events.deepTasksChanged,
   'dictation-pasted': events.dictationPasted,
   'providers-changed': events.providersChanged,
   'home://attention': events.homeAttention,

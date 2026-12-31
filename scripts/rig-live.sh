@@ -3,7 +3,7 @@
 # rig build dictates into a fixture app in front while a helper posts real gestures at the
 # bubble, and the fixture's own log says whether it kept the front and its selection.
 #
-#   bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak]
+#   bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak | --part <part> [--no-soak] | --only "<checks>" | --sense-starts | --busy-starts]
 #
 # The rig build is e2e.yml's (`--features rig,custom-protocol` with app/src-tauri/rig/
 # tauri.rig.json as TAURI_CONFIG): the end-to-end driver is used only to read the pill's page
@@ -33,6 +33,15 @@
 #      and the 30th, the crash files of the whole job; then idle (design 9) and the budget report
 #      on the soak's own traces with --require key_down (design 4.1). Left out with --no-soak, the
 #      one retry of a red night (design 9), whose soak, idle and budgets say "not measured".
+# With --lock, only live::sleep_ends_a_meeting: it locks the screen for good, so live.yml runs it after
+# everything else and adds its line to the night's. With --meeting-budgets, only live::meeting_budgets, by hand.
+# With --part <desk|long>, only the checks under that heading of rig/live-checks.txt and the starts they stand on:
+# live.yml gives each part a Mac of its own (design 9.3).
+# With --only "<check> <check>…", only these and the starts they stand on (live_starts_of), without the soak.
+# It says nothing of the others, so it is never the night's verdict.
+# With --sense-starts, none of these: only live::call_sense_delays_no_dictation (spec 1291), which is on no
+# list and runs when somebody asks for it. With --busy-starts, only live::busy_mac_loses_no_dictation
+# (#1293), likewise.
 # Windows captured on the way (AC-31): the bubble at rest, the pill saying "Not available in
 # password fields", the answer card; each compared with its approved image in rig/look/.
 # Writes <work>/live.tap for scripts/rig-ledger.sh (`# live`, one line per check of
@@ -52,12 +61,22 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 . "$root/rig/probe/guard.sh"
 rig_hosted_guard scripts/rig-live.sh
 
-if [ $# -ne 4 ] && { [ $# -ne 5 ] || [ "$5" != --no-soak ]; }; then
-  echo "usage: bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak]" >&2
-  exit 2
-fi
+case "$# ${5:-}${7:+ $7}" in
+  "4 " | "5 --no-soak" | "6 --part" | "7 --part --no-soak" | "5 --sense-starts" | "5 --busy-starts" | "5 --lock" | "5 --meeting-budgets" | "6 --only") ;;
+  *)
+    echo "usage: bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak | --part <part> [--no-soak] | --only \"<checks>\" | --sense-starts | --busy-starts | --lock | --meeting-budgets]" >&2
+    exit 2
+    ;;
+esac
 soak=1
-[ "${5:-}" = --no-soak ] && soak=0
+case "${7:-${5:-}}" in --no-soak | --only) soak=0 ;; esac
+sense_only=0
+[ "${5:-}" = --sense-starts ] && sense_only=1
+# #1630: --lock and --meeting-budgets, each one check of scripts/rig-live-meetings.sh and nothing else.
+meeting_only=""
+case "${5:-}" in --lock | --meeting-budgets) meeting_only=$5 ;; esac
+busy_only=0
+[ "${5:-}" = --busy-starts ] && busy_only=1
 binary="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
 fixture=$2
 gesture=$3
@@ -79,6 +98,8 @@ session=""
 . "$root/scripts/rig-live-lib.sh"
 # shellcheck source=scripts/sample-lib.sh
 . "$root/scripts/sample-lib.sh"
+# shellcheck source=scripts/rig-live-meetings.sh
+. "$root/scripts/rig-live-meetings.sh"
 echo "# live" > "$tap"
 # Crash files are counted from here, for the whole job (AC-8b-1).
 crash_mark="$work/crash-mark"
@@ -115,7 +136,7 @@ front_app() { lsappinfo info -only name "$(lsappinfo front 2> /dev/null)" 2> /de
 logged_gesture() {
   local status=0 out x y at end before after front
   case "${1:-}" in
-    click | doubleclick | drag | title | dock | minimise) ;;
+    click | doubleclick | twice | drag | title | dock | minimise) ;;
     *)
       "$gesture_bin" "$@"
       return
@@ -172,6 +193,19 @@ export HM_RESPONSIBLE_PID="$work/responsible-pid"
 look_results="$work/look/results.txt"
 : > "$look_results"
 checks="$root/rig/live-checks.txt"
+if [ "${5:-}" = --only ]; then
+  live_ask_only "$checks" "$work/only-checks.txt" "$6" || exit 2
+  checks="$work/only-checks.txt"
+  say "#   only these checks:${live_only% }"
+fi
+# A part with no soak counts the crash files itself, where the soak would have (AC-8b-1).
+crash_line=0
+if [ "${5:-}" = --part ]; then
+  live_ask_part "$checks" "$6" "$work/part-checks.txt" "$work/part-awaiting.txt" || exit 2
+  checks="$work/part-checks.txt"
+  say "#   the part '$6': $(grep -c . "$checks") checks"
+  if [ "$soak" = 1 ] && ! check_wanted soak; then soak=0 crash_line=1; fi
+fi
 
 # The first scripted press, the gap between presses, and the press into the secure field, in ms
 # after the app wires its dictation: the fixture is in front well before the first, and the
@@ -186,6 +220,21 @@ expect="$work/expect.txt"
 : > "$expect"
 fixture_pid=""
 tone_pid=""
+# The programs of the sensor's checks (spec 1291): the sensor alone, those that load it and the sampler.
+watch_pid=""
+sense_clients=""
+sampler_pid=""
+# The busy programs of a dictation on a busy Mac (#1293).
+busy_pids=""
+# And the one that hears the same tone beside HyperMe.
+hear_pid=""
+busy_deaf=""
+# shellcheck disable=SC2329 # called by busy_start
+busy_hush() {
+  kill "$hear_pid" 2> /dev/null
+  wait "$hear_pid" 2> /dev/null
+  hear_pid=""
+}
 fx() { echo "$*" >> "$ctl"; }
 # The selection of a state line already written, `loc,len`.
 sel_of() { grep "^state $1 " "$flog" | tail -1 | sed -n 's/.* sel=\([^ ]*\).*/\1/p'; }
@@ -207,10 +256,15 @@ newest_traced() { [ -n "$(outcome_of_newest)" ]; }
 native_panel_window() { awk -F'\t' -v pid="$pid" '$2 == pid && $5 == 1 && $10 == "Quick panel" { print $1 }' "$1" 2> /dev/null | head -1; }
 # shellcheck disable=SC2329 # called by sheet_open
 native_panel_shown() { [ -n "$(rw list 2> /dev/null | awk -F'\t' -v pid="$pid" '$2 == pid && $5 == 1 && $10 == "Quick panel"')" ]; }
+# native_panel_gone: a list was read; it is not on screen, and did not come or go as that was read.
+native_panel_gone() {
+  rw list > "$work/native-panel.tsv" 2> /dev/null
+  [ -s "$work/native-panel.tsv" ] && [ -z "$(native_panel_window "$work/native-panel.tsv")" ] && ! untold "$work/native-panel.tsv" "$pid" "Quick panel"
+}
 # shellcheck disable=SC2329 # called through until_n
 sheet_open() { [ "$(js pill "return !!document.getElementById('sheet')")" = true ] || native_panel_shown; }
 # shellcheck disable=SC2329
-sheet_closed() { ! sheet_open; }
+sheet_closed() { [ "$(js pill "return !!document.getElementById('sheet')")" != true ] && native_panel_gone; }
 # The answer card, by its answer: the morning card (spec 92) rises on its own in a fresh data
 # folder and is another card (the second trial run, 11 December 2026).
 # The answer as a JSON string literal, so any quote in it stays text in the page's script.
@@ -272,6 +326,7 @@ finish() {
   stop
   [ -n "$fixture_pid" ] && kill "$fixture_pid" 2> /dev/null
   [ -n "$tone_pid" ] && kill "$tone_pid" 2> /dev/null
+  if [ "$crash_line" = 1 ]; then no_crash_files "$(crash_count)"; fi
   # Issue 1156: a run without the soak leaves the three checks it never ran out of its exit line.
   if [ "$soak" = 1 ]; then live_close "$checks" false; else live_close "$checks" true; fi
   if [ "$failures" -ne 0 ]; then
@@ -281,11 +336,33 @@ finish() {
   fi
   exit 0
 }
-trap 'stop; [ -n "$fixture_pid" ] && kill "$fixture_pid" 2> /dev/null; [ -n "$tone_pid" ] && kill "$tone_pid" 2> /dev/null' EXIT
+# What macOS was asked before run 2i changed it. A hosted Mac starts with Reduce motion on, and the
+# approved pictures are of that: left off, the retry's Hyper moved (run 52349448283).
+motion_was=""
+# ask_motion <full|reduced>
+ask_motion() {
+  local reduce=false
+  if [ "$1" = reduced ]; then reduce=true; fi
+  defaults write com.apple.universalaccess reduceMotion -bool "$reduce" 2> "$work/motion.txt" \
+    || say "#   run 2i: motion could not be set to $1: $(head -1 "$work/motion.txt")"
+}
+# Whatever ends the script, all it started ends with it, by pid.
+# shellcheck disable=SC2329 # called by the trap
+stop_all() {
+  local p
+  stop
+  [ -n "$motion_was" ] && ask_motion "$motion_was"
+  for p in $fixture_pid $tone_pid $watch_pid $sampler_pid $sense_clients ${live_call:-} ${live_voice:-} ${live_witness:-} $busy_pids $hear_pid; do kill "$p" 2> /dev/null; done
+}
+trap stop_all EXIT
 
 # start_app <name> <scenario text>: starts the rig build with its scenario and the driver's
 # session; fails when the driver did not answer in 60 s.
 start_app() {
+  if ! start_wanted "$1"; then
+    say "#   the start '$1' is left out: only some checks were asked for"
+    return 1
+  fi
   : > "$stuck_clicks"
   forget_told_clicks
   # shellcheck disable=SC2034 # read by start_click
@@ -297,8 +374,11 @@ start_app() {
   # `native_panel` is 0 (run 2g).
   unset HYPERME_NATIVE_PANEL
   if [ "${native_panel:-1}" = 0 ]; then export HYPERME_NATIVE_PANEL=0; fi
-  HYPERME_DEV_KEYS=1 HYPERME_RIG="$work/$1.toml" TAURI_WEBDRIVER_PORT=$port "$binary" > "$work/app-$1.out" 2>&1 &
-  pid=$!
+  # #1630: the meetings with macOS's own streams start it in a bundle, and no other run does.
+  if [ -n "$live_app" ]; then live_launch "$1" || return 1; else
+    HYPERME_DEV_KEYS=1 HYPERME_RIG="$work/$1.toml" TAURI_WEBDRIVER_PORT=$port "$binary" > "$work/app-$1.out" 2>&1 &
+    pid=$!
+  fi
   # shellcheck disable=SC2329 # called through until_n
   ready() { wd GET /status | jq -e '.value.ready == true' > /dev/null 2>&1; }
   until_n 60 ready || return 1
@@ -382,25 +462,327 @@ with wave.open(sys.argv[1], "wb") as w:
     w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000)
     w.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 48000))) for i in range(48000 * 10)))
 PY
+# #1293: a tone with no seam for the whole run, since a seam would look like a hole.
+[ "$busy_only" = 1 ] && python3 "$root/scripts/rig-tone.py" make "$work/tone.wav" 60
 (while :; do afplay "$work/tone.wav" || exit; done) &
 tone_pid=$!
+if [ "$busy_only" = 1 ]; then
+  # The player goes before the busy programs, or a hole could be the tone's own.
+  sleep 1
+  sudo -n renice -n -20 -p "$(pgrep -P "$tone_pid" afplay)" > /dev/null 2>&1 || say "#   the tone's player keeps its ordinary priority"
+fi
 input=$(SwitchAudioSource -c -t input 2> /dev/null)
 output=$(SwitchAudioSource -c -t output 2> /dev/null)
 playing=0
 kill -0 "$tone_pid" 2> /dev/null && playing=1
 report_check virtual_input input_verdict "$input" "$output" "$playing"
 
+# The program that takes the microphone, plays silence or only waits, for the sensor's checks (spec 1291).
+swiftc -O "$root/rig/fixture/CallApp.swift" -o "$work/call-app" 2> "$work/call-app-build.txt" \
+  || say "#   rig/fixture/CallApp.swift did not compile; no call is made"
+# shellcheck disable=SC2329 # called through until_n
+fixture_ready() { grep -q '^ready ' "$flog" 2> /dev/null; }
+# start_fixture: the fixture started; fails when it is not ready in 20 s.
+start_fixture() {
+  "$fixture" "$flog" "$ctl" > "$work/fixture.out" 2>&1 &
+  fixture_pid=$!
+  until_n 20 fixture_ready
+}
+
+# --- A dictation's start beside the sensor (spec 1291), a run by hand ------------------------------
+
+# With --sense-starts, this and nothing else. The app is started 16 times, by turns with the scripted
+# sensor and the Mac's own, each time with the same 6 dictations: the first after a launch, and 5
+# more. Meanwhile 25 silent programs are in macOS's list of sound processes, since the sensor reads each
+# one, and 3 more start and stop sound five times a second each, on both sides alike: the sensor hears of
+# each change, so it reads again and again while the microphone opens. That is its worst, not a usual
+# day. Its own thread is watched, to know when it read; without it the app's main thread is, at the
+# same pace, so that watching costs both sides the same. A start that has not the sensor asked for,
+# or whose sensor cannot read, gives no row; up to 4 more make up for those.
+SENSE_DICTATIONS=6
+# shellcheck disable=SC2329 # called through until_n
+sense_traced() { [ "$(sql "SELECT count(*) FROM span WHERE name = 'mic_start'")" -ge "$SENSE_DICTATIONS" ] 2> /dev/null; }
+# sense_launches <with|without>: how many starts of that kind gave their rows.
+sense_launches() { grep -c "^$1$(printf '\t')[0-9]*$(printf '\t')first" "$sense_starts"; }
+# sense_start <n> <with|without>: one start of the app, its rows added to $sense_starts.
+# shellcheck disable=SC2329 # called through by_turns
+sense_start() {
+  local n=$1 sense=$2 real=false thread=--main samples="$work/sense-$1-thread.tsv" starts="$work/sense-$1-starts.tsv"
+  if [ "$sense" = with ]; then real=true thread=call-sense; fi
+  front
+  data_dir="$work/sense-$n/data"
+  if ! start_app "sense-$n" "data_dir = \"$data_dir\"
+logs_dir = \"$work/sense-$n/logs\"
+real_call_sense = $real
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\"
+$sense_keys"; then
+    say "#   start $n, $sense the sensor: the rig build's driver did not answer in 60 s"
+    stop
+    return
+  fi
+  python3 "$root/scripts/rig-thread-time.py" "$pid" "$thread" > "$samples" 2> "$work/sense-$n-thread.txt" &
+  sampler_pid=$!
+  until_n 90 sense_traced || say "#   start $n, $sense the sensor: fewer than $SENSE_DICTATIONS dictations traced"
+  # The same measure as the budget report's key-down: the length of `mic_start`.
+  sql "SELECT s.duration_us || char(9) || t.started_ms FROM span s JOIN trace t ON t.id = s.trace_id WHERE s.name = 'mic_start' AND t.kind = 'dictation' AND coalesce(json_extract(s.fields, '\$.no_audio'), 0) = 0 ORDER BY t.started_ms" > "$starts"
+  if ! rig_get /rig/call/sensor | jq -e --argjson r "$real" '.real == $r and .reads' > /dev/null 2>&1; then
+    say "#   start $n: the app did not have a working sensor as asked ($sense the Mac's own); left out"
+  elif [ "$(grep -c . "$starts")" != "$SENSE_DICTATIONS" ]; then
+    say "#   start $n, $sense the sensor: not $SENSE_DICTATIONS dictations with sound; left out"
+  else
+    sense_reads "$samples" "$starts" \
+      | awk -v s="$sense" -v n="$n" '{ print s "\t" n "\t" (NR == 1 ? "first" : "later") "\t" $0 }' >> "$sense_starts"
+  fi
+  kill "$sampler_pid" 2> /dev/null
+  wait "$sampler_pid" 2> /dev/null
+  sampler_pid=""
+  stop
+}
+# by_turns <function>: calls it with <n> <with|without> for 16 starts of the app, by turns, and for up to 4
+# more when some gave no row.
+by_turns() {
+  local n=0 kind
+  for kind in without with with without without with with without without with with without without with with without; do
+    n=$((n + 1))
+    "$1" "$n" "$kind"
+  done
+  for n in 17 18 19 20; do
+    for kind in without with; do
+      if [ "$(sense_launches "$kind")" -lt "$SENSE_LAUNCHES" ]; then
+        "$1" "$n" "$kind"
+        break
+      fi
+    done
+  done
+}
+if [ "$sense_only" = 1 ]; then
+  sense_starts="$work/sense-starts.tsv"
+  : > "$sense_starts"
+  sense_listed=""
+  sense_keys=""
+  for i in $(seq 0 $((SENSE_DICTATIONS - 1))); do
+    sense_keys="$sense_keys
+[[keys]]
+at_ms = $((20000 + 4000 * i))
+hold_ms = 1000"
+  done
+  if [ -x "$work/call-app" ] && start_fixture; then
+    for i in $(seq 1 25); do
+      "$work/call-app" "$work/sound-client.$i" client 3600 2> /dev/null &
+      sense_clients="$sense_clients $!"
+    done
+    for i in 1 2 3; do
+      "$work/call-app" "$work/quick-sound.$i" sound 3600 2>> "$work/quick-sound.txt" &
+      sense_clients="$sense_clients $!"
+    done
+    sleep 10
+    sense_listed=$(cat "$work"/sound-client.* | sed -n 's/^processes \([0-9]*\).*/\1/p' | sort -n | tail -1)
+    by_turns sense_start
+  else
+    say "#   no call app or no fixture; the app is not started"
+  fi
+  report_check call_sense_delays_no_dictation sense_starts_verdict "$sense_starts" "$sense_listed"
+  # Only a plain `ok`: not measured is not green here either.
+  grep -qx "ok call_sense_delays_no_dictation" "$tap"
+  exit
+fi
+
+# How long the app is left after its driver answers, before the first click (#1221, below).
+SETTLED_S=20
+
+# --- One check of a meeting with real streams, on its own (#1630) -------------------------------------
+
+if [ -n "$meeting_only" ]; then
+  start_fixture || say "#   the fixture did not start"
+  if [ "$meeting_only" = --lock ]; then
+    only=sleep_ends_a_meeting
+    meeting_ends_at_a_lock
+    report_check sleep_ends_a_meeting lock_ends_verdict "$work/real-lock"
+  else
+    only=meeting_budgets
+    meeting_within_budgets
+    report_check meeting_budgets meeting_budgets_verdict "$work/real-budgets"
+  fi
+  [ -n "$fixture_pid" ] && kill "$fixture_pid" 2> /dev/null
+  [ -n "$tone_pid" ] && kill "$tone_pid" 2> /dev/null
+  # Only a plain `ok`: not measured is not green here either.
+  grep -qx "ok $only" "$tap"
+  exit
+fi
+
+# --- A dictation begun on a busy Mac (#1293), a run by hand --------------------------------------
+
+# With --busy-starts, this and nothing else. Live text, opened late in a call, uses almost three cores
+# until it has caught up. A hosted Mac has no Apple recognizer, so three programs that only count stand in
+# for it, on a Mac with three cores: harder than the owner's, with more, and not the same, since they
+# touch no sound. The app is started 16 times, by turns with and without them, each time with the same 6
+# dictations. Its own sounds and its muting are off: both would be in the tone that says whether a
+# recording is whole. Another program, `call-app hear`, records the same tone all along, on both sides alike:
+# a hole that it has too is the tone's.
+# busy_used: the hundredths of a second of processor the busy programs have used.
+# shellcheck disable=SC2329 # called by busy_start
+busy_used() {
+  # shellcheck disable=SC2086 # one argument per pid
+  ps -o time= -p "$(echo $busy_pids | tr ' ' ',')" 2> /dev/null \
+    | awk -F: '{ s = 0; for (i = 1; i <= NF; i++) s = s * 60 + $i; t += s } END { printf "%d\n", t * 100 }'
+}
+# shellcheck disable=SC2329 # called through until_n
+busy_done() { [ "$(sql "SELECT count(*) FROM dictations WHERE state = 'done'")" = "$SENSE_DICTATIONS" ]; }
+# busy_scenario <n>: the scenario's folders and words.
+busy_scenario() {
+  echo "data_dir = \"$work/busy-$1/data\"
+logs_dir = \"$work/busy-$1/logs\"
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\""
+}
+# busy_start <n> <with|without>: one start of the app, its rows added to $sense_starts.
+# shellcheck disable=SC2329 # called through by_turns
+busy_start() {
+  local n=$1 kind=$2 p from=0 used=0 cores=0 id held start whole whose rows="$work/busy-$1.tsv" heard="$work/busy-$1-heard.tsv"
+  # What is lost or cannot be read once ends the run: 16 starts more would say nothing else.
+  if [ -n "$busy_deaf" ] || busy_over "$sense_starts"; then return; fi
+  : > "$heard"
+  front
+  data_dir="$work/busy-$n/data"
+  mkdir -p "$data_dir"
+  cp "$work/busy-config.toml" "$data_dir/config.toml"
+  "$work/call-app" "$work/heard-$n.tsv" hear 3600 2>> "$work/busy-tone.txt" &
+  hear_pid=$!
+  sudo -n renice -n -20 -p "$hear_pid" > /dev/null 2>&1
+  # Without it nobody can say whose a hole is: the run ends here, before it has cost its 15 minutes.
+  if ! until_n 20 grep -q '^hearing ' "$work/heard-$n.tsv"; then
+    say "#   start $n: the program that hears the tone beside HyperMe did not begin: $(tail -1 "$work/busy-tone.txt" 2> /dev/null)"
+    busy_deaf=1
+    busy_hush
+    return
+  fi
+  if ! start_app "busy-$n" "$(busy_scenario "$n")$busy_keys"; then
+    say "#   start $n, $kind the busy programs: the rig build's driver did not answer in 60 s"
+    stop
+    busy_hush
+    return
+  fi
+  if [ "$kind" = with ]; then
+    for p in 1 2 3; do
+      yes > /dev/null &
+      busy_pids="$busy_pids $!"
+    done
+    from=$(now_ms)
+  fi
+  until_n 90 sense_traced
+  until_n 20 busy_done || say "#   start $n, $kind the busy programs: not $SENSE_DICTATIONS dictations done"
+  if [ "$kind" = with ]; then
+    used=$(busy_used)
+    cores=$((${used:-0} * 1000 / ($(now_ms) - from)))
+    for p in $busy_pids; do kill "$p" 2> /dev/null; wait "$p" 2> /dev/null; done
+    busy_pids=""
+  fi
+  # What is heard comes in pieces of about a tenth of a second, and a little after the last recording is needed.
+  sleep 1
+  kill -0 "$hear_pid" 2> /dev/null || say "#   start $n: the program that hears the tone had ended by itself"
+  busy_hush
+  say "#   start $n, $kind: $(grep -c 'buffer underrun or overrun' "$work/app-busy-$n.out") overruns told to HyperMe, $(grep -c '^lost ' "$work/heard-$n.tsv") pieces lost by the other program"
+  busy_rows > "$rows"
+  while read -r id start held; do
+    whole=$(python3 "$root/scripts/rig-tone.py" read "$data_dir/history/audio/$id.wav" 2>> "$work/busy-tone.txt") || continue
+    whose=-
+    [ "$(cut -f4 <<< "$whole")" = 0 ] || whose=$(busy_whose "$n" "$id")
+    printf '%s\t%s\t%s\t%s\n' "$start" "$held" "$whole" "$whose" >> "$heard"
+    # A recording with a hole or no tone is kept, to hear whether the tone itself had stopped. It holds only that.
+    case "$(cut -f2,4 <<< "$whole" | tr '\t' ' ')" in "1 0") ;; *) cp "$data_dir/history/audio/$id.wav" "$work/busy-$n-$id.wav" ;; esac
+  done < "$rows"
+  stop
+  busy_join "$kind" "$n" "$cores" "$SENSE_DICTATIONS" < "$heard" >> "$sense_starts"
+}
+if [ "$busy_only" = 1 ]; then
+  sense_starts="$work/busy-starts.tsv"
+  : > "$sense_starts"
+  busy_keys=""
+  for i in $(seq 0 $((SENSE_DICTATIONS - 1))); do
+    busy_keys="$busy_keys
+[[keys]]
+at_ms = $((20000 + 5000 * i))
+hold_ms = 2000"
+  done
+  # The rig writes its first config with its stand-ins, and keeps one that is there: made once, then changed.
+  data_dir="$work/busy-0/data"
+  if start_fixture && start_app busy-0 "$(busy_scenario 0)
+[[keys]]
+at_ms = 3600000
+hold_ms = 1000"; then
+    stop
+    sed -e 's/^sounds = true$/sounds = false/' -e 's/^mute_while_dictating = true$/mute_while_dictating = false/' \
+      "$data_dir/config.toml" > "$work/busy-config.toml"
+    if grep -qx 'sounds = false' "$work/busy-config.toml" && grep -qx 'mute_while_dictating = false' "$work/busy-config.toml"; then
+      by_turns busy_start
+    else
+      say "#   the app's sounds or its muting could not be turned off; nothing was measured"
+    fi
+  else
+    stop
+    say "#   no fixture or no first start of the app; nothing was measured"
+  fi
+  report_check busy_mac_loses_no_dictation busy_starts_verdict "$sense_starts"
+  grep -qx "ok busy_mac_loses_no_dictation" "$tap"
+  exit
+fi
+
 # --- The key filter (#1559) ----------------------------------------------------------------------
 
 # HyperMe's own filter without the app, before the fixture is there: nothing here needs the front.
 key_filter="$work/key-filter.tsv"
-if swiftc -O "$root/rig/fixture/KeyFilter.swift" -o "$work/key-filter" 2> "$work/key-filter-build.txt"; then
-  "$work/key-filter" "$key_filter" 2 "$(dirname "$binary")/examples/card_keys_hold" 2>> "$tap" \
-    || say "#   the key filter helper ended early"
-else
-  say "#   rig/fixture/KeyFilter.swift did not compile; the key filter is not checked"
+if check_wanted closing_keys_lose_no_click; then
+  if swiftc -O "$root/rig/fixture/KeyFilter.swift" -o "$work/key-filter" 2> "$work/key-filter-build.txt"; then
+    "$work/key-filter" "$key_filter" 2 "$(dirname "$binary")/examples/card_keys_hold" 2>> "$tap" \
+      || say "#   the key filter helper ended early"
+  else
+    say "#   rig/fixture/KeyFilter.swift did not compile; the key filter is not checked"
+  fi
 fi
 report_check closing_keys_lose_no_click key_filter_verdict "$key_filter"
+
+# --- A call is noticed (spec 1291 AC-33) ----------------------------------------------------------
+
+# The app's own sensor in a program of its own (the rig build's is scripted), before any HyperMe
+# runs, and a small program that takes the microphone.
+call_watch="$work/call-watch.tsv"
+call_rest=""
+call_busy=""
+call_heard=0
+call_kib=""
+call_lines() { wc -l < "$call_watch" 2> /dev/null | tr -d ' '; }
+if check_wanted call_is_noticed && [ -x "$work/call-app" ]; then
+  "$(dirname "$binary")/examples/call_watch" 15 > "$call_watch" 2> "$work/call-watch.txt" &
+  watch_pid=$!
+  # Its footprint before the sensor has a reader, after the rest and after the sounds.
+  sleep 8
+  call_kib=$(hm_footprint_exact_kib "$watch_pid")
+  sleep 12
+  cpu_before=$(hm_cpu_seconds "$watch_pid")
+  sleep 30
+  cpu_after=$(hm_cpu_seconds "$watch_pid")
+  call_rest=$(idle_cpu_pct "$cpu_before" "$cpu_after" 30)
+  call_kib="$call_kib $(hm_footprint_exact_kib "$watch_pid")"
+  cpu_after=$(hm_cpu_seconds "$watch_pid")
+  call_heard=$(call_lines)
+  "$work/call-app" "$work/call-sound.tsv" sound 30 2>> "$tap" || say "#   the call app's sounds ended early"
+  call_busy=$(idle_cpu_pct "$cpu_after" "$(hm_cpu_seconds "$watch_pid")" 30)
+  call_heard=$(($(call_lines) - call_heard))
+  call_kib="$call_kib $(hm_footprint_exact_kib "$watch_pid")"
+  "$work/call-app" "$work/call-app.tsv" mic 35 2>> "$tap" || say "#   the call app's microphone ended early"
+  kill "$watch_pid" 2> /dev/null
+  wait "$watch_pid" 2> /dev/null
+  watch_pid=""
+fi
+report_check call_is_noticed call_noticed_verdict "$work/call-app.tsv" "$call_watch"
+report_check call_sense_at_rest call_rest_verdict "$call_rest" "$call_busy" "$call_heard" "$call_kib"
 
 # --- Run 1: dictations, the secure field, the bubble and the quick sheet ----------------------
 
@@ -409,7 +791,6 @@ report_check closing_keys_lose_no_click key_filter_verdict "$key_filter"
 # helper now stays until the button is let go. None of the 106 clicks made 20 s or more after a
 # start stuck even before that. A check about something else still waits this long after its start
 # before its first real click, until nights with the new helper say it can go.
-SETTLED_S=20
 keys=""
 for i in $(seq 0 $((MIN_DICTATIONS - 1))); do
   keys="$keys
@@ -422,11 +803,7 @@ printf '%s' "$clip_before" | pbcopy
 
 # The fixture first, in front and watched before the app starts, so the bubble appearing is one
 # of the watched moments (review 2 of PR 959).
-"$fixture" "$flog" "$ctl" > "$work/fixture.out" 2>&1 &
-fixture_pid=$!
-# shellcheck disable=SC2329 # called through until_n
-fixture_ready() { grep -q '^ready ' "$flog" 2> /dev/null; }
-if ! until_n 20 fixture_ready; then
+if ! start_fixture; then
   for t in dictations_traced focus_stays paste_lands secure_field_is_silent; do
     not_ok "$t" "not run: the fixture app did not start in 20 s"
   done
@@ -782,12 +1159,23 @@ fi
 report_check focus_stays focus_verdict "$flog" "$expect" "$fixture_pid_logged"
 report_check native_look look_verdict "$look_results"
 
+# On a workday from 06:00 the morning card is up after a start, and its ↵ opens Home, which takes the
+# keyboard (run 52231362934). With it up the black pill is 96 pt wide (R-7; run 52349448283).
+no_start_card() { # <run>
+  if page_has pill "Good morning"; then say "#   run $1: the morning card was up, and is put away"; fi
+  clear_pill
+  until_n 5 card_gone || say "#   run $1: a card of the start is still shown 5 s after it was dismissed"
+}
+
 # --- Run 2d: a dictation at its limit (#1233) -----------------------------------------------------
 
-# One press held past a limit of 30 s: Hyper's own window captured for 65 s, from before the press
-# to after the end, then the words in each capture read by macOS's recogniser. Read afterwards, in
-# one process: the recogniser is slow to start, and would leave seconds out.
+# One press held past a limit of 30 s: the window that draws the dictation captured for 65 s, from
+# before the press to after the end, then the words in each capture read by macOS's recogniser. Read
+# afterwards, in one process: the recogniser is slow to start, and would leave seconds out. By the
+# look the app says at start (spec 1364, section 8) that window is Hyper's own or the black pill's,
+# which is gone when nothing records: those moments are kept too, as `-`.
 countdown="$work/countdown"
+look=""
 mkdir -p "$countdown"
 : > "$countdown/readings.tsv"
 front
@@ -800,16 +1188,23 @@ delay_ms = 120
 [cleanup]
 text = \"$cleaned\"
 [[keys]]
-at_ms = 20000
+at_ms = 35000
 hold_ms = 40000"; then
+  sleep "$SETTLED_S" # #1221
+  no_start_card 2d
+  look=$(dictation_look "$work/app-countdown.out")
+  # shellcheck disable=SC2209 # a function's name
+  dictation_drawn=bubble_window
+  if [ "$look" = black ]; then dictation_drawn=dictation_window; fi
   ends=$(($(now_ms) + 65000))
   i=1000
   shots=()
   while [ "$(now_ms)" -lt "$ends" ]; do
     i=$((i + 1))
     rw list > "$countdown/windows.tsv" 2> /dev/null
-    if n=$(bubble_window "$countdown/windows.tsv" "$pid") \
-      && screencapture -x -o -l "$n" "$countdown/$i.png" 2> /dev/null; then
+    if ! n=$("$dictation_drawn" "$countdown/windows.tsv" "$pid"); then
+      if [ "$look" = black ] && pill_gone "$countdown/windows.tsv" "$pid"; then printf '%s\t-\t-\t\n' "$(now_ms)" >> "$countdown/captures.tsv"; fi
+    elif screencapture -x -o -l "$n" "$countdown/$i.png" 2> /dev/null; then
       size=$(awk -F'\t' -v n="$n" '$1 == n { print $8 "\t" $9 }' "$countdown/windows.tsv")
       printf '%s\t%s\n' "$(now_ms)" "$size" >> "$countdown/captures.tsv"
       shots+=("$countdown/$i.png")
@@ -817,13 +1212,15 @@ hold_ms = 40000"; then
     sleep 0.25
   done
   if [ "${#shots[@]}" -gt 0 ] && rw words "${shots[@]}" > "$countdown/words.txt" 2> /dev/null; then
-    paste "$countdown/captures.tsv" "$countdown/words.txt" > "$countdown/readings.tsv"
+    # The words go to the captures in order; a moment without the window took none.
+    awk -F'\t' -v words="$countdown/words.txt" '$2 == "-" { print; next } { if ((getline line < words) < 1) line = ""; print $0 "\t" line }' \
+      "$countdown/captures.tsv" > "$countdown/readings.tsv"
   fi
 else
   say "#   run 2d: the rig build's driver did not answer in 60 s"
 fi
 stop
-report_check bubble_countdown bubble_countdown_verdict "$countdown/readings.tsv"
+report_check bubble_countdown bubble_countdown_verdict "$countdown/readings.tsv" "$look"
 
 # --- Run 2b: a Dock click (#1028) ------------------------------------------------------------------
 
@@ -882,8 +1279,8 @@ come_back() {
     return 1
   fi
 }
-# came_back <dock|switch|click>: Home's correction after that way back: kept, or why not.
-came_back() {
+# home_came_back <dock|switch|click>: Home's correction after that way back: kept, or why not.
+home_came_back() {
   local why
   if ! why=$(come_back "$1"); then
     echo "did not come back: $why"
@@ -913,13 +1310,13 @@ text = \"$cleaned\""; then
     # The fixture is raised once, so only after Home has come up (#1244).
     until_n 10 home_up || say "#   run 2b: Home not in front over the fixture's field at rest in about 30 s"
     home_frame=$("$gesture" frame "$pid" 2>&1)
-    dock_open=$(came_back dock)
+    dock_open=$(home_came_back dock)
     # The owner's question of 17 December: ⌘Tab and a click on Home keep it too.
     # ⌘Tab goes back to the app used before the fixture, which is HyperMe only once the Dock click
     # brought it forward.
     if [ "$dock_open" = kept ]; then
-      dock_switched=$(came_back switch)
-      dock_clicked=$(came_back click)
+      dock_switched=$(home_came_back switch)
+      dock_clicked=$(home_came_back click)
     else
       dock_switched="not run: the Dock click did not keep Home"
       dock_clicked="not run: the Dock click did not keep Home"
@@ -1628,7 +2025,7 @@ title = \"Water the plants\""; then
       if [ $((${hyper_at%% *} - ${home_at%% *})) -ge 30 ]; then
         if until_n 3 panel_read; then
           click_outside "$d"
-        elif ! native_panel_shown; then
+        elif native_panel_gone; then
           echo yes > "$d/dragged-shut"
         else
           rm -f "$d/opened.jsonl"
@@ -1666,8 +2063,8 @@ title = \"Water the plants\""; then
         "$gesture" key escape hid
         wait "$click"
         sleep 1
-        window=no
-        native_panel_shown && window=yes
+        window=untold
+        if native_panel_gone; then window=no; elif [ -n "$(native_panel_window "$work/native-panel.tsv")" ]; then window=yes; fi
         echo "$n window=$window rust=$(rig_get /rig/panel-selection | jq -r '.open' 2> /dev/null) hyper=$(rig_get /rig/panel-log | jq -r '[.[] | select(.what == "hyper_side")] | last.open' 2> /dev/null)" >> "$d/rounds.txt"
       done
       close_panel
@@ -2048,9 +2445,9 @@ alert_press() {
   tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$d/$n-keys.txt" || true
   sleep 3
 }
-# pill_point <script expression>: the global point at the middle of that element of the pill's page,
+# page_point <script expression>: the global point at the middle of that element of the pill's page,
 # which fills its window (no title strip).
-pill_point() {
+page_point() {
   local list="$work/choice-windows.tsv" number at
   rw list > "$list" 2> /dev/null
   number=$(panel_window "$list" "$pid") || return 1
@@ -2059,7 +2456,7 @@ pill_point() {
   awk -F'\t' -v n="$number" -v at="$at" '$1 == n { split(at, p, " "); printf "%d %d\n", $6 + p[1], $7 + p[2] }' "$list"
 }
 # choice_point <words>: the same, of that choice of Later.
-choice_point() { pill_point "[...document.querySelectorAll('.task.pick')].find((b) => b.innerText.includes('$1'))"; }
+choice_point() { page_point "[...document.querySelectorAll('.task.pick')].find((b) => b.innerText.includes('$1'))"; }
 # done_by_keys <due s> <title>: that to-do's alert, put off by a real ⌘K and 2; fails with no Done card.
 done_by_keys() {
   alert_at "$1" "$2"
@@ -2195,7 +2592,7 @@ text = \"$cleaned\""; then
   d="$alert_keys/pointer"
   title="Task 5"
   "$gesture" move 5 5
-  if done_by_keys $((at + 1502)) "$title" && point=$(pill_point "document.querySelector('#card h1')"); then
+  if done_by_keys $((at + 1502)) "$title" && point=$(page_point "document.querySelector('#card h1')"); then
     put_off_by=$(remind_at "$title")
     if until_n 3 keys_on_card; then echo yes > "$d/held"; fi
     # shellcheck disable=SC2086 # the point's "x y"
@@ -2219,7 +2616,7 @@ text = \"$cleaned\""; then
       from=$(date +%s)
       # The pointer is on this card too: its title is where the first one's was, give or take the
       # width of another time.
-      second=$(pill_point "document.querySelector('#card h1')")
+      second=$(page_point "document.querySelector('#card h1')")
       until_n 30 later_done_gone || true
       if echo "$second $point" | awk 'NF == 4 && ($1 - $3) ^ 2 <= 100 && ($2 - $4) ^ 2 <= 100 { ok = 1 } END { exit !ok }'; then
         echo $(($(date +%s) - from)) > "$d/still"
@@ -2269,6 +2666,213 @@ report_check click_elsewhere_closes_the_choices later_elsewhere_verdict "$alert_
 report_check pointer_holds_the_done_card done_card_held_verdict "$alert_keys/pointer"
 report_check undo_key_after_a_dictation_goes_to_the_app undo_after_dictation_verdict "$alert_keys/undo"
 
+# --- Run 2l: a meeting's card, its red sign and the app in front (spec 1293, AC-4, AC-5) ----------
+
+# Two starts, the fixture in front, every ↵, Esc and click real (HID). The streams are the rig's made-up
+# ones and nobody speaks: what is seen here is macOS's keys, windows and focus.
+#   card/  Transcribe? as ↵ is pressed again and again (typed); right after a dictation (dictated); one
+#          that comes by itself for a call in Brave with nobody at the Mac, and the ↵ of who comes back
+#          (returned); one that may take ↵ (yes); and "Call ended" (ended)
+#   sign/  the sign and the red icon with Hyper hidden, over the fixture and over it in full screen
+meet_dir="$work/meeting"
+# The end-to-end run's helpers click the sign through this one.
+RIG_GESTURE=$gesture
+mkdir -p "$meet_dir"/{card,sign}
+# meet_keys <folder> <moment> <key…>: those real keys between two looks at the app, and the fixture's log.
+meet_keys() {
+  local d=$1 n=$2 from k sent=0
+  shift 2
+  from=$(wc -l < "$flog")
+  meet_keep "$d" "$n-before"
+  for k in "$@"; do
+    if "$gesture" key "$k" hid; then sent=$((sent + 1)); else missed_click "$n: the key $k was not sent"; fi
+    sleep 1
+  done
+  echo "$sent" > "$d/$n-sent"
+  sleep 1
+  meet_keep "$d" "$n-after"
+  tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$d/$n-keys.txt" || true
+}
+# shellcheck disable=SC2329 # called through until_n
+meet_no_card() { meet_is '.card == null'; }
+meet_scenario() { # <name> [more]
+  echo "data_dir = \"$meet_dir/$1/data\"
+logs_dir = \"$meet_dir/$1/logs\"
+meetings = true
+${2:-}
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\""
+}
+
+data_dir="$meet_dir/card/data"
+front
+if HYPERME_NO_WALKTHROUGH=1 start_app meeting-card "$(meet_scenario card)"; then
+  d="$meet_dir/card"
+  echo yes > "$d/started"
+  sleep "$SETTLED_S" # #1221
+  no_start_card 2l
+  "$gesture" move 5 5
+  front
+
+  # As it rises: ↵ from before "Start meeting" until 2 s after the card is up. Two in a row are never
+  # 500 ms apart, which is when the app takes the typing as over.
+  from=$(wc -l < "$flog")
+  : > "$d/typing"
+  ( while [ -e "$d/typing" ]; do "$gesture" key return hid && now_ms; done > "$d/typed-list" ) &
+  typist=$!
+  sleep 1
+  meet start > /dev/null || say "#   run 2l: Start meeting was refused"
+  until_n 10 meet_card_up || say "#   run 2l: no card while ↵ is pressed"
+  meet_keep "$d" typed-before
+  sleep 2
+  rm -f "$d/typing"
+  wait "$typist" || true
+  grep -c . "$d/typed-list" > "$d/typed-sent" || true
+  say "#   run 2l: ↵ sent $(cat "$d/typed-sent") times, $(awk 'NR > 1 && $1 - last > most { most = $1 - last } { last = $1 } END { print most + 0 }' "$d/typed-list") ms apart at most"
+  sleep 1
+  meet_keep "$d" typed-after
+  tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$d/typed-keys.txt" || true
+  clear_pill
+  until_n 5 meet_no_card || say "#   run 2l: the first card did not close"
+
+  # Right after a dictation, into the same field.
+  front
+  fx "clear"
+  done_before=$(done_count)
+  rig_post /rig/press > "$d/press.json"
+  # shellcheck disable=SC2329 # called through until_n
+  meet_dictated() { [ "$(done_count)" -gt "${done_before:-0}" ] 2> /dev/null && newest_traced; }
+  until_n 20 meet_dictated || say "#   run 2l: no dictation 20 s after the press"
+  outcome_of_newest > "$d/outcome.txt" 2>&1 || true
+  meet start > /dev/null || say "#   run 2l: Start meeting was refused after the dictation"
+  until_n 10 meet_card_up || say "#   run 2l: no card after the dictation"
+  sleep 2
+  meet_keys "$d" dictated return
+  clear_pill
+  until_n 5 meet_no_card || say "#   run 2l: the second card did not close"
+
+  # Nobody at the Mac, a call in Brave, and the ↵ of who comes back.
+  presence nobody || say "#   run 2l: the rig did not say that nobody is there"
+  meet call "$MEET_BRAVE" > /dev/null
+  until_n 15 meet_card_up || say "#   run 2l: a call in Brave brings no card"
+  sleep 2
+  presence key || say "#   run 2l: the rig did not say that somebody is back"
+  meet_keys "$d" returned return
+  meet hang-up "$MEET_BRAVE" > /dev/null
+  clear_pill
+  until_n 5 meet_no_card || say "#   run 2l: the third card did not close"
+
+  # A card that may take ↵: 40 s after the dictation, nothing typed as it rises. In a call, to hang up.
+  sleep 25
+  meet call > /dev/null
+  meet start > /dev/null || say "#   run 2l: Start meeting was refused for the yes"
+  until_n 10 meet_card_up || say "#   run 2l: no card for the yes"
+  sleep 2
+  meet_keys "$d" yes return
+  sleep 3
+  meet hang-up > /dev/null
+  until_n 8 meet_is '.card == "CallEnded"' || say "#   run 2l: no Call ended after the hang-up"
+  meet_keys "$d" ended return escape
+  until_n 40 meet_closed || say "#   run 2l: the meeting is open 40 s after the keys"
+  meet_keep "$d" ended-closed
+else
+  say "#   run 2l: the rig build's driver did not answer in 60 s"
+fi
+stop
+report_check meeting_card_takes_no_stray_return meeting_return_verdict "$meet_dir/card"
+
+data_dir="$meet_dir/sign/data"
+front
+if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app meeting-sign "$(meet_scenario sign "hide_hyper = true")"; then
+  d="$meet_dir/sign"
+  echo yes > "$d/started"
+  sleep "$SETTLED_S" # #1221
+  no_start_card 2l
+  "$gesture" move 5 5
+  front
+  if meet_sign_gone; then echo yes > "$d/sign-none"; fi
+  until_n 5 meet_icon icon-before || say "#   run 2l: no picture of the menu-bar icon"
+  # The sign with its window's place in the list, front to back, before the fixture's.
+  # shellcheck disable=SC2329 # called through until_n
+  sign_over() {
+    local sign
+    meet_sign_up || return 1
+    sign=$(meet_sign_row | cut -d' ' -f1)
+    awk -F'\t' -v s="$sign" -v f="$fixture_pid" '$1 == s && $5 == 1 { over = NR } $2 == f && $5 == 1 && !app { app = NR } END { exit !(over && app && over < app) }' "$work/panel/meet-windows.tsv"
+  }
+  # sign_seen <moment>: the sign, the icon, the focus, a real click on the sign and a real Esc.
+  sign_seen() {
+    local n=$1 x y w h from
+    meet_keep "$d" "$n"
+    if until_n 5 sign_over; then
+      echo yes > "$d/$n-over"
+      read -r _ x y w h <<< "$(meet_sign_row)"
+      # The screen itself, so what covers the sign is in the picture.
+      screencapture -x -R"$x,$y,$w,$h" "$d/$n.png" 2> /dev/null && rw reds "$d/$n.png" > "$d/$n-reds" 2> /dev/null
+    fi
+    fixture_state "$d" "$n"
+    # In full screen the menu bar comes down for a pointer at the top.
+    "$gesture" move 400 0
+    sleep 2
+    if until_n 5 meet_icon_red icon-before; then echo red > "$d/$n-icon"; fi
+    cp "$work/panel/icon-now.png" "$d/$n-icon.png" 2> /dev/null || true
+    "$gesture" move 5 400
+    sleep 1
+    if meet_sign_open Stop; then echo yes > "$d/$n-opened"; else missed_click "run 2l: the sign did not open ($n)"; fi
+    fixture_state "$d" "$n-clicked"
+    from=$(wc -l < "$flog")
+    "$gesture" key escape hid || missed_click "run 2l: Esc was not sent ($n)"
+    sleep 2
+    tail -n +$((from + 1)) "$flog" | grep '^keydown ' > "$d/$n-keys.txt" || true
+    meet_keep "$d" "$n-after"
+    # Closed again, as it was, for the next time. Open it is larger and elsewhere, so by a new list:
+    # by the old one the click missed it, and the next opened nothing (run 52349448283).
+    if meet_sign_up && read -r _ x y w h <<< "$(meet_sign_row)"; then "$gesture" click $((x + w / 2)) $((y + 8)); fi
+    until_n 5 meet_sign_closed || missed_click "run 2l: the sign did not close ($n)"
+  }
+  if id=$(meet_begin) && [ -n "$id" ]; then
+    front
+    rw list > "$work/windows.tsv" 2> /dev/null
+    there=0
+    bubble_centre "$work/windows.tsv" "$pid" > /dev/null || there=$?
+    if [ -s "$work/windows.tsv" ] && [ "$there" = 1 ]; then echo hidden > "$d/hyper"; fi
+    task_db "SELECT started_ms FROM meeting" > "$d/started-ms"
+    sign_seen window
+    front
+    from=$(wc -l < "$flog")
+    fx "fullscreen on"
+    # shellcheck disable=SC2329 # called through until_n
+    fixture_fills() { tail -n +$((from + 1)) "$flog" | grep -x fullscreen > "$d/fullscreen.txt"; }
+    until_n 10 fixture_fills || say "#   run 2l: the fixture is not in full screen after 10 s"
+    sleep 2
+    fx "focus text"
+    sign_seen full
+    from=$(wc -l < "$flog")
+    fx "fullscreen off"
+    # shellcheck disable=SC2329 # called through until_n
+    fixture_back() { grep -qx windowed <<< "$(tail -n +$((from + 1)) "$flog")"; }
+    until_n 10 fixture_back || say "#   run 2l: the fixture is still in full screen 10 s later"
+    sleep 2
+    invoke meet_sign_end meetings_stop "{\"id\":\"$id\",\"asks\":false}"
+    until_n 10 meet_closed || say "#   run 2l: Stop did not close the meeting"
+    meet_keep "$d" end
+    if until_n 5 meet_sign_gone; then echo yes > "$d/sign-gone"; fi
+    if until_n 5 meet_icon_as icon-before; then echo yes > "$d/icon-gone"; fi
+  else
+    say "#   run 2l: no meeting began: $(rig_get /rig/meeting)"
+  fi
+else
+  say "#   run 2l: no accessibility reader, or the rig build's driver did not answer in 60 s"
+fi
+stop
+say_unseen 2l "$meet_dir/sign/logs/warnings.log" "$meet_dir/sign/started-ms"
+report_check recording_sign_is_always_there recording_sign_verdict "$meet_dir/sign"
+unset RIG_GESTURE
+data_dir=""
+
 # --- Run 2k: the question card and real keys (spec 507 slice 7, AC-33, AC-34, AC-75) -------------
 
 # A start of its own: Gmail's stand-in with one mail, the stand-in for Claude Code, the fixture in
@@ -2277,7 +2881,7 @@ report_check undo_key_after_a_dictation_goes_to_the_app undo_after_dictation_ver
 ask_keys="$work/ask-keys"
 data_dir="$work/ask-keys/data"
 mkdir -p "$ask_keys" "$work/deep"
-deep_folders "$work/deep" "$(dirname "$binary")" || echo "no stand-in for Claude Code beside the app" > "$ask_keys/why.txt"
+deep_set_up "$work/deep" "$(dirname "$binary")" || echo "no stand-in for Claude Code beside the app" > "$ask_keys/why.txt"
 if HYPERME_NO_WALKTHROUGH=1 start_app ask-keys "data_dir = \"$data_dir\"
 logs_dir = \"$work/ask-keys/logs\"
 [speech]
@@ -2328,8 +2932,8 @@ features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
     : > "$d/ran"
     deep_clear
   }
-  if ! deep_on || ! deep_checked; then
-    echo "the deep task could not be set up: $(tail -3 "$work/deep/contract.txt" 2> /dev/null)" > "$ask_keys/why.txt"
+  if ! deep_on; then
+    echo "the deep task could not be set up: no [deep_runs] in the config" > "$ask_keys/why.txt"
   else
     front
     ask_at start
@@ -2377,6 +2981,9 @@ features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
     esc_check deep_draft_esc_after_another_card_leaves_the_run
     esc_check deep_ask_esc_key_answers_only_the_ask
     esc_check deep_ask_during_a_dictation_leaves_its_esc
+    # Spec 507-check-it, on the same Claude Code.
+    esc_check deep_folder_panel
+    esc_check dictation_during_a_check
   fi
   stop
 else
@@ -2390,6 +2997,8 @@ report_check deep_draft_esc_after_a_dictation_leaves_the_run real_esc_verdict "$
 report_check deep_draft_esc_after_another_card_leaves_the_run real_esc_verdict "$ask_keys/deep_draft_esc_after_another_card_leaves_the_run"
 report_check deep_ask_esc_key_answers_only_the_ask real_esc_verdict "$ask_keys/deep_ask_esc_key_answers_only_the_ask"
 report_check deep_ask_during_a_dictation_leaves_its_esc real_esc_verdict "$ask_keys/deep_ask_during_a_dictation_leaves_its_esc"
+report_check deep_folder_panel deep_live_verdict "$ask_keys/deep_folder_panel"
+report_check dictation_during_a_check deep_dictation_verdict "$ask_keys/dictation_during_a_check"
 
 # --- Run 2g: how soon the panel shows (spec 1049 AC-13, R-18) -------------------------------------
 
@@ -2670,6 +3279,346 @@ report_check panel_fades_out fade_verdict "$panel6/fade"
 report_check panel_follows_reset_position reset_verdict "$panel6/reset"
 report_check panel_idle_waits_for_the_pointer idle_pointer_verdict "$panel6/idle" $((PANEL6_IDLE_S * 1000))
 
+# --- Run 2i: the black dictation pill (spec 1364) -------------------------------------------------
+
+# Two starts, the second with Reduce motion on, for AC-5. The dictation key is a real one (Fn, HID):
+# held, or pressed twice for hands-free. The fixture's text field lies under Hyper and his pill, so a
+# press that came through would show in its log and move its caret. Each step keeps what its verdict
+# reads in a folder under look/black-pill, which the workflow keeps on both tries, with a picture of
+# the pill (pill.png). The app says its look at start and each verdict asserts that one (section 8):
+#   held/      AC-2     one held dictation, and Hyper's own window during it and after
+#   buttons/   AC-3     hands-free twice: a click between the buttons, then ✓ (finish) or ✕ (cancel)
+#   second/    AC-5     full/ and reduced/: two quick clicks on ✓ and on ✕, and one a second later
+#   beside/    AC-8     Hyper at the right edge, the panel open, the cursor in its box: a dictation
+#                       whose pill is clicked (click), then one into the box (box)
+#   dragged/   AC-9     the key held while Hyper is being dragged
+#   focus/     AC-11    a click on the held pill's outer part, and hands-free
+#   space/     AC-15    the fixture in full screen, which it leaves during the dictation
+pills="$work/look/black-pill"
+look=""
+pill_pid=""
+pill_said="remind me to water the plants on friday"
+holding=""
+# speak <ms> [times]: the dictation key held that long, in the background (wait "$holding").
+speak() {
+  "$gesture" hold fn "$1" hid "${2:-1}" >> "$pills/hold.txt" 2>&1 &
+  holding=$!
+}
+# pill_on <list>, pill_free <list>, pill_off <list>: the list now; the pill is on screen, is 140 pt
+# wide, is gone.
+# shellcheck disable=SC2329 # called through until_n
+pill_on() { rw list > "$1" 2> /dev/null; dictation_window "$1" "$pid" > /dev/null; }
+# shellcheck disable=SC2329 # called through until_n
+pill_free() { pill_on "$1" && [ "$(frame_of "$1" "$pid" "Dictation pill" | cut -d' ' -f3)" = 140 ]; }
+# shellcheck disable=SC2329 # called through until_n
+pill_off() { rw list > "$1" 2> /dev/null; pill_gone "$1" "$pid"; }
+# hands_free <list>: a hands-free dictation, its pill in that list; ended by Escape without one.
+hands_free() {
+  speak 80 2
+  wait "$holding"
+  until_n 3 pill_free "$1" && return
+  "$gesture" key escape hid
+  return 1
+}
+# pill_ended <list>: the pill gone, in that list; one that stays is ended by Escape.
+pill_ended() {
+  until_n 5 pill_off "$1" && return
+  "$gesture" key escape hid
+  until_n 5 pill_off "$work/windows.tsv" || say "#   run 2i: the pill still on screen after Escape"
+}
+# shellcheck disable=SC2329 # called through until_n
+done_over() { [ "$(done_count)" -gt "${1:-0}" ] 2> /dev/null; }
+# shellcheck disable=SC2329 # called through until_n
+field_says() { fx "value $1/value.txt"; sleep 0.3; [ "$(cat "$1/value.txt" 2> /dev/null)" = "$cleaned" ]; }
+# presses_since <line of the fixture's log>
+presses_since() { tail -n +$(($1 + 1)) "$flog" | grep '^mousedown ' || true; }
+# hyper_colours <folder> <held|after>: how many colours Hyper's own window shows now, above and below
+# the pill's rows: macOS's picture of a window has its children in it, and the pill is one.
+hyper_colours() {
+  local n rows
+  # shellcheck disable=SC2086 # three numbers
+  n=$(bubble_window "$1/$2.tsv" "$pid") && rows=$(rows_beside_pill "$1/held.tsv" "$pid") \
+    && screencapture -x -o -l "$n" "$1/hyper-$2.png" 2> /dev/null \
+    && rw colours "$1/hyper-$2.png" beside $rows > "$1/hyper-$2.txt" 2> /dev/null
+}
+# pill_picture <list> <folder>: the screen around Hyper, for the design pass.
+pill_picture() {
+  local at
+  at=$(bubble_centre "$1" "$pid") || return 0
+  screencapture -x -R "$((${at%% *} - 90)),$((${at#* } - 70)),180,140" "$2/pill.png" 2> /dev/null || true
+}
+# field_under_hyper: the fixture in front, its text field under Hyper where he rests.
+field_under_hyper() {
+  if ! until_n 5 hyper_rests; then say "#   run 2i: Hyper not at rest"; return 1; fi
+  hyper_at=$rest
+  fx "home"
+  sleep 0.3
+  front
+  fx "under $hyper_at"
+  sleep 0.5
+}
+# second_clicks <full|reduced>: AC-5's two buttons with that motion.
+second_clicks() {
+  local d step at from
+  mkdir -p "$pills/second/$1"/{finish,cancel}
+  rw motion > "$pills/second/$1/motion.txt" 2> /dev/null
+  for step in finish cancel; do
+    d="$pills/second/$1/$step"
+    # ✓ first: its words are the text whose caret ✕ must leave alone.
+    if [ "$step" = finish ]; then fx "clear"; else fx "select 3 2"; fi
+    fixture_state "$d" before
+    if hands_free "$d/free.tsv" && at=$(pill_point "$d/free.tsv" "$pid" "$step"); then
+      from=$(wc -l < "$flog")
+      # shellcheck disable=SC2086 # the button's "x y"
+      "$gesture" twice $at "$PILL_GAP_MS" > "$d/gap.txt" || true
+      if [ "$step" = finish ]; then until_n 30 field_says "$d" || say "#   run 2i: the words of ✓ not in the fixture's field"; fi
+      fixture_state "$d" after
+      presses_since "$from" > "$d/presses.txt"
+      from=$(wc -l < "$flog")
+      # shellcheck disable=SC2086 # the button's "x y"
+      "$gesture" click $at
+      sleep 0.5
+      presses_since "$from" > "$d/later.txt"
+    fi
+    pill_ended "$work/windows.tsv"
+  done
+}
+mkdir -p "$pills"
+display_wide=$(rw screens 2> /dev/null | sed -nE '1s/.*,([0-9]+)x[0-9]+$/\1/p')
+data_dir="$work/black-pill/data"
+pill_scenario="data_dir = \"$data_dir\"
+logs_dir = \"$work/black-pill/logs\"
+[speech]
+transcript = \"$pill_said\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\""
+motion_was=$(rw motion 2> /dev/null) || motion_was=full
+ask_motion full
+if HYPERME_NO_WALKTHROUGH=1 start_app black-pill "$pill_scenario" && until_n 30 bubble_up; then
+  look=$(dictation_look "$work/app-black-pill.out")
+  pill_pid=$pid
+  sleep "$SETTLED_S" # #1221
+  # A card of the start would make the pill 96 pt (R-7).
+  clear_pill
+  mkdir -p "$pills"/{held,buttons/finish,buttons/cancel,beside/box,beside/click,dragged,focus,space} "$work/panel"
+
+  # AC-2.
+  d="$pills/held"
+  front
+  rw list > "$d/before.tsv" 2> /dev/null
+  was=$(done_count)
+  speak 4000
+  if until_n 2 pill_on "$d/held.tsv"; then
+    # The fade is over.
+    sleep 0.5
+    rw list > "$d/held.tsv" 2> /dev/null
+    hyper_colours "$d" held
+    pill_picture "$d/held.tsv" "$d"
+  fi
+  wait "$holding"
+  until_n 30 done_over "$was" || say "#   run 2i: the held dictation not done in 30 s"
+  pill_ended "$d/after.tsv"
+  sleep 1
+  hyper_colours "$d" after
+
+  # AC-3.
+  if field_under_hyper; then
+    for step in finish cancel; do
+      d="$pills/buttons/$step"
+      fx "clear"
+      sleep 0.5
+      was=$(done_count)
+      from=$(wc -l < "$flog")
+      if hands_free "$d/free.tsv"; then
+        pill_picture "$d/free.tsv" "$d"
+        # shellcheck disable=SC2046 # two numbers
+        "$gesture" click $(pill_point "$d/free.tsv" "$pid" middle)
+        sleep 1
+        rw list > "$d/middle.tsv" 2> /dev/null
+        if at=$(pill_point "$d/middle.tsv" "$pid" "$step"); then
+          # shellcheck disable=SC2086 # the button's "x y"
+          "$gesture" click $at
+          echo yes > "$d/clicked"
+        fi
+        if [ "$step" = finish ]; then until_n 30 field_says "$d" || true; fi
+        # Time for a second paste, or for ✕'s words, to land.
+        sleep 4
+      fi
+      pill_ended "$d/after.tsv"
+      presses_since "$from" > "$d/presses.txt"
+      fx "value $d/value.txt"
+      sleep 0.5
+      now=$(done_count)
+      if is_count "$was" && is_count "$now"; then echo $((now - was)) > "$d/done.txt"; fi
+    done
+
+    # AC-5, as macOS is.
+    second_clicks full
+
+    # AC-11.
+    d="$pills/focus"
+    fx "select 3 2"
+    fixture_state "$d" before
+    was=$(done_count)
+    from=$(wc -l < "$flog")
+    speak 9000
+    if until_n 2 pill_on "$d/held.tsv"; then
+      fixture_state "$d" held
+      if at=$(pill_point "$d/held.tsv" "$pid" outer); then
+        # shellcheck disable=SC2086 # the point's "x y"
+        "$gesture" click $at
+        echo yes > "$d/clicked"
+      fi
+      fixture_state "$d" clicked
+      rw list > "$d/clicked.tsv" 2> /dev/null
+    fi
+    wait "$holding"
+    until_n 30 done_over "$was" || say "#   run 2i: the clicked dictation not done in 30 s"
+    # Its words land and move the caret; from there again, hands-free.
+    sleep 2
+    fx "select 5 0"
+    fixture_state "$d" rest
+    if hands_free "$d/free.tsv"; then
+      fixture_state "$d" free
+      # shellcheck disable=SC2046 # two numbers
+      "$gesture" click $(pill_point "$d/free.tsv" "$pid" cancel)
+    fi
+    pill_ended "$work/windows.tsv"
+    presses_since "$from" > "$d/presses.txt"
+  fi
+  fx "home"
+  sleep 0.5
+
+  # AC-9: along the bottom, so the pill's place on Hyper is the same at both ends.
+  d="$pills/dragged"
+  front
+  if until_n 5 hyper_rests; then
+    hyper_at=$rest
+    was=$(done_count)
+    rw frames "$pid" 7 "$d/frames.tsv" "Dictation pill" > "$d/sampler.txt" 2>&1 &
+    sampler=$!
+    (
+      sleep 1.5
+      "$gesture" hold fn 2500 hid &
+      sleep 1.5
+      rw list > "$d/during.tsv" 2> /dev/null
+      wait
+    ) > "$d/hold.txt" 2>&1 &
+    holding=$!
+    # shellcheck disable=SC2086 # Hyper's "x y"
+    "$gesture" drag $hyper_at $((${hyper_at%% *} - 200)) "${hyper_at#* }" 4 > "$d/drag.txt" 2>&1 || true
+    wait "$holding" "$sampler"
+    until_n 30 done_over "$was" || say "#   run 2i: the dragged dictation not done in 30 s"
+  fi
+  pill_ended "$work/windows.tsv"
+  invoke reset bubble_reset_position '{}'
+  answer reset > /dev/null
+  sleep 2
+
+  # AC-15. Entering and leaving full screen each change the Space.
+  d="$pills/space"
+  front
+  # shellcheck disable=SC2329 # called through until_n
+  fixture_is() { [ "$(grep -xE 'fullscreen|windowed' "$flog" | tail -1)" = "$1" ]; }
+  was=$(done_count)
+  fx "fullscreen on"
+  if until_n 10 fixture_is fullscreen; then
+    sleep 1
+    speak 12000
+    if until_n 2 pill_on "$d/full.tsv"; then
+      sleep 0.5
+      rw list > "$d/full.tsv" 2> /dev/null
+      pill_picture "$d/full.tsv" "$d"
+    fi
+    fx "fullscreen off"
+    until_n 6 fixture_is windowed || say "#   run 2i: the fixture did not leave full screen in 6 s"
+    sleep 0.5
+    rw list > "$d/space.tsv" 2> /dev/null
+    wait "$holding"
+    until_n 30 done_over "$was" || say "#   run 2i: the full-screen dictation not done in 30 s"
+  else
+    say "#   run 2i: the fixture did not fill the screen in 10 s"
+    # One asked for while it still changes can be lost.
+    fx "fullscreen off"
+    until_n 6 fixture_is windowed || { fx "fullscreen off"; until_n 6 fixture_is windowed || true; }
+  fi
+  pill_ended "$work/windows.tsv"
+
+  # AC-8.
+  d="$pills/beside"
+  if [ -n "${RIG_READER:-}" ] && until_n 5 hyper_rests; then
+    # shellcheck disable=SC2086 # Hyper's "x y"
+    "$gesture" drag $rest 960 330 2 > "$d/drag.txt" 2>&1 || true
+    front
+    fx "clear"
+    click_hyper "run 2i"
+    if until_n 10 panel_read && at=$(panel_point "$work/panel/tree.jsonl" ask); then
+      # shellcheck disable=SC2086 # the box's "x y"
+      "$gesture" click $at
+      sleep 1
+      printf 'before the pill' | pbcopy
+      was=$(done_count)
+      speak 6000
+      if until_n 2 pill_on "$d/click/held.tsv" && at=$(pill_point "$d/click/held.tsv" "$pid" middle); then
+        # shellcheck disable=SC2086 # the pill's "x y"
+        "$gesture" click $at
+        sleep 1
+      fi
+      rw list > "$d/click/clicked.tsv" 2> /dev/null
+      wait "$holding"
+      until_n 30 done_over "$was" || say "#   run 2i: the dictation whose pill was clicked not done in 30 s"
+      sleep 2
+      pbpaste > "$d/click/clip.txt" 2> /dev/null
+      fx "value $d/click/value.txt"
+      if panel_gone; then click_hyper "run 2i"; fi
+      if until_n 10 panel_read; then box_value "$work/panel/tree.jsonl" > "$d/click/said.txt"; fi
+    fi
+    # The box is empty again, so the words of the next one are all it holds.
+    if at=$(panel_point "$work/panel/tree.jsonl" ask); then
+      # shellcheck disable=SC2086 # the box's "x y"
+      "$gesture" click $at
+      sleep 1
+      if panel_read && box_has_cursor "$work/panel/tree.jsonl"; then rw list > "$d/box/before.tsv" 2> /dev/null; fi
+      was=$(done_count)
+      speak 3000
+      if until_n 2 pill_on "$d/box/held.tsv"; then pill_picture "$d/box/held.tsv" "$d/box"; fi
+      wait "$holding"
+      until_n 30 done_over "$was" || say "#   run 2i: the dictation into the box not done in 30 s"
+      sleep 1
+      if panel_read; then box_value "$work/panel/tree.jsonl" > "$d/box/said.txt"; fi
+      fx "value $d/box/value.txt"
+      sleep 0.5
+    fi
+  fi
+else
+  say "#   run 2i: the rig build's driver did not answer in 60 s, or no Hyper on screen 30 s later"
+fi
+stop
+# AC-5 again with Reduce motion on, which the app reads as it starts; the exit trap puts it back too.
+# Hyper from his own place again: AC-8 left him at the right edge, where the pill slides over him.
+rm -f "$data_dir/bubble-place.json"
+ask_motion reduced
+if HYPERME_NO_WALKTHROUGH=1 start_app black-pill-reduced "$pill_scenario" && until_n 30 bubble_up; then
+  sleep "$SETTLED_S" # #1221
+  clear_pill
+  if field_under_hyper; then second_clicks reduced; fi
+  fx "home"
+else
+  say "#   run 2i: with Reduce motion, the rig build's driver did not answer in 60 s, or no Hyper on screen 30 s later"
+fi
+stop
+# Run 3 measures idle and the soak with a Hyper that moves, as most people have it.
+ask_motion full
+data_dir=""
+report_check black_pill_held black_pill_verdict held "$look" "$pill_pid" "$pills/held"
+report_check black_pill_buttons black_pill_verdict buttons "$look" "$pill_pid" "$pills/buttons" "$cleaned"
+report_check black_pill_second_click black_pill_verdict second_click "$look" "$pill_pid" "$pills/second"
+report_check black_pill_beside_panel black_pill_verdict beside_panel "$look" "$pill_pid" "$pills/beside" "$cleaned"
+report_check black_pill_dragged black_pill_verdict dragged "$look" "$pill_pid" "$pills/dragged"
+report_check black_pill_keeps_focus black_pill_verdict keeps_focus "$look" "$pill_pid" "$pills/focus"
+report_check black_pill_full_screen black_pill_verdict full_screen "$look" "$pill_pid" "$pills/space" "$display_wide"
+
 # --- Run 2c: the command key opens the Commands host (spec 1037, R-9) ---------------------------
 
 # Automatic with a scored Commands model on a host of its own (automatic_config, the scored
@@ -2873,7 +3822,7 @@ $soak_keys"; then
     say "#   run 3: the rig build's driver did not answer in 60 s"
   fi
   data_dir=""
-else
+elif check_wanted soak; then
   say "#   the retry leaves out the soak, idle and the budget report (design 9)"
 fi
 if [ "$soak" = 1 ]; then
@@ -2883,5 +3832,18 @@ if [ "$soak" = 1 ]; then
 else
   for t in $RETRY_LEAVES_OUT; do report_left_out "$t"; done
 fi
+
+# --- Run 4: meetings with macOS's own streams (#1630) -----------------------------------------------
+
+# Last: it takes the sound devices for itself.
+meetings_with_real_streams
+report_check nothing_recorded_before_yes nothing_before_yes_verdict "$work/real-streams"
+report_check each_side_in_its_own_file own_file_verdict "$work/real-streams"
+report_check dictation_inside_a_meeting dictation_inside_verdict "$work/real-streams"
+report_check stops_after_hang_up after_hang_up_verdict "$work/real-streams"
+report_check killed_while_recording killed_recording_verdict "$work/real-streams"
+# The last of all: it holds the Mac's sound service.
+meeting_gets_its_sound_back
+report_check lost_sound_comes_back lost_sound_verdict "$work/real-freeze"
 fx quit
 finish

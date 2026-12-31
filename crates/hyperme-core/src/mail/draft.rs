@@ -1128,7 +1128,7 @@ impl PrepareError {
                 ErrorKind::Network => "model_network",
                 ErrorKind::Busy => "model_busy",
                 ErrorKind::Limited => "model_limited",
-                ErrorKind::Device | ErrorKind::Other => "model",
+                ErrorKind::TooLong | ErrorKind::Device | ErrorKind::Other => "model",
             },
         }
     }

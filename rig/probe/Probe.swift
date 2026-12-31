@@ -6,6 +6,7 @@
 //   probe post FIXTURE_LOG          click the fixture's button and field, type "rig42"
 //   probe ax FIXTURE_LOG            read the fixture's focused field through Accessibility
 //   probe tap                       create the event tap the hotkey creates; post keys; count
+//   probe microphone                what macOS says of the microphone; asks for nothing, opens nothing
 //   probe prompt [BUTTON]           what macOS's own question says about opening a program; press BUTTON
 //   probe capture FIXTURE_LOG DIR   capture the fixture's window as check-corners.swift does
 //
@@ -147,6 +148,11 @@ case "trust":
         "metal_device": MTLCreateSystemDefaultDevice()?.name ?? "",
     ])
 
+case "microphone":
+    emit(["command": "microphone",
+          // 0 not determined, 1 restricted, 2 denied, 3 authorized.
+          "microphone_status": AVCaptureDevice.authorizationStatus(for: .audio).rawValue])
+
 case "post":
     guard args.count == 2, let fixture = ready(args[1]) else { emit(["command": "post", "error": "no ready line"]) }
     NSRunningApplication(processIdentifier: fixture.pid)?.activate()
@@ -261,6 +267,6 @@ case "capture":
           "full_image": full != nil, "full_pixel": fullRGB, "full_red": !fullRGB.isEmpty && isRed(fullRGB)])
 
 default:
-    FileHandle.standardError.write("usage: probe trust|post|ax|tap|capture … [--out FILE]\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: probe trust|microphone|post|ax|tap|capture … [--out FILE]\n".data(using: .utf8)!)
     exit(64)
 }

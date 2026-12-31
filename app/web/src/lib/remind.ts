@@ -5,8 +5,18 @@ import { onTopSheet } from './ui';
 
 const PUTS_OFF: TaskAction[] = ['remind', 'remind_words', 'remind_day', 'bring_back'];
 
-/** The to-dos put off or brought back here, the last one last. It outlives a page's redraw. */
-const moved: number[] = [];
+/**
+ * What ⌘Z takes back here, the last one last: the to-dos put off or brought back, and for an item of a
+ * meeting that was removed what puts it back. It outlives a page's redraw.
+ */
+const moved: (number | (() => void))[] = [];
+
+export const undoesWith = (putBack: () => void) => moved.push(putBack);
+/** It was put back, or never will be. */
+export const undoneBy = (putBack: () => void) => {
+  const i = moved.lastIndexOf(putBack);
+  if (i >= 0) moved.splice(i, 1);
+};
 
 /** Why an undo can never work now (`CHANGED_SINCE` in `tasks/put_off.rs`). */
 const CHANGED_SINCE = 'Changed since, so it stays as it is now';
@@ -25,13 +35,14 @@ export async function rowAct(id: number, action: TaskAction, value: string | nul
 /** Whether the row's own field says why `action` was refused, so the page does not (R-21). */
 export const saysWhy = (action: TaskAction) => action === 'remind_words' || action === 'remind_day';
 
-/** ⌘Z on a page, not in a field or under a sheet: the to-do to put back as it was, if any. */
+/** ⌘Z on a page, not in a field or under a sheet: the to-do to put back as it was, if it is one. */
 export function toPutBack(e: KeyboardEvent): number | undefined {
   if (!e.metaKey || e.altKey || e.ctrlKey || e.shiftKey || e.key.toLowerCase() !== 'z') return;
   if (e.repeat || typing(e.target) || !onTopSheet(undefined)) return;
-  const id = moved.pop();
-  if (id !== undefined) e.preventDefault();
-  return id;
+  const last = moved.pop();
+  if (last !== undefined) e.preventDefault();
+  if (typeof last !== 'function') return last;
+  last();
 }
 
 /** A field that takes typing. A radio does not: the page's letters still work on it. */

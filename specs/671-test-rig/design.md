@@ -801,7 +801,7 @@ said yes.
   2%): the job is there to catch a leak or a busy loop. It does not hold the budget; that stays
   with layer 7 and the M runs.
 - **Approved captures** for the native look are made on the runner by the "approve images" job.
-- **One retry** of the whole job on failure, with both results kept. A check that passes only on
+- **One retry** (of each part since 9.3) of the whole job on failure, with both results kept. A check that passes only on
   the retry is listed in the tracking issue as unreliable; twice in seven days puts it in
   `rig/quarantine.txt` with a name and an end date (R-10).
 - **Red:** the workflow opens or updates one issue labelled `harness`, titled "Nightly rig is
@@ -933,6 +933,33 @@ poll with a deadline (`until_n`):
 | 30 s, 60 s | idle | settle, then the processor sample |
 | 60 ms, 300 ms | `Gesture.swift` | between a click's events; after the move before a click |
 | up to 2 s | `Gesture.swift` | after a press or a release, until the button reads that way (#1221) |
+
+### 9.3 In two parts (30 December 2026)
+
+The whole list once took 88 minutes at the first try (run 52693767707, the meetings' checks last), and its
+retry 56, so a red night no longer fitted the job's 150 minutes. The limit stays; the list is in two parts, each
+a job of `live.yml` on a Mac of its own, with its own retry.
+
+| Part | What it runs | First try | Retry | Lock |
+| --- | --- | --- | --- | --- |
+| `desk` | every check but the long part's | about 39 min | about 39 min | none |
+| `long` | `panel_open_ms`, the soak, idle, budgets, the six meetings with real streams | about 54 min | about 23 min | about 3 min |
+
+The minutes are estimates from that run's files, with run 1, which both parts make; the builds take about 7 more.
+
+- **Which check is whose** is the heading it stands under in `rig/live-checks.txt` (`== part <name>`);
+  `live_part_of_start` says which part makes a start of the app. `scripts/test-rig-live-parts.sh` holds that every
+  check is in exactly one part that `live.yml` starts, and that a section of `rig-live.sh` is of one part.
+- **Limits of their own** for the first try (70 min), the retry (50) and the lock (10): 130 together, so none
+  takes the time of what comes after it. The lock is the last of `long`.
+- **Crash files.** The soak counts those of its own job. `desk` counts its own, and one is a red line
+  (`crash_files`) that no retry takes away.
+- **One word, one report.** Each part is judged by `scripts/rig-live-verdict.sh`. A last job on Linux makes the
+  night's word, the tracking issue's words and the ledger's report from both, under the names they had. It is red
+  when a part is red, gave no word, or when a check was not reported once by the two together.
+- **By hand, no retry makes a red one pass.** On a run that a person starts, a check red (or not measured, or not
+  reported) at the first try and ok on the retry is `not ok` in the report, is named, and its job is red. A night keeps
+  R-10's "unreliable". A quarantined check is left as R-10 has it.
 
 ## 10. The ledger and the owner's steps (slice 3)
 

@@ -49,7 +49,7 @@ the gates check them.
 
 ## Current phase
 
-0.3.5 is the last release (25 December 2026). What is in hand, what each version brought and what
+0.4.0 is the last release (31 December 2026), and 0.5 is in hand. What is in hand, what each version brought and what
 comes next are in `docs/RELEASES.md`; the coordinator keeps it true. The owner's feedback list was
 started by him on 17 December 2026 and goes out in the 0.3.x versions.
 
@@ -99,24 +99,27 @@ passed. When a gate passes, record the evidence in `docs/results/`.
   was read in one connected service may be searched for in another, shown as it happens; never copied passages, addresses, phone
   numbers or keys, and never in a connector the user added themselves (owner, 24 December 2026, spec 922; 0.5, off by default).
 - The versions are dictation (0.1), voice commands and the to-do list (0.2), email (0.3), meetings
-  (0.4), agents (0.5) and the personal knowledge base (0.6), all before 1.0 (owner, 27 November,
-  21 and 22 December 2026). The knowledge base holds memory ("Hyper, remember …"), facts, people,
-  companies and contexts in a folder of Markdown files on the user's Mac. Facts arrive without
-  approval from meetings HyperMe transcribed (behind a switch), what the user tells Hyper, Chat and
-  agent sessions; work mail and calendar go through an accept card; a new person or company, or a
-  merge, waits for a yes (owner, 22 December 2026, `docs/VISION.md` V-8, V-9; this replaces
-  "memory after 1.0" and "nothing learned without approval"). See `docs/RELEASES.md` and
-  `docs/PRD.md` section 7.5.
-- 0.5 is agents (owner, 21 December 2026, by button), before 1.0, which now means 0.1 to 0.6 stable (owner, 22 December 2026): Hyper's own agent ("Hyper, do something" when no fixed command fits, on the small in-process
-  loop above, no framework) and full delegation of a task, coding work included, to the user's own
-  Claude Code or Codex. Its gate is to be specified. See `docs/RELEASES.md`.
+  (0.4), agents (0.5) and the personal knowledge base (0.6), all before 1.0 (owner, 27 November, 21
+  and 22 December 2026). The core of the knowledge base opens 0.5 (owner, 28 December 2026). The
+  knowledge base holds memory ("Hyper, remember …"), facts, people, companies and contexts in a
+  folder of Markdown files on the user's Mac. Facts arrive without approval from meetings HyperMe
+  transcribed (behind a switch), what the user tells Hyper, Chat and agent sessions; work mail and
+  calendar go through an accept card; a new person or company, or a merge, waits for a yes (owner,
+  22 December 2026, `docs/VISION.md` V-8, V-9; this replaces "memory after 1.0" and "nothing learned
+  without approval"). See `docs/RELEASES.md` and `docs/PRD.md` section 7.5.
+- 0.5 is agents (owner, 21 December 2026, by button), before 1.0, which now means 0.1 to 0.6 stable
+  (owner, 22 December 2026): Hyper's own agent ("Hyper, do something" when no fixed command fits, on
+  the small in-process loop above, no framework). Full delegation of a task, coding work included,
+  to the user's own Claude Code or Codex is in 0.5.2 (owner, 30 December 2026). Its gate is to be
+  specified. See `docs/RELEASES.md`.
 - Deep runs (owner, 2 December 2026; 0.4): a heavy task (a reply draft, a call summary, a Chat
   question) may be handed, when the user starts it, to the user's own Claude Code or Codex on their
   own login, in a project they chose. The material of that one task and the user's words may go to
   the agent; the agent may use every folder and tool of its own setup to look things up, read-only,
   and search and fetch the web (each search and page shown as it happens): no shell, secret files
-  refused, and every write it asks for is refused and shown as refused. The result comes back to
-  the task's own card and leaves the app only after Enter. No background, scheduled or batch runs.
+  refused, and every write it asks for is refused and shown as refused. The result comes back to the
+  task's own card and leaves the app only after Enter. No background, scheduled or batch runs. 0.4
+  does the reply draft only; call summaries and Chat questions come later (owner, 30 December 2026).
   See `docs/research/2026-12-02-deep-drafts.md`.
 - This project's own tickets live in GitHub Projects.
 - After dictation comes smart routing and actions; the first tracker connector is GitHub,
@@ -145,11 +148,12 @@ passed. When a gate passes, record the evidence in `docs/results/`.
   groups are labels, not folders (amends the line above); a spoken name links on a clear match
   and asks on a tie; no person or company is created or merged without a yes (facts about them may arrive by themselves, V-9); no Contacts access
   at first. See `docs/research/2026-11-29-entities-and-graph.md`, section 9.1.
-- Paid accounts (owner, 27 November 2026): no sign-in replaces the speech key. "Continue with ChatGPT"
-  is the only plan sign-in; there is no Claude sign-in, so Claude subscribers use an Anthropic key, paid
-  by their plan's monthly API credits on Max, Ultra and Team. Launching a Claude Code or Codex task by
-  voice uses their own command line on the user's login, never an embedded interface; deep runs
-  bring a read-only result back in 0.4 (below), and full delegation, coding hand-offs included, moved to 0.5 (owner, 21 December 2026). See
+- Paid accounts (owner, 27 November 2026): no sign-in replaces the speech key. "Continue with
+  ChatGPT" is the only plan sign-in; there is no Claude sign-in, so Claude subscribers use an
+  Anthropic key, paid by their plan's monthly API credits on Max, Ultra and Team. Launching a Claude
+  Code or Codex task by voice uses their own command line on the user's login, never an embedded
+  interface; deep runs bring a read-only result back in 0.4 (below), and full delegation, coding
+  hand-offs included, is in 0.5.2 (owner, 30 December 2026). See
   `docs/research/2026-11-27-paid-accounts-and-agent-sessions.md`.
 - HyperMe stays standalone (owner, 27 November 2026): it is the one that learns and grows
   (facts, notes, memory, contexts), and other tools may read that memory through its MCP server.
@@ -289,11 +293,11 @@ screen. And without exception:
 - Tests never call a paid API or need a key: use local fakes and test servers.
 - CI (`.github/workflows/`) runs fmt, clippy, tests, a full-history secret scan and the licence
   and advisory policy in `deny.toml`. A red check is fixed, never skipped or allowlisted to pass.
-- Never merge a pull request while any check on its head is red, CI or local. Merge only when `CI gate`
-  itself is `pass`: a check that was skipped or did not run is not a pass (owner, 31 December 2026). Wait for every
-  check, or fix the red one first. PR 268 merged with its Linux check red and broke master's
-  Linux build. GitHub does not enforce this, so a lapse in CI billing cannot block merges
-  (owner, 28 November 2026).
+- Never merge a pull request while any check on its head is red, CI or local. Merge only when `CI
+  gate` itself is `pass`: a check that was skipped or did not run is not a pass (owner, 31 December
+  2026). Wait for every check, or fix the red one first. PR 268 merged with its Linux check red and
+  broke master's Linux build. GitHub does not enforce this, so a lapse in CI billing cannot block
+  merges (owner, 28 November 2026).
 - Keep platform code behind a trait or a `cfg(target_os)` module, so Linux and Windows can follow
   macOS without touching the core.
 

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Tests scripts/check-key-entry.sh (issue 1277) on throwaway checkouts: it reads files only, and
 # neither it nor this test runs the security tool. The commands under test keep their variables:
-# nothing here expands them. Only flowbench's two key recipes are run, at the end, with invented
+# nothing here expands them. Only flowbench's four key recipes are run, at the end, with invented
 # keys, none of the caller's environment, and stand-ins for flowbench and the security tool.
 # shellcheck disable=SC2016
 set -eu
@@ -131,15 +131,19 @@ for recipe in "$work"/recipe*.sh; do
   if bash -n "$recipe"; then echo "ok - flowbench recipe $asked is a whole command"; else failed=1; fi
   # Each invented key is pasted with a line break of its own and then Enter: an empty answer must
   # not move a key to the next name. What came back is never printed.
+  # Two recipes ask for Groq's key alone, and one of them goes to another worktree first: here, nowhere.
+  want="got invented-1 invented-2 unset"
+  grep -q OPENAI_API_KEY "$recipe" || want="got invented-1  unset"
+  sed 's#^cd [^ ]*voice-before/spikes/flowbench #cd . #' "$recipe" >"$recipe.here"
   got=$(cd "$work" && printf 'invented-1\n\ninvented-2\n\n-\n' |
-    env -i PATH="$work/stand-ins:$PATH" bash "$recipe" 2>/dev/null | grep '^got') || got=
-  if [ "$got" = "got invented-1 invented-2 unset" ]; then
+    env -i PATH="$work/stand-ins:$PATH" bash "$recipe.here" 2>/dev/null | grep '^got') || got=
+  if [ "$got" = "$want" ]; then
     echo "ok - flowbench recipe $asked keeps each key under its own name"
   else
     echo "not ok - flowbench recipe $asked: a key is missing or under another name"
     failed=1
   fi
 done
-[ "$asked" = 2 ] || { echo "not ok - $asked flowbench recipes ask for a key, not 2"; failed=1; }
+[ "$asked" = 4 ] || { echo "not ok - $asked flowbench recipes ask for a key, not 4"; failed=1; }
 
 exit "$failed"

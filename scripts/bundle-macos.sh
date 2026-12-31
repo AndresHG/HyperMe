@@ -259,7 +259,8 @@ $url_types  <key>HyperMeGitCommit</key><string>$commit</string>
   <!-- A menu-bar app: no Dock icon (spec R-22). -->
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>HyperMe listens while you hold the dictation key, and only then.</string>
+  <key>NSMicrophoneUsageDescription</key><string>HyperMe listens while you dictate, and in a meeting only after you say yes.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>HyperMe records the sound of a meeting only after you say yes, and that sound stays on this Mac.</string>
 </dict>
 </plist>
 PLIST

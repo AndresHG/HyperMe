@@ -115,8 +115,10 @@ async fn the_store_uses_wal_and_a_schema_version_and_survives_reopening() {
     // on mirrors (#389), 12 the Calendar's index on day and due date (#474), 13 GitHub mirrors
     // keyed by their link (#475), 14 who closed a task, its source or the user (#749, #703),
     // 15 mail threads hidden by the quick panel's Not now (spec 1049), 16 the alerts and 17 when
-    // a put-off task comes back (spec 1291).
-    assert_eq!(version, 18);
+    // a put-off task comes back (spec 1291), 18 what Google says of an event's reminders
+    // (spec 1291), 19 meetings (spec 1293), 20 the open question of Stop and delete (#1490),
+    // 21 the end of a pause of the alerts (spec 1291).
+    assert_eq!(version, 21);
 
     let store = SqliteTaskStore::open(&path).unwrap();
     let snapshot = store.snapshot(day(WED), 0, 0).await.unwrap();
@@ -862,6 +864,7 @@ async fn the_upgrade_marks_github_mirrors_already_stored() {
     db.execute_batch(
         "UPDATE task SET source_untrusted = 0;
          ALTER TABLE task DROP COLUMN remind_at; ALTER TABLE task DROP COLUMN remind_local; ALTER TABLE events DROP COLUMN popups; ALTER TABLE events DROP COLUMN response; ALTER TABLE events DROP COLUMN kind; ALTER TABLE task DROP COLUMN closed_by_source; ALTER TABLE task DROP COLUMN source_untrusted;
+         ALTER TABLE meeting DROP COLUMN asked_delete;
          PRAGMA user_version = 10;",
     )
     .unwrap();
@@ -1028,8 +1031,8 @@ async fn link_key_upgrade(from: u32) {
     if from == 11 {
         db.execute_batch("DROP INDEX task_day_due").unwrap();
     }
-    // Neither had who closed a task yet (#749).
-    db.execute_batch("ALTER TABLE task DROP COLUMN remind_at; ALTER TABLE task DROP COLUMN remind_local; ALTER TABLE events DROP COLUMN popups; ALTER TABLE events DROP COLUMN response; ALTER TABLE events DROP COLUMN kind; ALTER TABLE task DROP COLUMN closed_by_source")
+    // Neither had who closed a task yet (#749), nor the question of Stop and delete (#1490).
+    db.execute_batch("ALTER TABLE task DROP COLUMN remind_at; ALTER TABLE task DROP COLUMN remind_local; ALTER TABLE events DROP COLUMN popups; ALTER TABLE events DROP COLUMN response; ALTER TABLE events DROP COLUMN kind; ALTER TABLE task DROP COLUMN closed_by_source; ALTER TABLE meeting DROP COLUMN asked_delete;")
         .unwrap();
     db.execute_batch(&format!("PRAGMA user_version = {from}"))
         .unwrap();
@@ -1124,6 +1127,7 @@ async fn the_upgrade_adds_the_calendar_index_and_changes_no_row() {
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
         "DROP INDEX task_day_due; ALTER TABLE task DROP COLUMN remind_at; ALTER TABLE task DROP COLUMN remind_local; ALTER TABLE events DROP COLUMN popups; ALTER TABLE events DROP COLUMN response; ALTER TABLE events DROP COLUMN kind; ALTER TABLE task DROP COLUMN closed_by_source;
+         ALTER TABLE meeting DROP COLUMN asked_delete;
          PRAGMA user_version = 11;",
     )
     .unwrap();
@@ -1138,7 +1142,7 @@ async fn the_upgrade_adds_the_calendar_index_and_changes_no_row() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        18
+        21
     );
     // Migration 14 (#749) adds `closed_by_source` as 0, and 17 (spec 1291) the reminder's two
     // columns, last, as null: every other value is unchanged.
@@ -1527,7 +1531,8 @@ async fn alert_migration_raises_nothing_old() {
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
         "DROP TABLE alert; ALTER TABLE task DROP COLUMN remind_at;
-         ALTER TABLE task DROP COLUMN remind_local; ALTER TABLE events DROP COLUMN popups; ALTER TABLE events DROP COLUMN response; ALTER TABLE events DROP COLUMN kind; PRAGMA user_version = 15;",
+         ALTER TABLE task DROP COLUMN remind_local; ALTER TABLE events DROP COLUMN popups; ALTER TABLE events DROP COLUMN response; ALTER TABLE events DROP COLUMN kind;
+         ALTER TABLE meeting DROP COLUMN asked_delete; PRAGMA user_version = 15;",
     )
     .unwrap();
     drop(db);
@@ -1638,7 +1643,7 @@ fn events_of_the_version_before_only_join() {
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
         "ALTER TABLE events DROP COLUMN popups; ALTER TABLE events DROP COLUMN response;
-         ALTER TABLE events DROP COLUMN kind; PRAGMA user_version = 17;",
+         ALTER TABLE events DROP COLUMN kind; ALTER TABLE meeting DROP COLUMN asked_delete; PRAGMA user_version = 17;",
     )
     .unwrap();
     drop(db);
@@ -1818,6 +1823,58 @@ async fn an_answer_is_written_over_let_go() {
     assert_eq!(alerts_in(&path), [row(ahead, "answered")]);
 }
 
+/// AC-30 (R-62): a write plans by the rules of Settings, and an answer in the store follows them too.
+#[tokio::test]
+async fn a_write_plans_by_the_settings() {
+    use hyperme_core::alerts::{Rules, State};
+    let path = temp_db("alert_rules");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    let clock = TestClock::at(12, 0);
+    store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
+    let by = |minutes: Option<i64>| {
+        store.plan_by_rules(Rules {
+            todos: minutes.map(time::SignedDuration::minutes),
+            ..Rules::default()
+        });
+    };
+    by(None);
+    let id = store.add(due_at("Call Ana", 16, 0)).await.unwrap();
+    assert!(alerts_in(&path).is_empty());
+    by(Some(30));
+    let rows = store.plan_alerts(&clock).unwrap().rows;
+    let at: Vec<_> = rows.iter().map(|r| r.at).collect();
+    assert_eq!(at, [fri(15, 30), fri(16, 0)]);
+
+    // Answered twenty minutes before, inside the thirty: silent at the due time.
+    let reminder = Reminder::on(day(FRI), Time::from_hms(15, 35, 0).unwrap(), &clock);
+    put_off(&store, id, reminder, &clock).await;
+    clock.set(15, 40);
+    let key = hyperme_core::alerts::reminder_key(id, &reminder);
+    store.close_alert(&key, State::Answered, fri(15, 40));
+    assert_eq!(
+        alerts_in(&path),
+        [
+            row(format!("task:{id}:on-time:2026-11-27T16:00"), "answered"),
+            row(key, "answered"),
+        ]
+    );
+}
+
+/// AC-31 (R-61): the end of a pause outlives the store that wrote it, and Resume takes it away.
+#[test]
+fn a_pause_outlives_a_restart() {
+    let path = temp_db("alert_pause");
+    let store = SqliteTaskStore::open(&path).unwrap();
+    assert_eq!(store.pause_until(), Ok(None));
+    store.set_pause(Some(fri(10, 0))).unwrap();
+    store.set_pause(Some(fri(11, 0))).unwrap();
+    drop(store);
+    let store = SqliteTaskStore::open(&path).unwrap();
+    assert_eq!(store.pause_until(), Ok(Some(fri(11, 0))));
+    store.set_pause(None).unwrap();
+    assert_eq!(store.pause_until(), Ok(None));
+}
+
 // --- Remind me later (specs/1291-alerts, slice 3) -------------------------------------------
 
 fn ms(at: time::UtcDateTime) -> i64 {
@@ -1860,7 +1917,7 @@ async fn every_open_task_is_in_one_list() {
     let clock = TestClock::at(0, 0);
     store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
     let days = [None, Some(THU), Some(FRI), Some(FRI + 1)];
-    let hour = |d: u8, h: u8| Reminder::on(day(d), Some(Time::from_hms(h, 0, 0).unwrap()), &clock);
+    let hour = |d: u8, h: u8| Reminder::on(day(d), Time::from_hms(h, 0, 0).unwrap(), &clock);
     let reminders = [
         None,
         Some(hour(THU, 18)),
@@ -1946,7 +2003,7 @@ async fn a_sync_keeps_the_reminder() {
         .upsert_mirror(issue("7", "Budget"), None)
         .await
         .unwrap();
-    let monday = Reminder::on(day(30), None, &clock);
+    let monday = Reminder::on(day(30), Time::from_hms(9, 0, 0).unwrap(), &clock);
     put_off(&store, id, monday, &clock).await;
 
     let moved = NewTask {
@@ -1985,7 +2042,7 @@ async fn putting_off_and_its_undo_plan_at_once() {
         .unwrap();
     store.roll_over(day(THU)).await.unwrap();
     let before = store.task(id).await.unwrap().unwrap();
-    let monday = Reminder::on(day(30), None, &clock);
+    let monday = Reminder::on(day(30), Time::from_hms(9, 0, 0).unwrap(), &clock);
     let undo = put_off(&store, id, monday, &clock).await;
     assert_eq!(open_moments(&path, id), ["reminder"]);
 
@@ -2033,7 +2090,7 @@ async fn the_same_reminder_given_again_alerts_again() {
     let clock = TestClock::at(9, 0);
     store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
     let id = store.add(new("Budget")).await.unwrap();
-    let monday = Reminder::on(day(30), None, &clock);
+    let monday = Reminder::on(day(30), Time::from_hms(9, 0, 0).unwrap(), &clock);
     put_off(&store, id, monday, &clock).await;
     store.close_alert(&reminder_key(id, &monday), State::Answered, fri(9, 1));
     assert!(open_moments(&path, id).is_empty());
@@ -2041,7 +2098,7 @@ async fn the_same_reminder_given_again_alerts_again() {
     assert_eq!(open_moments(&path, id), ["reminder"]);
 
     let due = store.add(due_at("Call", 16, 0)).await.unwrap();
-    let soon = Reminder::on(day(FRI), Some(Time::from_hms(15, 55, 0).unwrap()), &clock);
+    let soon = Reminder::on(day(FRI), Time::from_hms(15, 55, 0).unwrap(), &clock);
     put_off(&store, due, soon, &clock).await;
     clock.set(15, 56);
     store.close_alert(&reminder_key(due, &soon), State::Answered, fri(15, 56));
@@ -2062,7 +2119,7 @@ async fn a_reminder_answered_closes_the_due_time_with_it() {
     store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
     let id = store.add(due_at("Call", 16, 0)).await.unwrap();
     let other = store.add(due_at("Budget", 16, 0)).await.unwrap();
-    let soon = Reminder::on(day(FRI), Some(Time::from_hms(15, 55, 0).unwrap()), &clock);
+    let soon = Reminder::on(day(FRI), Time::from_hms(15, 55, 0).unwrap(), &clock);
     put_off(&store, id, soon, &clock).await;
     store.close_alert(&reminder_key(id, &soon), State::Answered, fri(15, 56));
     assert!(open_moments(&path, id).is_empty());
@@ -2090,7 +2147,7 @@ async fn a_plan_in_another_zone_moves_the_reminder() {
     let clock = TestClock::at(9, 0);
     store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
     let id = store.add(new("Budget")).await.unwrap();
-    let monday = Reminder::on(day(30), None, &clock);
+    let monday = Reminder::on(day(30), Time::from_hms(9, 0, 0).unwrap(), &clock);
     put_off(&store, id, monday, &clock).await;
     let rows = alerts_in(&path);
 
@@ -2113,7 +2170,7 @@ async fn keep_and_a_new_arrival_end_the_reminder() {
     store.plan_alerts_by(std::sync::Arc::new(clock.clone()));
     let kept = store.add(planned("Kept", WED)).await.unwrap();
     let back = store.upsert_mirror(issue("8", "Back"), None).await.unwrap();
-    let monday = Reminder::on(day(30), None, &clock);
+    let monday = Reminder::on(day(30), Time::from_hms(9, 0, 0).unwrap(), &clock);
     for id in [kept, back] {
         put_off(&store, id, monday, &clock).await;
     }

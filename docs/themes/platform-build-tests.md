@@ -466,6 +466,16 @@ in the pull request for #841. The normal bundle's Info.plist is held byte for by
 `app/src-tauri/tests/fixtures/bundle-plist/` (master d88ec96); never regenerate those fixtures from
 the script. Its logs go to `~/Library/Logs/HyperMe Dev` since T-1 (#843).
 
+**A folder of its own** ([#1575](https://github.com/AndresHG/hyperme/issues/1575)). A test copy built from
+a branch whose files are newer than master's is opened with `open --env HYPERME_DEV_DATA=<absolute path>`:
+its data goes there and its logs and crash files in its `logs`, so the shared `HyperMe Dev` folder stays
+readable by the other copies. A path that is, holds or is inside a folder of HyperMe or HyperMe Dev is
+refused with exit status 3, and so is a folder with a link to one in it. The installed app ignores the
+variable. What does not move: the keychain (the dev app reads its own entries, a test copy by its place
+the installed app's, read only); what macOS and WebKit keep by the bundle's identifier; a file saved to
+Downloads; the developer's log files that a variable names; and `hyperme-quality`, a separate tool, which
+reads the installed app's folder unless told otherwise. New code finds the folder with `runtime::data_dir`.
+
 **The dev app's first run** ([#849](https://github.com/AndresHG/hyperme/issues/849), after the
 owner's run of 10 December 2026). Its name comes from one place, `install::app_name` ("HyperMe
 Dev"; "HyperMe" for the installed app and a test copy by its place), and every text that tells the
@@ -532,7 +542,12 @@ sets the clock of the daily tasks, the scheduler and the runtime ahead and posts
 waits for real minutes; `POST /rig/task-store-fault/<on|off>` makes every read and write of the task
 store fail. Both are in `rig/clock.rs`, with `/rig/presence/<event>` (who is at the Mac),
 `/rig/untouched/<s>` (a card left alone that much longer) and `/rig/card-return/<keep|send>` (↵ pressed
-for a card that has changed since). In a release the app's clock (`tasks::AppClock`) is `MacClock`
+for a card that has changed since). `/rig/google/event/<id>/<s>` (an event of the stand-in's calendar moved
+to that time, seen at the next sync) is in `rig.rs` and `rig/google.rs`. Who uses the microphone is
+scripted too (`rig/call.rs`): nobody, until `/rig/call/start/<app>/<s>` says that an app has used it for
+that many seconds, `/rig/call/end/<app>` that it let go, and `/rig/call/meeting/<s|off>` that HyperMe
+records a meeting. A scripted meeting's own call (`/rig/meeting/call`) is on that same sensor, and its
+recorder runs on that moved clock. In a release the app's clock (`tasks::AppClock`) is `MacClock`
 itself. Everything else (voice commands, mail, Chat, Calendar, the event card, connector settings, the
 pages) still reads the real clock, and a clock set back plans again what it already showed.
 
@@ -544,7 +559,7 @@ closes, twice; a setting changed in the page reaches the scenario's `config.toml
 typed after the name reaches Chat without it, read in the store and on the page; a scripted
 dictation reaches History; Restart in Settings quits the test copy.
 
-**Its three parts** ([#1496](https://github.com/AndresHG/HyperMe/issues/1496), 25 December 2026; the
+**Its four parts** ([#1496](https://github.com/AndresHG/HyperMe/issues/1496), 25 December 2026; the
 third on 27 December 2026): the job took up to 34 of its 45 minutes, so it became two jobs, and with 0.4's
 alerts (24 minutes by themselves) three, each on a Mac of its own, that build the same and run one part of
 the tests each (the script calls a part a half); a red or lost part does not stop the others. The unit is a
@@ -563,16 +578,27 @@ Balanced by time, from the log of one green run of PR 1484 (25 December 2026, ma
 
 The slowest starts are `dayturn` (3.9 min), `tabturn` (3.0) and `chat` (2.9); setting up and building
 take about 4 minutes in each job. A new start goes in the half with less time.
-Part 3 holds `cards` (0.4's alerts) and `websheet`, whose Google account gives the end check a record.
-Part 1 took 28 minutes with `deep` and `giveway` (0.4's row 4, 27 December 2026).
+Not in those times: `giveway` (spec 1291) and `deep` (spec 507) in part 1; `rebuild` (#1429), `deepred`
+(spec 507), `meetings` (spec 1293), `pause` and `calendar` (spec 1291) in part 2. Part 3 holds `cards` (0.4's
+alerts, 24 minutes) and `websheet`, whose Google account gives the end check a record. With 0.4's
+three rows together (run 52053218171, 27 December 2026) the parts took 30, 41 and 30 minutes; `countdown` and
+`stall`, 4 minutes, then moved from part 2 to part 1, which leaves about 28 minutes of tests in each and 5 to 7
+to set up. Measured on the row with the live text (run 52177144222), the tests took 26, 28 and 25 minutes.
+The checks of Claude Code (spec 507-check-it) add about 19 tests to `deep`, so `deep` is a fourth
+part: about 20, 28 and 25 minutes of tests in the first three by that run, and 6 in the fourth before
+those tests, whose time is not measured yet. `rebuildmorning` (#1429 with the morning card
+up, about 3 minutes, not measured yet) went to part 1, the shortest of the first three.
+On a green run of 29 December 2026 the four jobs took 28, 35, 30 and 14 minutes. So `meetdisk` (spec 1293,
+AC-36: a lost side and a full disk, about 3 minutes, not measured yet) is in part 4 and not beside `meetings`. Its
+sound goes to a disk image of 1.2 GB that `rig-e2e.sh` makes for that start and takes away at the next one and on every exit.
 
 What read the whole run is read in each part: its Google record, its Keychain count, its packets and
 the tools the app started. The first part's check is `the_first_half_saw_nothing_forbidden`, the
-third's `the_alerts_part_saw_nothing_forbidden`, the second's are the older `the_google_stand_in_saw_nothing_forbidden` and `the_apps_tools_are_the_systems`.
-A lost part is re-run alone by `rerun-cancelled.yml`. The reports are `rig-reports-e2e-1of3` to
-`rig-reports-e2e-3of3`: download each into a folder of its own under `<reports>` (as `gh run download`
+third's `the_alerts_part_saw_nothing_forbidden`, the fourth's `the_deep_part_saw_nothing_forbidden`, the second's are the older `the_google_stand_in_saw_nothing_forbidden` and `the_apps_tools_are_the_systems`.
+A lost part is re-run alone by `rerun-cancelled.yml`. The reports are `rig-reports-e2e-1of4` to
+`rig-reports-e2e-4of4`: download each into a folder of its own under `<reports>` (as `gh run download`
 does) for `rig-ledger.sh --reports <reports>`. Each report says its part in its second line
-(`# part 1 of 3`), so whatever the folders are called, every end-to-end test fails when one part is
+(`# part 1 of 4`), so whatever the folders are called, every end-to-end test fails when one part is
 missing, or when a report and its folder name different parts.
 
 Of the 11 December hands-on steps:
@@ -631,8 +657,14 @@ of 0 (run 51188668284): only a menu with a size is open.
 
 **The let-go check** (spec 507, AC-88, #507): `let-go.yml`, every night at 03:47 UTC on `macos-26`, and on a pull request that changes
 how a deep task's agent starts. `rig/probe/run-children.sh` starts programs with the real runner from an app that holds the microphone
-and Accessibility permissions, and is green only when they get neither and the ordinary start gives both. By hand, "Rig probe" with
-`only: let-go` also records what macOS asks about a downloaded program (`rig/probe/marked.sh`); that part judges nothing.
+and Accessibility permissions, and is green only when they get neither and the ordinary start gives both. It closes and
+answers no window of macOS, and one program's standing question about the microphone holds back every other program's microphone
+(run 52743560839). So the order counts: the allowed program tries the microphone first and must hear; then every case clicks, reads
+and sees keys, and macOS is only asked whether the ones without the permission may use the microphone ("asked, not tried"); last, one
+program let go of as Claude Code is really tries it, and macOS must ask in that program's own name, or refuse it. The summary names each
+window that stood, and a case with one over its test window is not measured, which is red. Its app is given four permissions, one for
+each thing the cases try (sending keys, Accessibility, listening to keys, the microphone). By hand, "Rig probe" with
+`part: let-go` also records what macOS asks about a downloaded program (`rig/probe/marked.sh`); that part judges nothing.
 
 **The live job** (spec 671 slices 8a and 8b, T-7): the workflow `live.yml`, every night at 03:00 UTC
 and by hand, builds e2e's rig build, the fixture app (`rig/fixture/Fixture.swift`)
@@ -666,7 +698,10 @@ on a shared runner) and the budget report on the run's own traces, which must me
 (`live::budgets`; the value is said, not red). The bubble, the pill and the answer card are
 captured and compared with `rig/look/` (`live::native_look`). A red first try runs once more
 without the soak; a check red then ok is "unreliable" (the run stays green and the check goes in
-the tracking issue), red twice is a red night. `live-report.yml`, the only part that may write
+the tracking issue), red twice is a red night. On a run started by hand that check is red: no retry makes a red one pass.
+Since 30 December 2026 the list is in two parts, each on a Mac of its own with its own retry (`desk`, and `long`: the soak, the
+panel's opening times, the meetings with real streams and the lock, last); a last job makes one word and one report of both
+([design.md 9.3](../../specs/671-test-rig/design.md)). A new check goes under its part's heading in `rig/live-checks.txt`. `live-report.yml`, the only part that may write
 (issues), opens, adds to or closes "Nightly rig is red" for scheduled runs of `master`; R-3 and the
 morning report read `live.yml` from `scripts/nightly-jobs.txt`, red until its first night. A
 quarantined live check is a line `live live <check> …` in `.config/quarantine.txt`. It
@@ -681,6 +716,24 @@ key stays down for every app (run 51794621274: 42 of 80 releases behind Escape l
 the tap or with it turned off at once and removed 300 ms later). A tap that only listens does not. The
 live check `closing_keys_lose_no_click` drives HyperMe's own tap (`rig/fixture/KeyFilter.swift`).
 
+**Who uses the microphone, on a real Mac** (spec 1291 AC-33): a rig build has a scripted sensor, so the
+live job runs the app's own one by itself (`crates/hyperme-platform/examples/call_watch.rs`) while
+`rig/fixture/CallApp.swift` takes the microphone, or starts and stops sound: `live::call_is_noticed` and
+`live::call_sense_at_rest`, before the app starts, in about 2 minutes. `live::call_sense_delays_no_dictation`
+runs by hand only (`sense_starts` in `live.yml`, about 20 minutes): it starts the rig build 16 times, by turns with
+that sensor (`real_call_sense` in the scenario), and says at how many starts the sensor read.
+
+**A dictation on a busy Mac** (#1293): `live::busy_mac_loses_no_dictation` runs by hand only (`busy_starts` in
+`live.yml`, about 25 minutes, by estimate). It has the shape of the sensor's comparison, with and without three programs
+that keep the processor busy, as live text does while it catches up. It says how late each recording begins and
+whether it is whole: a steady tone plays into the virtual microphone, and `scripts/rig-tone.py` finds a piece
+left out by the jump in the wave. The programs stand in for Apple's recognizer, which no hosted Mac has, and
+touch no sound. The app's sounds and its muting are off in this run, since both would be in the tone. The start
+counts the press's wait for the engine, but not a scripted press that is itself sent late, nor the real key listener.
+Its first run (52171968583) had one hole on each side and could not say whose they were, so `call-app hear` now
+records the same tone beside HyperMe. A hole that both have, alike in place, silence and jump, is the tone's and only counted; one
+that only HyperMe has is red on either side; anything else is not known, and never green.
+
 **A program that posts input must outlive it** (#1221): macOS refuses an event whose sender has
 ended by the time it handles it, and in the first seconds of HyperMe's start it handled a release up
 to 661 ms late (run 51431033257), so the left button stayed down. Which part of the start makes it
@@ -691,6 +744,12 @@ yet. Run 2d clicks the fixture once at that moment: `live::click_at_start_lets_g
 red when the button stays down or the system never took the click. Runs 2b to 2h still wait 20 s
 before their first click of a check. A check that is not green after a click that left the button
 down says `#1221`; the click is not sent again.
+**The black dictation pill** (spec 1364) has a run of its own, 2i, in two starts, the second with
+Reduce motion on: seven checks, `live::black_pill_*`, with real keys and clicks. The fixture's field
+is put under the pill, and the fixture logs each press it gets, so a click that comes through shows.
+Each verdict takes the look the app says at start; without that line it is not measured. The clicks
+of `live::black_pill_second_click` must be at most 350 ms apart and Reduce motion must have taken, or
+it is not measured. `live::bubble_countdown` reads whichever window draws the dictation.
 A hand start without the soak (`--no-soak`) ends its report `# exit 0` when every check it ran
 is ok: soak, idle and budgets stay `# SKIP` (not run, never passed) and do not turn the exit line
 red, so the version gate's R-1 can read its live steps (issue 1156).
@@ -709,7 +768,8 @@ red, so the version gate's R-1 can read its live steps (issue 1156).
   "Restart HyperMe" and chooses the menu's Install; each must leave one HyperMe running, in a new
   process. The setting's restart must also run the old copy's `RunEvent::Exit` before the new one
   starts, read from `runs.txt` (`rig::note_run`), and keep a dictation in progress with its sound
-  (#1465); for that the step gives the installed copy its permissions (`rig/probe/grant.sh`). The link, folder, report and relaunch checks call the command, not the button. Its update is signed with a key
+  (#1465); for that the step gives the installed copy the microphone and listening to keys, nothing else (`rig/probe/grant.sh`, whose callers'
+  lists `rig/probe/test-guard.sh` holds). The link, folder, report and relaunch checks call the command, not the button. Its update is signed with a key
   made in the run: a rig build asks a loopback address for updates (`tauri.rig.json`), never the
   release's, and the job puts that key's public half in place of the release's.
 - **What is on top comes from the on-screen window list only** (#1244): macOS gives that one front
@@ -1069,7 +1129,7 @@ is `idle-compare.yml`, which writes invented keys on a GitHub-hosted runner.
   is red in R-3 until it does. The
   budget nightly moves to a runner (#936) and is read by no gate until then. Its tests and the
   morning report's run on `gates.yml`, not `ci.yml`, whose one writer in this version is T-2.
-- `rig-build.yml`'s and `e2e.yml`'s reports (`rig-reports-rig-build`, `rig-reports-e2e-1of3` to `-3of3`) are not read by `rig-ledger.sh --from-ci`,
+- `rig-build.yml`'s and `e2e.yml`'s reports (`rig-reports-rig-build`, `rig-reports-e2e-1of4` to `-4of4`) are not read by `rig-ledger.sh --from-ci`,
   which reads `ci.yml`'s runs only: T-2 is asked to call the files from `ci.yml`
   (`workflow_call`, then its own `pull_request` trigger goes), as `app-start.yml` is called.
 - Look is not under the CI gate ([#940](https://github.com/AndresHG/hyperme/issues/940)): the gate is a job of `ci.yml` and cannot wait on
