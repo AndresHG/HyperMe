@@ -313,7 +313,9 @@ and the report bundle.
   both shall start only with a notice, shown before it starts, that it can read them
   (owner, 24 December 2026, K-9). This applies from the moment the knowledge base is turned on, in 0.5, whether or not
   the folder is there; until then nothing about agent runs changes.
-  Today those are Codex runs and the coding tasks given to Claude Code. The notice, for him to see before it is built:
+  **Amended (owner, 1 January 2027):** not for the tool servers a deep task starts. Each is a program of the person's own and can
+  read both folders; they start as in 0.4.0, with no notice, and the README says it. Claude Code itself stays out of both.
+  The runs that need the notice are Codex runs and the coding tasks given to Claude Code, which come with 0.5.2 and are asked about then. The notice, for him to see before it is built:
   "This agent can read any file on this Mac, your knowledge folder and HyperMe's own data included, private facts too. What it reads goes to its provider, under your account."
   Keeping such a run out of both by cheap means is an open idea, not a condition.
 - R-57. *Draft, waits for question A.* Once a thread of Hyper's own agent has read knowledge, for all the rest of that thread:
@@ -417,8 +419,9 @@ place that holds words, or a request.**
   [check: kb_gate::every_no_in_the_table, kb_gate::second_turn, kb_gate::no_reader_no_facts, kb_gate::mail_draft_has_none]
 - AC-21. A thread that used knowledge once offers no web tool in any later turn. (R-52) Slice 3
   [check: kb_chat::never_with_the_web_again]
-- AC-22. An agent run that asks for the folder or HyperMe's own data, by path or through a link, is refused; a run that cannot be kept
-  out shows the notice before it starts. (R-54) Slice 1 [check: kb_runs::folder_is_refused, kb_runs::open_run_shows_the_notice]
+- AC-22. An agent run that asks for the folder or HyperMe's own data, by path or through a link, is refused. (R-54) Slice 1
+  [check: kb_runs::folder_is_refused]. A Codex run or a coding task, in 0.5.2, shows the notice before it starts, if he still wants it
+  [check: kb_runs::open_run_shows_the_notice]. A deep task's tool servers show none (owner, 1 January 2027)
 - AC-23. Of 200 invented tasks and threads, at most 1% link to a wrong project as sure and 5% as likely; clues
   that disagree give none; a likely one is not on the project until confirmed. (R-46) Not in the build order
   [check: kb_project::fixture_200, kb_project::disagree_is_none, e2e::confirm_a_likely_project]
@@ -572,7 +575,7 @@ and put to him the same day, by button through the coordinator. **All three are 
 | K-1 | One project fits but it is not certain: suggest or link? | **Answered, 24 December 2026:** "Lo sugiere", as recommended: a suggestion, with one key to confirm | R-46 |
 | K-3 | A ticket closes: is the promise done? | **Answered, 24 December 2026:** "Me pregunta", as recommended | R-48 |
 | K-2 | On a project, everybody's tickets or yours? | **Closed, 24 December 2026: no, not now,** against the recommendation. He questioned the view itself: tasks are his own to-dos, and a project is knowledge | Section 3, Projects |
-| K-9 | May runs that can read any file go on once the knowledge base is turned on? | **Answered, 24 December 2026:** "Sí, con un aviso", against the recommendation (not until both folders can be blocked). Codex runs and coding tasks go on, with a notice | R-54, AC-22 |
+| K-9 | May runs that can read any file go on once the knowledge base is turned on? | **Answered, 24 December 2026:** "Sí, con un aviso", against the recommendation (not until both folders can be blocked). Codex runs and coding tasks go on, with a notice. **Amended, 1 January 2027,** asked about the tools a person adds: no notice ("no hace falta avisar"); whoever adds a tool should take it as understood that it can read the knowledge. Codex runs and coding tasks are asked about again in 0.5.2 | R-54, AC-22 |
 | K-10 | You say only a surname, "García", and one person you know has it. With a name of three words, code cannot tell a surname from a second given name: "García" of Juan García Pinto and "Ramiro" of Jorge Ramiro Molina look the same. Ask, link, or ask for any surname alone? | Ask only for names of three words; link the others, as he decided (one fits, no question). On 300 invented names: 7 more questions in 158 links, no wrong link. Asking for every surname alone: 13. Linking all: 0, but a second given name then puts a fact on the wrong page. What is left of that risk: a person with two middle names, written with four words, and a page that holds only a double given name, as "Jean-Paul" | Before 0.6 is released |
 | K-11 | You type a line about someone in the files yourself. No model reads it, and the list of private words failed its test. How is it treated? | **Answered, 24 December 2026:** "Normal, y marco lo delicado", against the recommendation (private until he says otherwise). An ordinary fact; `#private` is his to add; the list only suggests it. He was told it misses many, and that he sees every draft before anything leaves | R-26, R-81, AC-6 |
 | K-12 | You delete a meeting. Its facts stay, marked (R-15). What happens to its page, which holds the summary and the decisions? | **Answered, 24 December 2026:** "Dejar la página entera", against the recommendation (remove the summary and the decisions) | R-15 |
