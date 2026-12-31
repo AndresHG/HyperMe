@@ -157,7 +157,7 @@ release or an enforced rule backs it; the evidence names it.
 | "A meeting's sound never leaves your Mac" | **Earned by design, once 0.4 is released.** Its text does leave if a service writes the notes; say both | Settings > Meetings and Settings > Privacy; a break is a vulnerability (`SECURITY.md`) |
 | "It knows your work" | **Not earned**, but for words: the dictionary learns names and spellings from your corrections (0.1). Always written as what comes | The knowledge base: its core in 0.5, answers and learning from mail and meetings in 0.6 |
 | "Hands a reply's draft to your own Claude Code" | **Partly, once 0.4 is released.** One kind of task, off by default, after a check on that Mac | [CHANGELOG](../CHANGELOG.md), [spec 507](../specs/507-deep-runs-trial/spec.md) |
-| "Ask for anything", "hands big tasks to Claude Code" | Not earned: not built | 0.5 for the agent, 0.5.1 for the hand-off |
+| "Ask for anything", "hands big tasks to Claude Code" | Not earned: not built | 0.5 for the agent, 0.5.2 for the hand-off |
 
 ## Name
 
