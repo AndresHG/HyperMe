@@ -230,8 +230,10 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   step itself against a stand-in).
 - A pull request in draft starts no Mac job, hosted or on the owner's Mac (#1240, 22 December
   2026: hosted Macs were short, 19 jobs cancelled that day without one). Its Linux jobs and scans
-  run, and its `CI gate` is never green: grey (skipped) when all of them passed, red when one
-  failed or was cancelled. Grey is not a pass, though GitHub and the exit code of `gh pr checks`
+  run, and no `CI gate` of its own is ever green: when all of them passed the gate is skipped, a grey
+  line that reads `'Draft, not judged' && 'CI gate'` (GitHub works out a job's name only when it
+  runs), and when one failed or was cancelled it is a red `CI gate`. No skipped check is ever called
+  `CI gate`, so a pull request just made ready shows none until its own run answers. Grey is not a pass, though GitHub and the exit code of `gh pr checks`
   count it as one: `gh pr checks <n> --json name,bucket --jq '.[] | select(.name == "CI gate").bucket'`
   must print `pass`. A red gate names a Mac job GitHub gave no machine as "not run: no Mac", apart
   from what failed. "Ready for review"
@@ -862,7 +864,7 @@ requests an hour ran out with five threads each polling their checks, and `gh` f
 session for most of an hour. Wait on checks with `gh pr checks <n> --watch --interval 120`, never
 a shorter interval and never a loop of `gh` calls; read the limit with `gh api rate_limit` when
 a call fails with 403. The watch alone does not say a pull request may merge: just after "Ready for
-review" the draft's grey gate stands until the new run registers, so the watch can end early with exit
+review" only the draft's checks stand until the new run registers, so the watch can end early with exit
 code 0. After it, run the `CI gate` bucket command (above, "A pull request in draft"): it must print
 `pass`, for the pull request's present head.
 

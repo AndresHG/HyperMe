@@ -326,7 +326,14 @@ holds draft-gate '      - id: grey'
 holds draft-gate '        run: sh scripts/ci-gate.sh --grey >> "$GITHUB_OUTPUT"'
 # shellcheck disable=SC2016
 holds draft-gate '          DRAFT: ${{ github.event.pull_request.draft }}'
-holds gate "    name: CI gate"
+# Only a job that runs gets its name worked out; a skipped one shows the text between the braces. So a
+# draft's grey line is never called `CI gate`, and cannot stand on a ready pull request as a gate that
+# did not fail (seen on GitHub, 1 January 2027).
+holds gate "    name: \${{ 'Draft, not judged' && 'CI gate' }}"
+if grep -qE "^    name: *['\"]?CI gate['\"]?[[:space:]]*(#.*)?$" .github/workflows/*.yml; then
+  echo "FAIL: grey: a job is called CI gate outright, so a skipped one would be too" >&2
+  failures=$((failures + 1))
+fi
 holds gate "    if: always() && needs.draft-gate.outputs.grey != 'true'"
 for job in draft-gate gate; do
   if job_text "$job" | grep -q 'continue-on-error'; then

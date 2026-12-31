@@ -852,10 +852,13 @@ jobs:
   # checks (secret scan, licences) are separate, never skipped, and count on their own.
   # Never green for a pull request in draft: its Mac jobs have not run (issue 1240). It always runs,
   # but for a draft whose checks all passed, where it is skipped (grey). Grey is not a pass: merge
-  # only on this check's own green. GitHub counts a skipped check as passed, so do not make this
-  # one a required check on the strength of its colour.
+  # only on this check's own green.
+  # The name: GitHub works out a job's name only when the job runs, and shows the text between the
+  # braces of one it skips. So a draft's grey line reads "'Draft, not judged' && 'CI gate'", and no
+  # skipped check is ever called `CI gate`: "Ready for review" makes no new commit, and until the new
+  # run registers the draft's line would stand on a ready pull request as a gate that did not fail.
   gate:
-    name: CI gate
+    name: ${{ 'Draft, not judged' && 'CI gate' }}
     if: always() && needs.draft-gate.outputs.grey != 'true'
     needs: [draft-gate, plan, mac-runner, lint-workflows, swift-tokens, scripts, pages, rust-linux, rust-macos, swift-macos, swift-macos-hosted, swift-renders-hosted, app-start]
     runs-on: ubuntu-latest
