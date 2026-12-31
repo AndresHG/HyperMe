@@ -17,9 +17,10 @@ the whole seconds they touch, whose own sound was judged here; `wrong`, in words
 
 macOS also gives a recording torn: some ms of exact zeros in every block, for a minute and more. HyperMe opens it
 again for that too, and says so (TORN). That excuses what is missing from its "torn since" to the tone's return, and
-only when the tone is back within BACK_S of the opening, HyperMe opened it with the fifth crumb and not later, and the
+only when that is one tear, the tone is back within BACK_S of its first zeros, HyperMe opened it with the fifth crumb and not later, and the
 other program's recording was torn or lost at the same moment. A torn stretch outside that is in `wrong`, and so is an
-opening for a tear where HyperMe's own file has none in the TORN_S before it: that one begins with HARM.
+opening for a tear where HyperMe's own file has no CRUMBS in the TORN_S before it, or none in the last SAME_S: that
+one begins with HARM.
 
 A hosted Mac also drops all sound for some ms, which loses no recording. Such a break is the machine's own fault,
 seen by a witness, and passes in both files, up to MOST_MS: the other program told it at that moment and had the
@@ -86,11 +87,13 @@ MOST_MS = 100
 MOST_SHARE = 0.01
 # A cut has no more than this of sound that is not the tone, and may miss this more than was told.
 CUT_S = 0.01
-# HyperMe's rule for a torn recording: this many crumbs within so many seconds. Its "since" is when the first crumb
-# came, a block or two after the zeros before it: how much earlier the tear may begin in the file, by two clocks.
+# HyperMe's rule for a torn recording: this many crumbs within so many seconds. Its "since" is the oldest of the LAST
+# so many when it looks, which it does each 100 ms and some more, and a tear has 94 crumbs a second: so the file's own
+# first crumb of that tear may be this much earlier. BACK_S is what holds how much is lost. A piece of zeros of just
+# ZEROS_S in what macOS gave may be a sample shorter in the file, and is none here.
 CRUMBS = 5
 TORN_S = 5
-LEAD_S = 0.1
+LEAD_S = 0.25
 # HyperMe lets this much be missing before it fills it in, at its next look, one each 0.1 s.
 SLACK_S = 0.05
 LATE_S = 0.15
@@ -162,25 +165,39 @@ def crumbs_of(silent):
 
 def mended(silent, since, opened, after):
     """What a torn recording opened again excuses in the file with those zeros of ZEROS_S: from, to, and what is wrong
-    with it, or None. `after` is where the one before had the tone back: what was torn until then says nothing here."""
+    with it, or None. That is one tear, the one with the last crumb before the opening, and the silence that goes on from
+    it. `after`: what was torn until then was dealt with by an opening before, and says nothing here."""
     crumbs = [c for c in crumbs_of(silent) if c[0] >= after]
-    if sum(opened - TORN_S - LEAD_S <= to <= opened + LEAD_S for _, _, to in crumbs) < CRUMBS:
-        return since, opened, f"HARM: HyperMe opened its recording again as torn at {opened:.2f} s, and its file was not torn in the {TORN_S} s before"
+    recent = [c for c in crumbs if opened - TORN_S - HELD_S <= c[2] <= opened + HELD_S]
+    if len(recent) < CRUMBS or recent[-1][2] < opened - SAME_S:
+        return since, opened, f"HARM: HyperMe opened its recording again as torn at {opened:.2f} s, and its file was not torn right before"
     begin = since - LEAD_S
-    parts = [(a, b) for a, b in joined(silent) if b > begin and a <= opened + LATE_S]
-    if not parts:
-        return since, opened, f"the call's sound was not torn at {since:.2f} s, where HyperMe says so"
-    first, back = parts[0][0], parts[-1][1]
-    began, ends = max(first, begin), [to for _, _, to in crumbs if to > begin]
+    first, back = next((a, b) for a, b in joined(silent) if a <= recent[-1][0] < b)
+    ends = [to for _, _, to in crumbs if to > begin]
     if any(a >= first and to <= begin for a, _, to in crumbs):
         why = f"the call's sound was torn from {first:.2f} s, before the {since:.2f} s that HyperMe says"
     elif len(ends) < CRUMBS or opened - ends[CRUMBS - 1] > SAME_S:
-        why = f"HyperMe left the call's sound torn {said(began, opened)}"
-    elif back - opened > BACK_S:
-        why = f"the call's sound was away {said(opened, back)}, over {BACK_S} s after HyperMe opened its torn recording again"
+        why = f"HyperMe left the call's sound torn {said(first, opened)}"
+    elif back - first > BACK_S:
+        why = f"the call's sound was away {said(first, back)}, over {BACK_S} s, though HyperMe opened its torn recording again"
     else:
         why = None
-    return began, back, why
+    return max(first, begin), back, why
+
+
+def torn_swaps(silent, swaps):
+    """Takes the openings of a torn recording out of `swaps`: since when, the opening, and what `mended` says of it."""
+    found, after = [], 0
+    for swap in sorted(swaps, key=lambda s: s[2]):
+        ms, since, opened = swap
+        back = opened
+        if ms == 0:
+            swaps.remove(swap)
+            a, b, why = mended(silent, since, opened, after)
+            found.append((since, opened, a, b, why))
+            back = opened if why else b
+        after = max(after, back)
+    return found
 
 
 def left_torn(silent, excused, end):
@@ -472,10 +489,8 @@ def call(them, me, started_ms, heard, heard_log, app_log, clock, app_clock, hz, 
         return found
     found["breaks"] = len(other.breaks)
     # First what was opened again as torn: what that excuses is no hole or cut for the rest.
-    silent, after = stretches(rate, samples, ZEROS_S), 0
-    for swap in [s for s in swaps if s[0] == 0]:
-        swaps.remove(swap)
-        a, b, why = mended(silent, *swap[1:], after)
+    silent = stretches(rate, samples, ZEROS_S)
+    for _, _, a, b, why in torn_swaps(silent, swaps):
         if why:
             wrong.append(why)
         elif not other.torn_at(start + a, hz) and not other.lost_at(start + a, hz):
@@ -483,7 +498,7 @@ def call(them, me, started_ms, heard, heard_log, app_log, clock, app_clock, hz, 
         elif b < end:
             found["repaired"].append((round(a, 3), round(b, 3)))
             found["seconds"] += range(int(a - PIECE_S), int(b + PIECE_S) + 1)
-            every_hole, after = sorted([*beyond(every_hole, a, b), (a, b)]), b
+            every_hole = sorted([*beyond(every_hole, a, b), (a, b)])
             out = beyond(out, a, b)
     small = [(at - start, ms) for at, ms in other.small(hz) if first <= at - start <= last]
     total = sum(ms for _, ms in small)
@@ -551,15 +566,15 @@ def frozen(them, me, started_ms, app_log, clock, app_clock, freeze_from, freeze_
     # One of before the hold is not its doing.
     since = sum(at >= begun - HELD_S for _, at, _ in swaps)
     found = {"bit": since > 0, "swaps": since, "back": None, "holes": [(round(a, 3), round(b, 3)) for a, b in out], "elsewhere": elsewhere, "wrong": wrong}
-    silent, after, excused = stretches(rate, samples, ZEROS_S), 0, []
-    for swap in [s for s in swaps if s[0] == 0]:
-        swaps.remove(swap)
-        a, b, why = mended(silent, *swap[1:], after)
+    silent, excused = stretches(rate, samples, ZEROS_S), []
+    for _, _, a, b, why in torn_swaps(silent, swaps):
         if why:
             wrong.append(why)
         else:
-            out, after = beyond(out, a, b), b
+            out = beyond(out, a, b)
             excused.append((a, b))
+            if found["back"] is None and b > begun:
+                found["back"] = round(b - a, 3)
             if b == end:
                 wrong.append(f"the call's sound never came back after {a:.2f} s")
     for a, b in out:
