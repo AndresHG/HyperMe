@@ -23,6 +23,8 @@ struct Script {
     access: BTreeMap<Side, Access>,
     /// A stream does not stop, not even when it is let go.
     clings: bool,
+    /// This one alone does not.
+    hangs: Option<usize>,
     /// A start fails after its stream has begun.
     breaks: bool,
     /// The rate of the next stream; 0 is [`DEVICE`].
@@ -166,14 +168,18 @@ impl Devices for Fake {
     fn close(&self, stream: &mut FakeStream) -> bool {
         let mut script = self.script();
         script.tries += 1;
-        if !script.clings {
+        let clings = script.clings || script.hangs == Some(stream.0);
+        if !clings {
             script.closed.insert(stream.0);
         }
-        !script.clings
+        !clings
     }
 
-    fn let_go(&self, _: FakeStream) -> IsOver {
-        self.is_over()
+    fn let_go(&self, stream: FakeStream) -> IsOver {
+        let (mac, is_over) = (self.clone(), self.is_over());
+        IsOver(Box::new(move || {
+            mac.script().hangs != Some(stream.0) && is_over.0()
+        }))
     }
 }
 
@@ -1759,20 +1765,41 @@ fn a_sound_that_fades_is_not_torn() {
     }
 }
 
-/// AC-36, R-7, 6.5: a call in a torn one's place that gives only zeros may be a quiet one: while the
-/// torn one has not closed it is not told as lost, and is opened again after that.
+/// AC-36, R-7, 6.5: a call in a torn one's place that gives only zeros may be a quiet one. While the
+/// torn one has not closed it is told as lost only after a minute, once, and the recorder opens
+/// another. Not if the torn one closes before, or if it is heard.
 #[test]
-fn a_silent_call_stays_while_the_torn_one_is_open() {
-    let mut rig = Rig::new();
-    rig.open(Side::Them, 0);
-    rig.mac.script().clings = true;
-    rig.say_raw(0, ms(10_000), &torn(TEAR, 6));
-    rig.is_heard(Side::Them, 1);
-    let from = rig.mac.script().now;
-    assert!(rig.silent(1, from, from + ms(4_000)).is_empty());
-    assert_eq!(rig.count(Side::Them, &What::Lost), 0);
-    rig.mac.script().clings = false;
+fn a_silent_call_waits_a_minute_for_the_torn_one_to_close() {
+    let quiet = || {
+        let mut rig = Rig::new();
+        rig.open(Side::Them, 0);
+        rig.mac.script().hangs = Some(0);
+        rig.say_raw(0, ms(10_000), &torn(TEAR, 6));
+        rig.is_heard(Side::Them, 1);
+        let opened = rig.mac.script().now;
+        assert!(rig.silent(1, opened, opened + ms(59_500)).is_empty());
+        assert_eq!(rig.count(Side::Them, &What::Lost), 0);
+        (rig, opened + ms(59_500))
+    };
+    let (mut rig, at) = quiet();
+    rig.goes(at + ms(700));
+    wait("it is lost", || rig.count(Side::Them, &What::Lost) == 1);
+    // With two that have not closed the recorder would have to ask again.
+    wait("it closes", || rig.capture.0.state().streams.len() == 1);
+    rig.open(Side::Them, 2);
+    assert!(rig.silent(2, at + ms(700), at + ms(70_000)).is_empty());
+    assert_eq!(rig.count(Side::Them, &What::Lost), 1);
+
+    let (mut rig, at) = quiet();
+    rig.mac.script().hangs = None;
     rig.is_heard(Side::Them, 2);
+    rig.silent(2, at, at + ms(10_000));
+    assert_eq!(rig.count(Side::Them, &What::Lost), 0);
+
+    let (mut rig, at) = quiet();
+    let end = ms(rig.say_parts(1, at.as_millis() as u64, &[sound(0, 10)]));
+    assert!(rig.silent(1, end, end + ms(10_000)).is_empty());
+    assert_eq!(rig.count(Side::Them, &What::Lost), 0);
 }
 
 /// AC-36, R-30: a call that is quiet at first, has a break before its first sound and then dies is

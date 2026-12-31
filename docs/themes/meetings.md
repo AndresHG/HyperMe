@@ -139,7 +139,7 @@ Section 8 of the spec: nothing added at rest, a measured hour of a call, and key
   `cargo run --release -p hyperme-platform --example meeting_capture`, which opens nothing without its flag.
   macOS may stop giving the others' sound without saying so: after a break of more than 5 ms, only zeros. After half a second of them the capture opens
   that recording again by itself, within 2 s of the loss or a little more when it dies again at once (at most one every 2 s). One that lives but is quiet after a break is opened again too. The sign does not show it, and
-  a loss under 1 s is not told on the page. While an earlier one has not closed the side is told as lost instead, and with two of those none is opened. One whose
+  a loss under 1 s is not told on the page. While an earlier one has not closed the side is told as lost instead (but a torn one stays, and one in its place that gives only zeros waits a minute first), and with two of those none is opened. One whose
   sound comes torn, with zeros in every block, is opened again too, ever less often while it does not help: the rule and the known limits are in
   the spec, 6.5.
 - `crates/hyperme-platform/src/meeting_capture/dictating.rs`: a dictation beside a meeting (R-22, R-23). `Beside` goes around the

@@ -803,10 +803,10 @@ impl<D: Devices> Shared<D> {
                 } else if !start.on_trial
                     && let Some(doubt) = listening.watch.as_mut().and_then(Watch::died)
                 {
-                    let wait = place.map_or(REOPEN, |(_, wait)| wait);
                     let open = left_open(&state.streams, meeting, side, Some(start.number)) > 0;
-                    // One in a place may only be quiet, and is not lost while the torn one closes.
-                    if call.reopened.is_some_and(|at| now < at + wait) || open && place.is_some() {
+                    // One in a place may only be quiet: it is not lost at once while the torn one closes.
+                    let wait = place.map_or(REOPEN, |(_, wait)| if open { CALM } else { wait });
+                    if call.reopened.is_some_and(|at| now < at + wait) {
                         if !std::mem::replace(&mut doubt.waits, true) {
                             tracing::warn!("meeting: the stream of {side:?} died again, and waits");
                         }
