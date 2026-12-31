@@ -3860,6 +3860,21 @@ status_is 3 "1364: no look said is not measured" changed good_held : black_pill_
 status_is 1 "1364 AC-14: a pill's window with the glass look is red" changed good_held : black_pill_verdict held glass 77 "$bp"
 status_is 0 "1364 AC-14: none with the glass look is green" changed good_held 'rm held.tsv' black_pill_verdict held glass 77 "$bp"
 
+good_short() {
+  pill_list held.tsv 452 120
+  pill_list after.tsv - 0
+  printf '0\t464\t569\t96\t96\t-\t-\t-\t-\n1\t464\t569\t96\t96\t452\t601\t120\t32\n' > "$bp/frames.tsv"
+  put hyper-after.txt 90
+}
+status_is 0 "1435 AC-3: Hyper alone after the changes cut short" changed good_short : black cut_short
+status_is 1 "1435 AC-3: a pill that stays is red" changed good_short 'cp held.tsv after.tsv' black cut_short
+status_is 1 "1435 AC-3: neither of them is red" changed good_short 'put hyper-after.txt 1' black cut_short
+status_is 3 "1435 AC-3: a pill that had opened first is not measured" changed good_short 'printf "500\t464\t569\t96\t96\t452\t601\t120\t32\n" >> frames.tsv' black cut_short
+status_is 0 "1435 AC-3: a pill seen for 269 ms was cut short" changed good_short 'printf "270\t464\t569\t96\t96\t452\t601\t120\t32\n" >> frames.tsv' black cut_short
+status_is 3 "1435 AC-3: a pill seen for 271 ms may have opened" changed good_short 'printf "272\t464\t569\t96\t96\t452\t601\t120\t32\n" >> frames.tsv' black cut_short
+status_is 3 "1435 AC-3: a pill that never came is not measured" changed good_short 'sed -i.old 2d frames.tsv' black cut_short
+status_is 3 "1435 AC-3: Hyper not captured is not measured" changed good_short 'rm hyper-after.txt' black cut_short
+
 good_buttons() {
   local s
   for s in finish cancel; do

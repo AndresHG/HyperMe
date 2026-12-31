@@ -3376,6 +3376,7 @@ report_check panel_idle_waits_for_the_pointer idle_pointer_verdict "$panel6/idle
 # reads in a folder under look/black-pill, which the workflow keeps on both tries, with a picture of
 # the pill (pill.png). The app says its look at start and each verdict asserts that one (section 8):
 #   held/      AC-2     one held dictation, and Hyper's own window during it and after
+#   short/     #1435    Escape as soon as the pill is up, three times
 #   buttons/   AC-3     hands-free twice: a click between the buttons, then ✓ (finish) or ✕ (cancel)
 #   second/    AC-5     full/ and reduced/: two quick clicks on ✓ and on ✕, and one a second later
 #   beside/    AC-8     Hyper at the right edge, the panel open, the cursor in its box: a dictation
@@ -3490,7 +3491,7 @@ if HYPERME_NO_WALKTHROUGH=1 start_app black-pill "$pill_scenario" && until_n 30 
   sleep "$SETTLED_S" # #1221
   # A card of the start would make the pill 96 pt (R-7).
   clear_pill
-  mkdir -p "$pills"/{held,buttons/finish,buttons/cancel,beside/box,beside/click,dragged,focus,space} "$work/panel"
+  mkdir -p "$pills"/{held,short,buttons/finish,buttons/cancel,beside/box,beside/click,dragged,focus,space} "$work/panel"
 
   # AC-2.
   d="$pills/held"
@@ -3507,6 +3508,25 @@ if HYPERME_NO_WALKTHROUGH=1 start_app black-pill "$pill_scenario" && until_n 30 
   fi
   wait "$holding"
   until_n 30 done_over "$was" || say "#   run 2i: the held dictation not done in 30 s"
+  pill_ended "$d/after.tsv"
+  sleep 1
+  hyper_colours "$d" after
+
+  # #1435 AC-3: cut short by Escape: a short tap keeps recording for the double press, so it cuts
+  # nothing.
+  d="$pills/short"
+  cp "$pills/held/held.tsv" "$d/held.tsv" 2> /dev/null
+  rw frames "$pid" 8 "$d/frames.tsv" "Dictation pill" > "$d/sampler.txt" 2>&1 &
+  sampler=$!
+  sleep 1
+  for _ in 1 2 3; do
+    speak 900
+    for _ in $(seq 40); do pill_on "$work/windows.tsv" && break; done
+    "$gesture" key escape hid
+    wait "$holding"
+    sleep 0.8
+  done
+  wait "$sampler"
   pill_ended "$d/after.tsv"
   sleep 1
   hyper_colours "$d" after
@@ -3701,6 +3721,7 @@ stop
 ask_motion full
 data_dir=""
 report_check black_pill_held black_pill_verdict held "$look" "$pill_pid" "$pills/held"
+report_check black_pill_cut_short black_pill_verdict cut_short "$look" "$pill_pid" "$pills/short"
 report_check black_pill_buttons black_pill_verdict buttons "$look" "$pill_pid" "$pills/buttons" "$cleaned"
 report_check black_pill_second_click black_pill_verdict second_click "$look" "$pill_pid" "$pills/second"
 report_check black_pill_beside_panel black_pill_verdict beside_panel "$look" "$pill_pid" "$pills/beside" "$cleaned"

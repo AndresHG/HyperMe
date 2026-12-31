@@ -16,6 +16,12 @@ All notable changes to HyperMe are recorded here. The format follows
 - Learning from Chat, off until you turn it on in Settings → Knowledge: what your questions say about
   people, companies and projects that Hyper knows goes to the provider you chose for it.
 
+### Changed
+
+- When you dictate, Hyper's visor grows into the black pill and his eyes become two of its bars; when you
+  finish they turn back into him. The bars rise with your voice and fall softly. With Reduce motion it is
+  a plain fade (#1435).
+
 ### Fixed
 
 - What you delete from History now leaves all of HyperMe's files, usually about a second later; until

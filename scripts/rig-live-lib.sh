@@ -2506,6 +2506,25 @@ pill_held_verdict() {
   return "$bad"
 }
 
+# #1435 AC-3: frames.tsv (`rig-windows frames`) has the pill each time Escape ended it; after.tsv has
+# Hyper alone, and hyper-after.txt counts his colours: he is drawn. The way back takes 180 ms, so a
+# pill that had opened first is up 360 ms at least. The sampler sees it again within one slow list
+# (tens of ms) and a frame, and its going within a frame: seen for less than 270 ms, it was cut short.
+pill_cut_short_verdict() {
+  local pid=$1 d=$2 bad=0 n seen
+  read -r n seen <<< "$(awk -F'\t' '
+    function ends() { if (up) { seen = seen " " int(last - first); if (last - first < 270) cut++ } up = 0 }
+    /^#/ || NF < 9 { next }
+    $6 == "-" { ends(); next }
+    { if (!up) first = $1; up = 1; last = $1 }
+    END { ends(); print cut + 0, seen }' "$d/frames.tsv" 2> /dev/null)"
+  if [ "${n:-0}" = 0 ]; then echo "not measured: no change was cut short (the pill seen for ms: ${seen:-never})"; return 3; fi
+  no_pill "$d/after.tsv" "$pid" || bad=1
+  if ! is_count "$(cat "$d/hyper-after.txt" 2> /dev/null)"; then echo "not measured: Hyper's window was not captured"; [ "$bad" = 1 ] || return 3; return 1; fi
+  if [ "$(cat "$d/hyper-after.txt")" -le 2 ]; then echo "Hyper is not back after the changes cut short"; bad=1; fi
+  return "$bad"
+}
+
 # AC-3: <text>: in finish/ and cancel/ the pill is 140 pt (free.tsv) and still there after a click
 # between its buttons (middle.tsv), which opened nothing; one click on ✓ left exactly <text> in the
 # fixture's emptied field and one done dictation more (done.txt), one on ✕ nothing and none.
@@ -3133,7 +3152,7 @@ live_starts_of() {
     meeting_card_takes_no_stray_return) echo meeting-card ;;
     early_enter_goes_to_the_app) echo early-enter ;;
     recording_sign_is_always_there) echo meeting-sign ;;
-    black_pill_held | black_pill_buttons | black_pill_second_click | black_pill_beside_panel | black_pill_dragged | black_pill_keeps_focus | black_pill_full_screen) echo black-pill black-pill-reduced ;;
+    black_pill_held | black_pill_cut_short | black_pill_buttons | black_pill_second_click | black_pill_beside_panel | black_pill_dragged | black_pill_keeps_focus | black_pill_full_screen) echo black-pill black-pill-reduced ;;
     nothing_recorded_before_yes | each_side_in_its_own_file | dictation_inside_a_meeting | stops_after_hang_up | killed_while_recording) echo real-streams real-streams-killed ;;
     lost_sound_comes_back) echo real-freeze ;;
     *) return 1 ;;
