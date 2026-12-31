@@ -202,6 +202,7 @@ harm "a second opening right after the tone was back" 1 RIPPED=20-20.2 HOLES=20.
 harm "and right after a death's" 1 RIPPED=20-20.1 HOLES=20.1-20.5 SWAPS=20:27:20.2 RIPS=20.5:20.55
 # The mended one is still judged as any loss is.
 reads "NOT WHOLE" "0.15 s cut out where a tear was mended" RIPPED=20-20.1 HOLES=20.1-20.3 CUTS=20.3:0.15 RIPS=20.03:20.1
+says '.call | length == 1 and (.[0] | contains("missing from 20.00 to 20.30 s"))' "  and is no mended one"
 reads "NOT MEASURED" "a tone that stood still where a tear was mended" RIPPED=20-20.1 HOLES=20.1-20.5 TONE_STILL=20.1-20.5 RIPS=20.03:20.1
 says '.why | any(contains("stood still"))' "  for that"
 reads REPAIRED "a mended tear off the pieces' edges" RIPPED=20.03-20.13 HOLES=20.13-20.47 RIPS=20.06:20.13
