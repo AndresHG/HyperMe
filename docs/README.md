@@ -24,6 +24,8 @@ Numbers from measurements are in `docs/results/`.
   and the audit (draft, 10 December 2026)
 - `docs/plans/2026-12-01-v0-3.md`: how 0.3 (email) is delivered: what exists and what has no
   spec, the 0.3 preview switch (removed on 8 December 2026: 0.3 is the default), the waves and the rules that never bend
+- `docs/plans/2026-12-23-kb-idle-in-app.md`: what the knowledge base's index adds to the app's idle
+  memory: the plan and the rule, written before the run, 23 December 2026
 - `docs/PITCH.md`: pitch, positioning against Wispr Flow, and the ledger of claims still to earn
 - `specs/25-dictation-core/`: draft Phase 1 spec, design and slices (approved 6 December 2026)
 - `specs/96-provider-settings/`: draft spec for choosing the speech and cleanup provider in Settings
@@ -136,6 +138,7 @@ Numbers from measurements are in `docs/results/`.
 - `docs/research/2026-12-24-mac-capacity.md`: more Mac capacity for the checks: Apple's licence, what a Windows or Linux computer would and would not save, and every way to get another Mac (research only), 24 December 2026
 - `docs/research/2026-12-24-black-dictation-pill.md`: Hyper as the old black pill while dictating: the look, how it would be drawn, what to measure (the look decided as a try, not built), 24 December 2026
 - `docs/research/2026-12-23-mobile.md`: HyperMe on a phone: the moments, what the phone allows, the shapes compared and how it would be built (research only, nothing decided, shelved), 23 December 2026
+- `docs/research/2026-12-24-who-a-name-means.md`: two people called Alex: how it is settled which one is meant, the options compared, and the test with its marks (nothing run yet), 24 December 2026
 - `specs/1037-commands-model/spec.md`: Commands on their own model: a measured split per model, and an automatic default
 - `specs/1049-quick-panel-native/spec.md`: The quick panel in native Swift, moving with Hyper
 - `specs/1192-pill-motion/spec.md`: The pill moves in and out, in one step, from Hyper's side (issue 1192)
