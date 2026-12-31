@@ -2,7 +2,7 @@
 //! taking focus (docs/UX.md, rule 2). Decided by the owner on 29 November 2026, "Keys until you
 //! type": the card holds its keys when it appears; the moment the user types anything else in
 //! their app, it lets go of them and is confirmed by click, so a stray ↵ mid-typing cannot fire a
-//! card.
+//! card. In a card's first half second a ↵ is the app's too ([`LOOK_FIRST`]; owner, 31 December 2026).
 //!
 //! [`KeyGate`] is the rule, tested here on every platform. [`CardKeyTap`] is what holds the keys:
 //! on macOS an active Quartz event tap that exists only while a card holds its keys (no tap at
@@ -14,7 +14,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[cfg(target_os = "macos")]
 pub mod macos;
@@ -29,6 +29,13 @@ pub const TYPING_GRACE: Duration = Duration::from_millis(500);
 /// which sees every key-down, writes it.
 static LAST_KEY_DOWN_MS: AtomicU64 = AtomicU64::new(0);
 
+/// How long a card on screen takes no ↵: one pressed so soon was meant for the app in front, and
+/// reaches it ([`KeyGate::enter_from`]; owner, 31 December 2026).
+pub const LOOK_FIRST: Duration = Duration::from_millis(500);
+
+/// Every key-down since HyperMe started. Nothing resets it, [`forget_typing`] neither.
+static KEY_DOWNS: AtomicU64 = AtomicU64::new(0);
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -38,6 +45,20 @@ fn now_ms() -> u64 {
 /// A key went down somewhere: the hotkey listener calls this for every key-down.
 pub fn note_key_down() {
     LAST_KEY_DOWN_MS.store(now_ms(), Ordering::Relaxed);
+    KEY_DOWNS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// How many keys went down so far. One typed in a password field is not seen. `None` until the first
+/// is heard: a listener that hears nothing looks the same as nobody typing.
+pub fn key_downs() -> Option<u64> {
+    Some(KEY_DOWNS.load(Ordering::Relaxed)).filter(|&heard| heard > 0)
+}
+
+/// HyperMe cannot tell whether the user types elsewhere, so a card takes clicks only: Input Monitoring
+/// is not `allowed` and no key was `heard`. A key heard is proof enough: macOS may go on saying no
+/// after a grant until HyperMe is opened again.
+pub fn deaf(heard: Option<u64>, allowed: impl FnOnce() -> bool) -> bool {
+    heard.is_none() && !allowed()
 }
 
 /// The last key-down went to HyperMe's own panel (the quick sheet's ask box, spec 391), not to
@@ -102,6 +123,14 @@ impl CardKey {
     /// ↑ and ↓ move on with each auto-repeat while held; every other key acts once per press.
     fn repeats(self) -> bool {
         matches!(self, CardKey::Up | CardKey::Down)
+    }
+
+    /// ↵ with or without ⌘ or ⇧: what sends or ends a line in the app in front.
+    fn is_enter(self) -> bool {
+        matches!(
+            self,
+            CardKey::Return | CardKey::CmdReturn | CardKey::ShiftReturn
+        )
     }
 }
 
@@ -208,6 +237,8 @@ pub struct KeyGate {
     /// A declared key taken only while its flag is set, read at each key-down (the native
     /// panel's ⇧↵, only with a mail row selected). Unset, it is typing like any other key.
     only_while: Option<(CardKey, &'static AtomicBool)>,
+    /// Until this moment a ↵ is the app's in front ([`KeyGate::enter_from`]).
+    enter_from: Option<Instant>,
     /// Keys pressed since the card appeared: a key already down before (an Enter still
     /// repeating) never counts.
     down: HashSet<u16>,
@@ -221,6 +252,7 @@ impl KeyGate {
         KeyGate {
             keys: keys.to_vec(),
             only_while: None,
+            enter_from: None,
             down: HashSet::new(),
             released: typing || keys.is_empty(),
         }
@@ -232,6 +264,17 @@ impl KeyGate {
     pub fn only_while(mut self, key: CardKey, flag: &'static AtomicBool) -> KeyGate {
         self.only_while = Some((key, flag));
         self
+    }
+
+    /// Takes ↵, ⌘↵ and ⇧↵ only from `moment` on: one pressed before it was meant for the app in front,
+    /// so it reaches it and, as typing, lets go of the keys.
+    pub fn enter_from(mut self, moment: Instant) -> KeyGate {
+        self.enter_from = Some(moment);
+        self
+    }
+
+    fn too_soon(&self, key: CardKey) -> bool {
+        key.is_enter() && self.enter_from.is_some_and(|from| Instant::now() < from)
     }
 
     fn wanted(&self, key: CardKey) -> bool {
@@ -313,12 +356,12 @@ impl KeyGate {
                     (Some(_), true) if self.down.contains(&code) => Verdict::Swallow,
                     // A declared key held since before the card: not the user's answer.
                     (Some(_), true) => Verdict::Pass,
-                    (Some(key), false) => {
+                    (Some(key), false) if !self.too_soon(key) => {
                         self.down.insert(code);
                         Verdict::Take(key)
                     }
                     // Anything else is typing in their app: let go.
-                    (None, _) => {
+                    _ => {
                         self.released = true;
                         Verdict::Release
                     }
@@ -428,15 +471,16 @@ impl<T: CardKeyTap> CardKeys<T> {
         secure: bool,
         sink: Sink,
     ) -> KeysState {
-        self.card_shown_when(keys, None, typing, secure, sink)
+        self.card_shown_when(keys, None, None, typing, secure, sink)
     }
 
     /// [`CardKeys::card_shown`], with one of `keys` taken only while its flag is set
-    /// ([`KeyGate::only_while`]).
+    /// ([`KeyGate::only_while`]), or ↵ only from a moment on ([`KeyGate::enter_from`]).
     pub fn card_shown_when(
         &mut self,
         keys: &[CardKey],
         only_while: Option<(CardKey, &'static AtomicBool)>,
+        enter_from: Option<Instant>,
         typing: bool,
         secure: bool,
         sink: Sink,
@@ -452,6 +496,9 @@ impl<T: CardKeyTap> CardKeys<T> {
         let mut gate = KeyGate::new(keys, typing);
         if let Some((key, flag)) = only_while {
             gate = gate.only_while(key, flag);
+        }
+        if let Some(moment) = enter_from {
+            gate = gate.enter_from(moment);
         }
         if gate.released() {
             return KeysState::Click;
@@ -486,6 +533,8 @@ impl<T: CardKeyTap> CardKeys<T> {
 pub struct CardSlot<C, T> {
     card: Option<C>,
     keys: CardKeys<T>,
+    /// When the card on screen first came to hold its keys: its [`LOOK_FIRST`] runs from there.
+    held_at: Option<Instant>,
 }
 
 impl<C, T> std::fmt::Debug for CardSlot<C, T> {
@@ -502,6 +551,7 @@ impl<C, T: CardKeyTap> CardSlot<C, T> {
         CardSlot {
             card: None,
             keys: CardKeys::new(tap),
+            held_at: None,
         }
     }
 
@@ -516,6 +566,7 @@ impl<C, T: CardKeyTap> CardSlot<C, T> {
         if !keep_keys {
             self.keys.card_gone();
             self.keys.serial += 1;
+            self.held_at = None;
         }
         self.card = Some(card);
     }
@@ -535,6 +586,7 @@ impl<C, T: CardKeyTap> CardSlot<C, T> {
     /// card taken before this call may have been replaced, and its keys would answer the card
     /// that replaced it. `keys_of` gives a card's keys; `typing` and `secure` are asked only when
     /// there are keys to hold; `sink` is made for the serial the held card's events carry.
+    /// No card takes a ↵ in its first half second ([`LOOK_FIRST`]).
     /// `None` when the card on screen holds no keys, or there is none: any tap goes.
     pub fn hold_keys(
         &mut self,
@@ -549,7 +601,12 @@ impl<C, T: CardKeyTap> CardSlot<C, T> {
             return None;
         }
         let sink = sink(self.keys.next_serial());
-        Some(self.keys.card_shown(&keys, typing(), secure(), sink))
+        let (typing, secure) = (typing(), secure());
+        let from = *self.held_at.get_or_insert_with(Instant::now) + LOOK_FIRST;
+        Some(
+            self.keys
+                .card_shown_when(&keys, None, Some(from), typing, secure, sink),
+        )
     }
 
     /// An event with `serial` is from the card on screen; with no card, none is.
@@ -727,6 +784,98 @@ mod tests {
             other.on(down(code::RETURN, NONE)),
             Verdict::Take(CardKey::Return)
         );
+    }
+
+    /// The rule of a card's first half second (owner, 31 December 2026): any ↵ at 0.3 s is the app's,
+    /// its release too, and lets go of the keys; one at 0.6 s is the card's. Esc and ⌘Z are the card's
+    /// from the start.
+    #[test]
+    fn an_enter_of_the_first_half_second_is_the_apps() {
+        let keys = [
+            CardKey::Return,
+            CardKey::CmdReturn,
+            CardKey::ShiftReturn,
+            CardKey::CmdZ,
+            CardKey::Escape,
+        ];
+        let after = |ms| {
+            let came = Instant::now() - Duration::from_millis(ms);
+            KeyGate::new(&keys, false).enter_from(came + LOOK_FIRST)
+        };
+        for modifiers in [NONE, CMD, SHIFT] {
+            for enter in [code::RETURN, code::KEYPAD_ENTER] {
+                let mut early = after(300);
+                assert_eq!(early.on(down(enter, modifiers)), Verdict::Release);
+                assert_eq!(early.on(KeyIn::Up { code: enter }), Verdict::Pass);
+                assert_eq!(early.on(down(enter, modifiers)), Verdict::Pass, "let go");
+                let mut late = after(600);
+                assert!(matches!(late.on(down(enter, modifiers)), Verdict::Take(_)));
+                assert_eq!(late.on(KeyIn::Up { code: enter }), Verdict::Swallow);
+            }
+        }
+        for (key, modifiers, taken) in [
+            (code::ESCAPE, NONE, CardKey::Escape),
+            (code::Z, CMD, CardKey::CmdZ),
+        ] {
+            assert_eq!(after(0).on(down(key, modifiers)), Verdict::Take(taken));
+        }
+    }
+
+    /// An ↵ held since before the card still counts for nothing in the first half second, and does not
+    /// take the card's keys from it: the next press, later, answers.
+    #[test]
+    fn an_enter_held_since_before_leaves_the_card_its_keys() {
+        let mut gate =
+            KeyGate::new(&ANSWER, false).enter_from(Instant::now() + Duration::from_millis(40));
+        assert_eq!(gate.on(repeat(code::RETURN)), Verdict::Pass);
+        assert_eq!(gate.on(KeyIn::Up { code: code::RETURN }), Verdict::Pass);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(
+            gate.on(down(code::RETURN, NONE)),
+            Verdict::Take(CardKey::Return)
+        );
+    }
+
+    /// Every card in the slot has the rule, from when it first holds its keys: an update and keys taken
+    /// again keep that moment, and another card has its own. The sheet's keys have none.
+    #[test]
+    fn every_card_has_its_own_first_half_second() {
+        let tap = FakeTap::default();
+        let gates = tap.gates.clone();
+        let mut sheet = CardKeys::new(tap.clone());
+        sheet.card_shown(&ANSWER, false, false, sink());
+        let mut slot: CardSlot<&str, FakeTap> = CardSlot::new(tap);
+        let mut hold = |card, update| {
+            slot.show(card, update);
+            slot.hold_keys(|_| ANSWER.to_vec(), || false, || false, |_| sink());
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let before = Instant::now();
+        hold("ticket", false);
+        let after = Instant::now();
+        hold("ticket", true);
+        hold("event", false);
+        let from: Vec<_> = gates.lock().unwrap().iter().map(|g| g.enter_from).collect();
+        assert_eq!(from[0], None, "the sheet");
+        let first = from[1].unwrap();
+        assert!(first >= before + LOOK_FIRST && first <= after + LOOK_FIRST);
+        assert_eq!(from[2], from[1], "the same card");
+        assert!(from[3] > from[1], "another card");
+    }
+
+    /// Without Input Monitoring nobody knows whether the user types, so a card takes clicks only: with
+    /// no permission and no key ever heard. A key heard is proof enough, since macOS may go on saying
+    /// no until HyperMe is opened again; allowed and nothing typed yet, the card has its keys.
+    #[test]
+    fn a_card_takes_clicks_only_when_typing_cannot_be_heard() {
+        for (heard, allowed, deaf) in [
+            (None, false, true),
+            (None, true, false),
+            (Some(1), false, false),
+            (Some(1), true, false),
+        ] {
+            assert_eq!(super::deaf(heard, || allowed), deaf, "{heard:?} {allowed}");
+        }
     }
 
     /// A key held down before the card appeared, such as an Enter still repeating, does not
@@ -1038,7 +1187,7 @@ mod tests {
     struct FakeTap {
         live: Arc<AtomicUsize>,
         fail: bool,
-        gates: Arc<Mutex<Vec<bool>>>,
+        gates: Arc<Mutex<Vec<KeyGate>>>,
         /// The keys each tap was made for.
         keys: Arc<Mutex<Vec<Vec<CardKey>>>>,
     }
@@ -1053,8 +1202,8 @@ mod tests {
 
     impl CardKeyTap for FakeTap {
         fn hold(&self, gate: KeyGate, _: Sink) -> Result<Box<dyn Held>, String> {
-            self.gates.lock().unwrap().push(gate.released());
             self.keys.lock().unwrap().push(gate.keys.clone());
+            self.gates.lock().unwrap().push(gate);
             if self.fail {
                 return Err("no Accessibility".to_owned());
             }

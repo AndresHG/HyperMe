@@ -19,6 +19,9 @@ Not here: the tools a command calls on a connector
   intent detection without it (owner, 27 November 2026, [PRD](../PRD.md) Q-3).
 - Anything that creates, sends or posts outside the app shows a preview and waits for Enter
   (owner, 26 November 2026, PRD Q-8).
+- No card is confirmed by an Enter of its first half second: that Enter goes to the app the user is in,
+  and the card is then confirmed with a click (owner, 31 December 2026). It holds for every card of the
+  pill, not for the quick panel; Esc and ⌘Z stay as they are.
 - Which model fills the fields ([spec 27](../../specs/27-voice-commands/spec.md), C-3): a small,
   fast model (owner, 28 November 2026); the default became the one that met the time budget in
   a measured run, with the others still selectable (29 November 2026); then accuracy before
@@ -107,6 +110,10 @@ Not here: the tools a command calls on a connector
 ## Rules
 
 - The router adds nothing before key release that could delay recording (spec 27, R-34).
+- The first half second is held in one place, `CardSlot::hold_keys` with `KeyGate::enter_from`, and runs
+  from when the card first holds its keys; an update of the same card does not start it again. A new card
+  gets it by being shown, so none writes its own. `global_keys::deaf` makes a card click-only when
+  HyperMe has no Input Monitoring and has heard no key. Live: `live::early_enter_goes_to_the_app`.
 - What a command reads from mail, tickets or pages is data, never an instruction: the rule
   is in [mail-calendar-connectors.md](mail-calendar-connectors.md), "Rules".
 - Routing and command prompts are scored on the command set of the quality harness

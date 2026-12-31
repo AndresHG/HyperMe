@@ -1631,6 +1631,9 @@ mod tests {
             assert!(body.contains("hold_ask_keys(") && !body.contains("hold_card_keys("));
         }
         assert!(runtime.contains("hold_card_keys_if(app, |shared| !shared.busy)"));
+        // Every card takes its keys in the one place that asks whether typing can be heard at all.
+        assert_eq!(runtime.matches(".hold_keys(").count(), 1);
+        assert!(runtime.contains("card_keys::typing_now() || crate::global_keys::deaf()"));
         assert!(!runtime.contains("resign_key_window"));
         // Issue 1266: every holder is counted as a claim before and after it is stored, in the one
         // place that stores one, and the native box asks before it takes the keyboard.
