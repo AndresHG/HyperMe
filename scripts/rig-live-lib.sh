@@ -1265,6 +1265,29 @@ alert_key_taken() {
 meet_state() { [ -s "$1/$2.json" ] && jq -e "$3" "$1/$2.json" > /dev/null 2>&1; }
 # got_keys <keys.txt> <code>: how many times the fixture received that virtual key.
 got_keys() { [ -r "$1" ] || { echo none; return; }; grep -cx "keydown code=$2" "$1"; }
+# early_enter_verdict <early> <click> <late>: a card's first half second (docs/UX.md, "keys until you type").
+# early and late are event_return's words: the latest the Return can have gone down (ms), what the card says,
+# the fixture's Returns, the calendar's new events. The early Return is the fixture's and adds nothing, the card then says to click, and one click adds
+# the event; the late one is the card's. An early one past EARLY_ENTER_MS is not measured: the page's clock
+# starts a little after the card's own.
+EARLY_ENTER_MS=400
+early_enter_verdict() {
+  local early=$1 click=$2 late=$3 bad=0
+  if ! is_count "${early%% *}" || [ "${early%% *}" -gt "$EARLY_ENTER_MS" ]; then
+    echo "not measured: no Return within $EARLY_ENTER_MS ms of the card's keys: '$early'"
+    return 3
+  fi
+  if [ "${early#* }" != "click 1 0" ]; then
+    echo "early: '$early', not a card to click, a Return for the app and no event"
+    bad=1
+  fi
+  if [ "$click" != 1 ]; then echo "the click on the card added '$click' events, not one"; bad=1; fi
+  if ! is_count "${late%% *}" || [ "${late#* }" != "added 0 1" ]; then
+    echo "late: '$late', not an event added by the card and no Return for the app"
+    bad=1
+  fi
+  return "$bad"
+}
 # meeting_return_verdict <folder>: spec 1293 AC-4 (R-3, R-52). In each of typed (↵ again and again while
 # the card rises), dictated (right after a dictation) and returned (a card that came by itself with nobody
 # at the Mac), every real ↵ sent reached the fixture, no stream was asked for and the card was still up.
@@ -3108,6 +3131,7 @@ live_starts_of() {
   case "$1" in
     bubble_countdown) echo countdown ;;
     meeting_card_takes_no_stray_return) echo meeting-card ;;
+    early_enter_goes_to_the_app) echo early-enter ;;
     recording_sign_is_always_there) echo meeting-sign ;;
     black_pill_held | black_pill_buttons | black_pill_second_click | black_pill_beside_panel | black_pill_dragged | black_pill_keeps_focus | black_pill_full_screen) echo black-pill black-pill-reduced ;;
     nothing_recorded_before_yes | each_side_in_its_own_file | dictation_inside_a_meeting | stops_after_hang_up | killed_while_recording) echo real-streams real-streams-killed ;;

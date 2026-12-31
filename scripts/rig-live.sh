@@ -2873,6 +2873,95 @@ report_check recording_sign_is_always_there recording_sign_verdict "$meet_dir/si
 unset RIG_GESTURE
 data_dir=""
 
+# --- An Enter as a card rises (owner, 31 December 2026) ------------------------------------------
+
+# docs/UX.md, "keys until you type", in a start of its own: an event asked for by its words, its card
+# up by itself, and a real Return in its first half second, then one after it.
+early_dir="$work/early-enter"
+data_dir="$early_dir/data"
+mkdir -p "$early_dir"
+early=""
+early_click=""
+late=""
+# event_rises: asks for the event and prints when its card first said its keys (Unix ms, the page's own
+# clock), or nothing. Looked for without a pause, since half a second is all there is.
+event_rises() {
+  local at
+  clear_pill
+  js pill "window.__risen = 0;
+    const look = () => { if (!window.__risen && document.querySelector('#card button.main kbd')) window.__risen = Date.now(); };
+    window.__look?.disconnect();
+    window.__look = new MutationObserver(look);
+    window.__look.observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true});
+    return true" > /dev/null
+  invoke event sheet_ask '{"thread":null,"text":"Hyper, put the offsite on my calendar tomorrow at one"}'
+  for _ in $(seq 1 400); do
+    at=$(js pill "return window.__risen || 0")
+    if [ "${at:-0}" != 0 ]; then echo "$at"; return; fi
+  done
+}
+# event_return <wait s>: that card, the wait and a real Return: how long after the card's keys the Return went
+# down at the latest (ms), what the card says then, the Returns the fixture got and the events the calendar got.
+event_return() {
+  local risen sent before from says=other
+  before=$(google_writes)
+  from=$(wc -l < "$flog")
+  risen=$(event_rises)
+  if [ -z "$risen" ]; then say "#   early-enter: no card with its keys: $(pill_text)" >&2; return; fi
+  sleep "$1"
+  "$gesture" key return hid
+  sent=$(($(now_ms) - 120)) # The helper ends 120 ms after its key-down, at the least.
+  sleep 2
+  if page_has pill "Click to confirm"; then says=click; elif page_has pill "Added"; then says=added; fi
+  echo "$((sent - risen)) $says $(tail -n +$((from + 1)) "$flog" | grep -c '^keydown code=36$') $(($(google_writes) - before))"
+}
+front
+if HYPERME_NO_WALKTHROUGH=1 start_app early-enter "data_dir = \"$data_dir\"
+logs_dir = \"$early_dir/logs\"
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\"
+[[commands]]
+when = \"the offsite\"
+tool = \"create_event\"
+arguments = '{\"title\":\"The offsite\",\"when\":\"tomorrow at one\",\"when_iso\":\"$(date -v+1d +%F)T13:00\"}'
+[google]
+seed = \"$root/rig/google/two-threads.toml\"
+[[google.accounts]]
+label = \"rig\"
+features = [\"calendar\"]"; then
+  sleep "$SETTLED_S" # #1221
+  front
+  # A Return this run was too slow to send in time proves nothing: asked again, six times at most.
+  for _ in 1 2 3 4 5 6; do
+    sleep 1
+    early=$(event_return 0)
+    if [ -n "$early" ] && [ "${early%% *}" -le "$EARLY_ENTER_MS" ]; then break; fi
+    say "#   early-enter: not in time: '$early'"
+  done
+  # The card it left is still there, and a real click on its button confirms it.
+  before=$(google_writes)
+  if point=$(page_point "document.querySelector('#card button.main')"); then
+    # shellcheck disable=SC2086 # the point's "x y"
+    "$gesture" click $point
+    sleep 2
+    early_click=$(($(google_writes) - before))
+  else
+    missed_click "early-enter: no point for the card's button"
+  fi
+  front
+  sleep 1
+  late=$(event_return 1)
+  clear_pill
+else
+  say "#   early-enter: the rig build's driver did not answer in 60 s"
+fi
+stop
+report_check early_enter_goes_to_the_app early_enter_verdict "$early" "$early_click" "$late"
+data_dir=""
+
 # --- Run 2k: the question card and real keys (spec 507 slice 7, AC-33, AC-34, AC-75) -------------
 
 # A start of its own: Gmail's stand-in with one mail, the stand-in for Claude Code, the fixture in
@@ -3736,6 +3825,7 @@ arguments = '{}'"; then
     pill_text > "$work/run2i/card.txt" 2>&1
     include_sent=$(asked_with "$SELECTED_LOST" selection)
     before=$(returns_seen)
+    sleep 1 # A card leaves the ⇧↵ of its first half second to the app in front.
     "$gesture" key shift_return hid > "$work/run2i/key.txt" 2>&1 || true
     until_n 20 was_asked_with_it "$SELECTED_LOST" || say "#   run 2i: no request with the selected text 20 s after ⇧↵: $(pill_text)"
     include_sent="$include_sent $(asked_with "$SELECTED_LOST" selection) $(($(returns_seen) - before))"

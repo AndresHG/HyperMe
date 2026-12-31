@@ -2836,8 +2836,9 @@ fn hold_card_keys_if(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) -> bool
         }
         let state = shared.card.hold_keys(
             keys_of,
-            // An input method composing counts as typing: click to confirm.
-            || card_keys::typing_now() || !input_is_ascii(),
+            // An input method composing counts as typing: click to confirm. So does not knowing
+            // whether the user types.
+            || card_keys::typing_now() || crate::global_keys::deaf() || !input_is_ascii(),
             secure_input_on,
             sink,
         );
@@ -2941,13 +2942,16 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
                 let now = unix_ms();
                 let card = shared.card.card();
                 let answer = card.and_then(|card| card.answer(*key, now));
+                // Of the card the key came from, as a click carries it: a newer command may be armed
+                // already, its card not drawn yet, and this key says nothing about it.
+                let command = card.and_then(pill::command_serial);
                 // Spec 577 R-12a: a key after the card's key window (a Mac that slept through
                 // its timer) lets the tap go at once, so the next one reaches the app in front.
                 let stray = answer.is_none() && card.is_some_and(|card| card.keys(now).is_empty());
                 if stray {
                     shared.card.keys().let_go();
                 }
-                (answer, shared.command.current(), stray)
+                (answer, command, stray)
             }
             CardEvent::Released | CardEvent::Lost => {
                 shared.card.keys().let_go();
@@ -3020,7 +3024,9 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
                 // Spec 1293, R-3: the answer names the card it was read from.
                 Some(pill::CardAnswer::Transcribe(meeting)) => {
                     let app = app.clone();
-                    tauri::async_runtime::spawn(crate::meetings::ask::transcribe(app, meeting));
+                    tauri::async_runtime::spawn(crate::meetings::ask::transcribe_by_key(
+                        app, meeting,
+                    ));
                 }
                 Some(pill::CardAnswer::MeetingLanguage(meeting)) => {
                     let app = app.clone();
@@ -6166,7 +6172,7 @@ fn hold_sheet_keys(app: &AppHandle, generation: u64) {
     let sink = crate::sheet_panel::ordered(move |event| sheet_key_event(&handle, serial, event));
     let state = shared
         .sheet_keys
-        .card_shown_when(keys, only_while, typing, secure, sink);
+        .card_shown_when(keys, only_while, None, typing, secure, sink);
     drop(shared);
     // Spec 1049 5.4: the native panel's model says whether its keys are held.
     crate::quick_panel::mac::keys_held(app, state == hyperme_platform::card_keys::KeysState::Held);

@@ -25,6 +25,8 @@ All notable changes to HyperMe are recorded here. The format follows
 - The "Transcribe?" card of a call keeps its 20 seconds. A card that came up on its own meanwhile, such
   as the morning card, took its place, and HyperMe did not ask again in that call. Now it waits, and
   comes after (#1293).
+- An Enter meant for the app you are typing in no longer answers a card that has just come up. In a
+  card's first half second Enter goes to that app, and the card then says "Click to confirm".
 
 ## [0.4.0] - not yet released
 

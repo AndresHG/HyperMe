@@ -1,7 +1,8 @@
 //! "Transcribe?" on the pill's panel, and "Start meeting" in the menu (specs/1293-meetings, R-2,
 //! R-3, R-5, R-20). It shows for as long as the recorder has that card up, 20 seconds.
 //!
-//! **The costly failure is a yes that nobody gave.** So only [`transcribe`] gives one, for the card
+//! **The costly failure is a yes that nobody gave.** So only [`transcribe`] and
+//! [`transcribe_by_key`] give one, for the card
 //! whose serial the click or the key carries, once: whoever answers takes the card out of
 //! [`Asking`], which holds the rules. The yes is made of that same card, never of the settings read
 //! again.
@@ -236,9 +237,19 @@ async fn watch(app: AppHandle, serial: u64) {
     }
 }
 
-/// The yes: ↵ on a card that held its keys, or its button.
+/// The yes of its button.
 pub async fn transcribe(app: AppHandle, serial: u64) {
     let yes = state().asking.yes(serial, now());
+    begin(app, serial, yes).await;
+}
+
+/// The yes of ↵, on a card that held its keys.
+pub async fn transcribe_by_key(app: AppHandle, serial: u64) {
+    let yes = state().asking.yes_by_key(serial);
+    begin(app, serial, yes).await;
+}
+
+async fn begin(app: AppHandle, serial: u64, yes: Option<Up>) {
     let Some(up) = yes else { return };
     // First of all, so that nothing of ours covers what macOS may ask about the sound.
     runtime::close_meeting_card(&app, serial);
