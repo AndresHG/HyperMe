@@ -1672,13 +1672,16 @@ pub fn held_may_rise(kind: Option<&str>, parked: bool) -> bool {
 /// Whether cards that rise on their own wait instead of showing (spec 391 R-53, spec 577 R-8f
 /// as amended): while the quick sheet is open, while a draft panel state shows, while a cancelled
 /// dictation can still be undone (#1583), and while a Draft is parked (`parked`), so one never
-/// covers the card that parked it.
+/// covers the card that parked it. And while "Transcribe?" is up, 20 seconds: replaced, it is a no
+/// for the whole call (spec 1293 R-46).
 #[cfg(target_os = "macos")]
 pub fn holds_rising(kind: Option<&str>, card: Option<&Card>, parked: bool) -> bool {
     parked
         || match kind {
             Some("sheet" | "undo") => true,
-            Some("card") => card.is_some_and(Card::sheet_frame),
+            Some("card") => {
+                card.is_some_and(|card| card.sheet_frame() || matches!(card, Card::Meeting(_)))
+            }
             _ => false,
         }
 }
