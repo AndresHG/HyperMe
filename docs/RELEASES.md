@@ -98,7 +98,8 @@ valen", to this table). A new ask finds its group first, and its version from th
 | First steps | A guide for somebody who has just installed HyperMe | Design chosen from a prototype | 0.5 |
 | Hyper remembers | Tell it something and see, correct or forget what it knows about people, companies and projects, in a folder on your Mac | Partly built, off; its page is approved | 0.5, first |
 | Hyper uses what it knows | Answers from it, learns from mail and meetings, prepares a meeting | Partly designed | 0.6 |
-| After a meeting | Tickets, sending the notes, "Hyper, remember …" said in a call | Not designed; its design comes before any code | 0.6.1 |
+| Meetings, easier to start and keep | Start one from Hyper's panel (a tab of its own) or from the Meetings page; Join opens the meeting's page, ready to transcribe; give a meeting another name; one row to make the notes, with who writes them to choose | Asked for by the owner on 31 December 2026, not designed, not started | The owner sets it |
+| After a meeting | Tickets, sending the notes, "Hyper, remember …" said in a call; notes by theme, with the next steps under who does them and names that link to people, companies and projects | Not designed; its design comes before any code | 0.6.1 |
 
 ## Triage: where a new ask goes
 
