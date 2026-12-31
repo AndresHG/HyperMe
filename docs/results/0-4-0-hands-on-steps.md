@@ -51,8 +51,22 @@ N-5, with one meeting of 20 minutes in which 10 dictations were made:
 | **Memory 2 minutes after the meeting** | 59,238 KiB before it | **69,014 KiB: 9,776 more** | **5,120 KiB more** |
 | Processor | 0.30% of a core before it | 4.48% inside, 0.25% after | 15% inside |
 
-Most of that memory was there at minute 5, in all four of HyperMe's processes. The cause is not known. One meeting, with
-nothing to compare it with, does not say whether each meeting adds more.
+Most of that memory was there at minute 5, in all four of HyperMe's processes. The cause is not known.
+
+Does each meeting add more? A second test, written for this question and not in the repository, [ran on a hosted
+Mac](https://github.com/AndresHG/HyperMe/actions/runs/53035012779) with the same app: one start, as many minutes with no
+meeting, then three meetings of 5 minutes, each stretch with 10 dictations and a reading 2 minutes after it. The rule was set
+before it: at most 3 MB more after the third meeting than after the first. **It was 0.75 MB: it levels off.**
+
+| Memory, in KiB | At the start | No meeting | Meeting 1 | Meeting 2 | Meeting 3 |
+| --- | --- | --- | --- | --- | --- |
+| All four processes | 58,550 | 60,950 | 65,862 | 66,454 | 66,630 |
+| HyperMe's own | 25,810 | 25,906 | 30,482 | 30,690 | 30,466 |
+| The page's | 19,586 | 21,202 | 21,570 | 21,954 | 22,354 |
+
+HyperMe's own process keeps about 4.5 MB from the first meeting and no more after it. The page's grows by about 0.4 MB in each
+stretch with a meeting; whether that is the meetings or the dictations is not known. A first try of this test gave no answer:
+its script left a question unanswered and the meetings ended early. N-5 stays red.
 
 The owner also had two real calls in Google Meet in Brave with the candidate. In the first, "Transcribe?" did not come and
 **Start meeting** recorded the call; in the second it came. Nothing was measured in them.
