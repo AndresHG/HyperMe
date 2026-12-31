@@ -1,6 +1,6 @@
 # HyperMe pitch and positioning
 
-**Status: 28 December 2026**, for 0.4, not released yet; the figures are of 24 December, for 0.3.4. The owner chose the line that day ([VISION.md](VISION.md),
+**Status: 31 December 2026**, for 0.4.0, released that day; the figures are of 24 December, for 0.3.4. The owner chose the line on 24 December ([VISION.md](VISION.md),
 V-15). It replaces "the open-source voice copilot for your workday" (25 November 2026). The English
 line and the README's opening are approved (25 December 2026, as the coordinator relayed it). The
 name HyperMe stays.
