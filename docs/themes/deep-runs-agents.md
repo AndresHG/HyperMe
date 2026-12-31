@@ -6,8 +6,8 @@ Handing one heavy task (a reply draft, later a call summary or a Chat question) 
 own Claude Code or Codex, on their own login, in a project they chose, read-only, with the
 result coming back to the task's own card. Also everything about other agents and paid accounts:
 plan sign-ins, HyperMe's own MCP server that lets other tools read its memory, and coding
-hand-offs, now in 0.5 with Hyper's own agent (owner, 21 December 2026). HyperMe is a personal agent for daily work and never does
-coding work itself.
+hand-offs, decided for 0.5 on 21 December 2026 and now in 0.5.2 (owner: out of 0.5 on 30 December, numbered
+0.5.2 on 31 December 2026). HyperMe is a personal agent for daily work and never does coding work itself.
 
 Not here: the quick draft and its card ([mail-calendar-connectors.md](mail-calendar-connectors.md)),
 and how this repository's own agents work ([platform-build-tests.md](platform-build-tests.md)).
@@ -32,7 +32,7 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
   ChatGPT" is the only plan sign-in; a Claude Code or Codex task runs on their own command line
   on the user's login, never an embedded interface
   ([research](../research/2026-11-27-paid-accounts-and-agent-sessions.md)).
-- Handing over from "Hyper, …" (owner, 24 December 2026; for 0.5): when a task is too big Hyper proposes it ("¿se lo paso a Claude
+- Handing over from "Hyper, …" (owner, 24 December 2026; then for 0.5, now 0.5.2: out of 0.5 on 30 December, numbered on 31 December 2026): when a task is too big Hyper proposes it ("¿se lo paso a Claude
   Code?") and Enter accepts; asked for directly, it goes without asking. Forms and anything complicated on the web are a reason to
   hand over; Hyper itself only looks things up there. One step of his before Claude Code starts is fine
   (the same day): he presses send there, and a deep run shows its start card. The rules sit in one place and can grow. Being built since
@@ -81,7 +81,7 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
 - Codex reads files by running commands in its read-only sandbox, which meets "no shell", and its hooks
   do not see web searches: the owner decides before its adapter is built (spec 507, section 5).
 - Whether onboarding offers "Continue with ChatGPT" ([PRD](../PRD.md) Q-17).
-- Phase 5, meetings, and phase 6 (0.5), agents and coding hand-offs ([#29](https://github.com/AndresHG/hyperme/issues/29)).
+- Phase 5, meetings, and phase 6, agents (0.5) and coding hand-offs (0.5.2) ([#29](https://github.com/AndresHG/hyperme/issues/29)).
 
 ## Budgets
 

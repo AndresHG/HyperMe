@@ -12,7 +12,7 @@ Open source, light, and on your own keys. For Mac.
 [![CI](https://github.com/AndresHG/hyperme/actions/workflows/ci.yml/badge.svg)](https://github.com/AndresHG/hyperme/actions/workflows/ci.yml)
 [![Licence: MIT OR Apache-2.0](https://img.shields.io/badge/licence-MIT%20OR%20Apache--2.0-7C5CFF)](#licence)
 [![Platform: macOS](https://img.shields.io/badge/platform-macOS-111113?logo=apple&logoColor=white)](#install)
-[![Release: 0.3.5](https://img.shields.io/badge/release-0.3.5-F59E0B)](https://github.com/AndresHG/hyperme/releases/tag/v0.3.5)
+[![Release: 0.4.0](https://img.shields.io/badge/release-0.4.0-F59E0B)](https://github.com/AndresHG/hyperme/releases/tag/v0.4.0)
 [![Built with Rust and Tauri 2](https://img.shields.io/badge/built%20with-Rust%20%2B%20Tauri%202-B7410E?logo=rust&logoColor=white)](docs/SPEC.md)
 
 [Install](#install) · [What it does](#what-it-does) · [Not yet](#not-there-yet) ·
@@ -35,7 +35,7 @@ your cursor in any app, in English or Spanish. Start with "Hyper" and it acts:
 In the morning it shows you your day and the mail that waits for your answer. Nothing is created
 outside the app until you press Enter, and mail is only ever a draft.
 
-From 0.4, when a call ends, HyperMe can also leave you its text and, if you ask, notes and to-dos. It
+Since 0.4, when a call ends, HyperMe can also leave you its text and, if you ask, notes and to-dos. It
 records only if you said yes to "Transcribe?".
 
 **What comes next:** the core of a memory, and then an agent for what has no ready command (0.5); later,
@@ -43,11 +43,9 @@ a memory that answers from what it knows and learns from your mail and meetings 
 in a release yet.
 
 > [!IMPORTANT]
-> **Early software.** This page describes HyperMe 0.4, which is not released yet. Until it is, the
-> download is 0.3.5, and [its own page](https://github.com/AndresHG/hyperme/blob/v0.3.5/README.md)
-> says what that one does and what it sends. HyperMe runs on Macs with Apple silicon only, and the
-> build is not notarised by Apple (see [Install](#install)). Expect rough edges, and please
-> [open an issue](https://github.com/AndresHG/hyperme/issues) when you find one.
+> **Early software.** This page describes HyperMe 0.4.0, the latest release. HyperMe runs on Macs with
+> Apple silicon only, and the build is not notarised by Apple (see [Install](#install)). Expect rough
+> edges, and please [open an issue](https://github.com/AndresHG/hyperme/issues) when you find one.
 
 ## What it does
 
@@ -183,7 +181,7 @@ You need:
 - For Google mail and calendar only: **your own Google Cloud client**. See
   [below](#google-mail-and-calendar).
 
-1. Download the `.dmg` (for example `HyperMe_0.3.5_aarch64.dmg`) from the
+1. Download the `.dmg` (for example `HyperMe_0.4.0_aarch64.dmg`) from the
    [latest release](https://github.com/AndresHG/hyperme/releases/latest) and drag HyperMe to
    Applications.
 2. The build is not notarised by Apple, so macOS blocks its first open. Open it once from
@@ -239,11 +237,12 @@ One minor version per phase; each version's list and gate are in
 | **0.3** | Mail and calendar: mail waiting for you, draft-only replies, the Calendar page, events by voice, Linear | ✅ Released 9 December 2026 |
 | **0.3.1 to 0.3.4** | Fixes, dictations up to 5 minutes, AssemblyAI for speech, a model of their own for commands | ✅ Released, the last on 23 December 2026 |
 | **0.3.5** | The quick panel as a native Mac panel, and fixes to pasting and to a stuck network | ✅ Released 25 December 2026 |
-| **0.4** | Meetings: transcribed on your Mac, with live text, notes and proposed to-dos; reply drafts handed to your own Claude Code, read-only; reminders by voice | 🟡 Being finished |
+| **0.4** | Meetings: transcribed on your Mac, with live text, notes and proposed to-dos; reply drafts handed to your own Claude Code, read-only; reminders by voice | ✅ Released 31 December 2026 |
 | **0.5** | The core of the memory: tell it something, and see, correct or forget what it knows, in a folder on your Mac. Then Hyper's own agent | ⚪ Planned |
 | **0.5.1** | Meetings, easier to start and keep | ⚪ Planned |
 | **0.5.2** | The agent goes further: the web, any connector, tickets, mail attachments after asking, and hand-off to your own Claude Code or Codex | ⚪ Planned |
 | **0.6** | What uses the memory: answers from it, learning from mail and meetings, and preparing meetings | ⚪ Planned |
+| **0.6.1** | After a meeting, as one experience: tickets, sending the notes and what goes to the memory | ⚪ Planned |
 | **1.0** | All of the above, stable | ⚪ Planned |
 | **After 1.0** | Linux and Windows, local speech models, Microsoft 365, spoken answers, a wake word | ⚪ Ideas |
 

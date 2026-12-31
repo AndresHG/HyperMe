@@ -1,6 +1,6 @@
 # HyperMe pitch and positioning
 
-**Status: 28 December 2026**, for 0.4, not released yet; the figures are of 24 December, for 0.3.4. The owner chose the line that day ([VISION.md](VISION.md),
+**Status: 31 December 2026**, for 0.4.0, released that day; the figures are of 24 December, for 0.3.4. The owner chose the line on 24 December ([VISION.md](VISION.md),
 V-15). It replaces "the open-source voice copilot for your workday" (25 November 2026). The English
 line and the README's opening are approved (25 December 2026, as the coordinator relayed it). The
 name HyperMe stays.
@@ -64,7 +64,7 @@ such launches score far higher ([RESEARCH.md](RESEARCH.md) section 1.4):
 | What you can do | What works in 0.4 | What comes |
 | --- | --- | --- |
 | **Write by speaking** | Dictation in any app, in English and Spanish, up to 5 minutes. The personal dictionary learns names and spellings from your corrections | |
-| **Say it and it happens**, on the same key | "Hyper, …": to-dos, short answers, edits of the text you select, tickets in GitHub and Linear, calendar events, draft replies to mail | 0.5: Hyper as an agent. A ready command goes first; if there is none, Hyper works it out with what you have connected. 0.5.1: if the task is big, it proposes handing it to your own Claude Code. After 1.0: spoken answers, and "Hyper" with no key |
+| **Say it and it happens**, on the same key | "Hyper, …": to-dos, short answers, edits of the text you select, tickets in GitHub and Linear, calendar events, draft replies to mail | 0.5: Hyper as an agent. A ready command goes first; if there is none, Hyper works it out with what you have connected. 0.5.2: if the task is big, it proposes handing it to your own Claude Code. After 1.0: spoken answers, and "Hyper" with no key |
 | **Start the day knowing what waits** | A morning card with your day and the mail that waits for you; a card 2 minutes before a meeting and 10 minutes before a to-do with a time | 0.6: a card that prepares the next meeting with what Hyper knows |
 | **Leave a meeting with the work written down** | A call you agreed to transcribe becomes text on your Mac and, when you ask, a summary, decisions and proposed to-dos. Needs macOS 26 | Later: tickets from an open item, the call's event and guests, meetings in a room |
 | **Ask what was agreed, and with whom** | Nothing yet: it knows your words, not facts, people or projects | 0.5: the core of a knowledge base in a folder on your Mac, with people, companies and projects: tell it something, and see, correct or forget what it knows. 0.6: ask it, and it learns from mail and meetings |
@@ -153,10 +153,10 @@ release or an enforced rule backs it; the evidence names it.
 | "One key for everything" | **Earned since 0.2.0**: dictation, questions, voice edits and commands on one key. "Hyper" can still be misheard, and the sentence is then pasted as text; 0.3.3 catches more near forms of the name | [0.2.0 release](https://github.com/AndresHG/hyperme/releases/tag/v0.2.0), [0.3.3 release](https://github.com/AndresHG/hyperme/releases/tag/v0.3.3) |
 | "Dictate for up to 5 minutes" | **Earned since 0.3.4**, with a countdown in the last 10 seconds, and pasted in paragraphs | [0.3.4 release](https://github.com/AndresHG/hyperme/releases/tag/v0.3.4) |
 | "Mail stays draft-only; nothing is created outside the app without a preview" | **Earned by design since 0.3.0**: HyperMe reads Gmail and saves drafts, never sends (a rule kept in code: the Google preset never runs a send, reply or forward tool, and never asks for the send scope); tickets and events wait for Enter on a preview card. Dictation audio and text, and mail content asked about, still go to your own providers, as the privacy boundary says | [0.3.0 release](https://github.com/AndresHG/hyperme/releases/tag/v0.3.0); `CLAUDE.md`; [mail theme](themes/mail-calendar-connectors.md). Keep it true; a break is a vulnerability |
-| "Your meetings become notes and to-dos" | **Partly, once 0.4 is released.** Machine checks cover the recording, the text and the notes with invented calls. How good the notes are on real calls is not measured: say what it does, not how well. Calls only, on macOS 26, in Spanish or English | [CHANGELOG](../CHANGELOG.md). Wider: 0.4's gate, five real meetings ([RELEASES.md](RELEASES.md)) |
-| "A meeting's sound never leaves your Mac" | **Earned by design, once 0.4 is released.** Its text does leave if a service writes the notes; say both | Settings > Meetings and Settings > Privacy; a break is a vulnerability (`SECURITY.md`) |
+| "Your meetings become notes and to-dos" | **Partly, since 0.4.0.** Machine checks cover the recording, the text and the notes with invented calls. How good the notes are on real calls is not measured: say what it does, not how well. Calls only, on macOS 26, in Spanish or English | [CHANGELOG](../CHANGELOG.md). Wider: 0.4's gate, five real meetings ([RELEASES.md](RELEASES.md)) |
+| "A meeting's sound never leaves your Mac" | **Earned by design since 0.4.0.** Its text does leave if a service writes the notes; say both | Settings > Meetings and Settings > Privacy; a break is a vulnerability (`SECURITY.md`) |
 | "It knows your work" | **Not earned**, but for words: the dictionary learns names and spellings from your corrections (0.1). Always written as what comes | The knowledge base: its core in 0.5, answers and learning from mail and meetings in 0.6 |
-| "Hands a reply's draft to your own Claude Code" | **Partly, once 0.4 is released.** One kind of task, off by default, after a check on that Mac | [CHANGELOG](../CHANGELOG.md), [spec 507](../specs/507-deep-runs-trial/spec.md) |
+| "Hands a reply's draft to your own Claude Code" | **Partly, since 0.4.0.** One kind of task, off by default, after a check on that Mac | [CHANGELOG](../CHANGELOG.md), [spec 507](../specs/507-deep-runs-trial/spec.md) |
 | "Ask for anything", "hands big tasks to Claude Code" | Not earned: not built | 0.5 for the agent, 0.5.2 for the hand-off |
 
 ## Name
