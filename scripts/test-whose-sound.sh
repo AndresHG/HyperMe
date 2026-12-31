@@ -173,6 +173,8 @@ inside("a cut is told, with its length", ("cut", 10, 10.6), lambda x: x["cut_out
 
 found = case("one that was opened again because it was torn is told as that", [whose.OURS], hyperme=HOLE, rips=[(11.9, 12.4)])
 ok("  with since when and where", found["stretches"][0]["opened_again"] == [{"torn_since": 11.9, "opened_at": 12.4}], found["stretches"][0]["opened_again"])
+found = case("one that died is told as that, and each opening in its own stretch", [whose.OURS] * 2, hyperme=[("zeros", 5, 6), ("zeros", 10, 13)], swaps=[(5.0, 5.8)], rips=[(11.9, 12.4)])
+ok("  with its words", [s["opened_again"] for s in found["stretches"]] == [[{"break_ms": 17, "break_at": 5.0, "opened_at": 5.8}], [{"torn_since": 11.9, "opened_at": 12.4}]], [s["opened_again"] for s in found["stretches"]])
 ok("  in its lines too", any('"torn_since": 11.9' in line for line in whose.told(found)))
 
 # Whether the reader that gives the red may call a tone missing that is there.

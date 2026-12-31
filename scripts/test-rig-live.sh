@@ -2152,7 +2152,7 @@ s5_case 1 "#1630: a reader that failed is red" realsitting sitting_verdict 'echo
 s5_case 1 "#1630: a reader that left no status is red" realsitting sitting_verdict 'rm candidate-status.txt'
 s5_case 0 "#1630: the proof's marks do not make a whole sitting red" realsitting sitting_verdict 'jq ".marks = {word: \"DOES NOT HELP\"}" candidate.json > x && mv x candidate.json'
 s5_case 1 "#1630: nor one with a loss green" realsitting sitting_verdict 'jq ".marks = {word: \"BETTER\"}" candidate.json > x && mv x candidate.json; echo 1 > candidate-status.txt'
-# The marks as the sitting writes and says them: its own lines, run on a made-up answer. <candidate.json> <first line>
+# The marks as the sitting writes and says them: its own lines, run on a made-up answer. <candidate.json> <what is written>
 marks_told() (
   live_dir="$scratch/marks"
   mkdir -p "$live_dir" && printf '%s' "$1" > "$live_dir/candidate.json"
@@ -2160,9 +2160,9 @@ marks_told() (
   say() { echo "$1" >> "$live_dir/said.txt"; }
   : > "$live_dir/said.txt"
   eval "$(sed -n '/# The marks of the proof that opening/,/candidate[.]txt")$/p' "$here/scripts/rig-live-meetings.sh")"
-  [ "$(head -1 "$live_dir/candidate.txt")" = "$2" ] && [ "$(sed 's/^#   //' "$live_dir/said.txt")" = "$(cat "$live_dir/candidate.txt")" ]
+  [ "$(cat "$live_dir/candidate.txt")" = "$2" ] && [ "$(sed 's/^#   //' "$live_dir/said.txt")" = "$(cat "$live_dir/candidate.txt")" ]
 )
-expect 0 "#1630: the proof's marks are written and said" marks_told '{"proof": ["MARKS OF THE PROOF: BETTER", "longest hole: 1.00 s"]}' "MARKS OF THE PROOF: BETTER"
+expect 0 "#1630: the proof's marks are written and said" marks_told '{"proof": ["MARKS OF THE PROOF: BETTER", "longest hole", "missing", "torn", "swaps"]}' $'MARKS OF THE PROOF: BETTER\nlongest hole\nmissing\ntorn\nswaps'
 expect 0 "#1630: also when the reader gave none" marks_told '' "MARKS OF THE PROOF: NO ANSWER: the reader said none"
 s5_case 1 "#1630: a sitting that the witness did not see is red" realsitting sitting_verdict 'echo "{\"open\": 0.0, \"others\": []}" > recording.json'
 s5_case 3 "#1630: a sitting whose app did not start is not measured" realsitting sitting_verdict 'rm started'

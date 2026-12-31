@@ -184,6 +184,33 @@ marks "IN BETWEEN" 10 3.1 1
 marks "IN BETWEEN" 10 9.9 10
 marks "DOES NOT HELP" 10 2 10.1
 marks "DOES NOT HELP" 10 10 1
+# What is excused is one tear, of 2 s at most, and no hole with good sound on both sides.
+reads "NOT WHOLE" "5.3 s lost but for five crumbs" "HOLES=20-20.06 20.07-21.2 21.21-22.4 22.41-23.6 23.61-24.8 24.81-25.3" RIPS=20.07:24.82
+reads "NOT WHOLE" "a hole of 1.9 s between two tears" "RIPPED=20-20.03 24-24.04" "HOLES=21-22.9 24.04-24.5" RIPS=20.02:24.05
+says '.call | any(contains("from 21.00 to 22.90 s"))' "  told"
+# Harm: no crumb in the 0.5 s before, and none counts that an opening before had dealt with.
+harm() { # <name> <how many> [VARIABLE=value…]
+  local name=$1 n=$2
+  shift 2
+  reads "NOT WHOLE" "$name" "$@"
+  says ".marks.word == \"HARM\" and (.marks.harm | length) == $n" "  is harm"
+}
+harm "opened again 3 s after a tear had mended by itself" 1 RIPPED=20-20.1 HOLES=23.2-23.6 RIPS=23:23.2
+harm "opened again 0.9 s after it" 1 RIPPED=20-20.1 HOLES=21-21.4 RIPS=20.03:21
+harm "a second opening in good sound, 3 s after a late first" 1 RIPPED=20-21 HOLES=21-21.4 "RIPS=20.03:21 23.9:24"
+harm "a second opening right after the tone was back" 1 RIPPED=20-20.2 HOLES=20.2-20.6 "RIPS=20.03:20.1 20.6:20.65"
+harm "and right after a death's" 1 RIPPED=20-20.1 HOLES=20.1-20.5 SWAPS=20:27:20.2 RIPS=20.5:20.55
+# The mended one is still judged as any loss is.
+reads "NOT WHOLE" "0.15 s cut out where a tear was mended" RIPPED=20-20.1 HOLES=20.1-20.3 CUTS=20.3:0.15 RIPS=20.03:20.1
+reads "NOT MEASURED" "a tone that stood still where a tear was mended" RIPPED=20-20.1 HOLES=20.1-20.5 TONE_STILL=20.1-20.5 RIPS=20.03:20.1
+says '.why | any(contains("stood still"))' "  for that"
+reads REPAIRED "a mended tear off the pieces' edges" RIPPED=20.03-20.13 HOLES=20.13-20.47 RIPS=20.06:20.13
+reads "NOT WHOLE" "0.1 s without the tone right after a mended one" RIPPED=20-20.1 HOLES=20.1-20.5 FAINT=20.5-20.6 RIPS=20.03:20.1
+# The marks count what is torn whole, also where the tone is strong enough for the reader.
+reads "NOT WHOLE" "8 tears of 9 s in 10 minutes, with 3 ms of zeros in each block" "RIPPED=60-69 120-129 180-189 240-249 300-309 360-369 420-429 480-489" RIP_MS=3 SECS=600 TONE_ENDS=610 CLOSED=1600.2
+says '.marks.word == "DOES NOT HELP" and (.marks.torn | length) == 8 and .marks.missing_percent > 11.9 and .marks.missing_percent < 12.2 and .marks.longest_hole > 8.9 and .marks.longest_hole < 9.2' "  all of them count"
+reads "NOT WHOLE" "5 s cut out with nothing in their place" CUTS=20:5
+says '.marks.longest_hole > 4.9 and .marks.longest_hole < 5.1 and .marks.missing_percent > 8' "  are a hole of 5 s for the marks"
 odd() { # <what it lacks> <sed>
   rm -rf "$scratch/case"
   (export RIPS=20.03:20.1; made_up "$scratch/case") && sed -i.b "$2" "$scratch/case/warnings.log"

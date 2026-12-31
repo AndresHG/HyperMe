@@ -330,11 +330,9 @@ def judge(them, me, started, closed, tone_log, app_log, clock, app_clock, minute
     away, hidden, sure = seen
 
     # What was opened again as torn, and what that excuses: all of it counts as missing, crumbs and all.
-    mended, harm, after = [], [], 0
-    torn_swaps = [s[1:] for s in swaps if s[0] == 0]
-    swaps = [s for s in swaps if s[0] > 0]
-    for since, opened in torn_swaps:
-        a, b, bad = lost.mended(silent, since, opened, after)
+    mended, harm = [], []
+    torn_swaps = lost.torn_swaps(silent, swaps)
+    for _, opened, a, b, bad in torn_swaps:
         if not bad and b >= last - 1e-6:
             bad = f"the call's sound never came back after {a:.2f} s"
         if bad:
@@ -343,7 +341,6 @@ def judge(them, me, started, closed, tone_log, app_log, clock, app_clock, minute
                 harm.append(round(opened, 2))
         else:
             mended.append((a, b))
-            after = b
 
     # Each loss: from, to, and what was cut out there besides, by the pitch before and after it.
     losses = [[a, b, 0.0] for a, b in joined(out + away + mended)]
@@ -421,7 +418,11 @@ def judge(them, me, started, closed, tone_log, app_log, clock, app_clock, minute
     found["missing"] = {"seconds": round(total, 3), "of_it_repaired": round(repaired, 3), "percent": round(share * 100, 3)}
     if share > lost.MOST_SHARE:
         why.append("over 1 % of the call's time is missing in all")
-    found["marks"] = marks([b - a + cut for a, b, cut in losses], share * 100, torn, torn_swaps, harm)
+    # The marks count what is torn whole, also where the tone in it is strong enough for the reader.
+    sizes = [b - a + sum(cut for x, y, cut in losses if a <= x and y <= b) for a, b in joined([(a, b) for a, b, _ in losses] + torn)]
+    whole = joined([(a, b) for a, b, _ in losses] + torn + hiding)
+    all_of_it = sum(b - a for a, b in whole) + sum(cut for _, _, cut in losses)
+    found["marks"] = marks(sizes, all_of_it / (last - first) * 100, torn, [s[:2] for s in torn_swaps], harm)
     return found
 
 
