@@ -12501,10 +12501,41 @@ meeting_todos_wait_apart_fault() {
   row=$(task_db "SELECT title || '|' || coalesce(notes, '') || '|' || coalesce(source_ref, '') FROM task ORDER BY id DESC LIMIT 1")
   if [ "$row" != "$MEET_OPEN||" ]; then echo "the to-do is '$row'"; return; fi
 }
+# morning_waits_for <20 seconds|Close|Transcribe>: on the next workday the morning card rises while the
+# card of a call is up. It leaves that one in its place, and comes once it has gone that way. `fault`
+# says why not; not printed, since a subshell would lose the clock it moves. With Close, Home is open on
+# its Home page, which the job of the morning card redraws: nobody looked, so the card still comes.
+morning_waits_for() {
+  local day
+  fault=""
+  meet hang-up "$MEET_CHROME" > /dev/null
+  clear_pill
+  # Before the call: a lock would end its card. The morning card comes when somebody unlocks the Mac.
+  presence locked
+  day=$(next_workday "$(alert_now)" 08:00)
+  alert_go "${day:-0}" || { fault="$1: the clock did not move to the next workday"; return; }
+  if [ "$1" = Close ] && ! { open_home home && until_n 20 home_marked; }; then fault="$1: Home did not open"; return; fi
+  # Sooner it is the same call, which has had its card.
+  sleep 11
+  meet call "$MEET_CHROME" > /dev/null
+  until_n 15 meet_card_up || { fault="$1: no card for the call: $(pill_text)"; return; }
+  morning_comes "$(date -r "$day" +%F)" || { fault="$1: the morning card was not due"; return; }
+  sleep 1
+  if morning_up || ! meet_card_up; then fault="$1: the morning card takes the place of the card of a call: $(pill_text)"; return; fi
+  if [ "$1" = Close ] && ! until_n 5 home_redrawn; then fault="$1: the morning card's job did not redraw Home"; return; fi
+  case $1 in
+    "20 seconds") until_n 25 meet_card_gone || { fault="$1: the card of the call stays"; return; } ;;
+    *) meet_answer "$1" || { fault="no $1 on the card of the call"; return; } ;;
+  esac
+  until_n 5 morning_up || { fault="$1: the morning card does not come after the card of a call: $(pill_text)"; return; }
+  if [ "$1" = Close ]; then gone_home; fi
+  if [ "$1" = Transcribe ]; then until_n 10 meet_recording || fault="the yes began nothing: $(rig_get /rig/meeting)"; fi
+}
 # AC-28 (R-47): the card of a call takes the place of the alert to join a meeting, which is answered
-# and does not come back; an alert with a to-do stays, and the card comes when it goes.
+# and does not come back; an alert with a to-do stays, and the card comes when it goes. The morning card
+# that rises while the card of a call is up waits, and comes when that one is closed.
 transcribe_card_and_alerts() {
-  local t=transcribe_card_and_alerts why start due saw
+  local t=transcribe_card_and_alerts why start due way saw fault
   alert_begin
   start=$(alert_due 5)
   why=$(alert_meeting "Standup" "$start")
@@ -12539,6 +12570,21 @@ transcribe_card_and_alerts() {
     until_n 5 meet_card_up || why="${why:-the card does not come when the alert goes: $(pill_text)}"
   fi
   meet hang-up "$MEET_CHROME" > /dev/null
+  if [ -z "$why" ]; then
+    clear_pill
+    # With no to-do whose time has passed, the morning card is all that rises.
+    task_act "$(task_id "Pay the rent")" drop
+    why=$(remind_add "Sort the post")
+  fi
+  # Transcribe last: a recording goes on after it.
+  for way in "20 seconds" Close Transcribe; do
+    if [ -z "$why" ]; then
+      morning_waits_for "$way"
+      why=$fault
+    fi
+  done
+  meet hang-up "$MEET_CHROME" > /dev/null
+  presence unlocked
   meet_report "$t" "$why"
 }
 
