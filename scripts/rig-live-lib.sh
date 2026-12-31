@@ -1266,8 +1266,8 @@ meet_state() { [ -s "$1/$2.json" ] && jq -e "$3" "$1/$2.json" > /dev/null 2>&1; 
 # got_keys <keys.txt> <code>: how many times the fixture received that virtual key.
 got_keys() { [ -r "$1" ] || { echo none; return; }; grep -cx "keydown code=$2" "$1"; }
 # early_enter_verdict <early> <click> <late>: a card's first half second (docs/UX.md, "keys until you type").
-# early and late are event_return's words: ms, what the card says, the fixture's Returns, the calendar's new
-# events. The early Return is the fixture's and adds nothing, the card then says to click, and one click adds
+# early and late are event_return's words: the latest the Return can have gone down (ms), what the card says,
+# the fixture's Returns, the calendar's new events. The early Return is the fixture's and adds nothing, the card then says to click, and one click adds
 # the event; the late one is the card's. An early one past EARLY_ENTER_MS is not measured: the page's clock
 # starts a little after the card's own.
 EARLY_ENTER_MS=400

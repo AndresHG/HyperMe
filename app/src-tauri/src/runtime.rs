@@ -3021,7 +3021,9 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
                 // Spec 1293, R-3: the answer names the card it was read from.
                 Some(pill::CardAnswer::Transcribe(meeting)) => {
                     let app = app.clone();
-                    tauri::async_runtime::spawn(crate::meetings::ask::transcribe(app, meeting));
+                    tauri::async_runtime::spawn(crate::meetings::ask::transcribe_by_key(
+                        app, meeting,
+                    ));
                 }
                 Some(pill::CardAnswer::MeetingLanguage(meeting)) => {
                     let app = app.clone();

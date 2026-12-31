@@ -86,6 +86,13 @@ impl Asking {
             .take_if(|up| up.serial == serial && now >= up.since + SETTLE)
     }
 
+    /// The yes of a ↵ the card took. Its first half second was held by the keys already
+    /// (`card_keys::LOOK_FIRST`), from a moment of their own: held here again, a ↵ kept from the app
+    /// in front could be refused, and nobody would have it.
+    pub fn yes_by_key(&mut self, serial: u64) -> Option<Up> {
+        self.up.take_if(|up| up.serial == serial)
+    }
+
     /// "Don't ask in …" on the card with this serial, settled as a yes is: a no, and the app.
     pub fn never(&mut self, serial: u64, now: At) -> Option<(CardId, &'static AskIn)> {
         let ask = self.settled(serial, now)?.ask_in?;
@@ -798,6 +805,17 @@ mod tests {
         assert_eq!(asking.yes(1, settled).map(|up| up.id), Some(id));
         assert_eq!(asking.yes(1, settled), None);
         assert_eq!(asking.gone(1), None, "a yes is not a no as well");
+    }
+
+    /// A ↵ that the card's keys took is a yes whenever it comes, for that card only and once: what
+    /// they took no longer reaches the app in front.
+    #[test]
+    fn an_enter_the_card_took_is_never_refused() {
+        let (mut asking, id) = up();
+        assert_eq!(asking.yes(1, s(10)), None, "a click so soon is");
+        assert_eq!(asking.yes_by_key(2), None);
+        assert_eq!(asking.yes_by_key(1).map(|up| up.id), Some(id));
+        assert_eq!(asking.yes_by_key(1), None);
     }
 
     /// AC-2, R-1: a card that was closed or replaced is a no, once, and no press gives a yes after it.

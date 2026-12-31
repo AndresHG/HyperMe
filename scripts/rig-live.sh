@@ -2900,8 +2900,8 @@ event_rises() {
     if [ "${at:-0}" != 0 ]; then echo "$at"; return; fi
   done
 }
-# event_return <wait s>: that card, the wait and a real Return: how long after the card's keys the Return had
-# been sent (ms), what the card says then, the Returns the fixture got and the events the calendar got.
+# event_return <wait s>: that card, the wait and a real Return: how long after the card's keys the Return went
+# down at the latest (ms), what the card says then, the Returns the fixture got and the events the calendar got.
 event_return() {
   local risen sent before from says=other
   before=$(google_writes)
@@ -2910,7 +2910,7 @@ event_return() {
   if [ -z "$risen" ]; then say "#   early-enter: no card with its keys: $(pill_text)" >&2; return; fi
   sleep "$1"
   "$gesture" key return hid
-  sent=$(now_ms)
+  sent=$(($(now_ms) - 120)) # The helper ends 120 ms after its key-down, at the least.
   sleep 2
   if page_has pill "Click to confirm"; then says=click; elif page_has pill "Added"; then says=added; fi
   echo "$((sent - risen)) $says $(tail -n +$((from + 1)) "$flog" | grep -c '^keydown code=36$') $(($(google_writes) - before))"
@@ -3825,6 +3825,7 @@ arguments = '{}'"; then
     pill_text > "$work/run2i/card.txt" 2>&1
     include_sent=$(asked_with "$SELECTED_LOST" selection)
     before=$(returns_seen)
+    sleep 1 # A card leaves the ⇧↵ of its first half second to the app in front.
     "$gesture" key shift_return hid > "$work/run2i/key.txt" 2>&1 || true
     until_n 20 was_asked_with_it "$SELECTED_LOST" || say "#   run 2i: no request with the selected text 20 s after ⇧↵: $(pill_text)"
     include_sent="$include_sent $(asked_with "$SELECTED_LOST" selection) $(($(returns_seen) - before))"

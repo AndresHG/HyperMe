@@ -58,7 +58,7 @@ pub fn listens_now() -> bool {
 /// [`card_keys::deaf`]: hyperme_platform::card_keys::deaf
 pub fn deaf() -> bool {
     use hyperme_platform::{card_keys, permissions};
-    listens_now() && card_keys::deaf(card_keys::key_downs(), permissions::input_monitoring)
+    listens_now() && card_keys::deaf(card_keys::heard(), permissions::input_monitoring)
 }
 
 /// A listener of keys pressed in other apps, kept for the life of the app. Only [`listen`] makes

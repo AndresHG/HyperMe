@@ -26,7 +26,8 @@ patterns are borrowed from the best Mac apps, not from any single app.
    card. A card that appears within half a second of a key-down starts released. In a card's own
    first half second an ↵ (with ⌘ or ⇧ too) goes to the app you are in and the card then takes a
    click; Esc and Undo are the card's from the start (owner, 31 December 2026). Without Input
-   Monitoring HyperMe cannot tell that you are typing, so its cards take clicks only. A key already
+   Monitoring, and with no key of yours heard yet, HyperMe cannot tell that you are typing, so its
+   cards take clicks only. A key already
    held when it appears does not count; nothing is taken while secure input is on, and a card lets
    go when you click into a password field or switch to another app, and while an input method
    that does not type ASCII is on (Japanese kana, Chinese pinyin), cards take clicks, since ↵

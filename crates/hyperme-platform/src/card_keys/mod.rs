@@ -33,8 +33,8 @@ static LAST_KEY_DOWN_MS: AtomicU64 = AtomicU64::new(0);
 /// reaches it ([`KeyGate::enter_from`]; owner, 31 December 2026).
 pub const LOOK_FIRST: Duration = Duration::from_millis(500);
 
-/// Every key-down since HyperMe started. Nothing resets it, [`forget_typing`] neither.
-static KEY_DOWNS: AtomicU64 = AtomicU64::new(0);
+/// A key the user pressed has reached the hotkey listener since HyperMe started.
+static HEARD: AtomicBool = AtomicBool::new(false);
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -45,20 +45,26 @@ fn now_ms() -> u64 {
 /// A key went down somewhere: the hotkey listener calls this for every key-down.
 pub fn note_key_down() {
     LAST_KEY_DOWN_MS.store(now_ms(), Ordering::Relaxed);
-    KEY_DOWNS.fetch_add(1, Ordering::Relaxed);
 }
 
-/// How many keys went down so far. One typed in a password field is not seen. `None` until the first
-/// is heard: a listener that hears nothing looks the same as nobody typing.
-pub fn key_downs() -> Option<u64> {
-    Some(KEY_DOWNS.load(Ordering::Relaxed)).filter(|&heard| heard > 0)
+/// A key event reached the hotkey listener, a modifier's too, with this source user data. One that
+/// HyperMe posted itself proves nothing.
+pub fn note_heard(user_data: i64) {
+    if !is_ours(user_data) {
+        HEARD.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Whether any key of the user's has been heard so far ([`note_heard`]).
+pub fn heard() -> bool {
+    HEARD.load(Ordering::Relaxed)
 }
 
 /// HyperMe cannot tell whether the user types elsewhere, so a card takes clicks only: Input Monitoring
 /// is not `allowed` and no key was `heard`. A key heard is proof enough: macOS may go on saying no
 /// after a grant until HyperMe is opened again.
-pub fn deaf(heard: Option<u64>, allowed: impl FnOnce() -> bool) -> bool {
-    heard.is_none() && !allowed()
+pub fn deaf(heard: bool, allowed: impl FnOnce() -> bool) -> bool {
+    !heard && !allowed()
 }
 
 /// The last key-down went to HyperMe's own panel (the quick sheet's ask box, spec 391), not to
@@ -869,13 +875,22 @@ mod tests {
     #[test]
     fn a_card_takes_clicks_only_when_typing_cannot_be_heard() {
         for (heard, allowed, deaf) in [
-            (None, false, true),
-            (None, true, false),
-            (Some(1), false, false),
-            (Some(1), true, false),
+            (false, false, true),
+            (false, true, false),
+            (true, false, false),
+            (true, true, false),
         ] {
-            assert_eq!(super::deaf(heard, || allowed), deaf, "{heard:?} {allowed}");
+            assert_eq!(super::deaf(heard, || allowed), deaf, "{heard} {allowed}");
         }
+    }
+
+    /// Only a key of the user's proves that keys are heard, not the paste's own ⌘V.
+    #[test]
+    fn a_key_hyperme_posts_is_not_a_key_heard() {
+        super::note_heard(super::OWN_KEY_TAG);
+        assert!(!super::heard());
+        super::note_heard(0);
+        assert!(super::heard());
     }
 
     /// A key held down before the card appeared, such as an Enter still repeating, does not
