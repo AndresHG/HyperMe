@@ -151,6 +151,8 @@ also reminds you by voice, and can hand a reply's draft to your own Claude Code.
   are back when you open 0.4.0 again.
 - If you end a meeting in the same instant the call ends, a moment said after the hang-up can stay in
   it; about 2 seconds at most (#1293).
+- In a meeting, the others' sound can be lost for a while without HyperMe saying so: the red sign stays,
+  and the finished meeting looks whole. We have only seen this on our test machines so far (#1630).
 - HyperMe does not notice that nobody is speaking: a call left open and empty is recorded until you
   press Stop, or until it asks "Still in the meeting?", after two hours at most (#1293).
 - HyperMe does not download Apple's speech model. If your Mac lacks the one for the call's language,
