@@ -1429,10 +1429,11 @@ async fn a_tap_read_late_does_not_lock_on_the_next_press() {
 }
 
 /// R-5, #167 AC-1: a second press made inside the window is hands-free also when it is read after
-/// the window has ended the tap. One made after the window is a dictation of its own.
+/// the window has ended the tap, by the clock or by the sound taken since. One made after the window
+/// is a dictation of its own.
 #[tokio::test(start_paused = true)]
 async fn a_second_press_read_late_still_locks() {
-    for (gap, locks) in [(300, true), (500, false)] {
+    for (gap, blocks, locks) in [(300, 0, true), (300, 35, true), (500, 0, false)] {
         let log = Log::new();
         let speech = FakeSpeech::new(&log, "hands free on a busy Mac");
         let cleanup = FakeCleanup::new(&log, "Hands-free on a busy Mac.");
@@ -1442,8 +1443,11 @@ async fn a_second_press_read_late_still_locks() {
         tokio::time::sleep(ms(100)).await;
         let up = tokio::time::Instant::now().into_std();
         h.send(Event::KeyUpAt(up)).await;
+        h.frames(0, blocks).await;
         h.until(&Status::Idle).await;
-        tokio::time::sleep(ms(200)).await;
+        let ended = tokio::time::Instant::now().into_std() - up;
+        assert_eq!(ended < ms(400), blocks > 0, "ended by the sound: {ended:?}");
+        tokio::time::sleep(ms(500)).await;
         h.send(Event::KeyDown).await;
         h.send(Event::PressedAt(up + ms(gap))).await;
         h.until(&Status::Recording).await;
