@@ -289,7 +289,8 @@ screen. And without exception:
 - Tests never call a paid API or need a key: use local fakes and test servers.
 - CI (`.github/workflows/`) runs fmt, clippy, tests, a full-history secret scan and the licence
   and advisory policy in `deny.toml`. A red check is fixed, never skipped or allowlisted to pass.
-- Never merge a pull request while any check on its head is red, CI or local. Wait for every
+- Never merge a pull request while any check on its head is red, CI or local. Merge only when `CI gate`
+  itself is `pass`: a check that was skipped or did not run is not a pass (owner, 31 December 2026). Wait for every
   check, or fix the red one first. PR 268 merged with its Linux check red and broke master's
   Linux build. GitHub does not enforce this, so a lapse in CI billing cannot block merges
   (owner, 28 November 2026).
