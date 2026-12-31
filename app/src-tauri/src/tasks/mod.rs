@@ -514,9 +514,13 @@ enum PageLook {
 }
 
 impl PageLook {
-    /// The part of the mark on Hyper that was looked at.
+    /// The part of the mark on Hyper that was looked at. A redraw is nobody's look: a card that waits
+    /// or was missed keeps its mark, and what is new in Today goes by itself.
     fn sees(&self) -> Option<MarkGroup> {
-        Some(MarkGroup::Today)
+        match self {
+            PageLook::Opened => Some(MarkGroup::Today),
+            PageLook::Redrawn => None,
+        }
     }
 }
 

@@ -610,7 +610,8 @@ mod window {
     fn open_at(app: &AppHandle, resolved: String) {
         // Home's own page holds Today: an alert that rises before it shows is not let go
         // (specs/1291-alerts, R-9).
-        if resolved.split('/').next() == Some("home") {
+        let today = resolved.split('/').next() == Some("home");
+        if today {
             crate::tasks::today_opens(app);
         }
         if let Some(window) = app.get_webview_window(HOME) {
@@ -619,6 +620,10 @@ mod window {
                 record_front_app(app);
             }
             let _ = window.eval(move_script(&resolved));
+            // Already on that page, it does not say that it was opened.
+            if today {
+                crate::waiting_mark::look(app, hyperme_core::waiting_mark::Group::Today);
+            }
             let _ = window.show();
             let _ = window.set_focus();
             return;
