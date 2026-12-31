@@ -13,9 +13,9 @@ on:
   workflow_dispatch:
     inputs:
       part:
-        description: "Which probe to run: slice 5's, the meetings', let-go.yml's check and a downloaded program, or the real Claude Code against the contract check (both issue 507)"
+        description: "Which probe to run: slice 5's, the meetings', let-go.yml's check and a downloaded program, the real Claude Code against the contract check, or only the made-up burst before it (all issue 507)"
         type: choice
-        options: [app, meetings, let-go, claude-code]
+        options: [app, meetings, let-go, claude-code, burst]
         default: app
 
 permissions:
@@ -100,27 +100,27 @@ jobs:
     env:
       RECORDS_FOR: |
         -----BEGIN CERTIFICATE-----
-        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
+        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
         -----END CERTIFICATE-----
     steps:
       # The job's token does not stay on the disk of a Mac where another maker's program runs.
@@ -146,6 +146,17 @@ jobs:
           name: rig-probe-claude-code
           path: ${{ runner.temp }}/claude-code/public/
           retention-days: 7
+
+  # Issue 507: only the burst that comes before the real Claude Code, recorded and judged in the same way. Its
+  # numbers go to the log and the run's page; nothing is uploaded.
+  burst:
+    name: Probe the made-up burst (macos-26)
+    if: inputs.part == 'burst'
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash rig/probe/run-burst.sh "$RUNNER_TEMP/burst"
 
   permissions:
     name: Probe permissions (macos-26)

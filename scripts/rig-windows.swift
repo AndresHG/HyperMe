@@ -2,9 +2,10 @@
 // Reads only; posts nothing.
 //
 //   swift scripts/rig-windows.swift list
-//       One line per window, tab-separated: number, owner pid, owner name, layer, on screen (1 or
-//       0), x, y, width, height (points), name; the windows on screen first, front to back, then
-//       the others. A window's name is visible only to a process
+//       One line per window, tab-separated: number, owner pid, owner name, layer, on screen (1, 0
+//       or ?), x, y, width, height (points), name; the windows on screen first, front to back, then
+//       the others. `?`: it came or went while the list was read, so it is neither on screen nor
+//       gone, and its line, with the others, says nothing of its order: read again. A window's name is visible only to a process
 //       allowed to record the screen: on a hosted runner the job's shell is (the image grants
 //       bash), so the names of the app's windows are read.
 //   rig-windows screens
@@ -46,6 +47,7 @@
 //       x y w h, `-` for a window not on screen. Last, its own cost, which the record states:
 //       `# cost samples=N seconds=S cpu_ms=C per_second_ms=P` (processor time of this process
 //       per second sampled), also printed. scripts/rig-live-lib.sh's drag_verdict reads OUT.
+//       Each sample waits for its tick exactly (waitUntil, #1364), and that cost includes the wait.
 //       NAME samples that window of the app in the quick panel's place (spec 1364 AC-9: "Dictation
 //       pill"). Compile it (`swiftc -O`) for this: run as a script, its first samples wait on the compiler.
 import AppKit
@@ -53,6 +55,27 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import Vision
+
+// WINDOW-LIST begin
+/// The ordered on-screen windows and all the windows, two answers taken one after the other, as one
+/// list. Only the ordered one says what is in front of what. A window the two do not agree on came or
+/// went between them: `?`, after the ordered ones, never among them (#1364: the pill came up between
+/// the two and was read as behind Hyper).
+func merged(ordered: [[String: Any]], all: [[String: Any]]) -> [([String: Any], String)] {
+    func number(_ window: [String: Any]) -> Int { window[kCGWindowNumber as String] as? Int ?? -1 }
+    func shown(_ window: [String: Any]) -> Bool { window[kCGWindowIsOnscreen as String] as? Bool ?? false }
+    let first = Set(ordered.map(number))
+    let second = Set(all.filter(shown).map(number))
+    var told: [([String: Any], String)] = []
+    var others: [([String: Any], String)] = []
+    for window in ordered {
+        if second.contains(number(window)) { told.append((window, "1")) } else { others.append((window, "?")) }
+    }
+    for window in all where !first.contains(number(window)) {
+        others.append((window, shown(window) ? "?" : "0"))
+    }
+    return told + others
+}
 
 func list() {
     // Only the on-screen list comes front to back; `.optionAll` has no order, and read as one it said
@@ -62,14 +85,11 @@ func list() {
         FileHandle.standardError.write("the window server gave no list\n".data(using: .utf8)!)
         exit(1)
     }
-    let numbers = Set(shown.compactMap { $0[kCGWindowNumber as String] as? Int })
-    let windows = shown + all.filter { !numbers.contains($0[kCGWindowNumber as String] as? Int ?? -1) }
-    for window in windows {
+    for (window, onScreen) in merged(ordered: shown, all: all) {
         let number = window[kCGWindowNumber as String] as? Int ?? -1
         let pid = window[kCGWindowOwnerPID as String] as? Int ?? -1
         let owner = (window[kCGWindowOwnerName as String] as? String ?? "").replacingOccurrences(of: "\t", with: " ")
         let layer = window[kCGWindowLayer as String] as? Int ?? 0
-        let onScreen = (window[kCGWindowIsOnscreen as String] as? Bool ?? false) ? 1 : 0
         let name = (window[kCGWindowName as String] as? String ?? "").replacingOccurrences(of: "\t", with: " ")
         var x = 0, y = 0, w = 0, h = 0
         if let bounds = window[kCGWindowBounds as String] as? [String: Any],
@@ -79,9 +99,10 @@ func list() {
             w = Int(rect.width)
             h = Int(rect.height)
         }
-        print([String(number), String(pid), owner, String(layer), String(onScreen), String(x), String(y), String(w), String(h), name].joined(separator: "\t"))
+        print([String(number), String(pid), owner, String(layer), onScreen, String(x), String(y), String(w), String(h), name].joined(separator: "\t"))
     }
 }
+// WINDOW-LIST end
 
 func pointer() {
     guard let at = CGEvent(source: nil)?.location else { print("pointer unknown"); return }
@@ -226,6 +247,26 @@ func find(_ pid: Int, _ name: String) -> (hyper: CGWindowID?, panel: CGWindowID?
     return (hyper, panel)
 }
 
+// EXACT-WAIT begin
+/// Returns at `tick`. macOS may fire a timer late to fire it with others: for a process it holds to
+/// its slowest usual tier by four times the wait (xnu, osfmk/arm/arm_timer.c, latency_qos_scale),
+/// and a thread is held to its process's tier (osfmk/kern/thread_policy.c). #1364: usleep(8 ms) woke
+/// after up to 40 on the hosted Mac. So each sleep is a fifth of what is left: four times late, it
+/// still ends at the tick. The last quarter of a millisecond is spun.
+func waitUntil(_ tick: UInt64, now: () -> UInt64, sleep: (UInt64) -> Void) {
+    while true {
+        let at = now()
+        if at >= tick { return }
+        if tick - at > 250_000 { sleep((tick - at) / 5) }
+    }
+}
+
+/// The first tick after `now`, counted from the `last` one: a late sample skips the ticks it missed.
+func tickAfter(_ last: UInt64, period: UInt64, now: UInt64) -> UInt64 {
+    now < last + period ? last + period : last + ((now - last) / period + 1) * period
+}
+// EXACT-WAIT end
+
 func cpuMs() -> Double {
     var usage = rusage()
     getrusage(RUSAGE_SELF, &usage)
@@ -250,6 +291,12 @@ func frames(pid: Int, seconds: Double, out: String, name: String) {
         return String(format: "%.1f\t%.1f\t%.1f\t%.1f", r.minX, r.minY, r.width, r.height)
     }
     let period: UInt64 = 1_000_000_000 / 60
+    // Said to macOS as well: these samples are for timing (waitUntil).
+    let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "timed samples")
+    defer { ProcessInfo.processInfo.endActivity(activity) }
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
+    var timebase = mach_timebase_info_data_t()
+    mach_timebase_info(&timebase)
     let start = DispatchTime.now().uptimeNanoseconds
     put("# clock \(Int64(Date().timeIntervalSince1970 * 1000))")
     let cpuStart = cpuMs()
@@ -261,8 +308,9 @@ func frames(pid: Int, seconds: Double, out: String, name: String) {
     var samples = 0
     var next = start
     while next - start < UInt64(seconds * 1e9) {
-        let now = DispatchTime.now().uptimeNanoseconds
-        if now < next { usleep(UInt32((next - now) / 1000)) }
+        waitUntil(next, now: { DispatchTime.now().uptimeNanoseconds }, sleep: { ns in
+            _ = mach_wait_until(mach_absolute_time() + ns * UInt64(timebase.denom) / UInt64(timebase.numer))
+        })
         if ids.hyper == nil || ids.panel == nil,
            DispatchTime.now().uptimeNanoseconds - looked >= lookEvery {
             ids = find(pid, name)
@@ -280,7 +328,7 @@ func frames(pid: Int, seconds: Double, out: String, name: String) {
         samples += 1
         // A late sample skips the ticks it missed rather than taking them back to back: a burst
         // records the same frame several times and hides the gap.
-        next = max(next + period, DispatchTime.now().uptimeNanoseconds)
+        next = tickAfter(next, period: period, now: DispatchTime.now().uptimeNanoseconds)
     }
     let wall = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
     let cpu = cpuMs() - cpuStart

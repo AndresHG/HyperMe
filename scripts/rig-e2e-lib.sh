@@ -121,6 +121,9 @@ tests="$tests home_follows_a_typed_task"
 # Spec 1049 AC-7 (frames A and C): at the day's turn, To do reads again by itself and its header
 # says the new day (`dayturn`, after the `panel` start's checks).
 tests="$tests panel_date_turns"
+# Spec 1293, AC-36: a side that is lost, and a disk that fills up, in a start of their own on a small
+# disk (`meetdisk`). It is in the run's fourth part, which has the time, so it is here, before `deep`.
+tests="$tests meeting_side_lost meeting_disk_full"
 # Spec 507 slice 5: a deep draft with every ask refused, in the start `deep`, here since it is the
 # last of the run's first half (half_of_start), in this order: the first has the switch off, and
 # HyperMe has not checked the stand-in before the second.
@@ -2049,6 +2052,12 @@ tools_verdict() {
   case "$text" in *"$(date +%Y)-"*) ;; *) echo "the report has no date" ;; esac
   if [ -s "$3" ]; then echo "other tools ran: $(sort -u "$3" | tr '\n' ' ')"; fi
 }
+# untold <windows> <pid> [<name>]: the window server's list has a window of that process, of that name
+# when one is given, marked `?`: it came or went while the list was read (scripts/rig-windows.swift).
+# It is not on screen and not gone: a check that needs it reads again within its limit, or fails.
+untold() {
+  awk -F'\t' -v pid="$2" -v name="${3:-}" '$2 == pid && $5 == "?" && (name == "" || $10 == name) { found = 1 } END { exit !found }' "$1" 2> /dev/null
+}
 # window_of <app> [<window>]: `pid x y width height` of that app's first window on screen, or of its
 # window of that name; fails with none.
 window_of() {
@@ -2897,10 +2906,10 @@ panel_tabs_show_the_seed() {
 panel_hidden_verdict() {
   local focused hyper bad=0
   focused=$(jq -rs '[.[] | select(.role == "AXTextField" and .focused == true)] | length' "$1" 2> /dev/null)
-  hyper=$(awk -F'\t' -v pid="$pid" '$2 == pid && $5 == 1 && $4 > 0 && $8 == $9 && $8 >= 64 && $8 <= 128' "$2" 2> /dev/null | grep -c .)
+  hyper=$(awk -F'\t' -v pid="$pid" '$2 == pid && $5 ~ /^[1?]$/ && $4 > 0 && $8 == $9 && $8 >= 64 && $8 <= 128' "$2" 2> /dev/null | grep -c .)
   if [ "${focused:-0}" -lt 1 ]; then echo "no text field in the panel has the cursor"; bad=1; fi
   if [ ! -s "$2" ]; then echo "no window list to look for Hyper in"; bad=1; fi
-  if [ "${hyper:-0}" -ne 0 ]; then echo "Hyper's window is on screen"; bad=1; fi
+  if [ "${hyper:-0}" -ne 0 ]; then echo "Hyper's window is on screen, or came or went as the list was read"; bad=1; fi
   return "$bad"
 }
 
@@ -4229,7 +4238,7 @@ panel_frame_verdict() {
   at=$(awk -F'\t' -v pid="$pid" -v x="$2" -v y="$3" -v w="$4" -v h="$5" -v t="$PANEL_TITLE" '
     function d(a, b) { return a > b ? a - b : b - a }
     $2 == pid && $5 == 1 && $10 != t && d($6, x) <= 2 && d($7, y) <= 2 && d($8, w) <= 2 && d($9, h) <= 2' "$1" 2> /dev/null | grep -c .)
-  panels=$(awk -F'\t' -v pid="$pid" -v t="$PANEL_TITLE" '$2 == pid && $5 == 1 && $10 == t' "$1" 2> /dev/null | grep -c .)
+  panels=$(awk -F'\t' -v pid="$pid" -v t="$PANEL_TITLE" '$2 == pid && $5 ~ /^[1?]$/ && $10 == t' "$1" 2> /dev/null | grep -c .)
   if [ ! -s "$1" ]; then echo "no window list to look for the Draft panel in"; bad=1
   elif [ "${at:-0}" -lt 1 ]; then echo "no window of the app on screen at the panel's frame ($2 $3 $4 $5)"; bad=1; fi
   if [ "${panels:-0}" -ne 0 ]; then echo "the panel's window is still on screen"; bad=1; fi
@@ -11715,18 +11724,19 @@ MEET_SIGN="Meeting sign"
 MEET_SIGN_ABOVE=100
 MEET_SIGN_LEVEL=20
 meet_windows() { mkdir -p "$work/panel" && rw list > "$work/panel/meet-windows.tsv" 2> /dev/null && [ -s "$work/panel/meet-windows.tsv" ]; }
-# meet_sign_row: `number x y width height` of the sign in the list last read; fails with none on screen.
+# meet_sign_row [?]: `number x y width height` of the sign in the list last read; fails with none on
+# screen, or with `?` none that came or went as the list was read (scripts/rig-windows.swift).
 meet_sign_row() {
-  awk -F'\t' -v pid="$pid" -v name="$MEET_SIGN" -v level="$MEET_SIGN_LEVEL" -v above="$MEET_SIGN_ABOVE" \
-    '$2 == pid && $5 == 1 && ($10 == name || $4 == level || $4 == above) { print $1, $6, $7, $8, $9; found = 1; exit } END { exit !found }' "$work/panel/meet-windows.tsv"
+  awk -F'\t' -v pid="$pid" -v on="${1:-1}" -v name="$MEET_SIGN" -v level="$MEET_SIGN_LEVEL" -v above="$MEET_SIGN_ABOVE" \
+    '$2 == pid && $5 == on && ($10 == name || $4 == level || $4 == above) { print $1, $6, $7, $8, $9; found = 1; exit } END { exit !found }' "$work/panel/meet-windows.tsv"
 }
 meet_sign_up() { meet_windows && meet_sign_row > /dev/null; }
-meet_sign_gone() { meet_windows && ! meet_sign_row > /dev/null; }
+meet_sign_gone() { meet_windows && ! meet_sign_row > /dev/null && ! meet_sign_row "?" > /dev/null; }
 # The pill's panel, at the size of a card (runtime.rs, place_card): on the screen, at its level.
 meet_card_on_screen() {
   meet_windows && awk -F'\t' -v pid="$pid" '$2 == pid && $4 == 25 && $5 == 1 && $8 >= 300 { found = 1 } END { exit !found }' "$work/panel/meet-windows.tsv"
 }
-meet_sign_read() { [ -n "${RIG_READER:-}" ] && "$RIG_READER" tree "$pid" --window "$MEET_SIGN" > "$work/panel/sign.jsonl" 2>&1; }
+meet_sign_read() { mkdir -p "$work/panel" && [ -n "${RIG_READER:-}" ] && "$RIG_READER" tree "$pid" --window "$MEET_SIGN" > "$work/panel/sign.jsonl" 2>&1; }
 # meet_sign_seconds: the time the sign says it has recorded for; nothing when it does not say so.
 meet_sign_seconds() {
   meet_sign_read || return 1
@@ -12882,7 +12892,7 @@ close_on_the_card_is_a_no_fault() {
 # macOS says, to the app and here.
 no_sign_no_recording() { meet_report no_sign_no_recording "$(no_sign_no_recording_fault)"; }
 # Then a second more: no press answers it in its first half.
-meet_told() { page_has pill "$1" && page_has pill "The red sign could not be shown." && sleep 1; } # <title>
+meet_told() { page_has pill "$1" && page_has pill "${2:-The red sign could not be shown.}" && sleep 1; } # <title> [why]
 no_sign_no_recording_fault() {
   local counts why
   if [ -z "${RIG_READER:-}" ]; then echo "no accessibility reader (RIG_READER is not set)"; return; fi
@@ -12913,6 +12923,214 @@ no_sign_no_recording_fault() {
   meet_recording || { echo "it stopped before 5 s with neither: $(rig_get /rig/meeting)"; return; }
   until_n 15 meet_closed || { echo "it goes on with nothing red on the screen: $(rig_get /rig/meeting)"; return; }
   until_n 10 meet_told "Recording stopped" || echo "it does not say why it stopped"
+}
+
+# AC-36 (R-30): what the red sign says of a side it cannot hear, within 10 s, and what is written down.
+# First the others give only zeros, which is all that a refused system sound shows of itself, until
+# they sound. Then their stream ends, and then the microphone's gives nothing more; macOS leaves the
+# new ones unanswered for a while. The page says both gaps, the rows hold them, and each file has the
+# whole time, with what was said before and after. A refused microphone ends the meeting, so that is
+# not here. The streams are made up: that the real ones say it so is live::lost_sound_comes_back's.
+meeting_side_lost() {
+  local why
+  why=$(meeting_side_lost_fault)
+  meet quiet/them > /dev/null
+  meet_report meeting_side_lost "$why"
+}
+meet_clock() { date +%s; }
+# meet_unheard: what the closed sign says that it cannot hear; nothing when all is well, and `?`
+# when the sign could not be read or does not say that it records.
+meet_unheard() {
+  local label
+  meet_sign_read || { echo "?"; return; }
+  label=$(jq -r '.label // empty' "$work/panel/sign.jsonl" 2> /dev/null | grep -E '^Recording\. [0-9]+:[0-9:]+' | head -1)
+  case $label in
+    "") echo "?" ;;
+    *" · "*) echo "${label#* · }" ;;
+  esac
+}
+meet_unheard_is() { [ "$(meet_unheard)" = "$1" ]; }
+# meet_unheard_in_time <words> <second>: the sign says them, 10 s after that second at most.
+meet_unheard_in_time() { until_n 12 meet_unheard_is "$1" && [ $(($(meet_clock) - $2)) -le 10 ]; }
+meet_gaps() { task_db "SELECT side, from_ms, to_ms FROM meeting_gap WHERE meeting = '$1' ORDER BY from_ms"; } # <id>
+# meet_gap_fault <gap> <side> <start of the meeting, ms> <second it was lost> <second it came back>
+meet_gap_fault() {
+  local side from to
+  IFS='|' read -r side from to <<< "$1"
+  if [ "$side" != "$2" ] || ! is_number "$from" || ! is_number "$to" \
+    || [ $(($3 + from)) -lt $(($4 * 1000 - 2000)) ] || [ $(($3 + from)) -gt $(($4 * 1000 + 3000)) ] \
+    || [ $(($3 + to)) -lt $(($5 * 1000 - 2000)) ] || [ $(($3 + to)) -gt $(($5 * 1000 + 4000)) ]; then
+    echo "the gap of '$2' is written as '$1', and it was from $(($4 * 1000 - $3)) to $(($5 * 1000 - $3)) ms"
+  fi
+}
+meet_page_clock() { printf '%d:%02d' $(($1 / 60000)) $(($1 / 1000 % 60)); } # <ms>, under an hour
+meet_side_bytes() { wc -c < "$(meet_folder "$1")/$2.wav" 2> /dev/null | tr -d ' '; } # <id> <me|them>
+# meet_sound_whole <id>: says which side's file is shorter than the meeting by more than 2 s: 16 000
+# samples of 2 bytes a second.
+meet_sound_whole() {
+  local side bytes started ended
+  started=$(task_db "SELECT started_ms FROM meeting WHERE id = '$1'")
+  ended=$(task_db "SELECT ended_ms FROM meeting WHERE id = '$1'")
+  if ! is_number "$started" || ! is_number "$ended"; then echo "it has no end: '$started' to '$ended'"; return; fi
+  for side in me them; do
+    bytes=$(meet_side_bytes "$1" "$side")
+    if ! is_number "$bytes" || [ "$bytes" -lt $(((ended - started - 2000) * 32)) ]; then
+      echo "$side.wav has ${bytes:-no} bytes for $((ended - started)) ms"
+      return
+    fi
+  done
+}
+meet_text_has() { meet_text | grep -F -e "$2" | grep -q "^$1: "; } # <Others|Me> <words>
+meeting_side_lost_fault() {
+  local id since them_lost them_back me_lost me_back started gaps side from to why
+  if [ -z "${RIG_READER:-}" ]; then echo "no accessibility reader (RIG_READER is not set)"; return; fi
+  meet silent/them > /dev/null
+  id=$(meet_begin)
+  since=$(meet_clock)
+  if [ -z "$id" ]; then echo "no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_unheard_in_time "I can't hear the others yet" "$since" \
+    || { echo "with nothing but zeros from the others the sign says '$(meet_unheard)'"; return; }
+  meet_says them "$MEET_THEM"
+  until_n 5 meet_unheard_is "" || { echo "the others sounded, and the sign still says '$(meet_unheard)'"; return; }
+  meet quiet/them > /dev/null
+
+  meet starts/late > /dev/null
+  them_lost=$(meet_clock)
+  meet lose/them > /dev/null
+  meet_unheard_in_time "I can't hear the others" "$them_lost" \
+    || { echo "the others' stream ended, and after $(($(meet_clock) - them_lost)) s the sign says '$(meet_unheard)'"; return; }
+  sleep 4
+  meet_unheard_is "I can't hear the others" || { echo "nothing came back, and the sign says '$(meet_unheard)'"; return; }
+  them_back=$(meet_clock)
+  meet starts/now > /dev/null
+  until_n 5 meet_unheard_is "" || { echo "the others are back, and the sign still says '$(meet_unheard)'"; return; }
+  meet_says them "$MEET_KEPT"
+
+  meet starts/late > /dev/null
+  me_lost=$(meet_clock)
+  meet stuck/me > /dev/null
+  meet_unheard_in_time "I can't hear you" "$me_lost" \
+    || { echo "the microphone gives nothing more, and after $(($(meet_clock) - me_lost)) s the sign says '$(meet_unheard)'"; return; }
+  me_back=$(meet_clock)
+  meet starts/now > /dev/null
+  until_n 5 meet_unheard_is "" || { echo "the microphone is back, and the sign still says '$(meet_unheard)'"; return; }
+  meet_says me "$MEET_ME"
+  meet_recording || { echo "a lost side ended the recording: $(rig_get /rig/meeting)"; return; }
+  meet_stop "$id" || { echo "Stop did not close the streams"; return; }
+
+  started=$(task_db "SELECT started_ms FROM meeting WHERE id = '$id'")
+  gaps=$(meet_gaps "$id")
+  if [ "$(grep -c . <<< "$gaps")" != 2 ]; then echo "two gaps were to be written down, and there are: '$gaps'"; return; fi
+  why=$(meet_gap_fault "$(sed -n 1p <<< "$gaps")" them "$started" "$them_lost" "$them_back")
+  why=${why:-$(meet_gap_fault "$(sed -n 2p <<< "$gaps")" me "$started" "$me_lost" "$me_back")}
+  why=${why:-$(meet_sound_whole "$id")}
+  if [ -n "$why" ]; then echo "$why"; return; fi
+  if ! until_n 15 meet_text_has Others "$MEET_KEPT" || ! meet_text_has Others "$MEET_THEM" || ! until_n 5 meet_text_has Me "$MEET_ME"; then
+    echo "the page shows as said: '$(meet_text)'"
+    return
+  fi
+  while IFS='|' read -r side from to; do
+    if [ "$side" = me ]; then side="Your side"; else side="The others' side"; fi
+    why="$side was not recorded from $(meet_page_clock "$from") to $(meet_page_clock "$to")."
+    until_n 5 page_has home "$why" || { echo "the page does not say '$why'"; return; }
+  done <<< "$gaps"
+}
+
+# AC-36 (R-9): the disk is nearly full. With 900 MB left a yes opens nothing and says why; with 600 MB
+# left a meeting goes on; with 250 MB left it stops by itself and says why, and its sound and its text
+# are there. The disk is a small image of the run's own, so the app's own reading of it is what stops
+# it, and no other disk is filled. A disk with nothing left at all is not made here.
+MEET_NO_ROOM="There is not enough room on the disk."
+meeting_disk_full() {
+  local why
+  why=$(meeting_disk_full_fault)
+  rm -f "$work/meet-disk/ballast"
+  meet_report meeting_disk_full "$why"
+}
+# meet_disk_make <data folder>: a disk of 1.2 GB for the sound of that start's meetings, before its app
+# begins. Only on a GitHub-hosted Mac.
+meet_disk_make() {
+  local disk="$work/meet-disk"
+  if [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]; then say "#   no small disk outside a GitHub-hosted Mac"; return 1; fi
+  meet_disk_gone
+  mkdir -p "$1" "$disk"
+  if hdiutil create -size 1200m -fs HFS+ -type SPARSE -volname "HyperMe rig" "$disk.sparseimage" > "$disk.txt" 2>&1 \
+    && hdiutil attach -nobrowse -noautoopen -mountpoint "$disk" "$disk.sparseimage" >> "$disk.txt" 2>&1 \
+    && mkdir "$disk/meetings" && ln -s "$disk/meetings" "$1/meetings"; then return 0; fi
+  say "#   the small disk was not made: $(tail -2 "$disk.txt" | tr '\n' ' ')"
+  meet_disk_gone
+  return 1
+}
+# meet_disk_gone: takes that disk away, if there is one: at the next start and however the run ends.
+# Never what is on it by its path, so nothing is deleted should it still be there.
+meet_disk_gone() {
+  local disk="$work/meet-disk"
+  if [ ! -e "$disk.sparseimage" ] && [ ! -d "$disk" ]; then return 0; fi
+  hdiutil detach "$disk" > /dev/null 2>&1 || { sleep 2; hdiutil detach "$disk" -force > /dev/null 2>&1; }
+  rm -f "$disk.sparseimage"
+  rmdir "$disk" 2> /dev/null || say "#   the small disk is still there"
+}
+# The sound's folder is on another disk than the run's: nothing is filled without it.
+meet_disk_small() {
+  python3 -c 'import os, sys; a, b = (os.stat(p).st_dev for p in sys.argv[1:]); sys.exit(a == b)' "$(meet_folder)" "$work" 2> /dev/null
+}
+# meet_disk_free: the bytes left where the sound goes, as the app reads them (meeting_files.rs, free).
+meet_disk_free() {
+  python3 -c 'import os, sys; s = os.statvfs(sys.argv[1]); print(s.f_bavail * s.f_frsize)' "$(meet_folder)" 2> /dev/null
+}
+meet_disk_about() { # <bytes>: that is what is left, give or take 30 MB
+  local free
+  free=$(meet_disk_free)
+  is_number "$free" && [ "$free" -ge $(($1 - 30000000)) ] && [ "$free" -le $(($1 + 30000000)) ]
+}
+meet_disk_leave() { # <bytes>: fills the small disk until that is left
+  local free
+  meet_disk_small || return 1
+  free=$(meet_disk_free)
+  is_number "$free" && [ "$free" -gt "$1" ] || return 1
+  head -c $((free - $1)) /dev/zero >> "$work/meet-disk/ballast" && until_n 5 meet_disk_about "$1"
+}
+meet_disk_roomy() { local free; free=$(meet_disk_free); is_number "$free" && [ "$free" -ge 1100000000 ]; }
+meeting_disk_full_fault() {
+  local id counts why before after ended
+  meet_disk_small || { echo "the sound does not go to the small disk, so nothing is filled"; return; }
+  meet_disk_leave 900000000 || { echo "900 MB could not be left: $(meet_disk_free)"; return; }
+  counts=$(meet_counts)
+  meet call > /dev/null
+  meet_ask || { echo "no card is up: $(rig_get /rig/meeting)"; return; }
+  meet_answer Transcribe || { echo "no Transcribe on the card"; return; }
+  until_n 10 meet_told "Nothing was recorded" "$MEET_NO_ROOM" \
+    || { echo "with 900 MB left it does not say that nothing was recorded: $(rig_get /rig/meeting)"; return; }
+  why=$(meet_nothing_since "$counts")
+  if [ -n "$why" ]; then echo "with 900 MB left: $why"; return; fi
+  clear_pill
+  rm -f "$work/meet-disk/ballast"
+  until_n 10 meet_disk_roomy || { echo "the small disk has no room again: $(meet_disk_free)"; return; }
+
+  id=$(meet_begin)
+  if [ -z "$id" ]; then echo "with room again no meeting began: $(rig_get /rig/meeting)"; return; fi
+  meet_says them "$MEET_THEM"
+  meet_says me "$MEET_ME"
+  meet_disk_leave 600000000 || { echo "600 MB could not be left: $(meet_disk_free)"; return; }
+  sleep 4
+  meet_recording || { echo "it stopped with 600 MB left: $(rig_get /rig/meeting)"; return; }
+  before=$(meet_clock)
+  meet_disk_leave 250000000 || { echo "250 MB could not be left: $(meet_disk_free)"; return; }
+  until_n 10 meet_closed || { echo "it goes on with 250 MB left: $(rig_get /rig/meeting)"; return; }
+  after=$(meet_clock)
+  meet_is '.state == "Closed(Fault(DiskFull))"' || { echo "it did not end for the disk: $(rig_get /rig/meeting)"; return; }
+  until_n 10 meet_told "Recording stopped" "$MEET_NO_ROOM" || { echo "it does not say why it stopped"; return; }
+  until_n 5 meet_sign_gone || { echo "the sign stays after the end"; return; }
+
+  ended=$(task_db "SELECT ended_ms FROM meeting WHERE id = '$id'")
+  if ! is_number "$ended" || [ "$ended" -lt $((before * 1000 - 2000)) ] || [ "$ended" -gt $((after * 1000 + 2000)) ]; then
+    echo "its end is '$ended', and it stopped between second $before and $after"
+    return
+  fi
+  why=$(meet_sound_whole "$id")
+  if [ -n "$why" ]; then echo "$why"; return; fi
+  meet_open "$id" || { echo "its page does not open"; return; }
+  until_n 15 meet_text_is "Others: $MEET_THEM"$'\n'"Me: $MEET_ME" || echo "the page shows as said: '$(meet_text)'"
 }
 
 # AC-14 (R-22, R-23): a dictation in the middle of a meeting is written as always. What the user's
@@ -13102,6 +13320,7 @@ start_of() {
     deep_red_*) echo deepred ;;
     deep_draft_* | deep_ask_* | deep_servers_* | deep_task_* | deep_old_record_* | deep_folder_* | deep_folders | deep_page_* | deep_check_* | deep_privacy_* | deep_key_* | drafts_off_ends_a_deep_draft | drafts_off_before_the_start_card) echo deep ;;
     transcribe_card_and_alerts) echo deep ;;
+    meeting_side_lost | meeting_disk_full) echo meetdisk ;;
     a_limit_is_cleaned_by_the_fallback) echo limit ;;
     a_limit_without_fallback_says_so) echo limitraw ;;
     a_long_dictation_is_pasted_in_paragraphs) echo paragraphs ;;
@@ -13207,7 +13426,8 @@ half_of_start() {
     # The alerts take 24 minutes. They have no Google account, and the end check needs a record of one.
     cards | websheet) echo 3 ;;
     # Deep tasks, whose tests of the check of Claude Code (spec 507-check-it) take their time.
-    deep) echo 4 ;;
+    # And two meetings that go wrong, since this part is the shortest.
+    deep | meetdisk) echo 4 ;;
     *) return 1 ;;
   esac
 }

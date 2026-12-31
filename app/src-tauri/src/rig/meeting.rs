@@ -354,6 +354,9 @@ impl Run {
             "say/them" => self.say(Side::Them, body)?,
             "lose/me" => self.made_up()?.act(Act::Lose(Side::Me)),
             "lose/them" => self.made_up()?.act(Act::Lose(Side::Them)),
+            "silent/them" => self.made_up()?.act(Act::Zeros(Side::Them)),
+            "quiet/them" => self.made_up()?.act(Act::Quiet(Side::Them)),
+            "stuck/me" => self.made_up()?.act(Act::Stuck(Side::Me)),
             "starts/late" => self.made_up()?.act(Act::Wait),
             "starts/now" => self.made_up()?.act(Act::Answer),
             "loop/holds" => match self.made_up {
@@ -419,6 +422,9 @@ impl Run {
 /// - `POST /rig/meeting/say/<me|them>`, the words in the body: that side makes for a second the
 ///   sound that stands for them, whether anybody records or not.
 /// - `POST /rig/meeting/lose/<me|them>`: that side's stream ends by itself.
+/// - `POST /rig/meeting/<silent|quiet>/them`: that side gives only zeros, as when macOS refuses the
+///   Mac's sound; or the near silence it begins with.
+/// - `POST /rig/meeting/stuck/me`: the microphone's stream gives nothing more, and nobody says so.
 /// - `POST /rig/meeting/starts/<late|now>`: macOS does not answer the starts from now on; or it
 ///   answers all that wait.
 /// - `POST /rig/meeting/hang-up`: that call app, named as for `call`, lets both go.
@@ -466,7 +472,7 @@ mod tests {
     use hyperme_core::lang::Lang;
     use hyperme_core::meeting::{Do, Event, Hearing, Kind, Left, Meeting};
     use hyperme_core::meeting_card::TranscribeCard;
-    use hyperme_core::meeting_recorder::SignSeen;
+    use hyperme_core::meeting_recorder::{Hears, SignSeen};
     use hyperme_core::meeting_store::StartedBy;
     use hyperme_platform::meeting_loop::inbox;
     use hyperme_platform::task_store::SqliteTaskStore;
@@ -650,6 +656,7 @@ mod tests {
             let line = format!("POST /rig/meeting/{route}");
             assert_eq!(ask(&line, "").0, "404 Not Found");
         }
+        done("silent/them", "");
         done("call", "");
         assert!(in_a_call(), "the app's sensor does not name it");
         // What the sign and the card do in the app.
@@ -670,6 +677,27 @@ mod tests {
             (&begun["open"], &begun["state"]),
             (&json!(true), &json!("Recording"))
         );
+        // AC-36: what the sign goes by. A silent side is not heard until it sounds; a stream that
+        // gives nothing more is lost by itself, after 4 seconds.
+        let is = |side: Side, hears: Hears| {
+            let meeting = news.shown().unwrap().meeting.unwrap();
+            meeting.sides.contains(&(side, hears))
+        };
+        let gets = |side: Side, hears: Hears| {
+            (0..200).any(|_| {
+                std::thread::sleep(Duration::from_millis(50));
+                is(side, hears)
+            })
+        };
+        assert!(gets(Side::Me, Hears::Sound));
+        assert!(is(Side::Them, Hears::NothingYet));
+        done("quiet/them", "");
+        assert!(gets(Side::Them, Hears::Sound));
+        done("starts/late", "");
+        done("stuck/me", "");
+        assert!(gets(Side::Me, Hears::Lost));
+        done("starts/now", "");
+        assert!(gets(Side::Me, Hears::Sound));
         done("say/them", "We start on Monday");
         done("hang-up", "");
         assert!(!in_a_call());

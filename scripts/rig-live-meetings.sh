@@ -654,6 +654,9 @@ meeting_gets_its_sound_back() {
       # shellcheck disable=SC2046 # the two clocks, and two moments
       python3 -I "$root/rig/live/lost.py" frozen "$(meet_folder "$id")/them.wav" "$(meet_folder "$id")/me.wav" "$(head -1 "$live_dir/started-ms")" \
         "$live_dir/logs/warnings.log" $(cat "$live_dir/clock.txt") $(cat "$live_dir/held.txt") "$LIVE_THEM" "$LIVE_ME" > "$live_dir/lost.json" 2>> "$live_dir/tools.txt"
+      # Its two sides, of made-up tones only as well.
+      mkdir -p "$live_dir/kept"
+      cp "$(meet_folder "$id")/me.wav" "$(meet_folder "$id")/them.wav" "$live_dir/kept/" 2>> "$live_dir/tools.txt"
     fi
   else
     say "#   real freeze: $(live_not_started)"

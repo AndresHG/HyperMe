@@ -12,6 +12,8 @@ if [ -z "${AS_THE_RUN:-}" ]; then
 fi
 # shellcheck source=rig/probe/claude-code-verdict.sh
 . "$(dirname "$0")/claude-code-verdict.sh"
+# shellcheck source=rig/probe/record-lib.sh
+. "$(dirname "$0")/record-lib.sh"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 failures=0
@@ -126,6 +128,143 @@ watch void "only the answer was seen" "$work/kept" "$first" "$answered" "$last"
 watch void "nothing was done on purpose at the end but the lookup" "$work/kept" "$first" "$asks_on_purpose" "$first_more"
 expect void "the watch saw nothing" network_word "$work/empty" "$work/kept"
 expect void "there was no watch" network_word "$work/nothing" "$work/nothing"
+
+# The made-up burst before the judged recording: could tcpdump have lost packets here, and did it?
+burst_lines() { # how many, port, seconds from the first to the last, [interface], [time of the first]
+  LC_ALL=C awk -v n="$1" -v port="$2" -v long="$3" -v on="${4:-en0}" -v from="${5:-43200}" 'BEGIN {
+    for (i = 0; i < n; i++) {
+      t = from + (n > 1 ? long * i / (n - 1) : 0)
+      if (t >= 86400) t -= 86400
+      printf "%02d:%02d:%09.6f (%s, proc perl5.34:61, svc BE, out) IP 10.0.0.2.5000 > 203.0.113.1.%d: UDP, length 1400\n", t / 3600, t % 3600 / 60, t % 60, on, port
+    }
+  }'
+}
+said() { printf '%s packets captured\n%s packets received by filter\n%s packets dropped by kernel\n' "$1" "$2" "$3"; }
+said 13000 13005 0 > "$work/burst-kept"
+burst_lines 13000 9001 0.4 > "$work/burst"
+expect holds "a whole burst came through and nothing was lost" burst_word "$work/burst" "$work/burst-kept"
+expect "13000 packets in 0.40 s on en0; 13000 packets captured, 13005 packets received by filter, 0 packets dropped by kernel" \
+  "its numbers are said" burst_says "$work/burst" "$work/burst-kept"
+said 13000 14059 1059 > "$work/burst-lost"
+expect void "some of it was lost" burst_word "$work/burst" "$work/burst-lost"
+expect void "tcpdump did not say what it lost" burst_word "$work/burst" "$work/empty"
+said 13000 900 0 > "$work/burst-few"
+expect void "tcpdump received fewer than were sent" burst_word "$work/burst" "$work/burst-few"
+burst_lines 12000 9001 0.4 > "$work/burst"
+expect void "a smaller burst than the one that lost packets" burst_word "$work/burst" "$work/burst-kept"
+burst_lines 13000 9001 0.9 > "$work/burst"
+expect void "a slower one" burst_word "$work/burst" "$work/burst-kept"
+{ cat "$work/burst"; burst_lines 13000 9002 0.3; } > "$work/burst-again"
+expect holds "a second try was fast enough" burst_word "$work/burst-again" "$work/burst-kept"
+expect void "two tries lost some between them" burst_word "$work/burst-again" "$work/burst-lost"
+{ burst_lines 7000 9001 0.1; burst_lines 7000 9002 0.1; } > "$work/burst"
+expect void "two halves are no burst" burst_word "$work/burst" "$work/burst-kept"
+{ burst_lines 7000 9001 0.1; burst_lines 7000 9001 0.1 en1; } > "$work/burst"
+expect void "one packet seen on two interfaces counts once" burst_word "$work/burst" "$work/burst-kept"
+burst_lines 13000 9001 0.4 lo0 > "$work/burst"
+expect void "one that stayed on this Mac" burst_word "$work/burst" "$work/burst-kept"
+burst_lines 13000 9001 0.4 en0 86399.8 > "$work/burst"
+expect holds "one over midnight" burst_word "$work/burst" "$work/burst-kept"
+burst_lines 13000 9001 0.9 en0 86399.8 > "$work/burst"
+expect void "a slower one over midnight" burst_word "$work/burst" "$work/burst-kept"
+burst_lines 13000 9001 0.4 | sed 's/, out)/, in)/' > "$work/burst"
+expect void "packets that came in are not the ones sent" burst_word "$work/burst" "$work/burst-kept"
+{ burst_lines 7000 9001 0.1; burst_lines 13000 9002 0.4; } > "$work/burst"
+expect holds "a small one that was faster does not count" burst_word "$work/burst" "$work/burst-kept"
+expect void "nothing was sent" burst_word "$work/empty" "$work/burst-kept"
+expect "no burst was seen; tcpdump said nothing" "nothing at all is said too" burst_says "$work/nothing" "$work/nothing"
+# Two senders with 6500 each to one port: the lines of both are one burst, as long as it takes both.
+halves() { # seconds each takes, the time the second begins, the first being at 43200
+  { burst_lines 6500 9001 "$1"; burst_lines 6500 9001 "$1" en0 "$2" | sed 's/perl5.34:61/perl5.34:62/; s/2.5000 >/2.5001 >/'; } |
+    LC_ALL=C sort > "$work/burst"
+}
+halves 0.3 43200.05
+expect "13000 packets in 0.35 s on en0; 13000 packets captured, 13005 packets received by filter, 0 packets dropped by kernel" \
+  "two senders at once are one burst" burst_says "$work/burst" "$work/burst-kept"
+halves 0.3 43200.3
+expect void "two senders one after the other are too slow" burst_word "$work/burst" "$work/burst-kept"
+# To this machine itself, where nobody listens.
+expect 51 "it sends as many as it is asked for" burst 127.0.0.1 9001 51
+# In place of perl's own send, which sends nothing: it writes down which process sent, and one of the two can end
+# early. When none does, the first packet of each waits up to 5 s for the other's, which comes if both are at it.
+mkdir "$work/perl"
+cat > "$work/perl/NoSend.pm" << 'STANDIN'
+package NoSend;
+my $first = $$;
+my $begun;
+*CORE::GLOBAL::send = sub (*$$;$) {
+  my $who = $$ == $first ? "first" : "second";
+  exit 3 if $who eq $ENV{ENDS};
+  if ($ENV{ENDS} eq "nobody" && !$begun++) {
+    open(my $mark, ">", "$ENV{SENDERS}.$who") or die;
+    my $other = "$ENV{SENDERS}." . ($who eq "first" ? "second" : "first");
+    for (1 .. 500) { last if -e $other; select(undef, undef, undef, 0.01) }
+    $who .= " alone" unless -e $other;
+  }
+  open(my $to, ">>", $ENV{SENDERS}) or die;
+  print $to "$who\n";
+  return length $_[1];
+};
+1;
+STANDIN
+unsent() { # which one ends early, or nobody
+  rm -f "$work/senders" "$work/senders.first" "$work/senders.second"
+  sent=0
+  said_sent="$(export ENDS="$1" SENDERS="$work/senders" PERL5OPT="-I$work/perl -MNoSend"; burst 127.0.0.1 9001 51)" || sent=$?
+  if [ "$sent" = 0 ]; then echo "$said_sent, all"; else echo "${said_sent:-none}, not all"; fi
+}
+by_each() { unsent nobody; LC_ALL=C sort "$work/senders" | uniq -c | tr -s ' ' | paste -sd, -; }
+expect "51, all
+ 26 first, 25 second" "two senders share them at once, and both are waited for" by_each
+expect "26, not all" "one of the two ended early" unsent second
+expect "none, not all" "the other did" unsent first
+
+# The burst with its recording, as both scripts run it, with nothing sent and nothing recorded: these stand in
+# for sudo (and tcpdump), the interfaces, the sender and the waiting, which here is for the stand-in to end.
+recorded_burst() ( # tcpdump's text, its last words, [the port whose sender fails]
+  out="$work/recorded"
+  rm -rf "$out"
+  mkdir "$out"
+  text="$1" words="$2" fails="${3:-none}"
+  # shellcheck disable=SC2329 # record-lib.sh calls them
+  sudo() {
+    [ "$1" = sh ] || return 0
+    echo "$3 | $6" > "$out/asked"
+    echo 1 > "$5"
+    cat "$text"
+    cat "$words" >&2
+  }
+  # shellcheck disable=SC2329
+  ifconfig() { echo "lo0 en0 en1"; }
+  # shellcheck disable=SC2329
+  sleep() { wait "$watch" 2> /dev/null || :; }
+  # shellcheck disable=SC2329
+  burst() {
+    echo "$*" >> "$out/sent"
+    if [ "$2" = "$fails" ]; then echo 6500; return 1; fi
+    echo "$3"
+  }
+  if whole_burst > "$out/log"; then echo holds; else echo void; fi
+  echo "$burst_found"
+)
+burst_lines 13000 9001 0.4 > "$work/burst"
+numbers="13000 packets in 0.40 s on en0; 13000 packets captured, 13005 packets received by filter, 0 packets dropped by kernel"
+expect "holds
+$numbers" "the burst with its recording" recorded_burst "$work/burst" "$work/burst-kept"
+expect "203.0.113.1 9001 13000,203.0.113.1 9002 13000,203.0.113.1 9003 13000" "three tries" paste -sd, "$work/recorded/sent"
+expect "holds
+$numbers; not all were sent to port 9002: 6500 of 13000" "a sender that failed in another try is said" recorded_burst "$work/burst" "$work/burst-kept" 9002
+expect "void
+13000 packets in 0.40 s on en0; 13000 packets captured, 14059 packets received by filter, 1059 packets dropped by kernel" \
+  "the burst with a recording that lost some" recorded_burst "$work/burst" "$work/burst-lost"
+expect "en0,en1" "every interface but this Mac's own is recorded" sed 's/.* | //' "$work/recorded/asked"
+# Each packet takes what -s keeps of it, and under 76 bytes that the kernel puts before it.
+fits() {
+  keeps="$(sed 's/.* -s \([0-9]*\) .*/\1/' "$work/recorded/asked")"
+  holds="$(sed 's/.* -B \([0-9]*\) .*/\1/' "$work/recorded/asked")"
+  if [ $((burst_packets * (keeps + 76))) -le $((holds * 1024)) ]; then echo yes; else echo no; fi
+}
+expect yes "tcpdump's buffer holds a whole burst" fits
 
 # The run of 27 December 2026 sent its last one to the proxy, which was the first one's address: whichever
 # way Claude Code takes, it ends at the one place that is looked for.
