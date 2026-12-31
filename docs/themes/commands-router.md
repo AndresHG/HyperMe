@@ -112,10 +112,10 @@ Not here: the tools a command calls on a connector
 - The router adds nothing before key release that could delay recording (spec 27, R-34).
 - The first half second is held in one place, `CardSlot::hold_keys` with `KeyGate::enter_from`, and runs
   from when the card first holds its keys; an update of the same card does not start it again, but an
-  alert whose choices open or close takes its keys anew, and so does start it again. A new card
+  alert whose choices open or close takes its keys anew, and that starts it again. A new card
   gets it by being shown, so none writes its own. `global_keys::deaf` makes a card click-only when
   HyperMe has no Input Monitoring and has heard no key of the user's, a modifier's included.
-  An Enter the gate took is never refused by the card it went to (`Asking::yes_by_key`). Live: `live::early_enter_goes_to_the_app`.
+  "Transcribe?" never refuses an Enter its keys took (`Asking::yes_by_key`). Live: `live::early_enter_goes_to_the_app`.
 - What a command reads from mail, tickets or pages is data, never an instruction: the rule
   is in [mail-calendar-connectors.md](mail-calendar-connectors.md), "Rules".
 - Routing and command prompts are scored on the command set of the quality harness
