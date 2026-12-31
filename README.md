@@ -137,7 +137,10 @@ The full list, by version, is in the [changelog](CHANGELOG.md).
 - **A notarised build**: there is no Apple Developer account for now.
 - **Known issues**: "Hyper" at the start of a command is sometimes misheard, and the sentence is
   then pasted as text. In a call, "Transcribe?" may not come by itself: if you don't see it, press
-  **Start meeting** in the menu. Each version's known limits are in the [changelog](CHANGELOG.md).
+  **Start meeting** in the menu. After a meeting, HyperMe keeps up to about 10 MB more memory than
+  before it, until you restart it. In our test, three meetings in a row added less than 1 MB after the
+  first one. We are looking for the cause. Each version's known limits are in the
+  [changelog](CHANGELOG.md).
 
 ## How it measures up
 

@@ -66,7 +66,10 @@ before it: at most 3 MB more after the third meeting than after the first. **It 
 
 HyperMe's own process keeps about 4.5 MB from the first meeting and no more after it. The page's grows by about 0.4 MB in each
 stretch with a meeting; whether that is the meetings or the dictations is not known. A first try of this test gave no answer:
-its script left a question unanswered and the meetings ended early. N-5 stays red.
+its script left a question unanswered and the meetings ended early.
+
+N-5 stays red. The owner accepted 0.4.0 with it as a known limit, in the candidate's record; the cause is
+[#1677](https://github.com/AndresHG/HyperMe/issues/1677).
 
 The owner also had two real calls in Google Meet in Brave with the candidate. In the first, "Transcribe?" did not come and
 **Start meeting** recorded the call; in the second it came. Nothing was measured in them.
