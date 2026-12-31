@@ -260,7 +260,7 @@ pub fn start(app: &tauri::AppHandle, presence: hyperme_platform::presence::MacPr
         crate::events::HomeBlockViewed::listen_any(&app.clone(), move |event| {
             match page_look(&event.payload.0) {
                 Some(PageLook::Opened) => today_seen(&app),
-                Some(PageLook::Redrawn) => today_shown(&app, PageLook::Redrawn),
+                Some(look) => today_shown(&app, look),
                 None => {}
             }
         });
@@ -511,6 +511,8 @@ enum PageLook {
     Opened,
     /// HyperMe redrew it where it was, after a sync or a voice command.
     Redrawn,
+    /// The user asked for the page where it already was. An alert that is up stays, as before.
+    Again,
 }
 
 impl PageLook {
@@ -518,7 +520,7 @@ impl PageLook {
     /// or was missed keeps its mark, and what is new in Today goes by itself.
     fn sees(&self) -> Option<MarkGroup> {
         match self {
-            PageLook::Opened => Some(MarkGroup::Today),
+            PageLook::Opened | PageLook::Again => Some(MarkGroup::Today),
             PageLook::Redrawn => None,
         }
     }
@@ -528,6 +530,7 @@ fn page_look(payload: &str) -> Option<PageLook> {
     match payload {
         "today" => Some(PageLook::Opened),
         "today-redrawn" => Some(PageLook::Redrawn),
+        "today-again" => Some(PageLook::Again),
         _ => None,
     }
 }

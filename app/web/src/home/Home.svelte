@@ -2,7 +2,7 @@
   // The Home window (docs/UX.md, "Home"; R-5, R-6): the sidebar and one section at a time, chosen
   // by the address's hash (`#history`, `#home/brief`). Settings opens as a sheet over it.
   import { onMount } from 'svelte';
-  import { commands, on, type HomeInfo, type Section } from '../lib/ipc';
+  import { commands, on, tell, type HomeInfo, type Section } from '../lib/ipc';
   import { Sheet } from '../lib/ui';
   import Dictionary from './Dictionary.svelte';
   import History from './History.svelte';
@@ -42,6 +42,7 @@
     openSettings?: (s: string) => void;
     closeSettings?: () => void;
     openAt?: (target: string) => void;
+    homeAsked?: () => void;
   };
   w.openSettings = openSettings;
   w.closeSettings = closeSettings;
@@ -52,6 +53,13 @@
     hash = location.hash;
     generation++;
   };
+
+  // The user asked for Home (the sidebar, ⌘1, the menu, a Dock click). On its own page already, it does
+  // not open, so the look is said here, or the mark on Hyper would stay (spec 391, R-13).
+  function homeAsked() {
+    if (route.id === 'home' && !sheet.open) tell.blockViewed('today-again');
+  }
+  w.homeAsked = homeAsked;
 
   function onkeydown(e: KeyboardEvent) {
     // The sheet keeps the keyboard while it is open, as its frame once did.
@@ -66,6 +74,7 @@
     const target = sections[n - 1];
     if (n >= 1 && n <= 9 && target) {
       e.preventDefault();
+      if (target.id === 'home') homeAsked();
       location.hash = target.id;
     }
   }
@@ -133,7 +142,7 @@
 <svelte:window {onkeydown} onhashchange={() => { hash = location.hash; redrawn = -1; }} />
 
 <div id="titlebar" data-tauri-drag-region></div>
-<Sidebar {sections} current={route.id} {attention} dictationKey={info.dictation_key} />
+<Sidebar {sections} current={route.id} {attention} {homeAsked} dictationKey={info.dictation_key} />
 <main id="main" bind:this={scroller}>
   {#if info?.unknown_settings}
     <!-- #327: settings a newer HyperMe (or a typo far from any real name) wrote; kept, ignored. -->
