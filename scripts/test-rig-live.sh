@@ -234,6 +234,12 @@ expect 1 "a bubble off screen is no bubble (no click is posted)" bubble_centre "
 printf '2\t77\tHyperMe\t25\t1\t652\t880\t96\t96\t\n4\t77\tHyperMe\t25\t1\t10\t10\t96\t96\t\n' > "$scratch/windows.tsv"
 expect 1 "two candidates are no bubble (no click is posted at a guess)" bubble_centre "$scratch/windows.tsv" 77
 
+printf '2\t77\tHyperMe\t25\t1\t652\t880\t96\t96\t\n4\t77\tHyperMe\t25\t?\t10\t10\t96\t96\t\n' > "$scratch/windows.tsv"
+expect 1 "#1364: nor with one of them come or gone as the list was read" bubble_centre "$scratch/windows.tsv" 77
+tail -1 "$scratch/windows.tsv" > "$scratch/first.tsv"
+status_of_centre() { bubble_centre "$scratch/first.tsv" 77; [ $? = 2 ]; }
+expect 0 "#1364: a bubble that came or went is not hidden: status 2" status_of_centre
+
 # #1221: a click on Hyper goes where Hyper is at rest, read twice: the same centre in both lists.
 printf '2\t77\tHyperMe\t19\t1\t464\t600\t96\t96\t\n' > "$scratch/first.tsv"
 cp "$scratch/first.tsv" "$scratch/second.tsv"
@@ -281,27 +287,8 @@ expect 0 "the live workflow reads the repository and writes nothing" read_only "
 expect 0 "the live workflow keeps no credentials after checkout" no_credentials "$wf"
 expect 0 "the live workflow has a timeout" bounded "$wf"
 expect 0 "the live workflow has a concurrency group of its own, apart from e2e-<pull request>" own_group "$wf"
-# AC-8b-1: only a hand start may leave the soak out (to check the rest in minutes); a night never.
-# shellcheck disable=SC2016 # written as is
-night_soaks() {
-  grep -qx "          NO_SOAK: \${{ github.event_name == 'workflow_dispatch' && !inputs.soak }}" "$1" \
-    && [ "$(grep -c 'NO_SOAK' "$1")" -eq 4 ] && grep -qx '          if \[ "\$NO_SOAK" = true \]; then soak_arg=(--no-soak); else soak_arg=(); fi' "$1" \
-    && grep -qF 'judged_quarantine \"\$1\" \"\$2\"" judged "$NO_SOAK" "$q")' "$1" \
-    && grep -qF 'merge "$first" "$RUNNER_TEMP/live-retry/live.tap" "$NO_SOAK" > "$v/live.tap"' "$1"
-}
-# Review fixes of PR 962, wired: the retry only when needs_retry says so; the night judged on a copy
-# with the judged exclusions; the broken list passed to the issue body.
-# shellcheck disable=SC2016 # written as is
-verdict_wiring() {
-  grep -qF 'if bash -c "$lib; needs_retry $checks' "$1" \
-    && grep -qF 'night "$v/judge.tap" "$v/unreliable.txt" "$judged")' "$1" \
-    && grep -qF 'body "$v/live.tap" "$v/unreliable.txt" "$v/broken.txt" > "$v/body.md"' "$1" \
-    && ! grep -qF 'live_verdict $checks' "$1"
-}
-expect 0 "design 9: live.yml retries through needs_retry, judges a copy, and names a broken list" verdict_wiring "$wf"
-expect 0 "AC-8b-1: the soak is left out only by a hand start that asks, never on the schedule" night_soaks "$wf"
-sed "s/github.event_name == 'workflow_dispatch' \&\& //" "$wf" > "$scratch/soakless.yml"
-expect 1 "AC-8b-1: a soak left out on the schedule too is caught" night_soaks "$scratch/soakless.yml"
+# What a part runs, retries and judges, and that only a hand start leaves the soak out, is held by
+# scripts/test-rig-live-parts.sh.
 # The rules themselves catch what they are for, on made-up workflows.
 printf 'on:\n  pull_request:\n  workflow_dispatch:\npermissions:\n  contents: read\n' > "$scratch/pr.yml"
 expect 1 "a workflow started by pull requests is caught" only_by_hand "$scratch/pr.yml"
@@ -818,6 +805,26 @@ expect 1 "#1559: an Escape the next filter did not take is red" key_filter_round
 expect 1 "#1559: too few rounds is red, never green" key_filter_rounds 39 0 9 8
 expect 1 "#1559: Escape checked too few times is red" key_filter_rounds 48 0 0 5
 expect 1 "#1559: rounds never made are red" key_filter_verdict "$scratch/no-key-filter.tsv"
+# What a round that was not clean heard in the 3 s after its result: <words of the red line> <kind> <result> <came by> <came ms> <read ms> <helper race>
+key_filter_arrival() {
+  key_filter_rounds 48 0 0 7 > /dev/null
+  printf '%s\t-\t%s\tsaid\t-\t%s\t%s\t%s\t%s\n' "${@:2}" >> "$scratch/key-filter.tsv"
+  ! key_filter_verdict "$scratch/key-filter.tsv" > "$scratch/key-filter.said" && grep -qF -- "$1" "$scratch/key-filter.said"
+}
+expect 0 "#1559: a press the filter took after the look is red, and says when" \
+  key_filter_arrival "Escape again, not taken (said): its second press came 480 ms after its post, taken by the filter" again 'not taken' filter 480 481 -
+expect 0 "#1559: a press taken in time whose report was late says so" \
+  key_filter_arrival "its second press came 2 ms after its post, taken by the filter, its report read at 900 ms" again 'not taken' filter 2 900 -
+expect 0 "#1559: a press heard behind the filters after the look is red, and says so" \
+  key_filter_arrival "(said): came 1200 ms after its post, behind the filters" after swallowed behind 1200 - -
+expect 0 "#1559: a press behind the filters at once is not called late" \
+  key_filter_arrival "its second press came 1 ms after its post, behind the filters" again leaked behind 1 - -
+expect 0 "#1559: a press nobody reported or saw is red, and says no more than that" \
+  key_filter_arrival "its second press neither reported by the filter nor seen behind it in 3 s" again 'not taken' never - - -
+expect 0 "#1559: the helper's own race is red, and says so" \
+  key_filter_arrival "its second press came 1 ms after its post, behind the filters; the helper may have dropped the filter" again leaked behind 1 - yes
+expect 0 "#1559: a table without those columns reads as before" \
+  key_filter_arrival "Escape again, not taken (said)" again 'not taken'
 # Spec 1291 AC-33: the call app opens the microphone from 9000 to 9500 and lets go from 45000 to 45100.
 call_noticed() { # <the sensor's lines, as "ms who says since">...
   local l
@@ -918,7 +925,11 @@ sense_by_hand() {
   ! grep -q '^live::call_sense_delays_no_dictation$' "$here/rig/live-checks.txt" \
     && [ "$(grep -c '^  report_check call_sense_delays_no_dictation sense_starts_verdict ' "$here/scripts/rig-live.sh")" -eq 1 ] \
     && grep -qx "        if: github.event_name == 'workflow_dispatch' && inputs.sense_starts" "$wf" \
-    && [ "$(grep -c '^        if: .*!inputs.sense_starts' "$wf")" -eq 6 ]
+    && [ "$(grep -c '^        if: .*!inputs.sense_starts' "$wf")" -eq 3 ] && parts_leave_it_alone
+}
+# With one of the runs by hand the matrix is `alone` (scripts/test-rig-live-parts.sh), and nothing of a part runs then.
+parts_leave_it_alone() {
+  [ "$(grep -c "^        if: .*matrix.part != 'alone'$" "$wf")" -eq 5 ] && [ "$(grep -c "^        if: matrix.part == 'long'$" "$wf")" -eq 1 ]
 }
 expect 0 "spec 1291: the comparison of a dictation's start runs by hand only" sense_by_hand
 # shellcheck disable=SC2016 # a workflow's expression, written as is
@@ -1118,7 +1129,7 @@ busy_by_hand() {
   ! grep -q '^live::busy_mac_loses_no_dictation$' "$here/rig/live-checks.txt" \
     && [ "$(grep -c '^  report_check busy_mac_loses_no_dictation busy_starts_verdict ' "$here/scripts/rig-live.sh")" -eq 1 ] \
     && grep -qx "        if: github.event_name == 'workflow_dispatch' && inputs.busy_starts && !inputs.sense_starts && !inputs.meeting_budgets" "$wf" \
-    && [ "$(grep -c '^        if: .*!inputs.busy_starts' "$wf")" -eq 4 ]
+    && [ "$(grep -c '^        if: .*!inputs.busy_starts' "$wf")" -eq 1 ] && parts_leave_it_alone
 }
 expect 0 "#1293: the comparison on a busy Mac runs by hand only" busy_by_hand
 expect 0 "#1224: two real presses with their waits are green" press_wait_verdict "0 43400"
@@ -1946,6 +1957,17 @@ s5_case 1 "AC-9: an Esc that reached the fixture is red" focus panel_focus_stays
 s5_case 1 "AC-9: no log of the fixture's keys is red" focus panel_focus_stays_verdict 'rm keys.txt'
 s5_case 1 "AC-9: no state line before is red" focus panel_focus_stays_verdict ': > before.state'
 
+expect 0 "early Enter: the app's at first, a click adds it, the card's later" early_enter_verdict "280 click 1 0" 1 "1240 added 0 1"
+expect 1 "early Enter: an event added by it is red" early_enter_verdict "280 added 0 1" 1 "1240 added 0 1"
+expect 1 "early Enter: one that nobody got is red" early_enter_verdict "280 click 0 0" 1 "1240 added 0 1"
+expect 1 "early Enter: a card that keeps its keys after it is red" early_enter_verdict "280 other 1 0" 1 "1240 added 0 1"
+expect 1 "early Enter: a card that a click does not confirm is red" early_enter_verdict "280 click 1 0" 0 "1240 added 0 1"
+expect 1 "early Enter: a card never clicked is red" early_enter_verdict "280 click 1 0" "" "1240 added 0 1"
+expect 1 "early Enter: a card that never takes Enter is red" early_enter_verdict "280 click 1 0" 1 "1240 click 1 0"
+expect 1 "early Enter: no later card is red" early_enter_verdict "280 click 1 0" 1 ""
+expect 1 "early Enter: one sent too late is not green" early_enter_verdict "430 added 0 1" 1 "1240 added 0 1"
+expect 1 "early Enter: no card at all is not green" early_enter_verdict "" "" ""
+
 s5_case 0 "1293 AC-4: each stray ↵ reached the fixture and the card's own did not" meetcard meeting_return_verdict
 s5_case 3 "1293 AC-4: an app that did not start is not measured" meetcard meeting_return_verdict 'rm started'
 for n in typed dictated returned; do
@@ -2154,10 +2176,9 @@ expect 0 "1293 AC-8: a lock's run that died without a report makes the night red
 alone_checks() {
   ! grep -qE '^live::(sleep_ends_a_meeting|meeting_budgets)$' "$here/rig/live-checks.txt" \
     && [ "$(grep -cE '^    report_check (sleep_ends_a_meeting lock_ends|meeting_budgets meeting_budgets)_verdict ' "$here/scripts/rig-live.sh")" -eq 2 ] \
-    && [ "$(grep -c -- '--lock || true' "$wf")" -eq 1 ] && [ "$(grep -c -- '--meeting-budgets ||' "$wf")" -eq 1 ] \
-    && [ "$(grep -n -- '--lock || true' "$wf" | cut -d: -f1)" -gt "$(grep -n -- '--no-soak ||' "$wf" | cut -d: -f1)" ]
+    && [ "$(grep -c -- '--lock || true' "$wf")" -eq 1 ] && [ "$(grep -c -- '--meeting-budgets ||' "$wf")" -eq 1 ]
 }
-expect 0 "#1630: the lock comes after the retry, and the 20 minutes by hand only" alone_checks
+expect 0 "#1630: the lock and the 20 minutes are on no list, and each is run once" alone_checks
 # The script takes the arguments the workflow gives it, and no others.
 live_takes() {
   bash -c "$(sed -n '/^case "\$# /,/^esac/p' "$here/scripts/rig-live.sh"); exit 0" rig-live "$@" 2> /dev/null
@@ -2217,7 +2238,7 @@ expect 0 "#1630: the starts of the named checks are the scripts' own" only_wired
 only_by_name() { # <live.yml>
   [ "$(grep -c -- '--only "\$ONLY" ||' "$1")" -eq 1 ] \
     && grep -qF "if: github.event_name == 'workflow_dispatch' && inputs.only != ''" "$1" \
-    && [ "$(grep -c '&& !inputs.only' "$1")" -eq 3 ] && [ "$(grep -F '${{ inputs.only' "$1")" = '          ONLY: ${{ inputs.only }}' ]
+    && [ "$(grep -c '&& !inputs.only' "$1")" -eq 1 ] && grep -qF '|| inputs.only) && ' "$1" && [ "$(grep -F '${{ inputs.only' "$1")" = '          ONLY: ${{ inputs.only }}' ]
 }
 expect 0 "#1630: the workflow runs named checks by hand only, apart from the night" only_by_name "$wf"
 # R-7: when the sign could not be seen, by the times of HyperMe's own log.
@@ -2414,6 +2435,7 @@ warnings_are() { [ "$(printf '%b' "$1" | live_warnings)" = "$2" ]; }
 expect 0 "#1630: a window of macOS's question counts" warnings_are '9\t4\tUserNotificationCenter\t8\t1\t380\t118\t260\t208\t\n8\t5\tFinder\t0\t1\t0\t0\t9\t9\t\n' 1
 expect 0 "#1630: so does its Accessibility window (#855)" warnings_are '9\t4\tuniversalAccessAuthWarn\t8\t1\t380\t118\t260\t208\tKeystroke Receiving\n' 1
 expect 0 "#1630: one that is off the screen does not" warnings_are '9\t4\tUserNotificationCenter\t8\t0\t380\t118\t260\t208\t\n' 0
+expect 0 "#1364: one that came or went as the list was read does" warnings_are '9\t4\tUserNotificationCenter\t8\t?\t380\t118\t260\t208\t\n' 1
 expect 0 "#1630: no window list gives no number" warnings_are '' ''
 # live_launch: what `open` is told, with nothing started.
 # shellcheck disable=SC2329 # called by live_launch
@@ -2495,18 +2517,21 @@ expect 0 "#1630: only the four runs of meetings use the bundle" bundle_alone
 # shellcheck disable=SC2016 # the workflow's own line
 no_sound_kept() { ! sed -n "/Keep the run's evidence/,/retention-days/p" "$wf" | grep -E '^ *\$' | grep -vxF '            ${{ runner.temp }}/live/busy-*.wav' | grep -E 'wav|/data|/real-(streams|lock|budgets)(/\*)?$'; }
 expect 0 "#1630: no sound goes out with the evidence" no_sound_kept
-# The invented sound of one meeting goes out on its own, for three days: its folder and no other, and in that
-# folder the two files of the meeting with tones and what the other program heard beside it.
+# The invented sound of two meetings goes out on its own, for three days: their folders and no other, and in them
+# the two files of the meeting with tones and what the other program heard beside it, and the two files of the one
+# whose sound was held (live::lost_sound_comes_back).
 # shellcheck disable=SC2016 # the workflow's own lines and the script's
 invented_sound_only() {
   local step
   step=$(sed -n "/Keep the invented sound/,/if-no-files-found/p" "$wf")
-  [ "$(grep '^ *\$' <<< "$step" | tr -d ' ' | sort | tr '\n' ' ')" = '${{runner.temp}}/live-retry/real-streams/kept/*.wav ${{runner.temp}}/live/real-streams/kept/*.wav ' ] \
+  [ "$(grep '^ *\$' <<< "$step" | tr -d ' ' | sort | tr '\n' ' ')" = '${{runner.temp}}/live-retry/real-freeze/kept/*.wav ${{runner.temp}}/live-retry/real-streams/kept/*.wav ${{runner.temp}}/live/real-freeze/kept/*.wav ${{runner.temp}}/live/real-streams/kept/*.wav ' ] \
     && grep -qx ' *retention-days: 3' <<< "$step" \
-    && [ "$(grep -c '/kept' "$here/scripts/rig-live-meetings.sh")" = 3 ] \
-    && [ "$(cat "$here"/scripts/rig-live*.sh | grep -c 'live_dir/kept/')" = 2 ]
+    && [ "$(grep -c '/kept' "$here/scripts/rig-live-meetings.sh")" = 5 ] \
+    && [ "$(cat "$here"/scripts/rig-live*.sh | grep -c 'live_dir/kept/')" = 3 ] \
+    && sed -n '/^meeting_gets_its_sound_back() {/,/^}/p' "$here/scripts/rig-live-meetings.sh" \
+      | grep -qF 'cp "$(meet_folder "$id")/me.wav" "$(meet_folder "$id")/them.wav" "$live_dir/kept/"'
 }
-expect 0 "#1630: the sound that goes out is of the meeting with tones, for three days" invented_sound_only
+expect 0 "#1630: the sound that goes out is of the two meetings with tones, for three days" invented_sound_only
 # A stand-in's voice is a program's sound: its opposite takes it out of the Mac's, and the microphone keeps it.
 # best_of <what the program that listens hears at each try: the microphone's dB, the Mac's>
 best_of() {
@@ -3576,6 +3601,7 @@ verdict_for() {
     panel_keys_release) echo panel_keys_release_verdict ;;
     first_key_goes_to_the_app) echo first_key_verdict ;;
     meeting_card_takes_no_stray_return) echo meeting_return_verdict ;;
+    early_enter_goes_to_the_app) echo early_enter_verdict ;;
     nothing_recorded_before_yes) echo nothing_before_yes_verdict ;;
     each_side_in_its_own_file) echo own_file_verdict ;;
     dictation_inside_a_meeting) echo dictation_inside_verdict ;;
@@ -3739,6 +3765,87 @@ good_held() {
   put hyper-after.txt 90
 }
 status_is 0 "1364 AC-2: one pill over Hyper, then Hyper alone" changed good_held : black held
+# Run 52764586838, focus/held.tsv: the pill came up between the window server's two answers and was
+# printed last, after the wallpaper, as if on screen behind Hyper. Such a window is `?` now, after the
+# others: not on screen, not gone, in no order. <file> <name>: that window of a good list, so.
+came_or_went() { awk -F'\t' -v OFS='\t' -v n="$2" '$2 == 77 && $10 == n { $5 = "?"; late = late $0 "\n"; next } { print } END { printf "%s", late }' "$bp/$1" > "$bp/s" && mv "$bp/s" "$bp/$1"; }
+says_is() { # <what it says> <cmd...>
+  local want=$1 said
+  shift
+  said=$("$@")
+  case "$said" in *"$want"*) ;; *) echo "$said"; return 1 ;; esac
+}
+status_is 1 "#1364: a pill that came as the list was read is red, not in order" changed good_held 'came_or_went held.tsv "Dictation pill"' black held
+expect 0 "#1364: and is not called behind Hyper" says_is "0 dictation pills on screen" changed good_held 'came_or_went held.tsv "Dictation pill"' black held
+status_is 1 "#1364: one that is going is not gone" changed good_held 'cp held.tsv after.tsv; came_or_went after.tsv "Dictation pill"' black held
+status_is 1 "#1364: a Hyper that came or went has no order either" changed good_held 'came_or_went held.tsv ""' black held
+status_is 1 "#1364: a second pill that came or went is red" changed good_held 'cp held.tsv t; came_or_went t "Dictation pill"; tail -1 t >> held.tsv; rm t' black held
+# What rig-live.sh itself writes and answers from such a list, by its own lines.
+live_line() { grep "^$1() {.*}\$" "$root/scripts/rig-live.sh"; }
+pill_list on.tsv 452 120 quick
+pill_list off.tsv - 0
+cp "$bp/on.tsv" "$bp/untold.tsv"
+came_or_went untold.tsv "Dictation pill"
+came_or_went untold.tsv "Quick panel"
+cp "$bp"/{on,off,untold}.tsv "$scratch"
+: > "$scratch/unread.tsv"
+# shellcheck disable=SC2016,SC2329 # the script's own text; what it calls
+moments_are() ( # <the sizes run 2d keeps> <list…>: its loop, over those lists
+  want=$1
+  shift
+  lists=("$@") countdown="$scratch/moments" look=black dictation_drawn=dictation_window pid=77 i=0 shots=() ends=$#
+  rm -rf "$countdown"
+  mkdir -p "$countdown"
+  : > "$countdown/captures.tsv"
+  echo 0 > "$countdown/turn"
+  now_ms() { cat "$countdown/turn"; }
+  rw() { local t; t=$(now_ms); echo $((t + 1)) > "$countdown/turn"; cat "$scratch/${lists[$t]}.tsv"; }
+  screencapture() { :; }
+  sleep() { :; }
+  loop=$(sed -n '/^  while \[ "\$(now_ms)" -lt "\$ends" \]; do$/,/^  done$/p' "$root/scripts/rig-live.sh")
+  [ -n "$loop" ] || { echo "no loop of run 2d"; return 1; }
+  eval "$loop"
+  kept=$(cut -f2 "$countdown/captures.tsv" | tr '\n' ' ')
+  [ "$kept" = "$want" ] || { echo "kept: $kept"; return 1; }
+)
+expect 0 "#1364: run 2d keeps the pill, and a moment without it" moments_are "120 - " on off
+expect 0 "#1364: a pill that came or went is no moment without it" moments_are "120 " on untold
+expect 0 "#1364: nor is a list that could not be read" moments_are "120 " on unread
+# shellcheck disable=SC2329 # called by the functions under test
+live_says() ( # <list> <function of rig-live.sh>, with no web sheet in the pill's page
+  work="$scratch/live-says" pid=77 kept_list=$1
+  mkdir -p "$work"
+  rw() { cat "$scratch/$kept_list.tsv"; }
+  js() { echo false; }
+  eval "$(from_live native_panel_gone; live_line native_panel_window; live_line sheet_closed; live_line pill_on; live_line pill_off)"
+  if [ "$2" = pill_off ]; then pill_off "$work/now.tsv"; else "$2"; fi
+)
+for f in pill_off native_panel_gone sheet_closed; do
+  expect 0 "#1364: $f: gone from the list is gone" live_says off "$f"
+  expect 1 "#1364: $f: on screen is not" live_says on "$f"
+  expect 1 "#1364: $f: come or gone as the list was read is not" live_says untold "$f"
+  expect 1 "#1364: $f: a list not read is not" live_says unread "$f"
+done
+hidden_is() ( # <what the meeting run keeps of Hyper> <list>
+  work="$scratch/hidden-is" pid=77
+  d=$work
+  rm -rf "$work"
+  mkdir -p "$work"
+  cp "$scratch/$2.tsv" "$work/windows.tsv"
+  branch=$(sed -n '/^    there=0$/,/echo hidden/p' "$root/scripts/rig-live.sh")
+  [ -n "$branch" ] || { echo "no lines on a hidden Hyper"; return 1; }
+  eval "$branch"
+  [ "$(cat "$d/hyper" 2> /dev/null)" = "$1" ]
+)
+grep -v '^41' "$scratch/off.tsv" > "$scratch/hyper-off.tsv"
+cp "$scratch/off.tsv" "$bp/hyper-untold.tsv"
+came_or_went hyper-untold.tsv ""
+cp "$bp/hyper-untold.tsv" "$scratch"
+expect 0 "#1364: a Hyper off the list is hidden" hidden_is hidden hyper-off
+expect 0 "#1364: one on screen is not" hidden_is "" off
+expect 0 "#1364: one that came or went is not" hidden_is "" hyper-untold
+expect 0 "#1364: nor one in a list not read" hidden_is "" unread
+status_is 1 "#1364: a words pill that came or went is red" changed good_held 'pill_list held.tsv 452 120 "39\t77\thyperme\t25\t1\t452\t640\t120\t32\tTauri App"; came_or_went held.tsv "Tauri App"' black held
 status_is 1 "1364 AC-2: no pill is red" changed good_held 'pill_list held.tsv - 0' black held
 status_is 1 "1364 AC-2: a pill of another width is red" changed good_held 'pill_list held.tsv 442 140' black held
 status_is 1 "1364 AC-2: a pill off Hyper's middle is red" changed good_held 'pill_list held.tsv 440 120' black held
@@ -3772,6 +3879,7 @@ status_is 0 "1364 AC-3: ✓ pastes once and ✕ nothing" buttons :
 status_is 1 "1364 AC-3: a hands-free pill of 120 pt is red" buttons 'pill_list finish/free.tsv 452 120'
 status_is 1 "1364 AC-3: a click between the buttons that ends it is red" buttons 'pill_list cancel/middle.tsv - 0'
 status_is 1 "1364 AC-3: one that opens the panel is red" buttons 'pill_list finish/middle.tsv 442 140 "60\t77\thyperme\t25\t1\t302\t60\t420\t500\tQuick panel"'
+status_is 1 "#1364: so is a panel that came or went" buttons 'pill_list finish/middle.tsv 442 140 "60\t77\thyperme\t25\t1\t302\t60\t420\t500\tQuick panel"; came_or_went finish/middle.tsv "Quick panel"'
 status_is 1 "1364 AC-3: words pasted twice are red" buttons 'put finish/value.txt "The words.The words."'
 status_is 1 "1364 AC-3: words pasted by ✕ are red" buttons 'put cancel/value.txt "The words."'
 status_is 1 "1364 AC-3: a dictation done by ✕ is red" buttons 'put cancel/done.txt 1'
@@ -3826,6 +3934,7 @@ status_is 1 "1364 AC-8: words that miss the box are red" beside 'put box/said.tx
 status_is 1 "1364 AC-8: words in the fixture are red" beside 'put box/value.txt "The words."'
 status_is 1 "1364 AC-8: a click that ends the dictation is red" beside 'hyper_x=916 pill_list click/clicked.tsv - 0'
 status_is 1 "1364 AC-8: a panel left open is red" beside 'hyper_x=916 pill_list click/clicked.tsv 916 96 quick'
+status_is 1 "#1364: one that came or went is not closed" beside 'hyper_x=916 pill_list click/clicked.tsv 916 96 quick; came_or_went click/clicked.tsv "Quick panel"'
 status_is 1 "1364 AC-8: words not on the clipboard are red" beside 'put click/clip.txt "before"'
 status_is 1 "1364 AC-8: words in the closed box are red" beside 'put click/said.txt "The words."'
 status_is 3 "1364 AC-8: a box never reached is not measured" beside 'rm box/before.tsv'
@@ -3868,6 +3977,7 @@ status_is 1 "1364 AC-11: and hands-free" focus_kept 'pill_state free 9,0'
 status_is 1 "1364 AC-11: a keyboard lost is red" focus_kept 'pill_state held 3,2 0'
 status_is 1 "1364 AC-11: a press that came through is red" focus_kept 'put presses.txt "mousedown at=458,617"'
 status_is 1 "1364 AC-11: a click that ends the dictation is red" focus_kept 'pill_list clicked.tsv - 0'
+status_is 1 "#1364: a panel that came or went at the click is red" focus_kept 'pill_list clicked.tsv 452 120 quick; came_or_went clicked.tsv "Quick panel"'
 status_is 1 "1364 AC-11: a pill not clicked is red" focus_kept 'rm clicked'
 
 good_full() {
@@ -3878,6 +3988,8 @@ full() { changed good_full "$1" black full_screen 1024; }
 status_is 0 "1364 AC-15: the pill over a full-screen window and after a change of Space" full :
 status_is 1 "1364 AC-15: no pill over the full screen is red" full 'fixture_at="0\t0\t1024\t768" pill_list full.tsv - 0'
 status_is 1 "1364 AC-15: a pill behind the window is red" full 'sort -n full.tsv > s; mv s full.tsv'
+# shellcheck disable=SC2016 # awk's own fields, in the folder changed evals in
+status_is 1 "#1364: a full-screen window that came or went has no order" full 'awk -F"\t" -v OFS="\t" "\$3 == \"fixture\" { \$5 = \"?\" } { print }" full.tsv > s; mv s full.tsv'
 status_is 1 "1364 AC-15: a pill lost with the Space is red" full 'pill_list space.tsv - 0'
 status_is 3 "1364 AC-15: a fixture that never filled the screen is not measured" full 'pill_list full.tsv 452 120'
 status_is 3 "1364 AC-15: one that never left it is not measured" full 'cp full.tsv space.tsv'
@@ -4695,6 +4807,11 @@ printf '%s\n' \
   "$(printf '75\t77\thyperme\t0\t1\t304\t40\t720\t480\tHyperMe')" > "$scratch/ordered.tsv"
 through_the_dock() { [ "$(window_at "$scratch/ordered.tsv" 500 344)" = "fixture (9) layer 0 'Rig live fixture'" ]; }
 expect 0 "#1244: a click passes the pointer's window and the Dock's full-screen one" through_the_dock
+# #1364: Home came up between the two answers: it holds the point, and nothing says it is behind.
+{ grep -v HyperMe "$scratch/ordered.tsv"; printf '75\t77\thyperme\t0\t?\t304\t40\t720\t480\tHyperMe\n'; } > "$scratch/untold.tsv"
+nothing_told() { [ "$(window_at "$scratch/untold.tsv" "$1" 344)" = "$2" ]; }
+expect 0 "#1364: under a window that came or went nothing is told" nothing_told 500 unknown
+expect 0 "#1364: beside it the window there is" nothing_told 250 "fixture (9) layer 0 'Rig live fixture'"
 expect 0 "#1244: a front to back list is in order" windows_in_order "$scratch/ordered.tsv"
 # The red retry's own lines: Hyper (19) and the pill (25) after two windows at 0.
 printf '%s\n' \

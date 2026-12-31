@@ -153,7 +153,7 @@ sample_helpers
 cut -f1 "$ev/windows-before.tsv" | sort > "$ev/before-numbers.txt"
 { echo "$app_pid"; cat "$helpers_file"; } > "$ev/own-pids.txt"
 awk -F'\t' 'FILENAME == ARGV[1] { own[$1] = 1; next } FILENAME == ARGV[2] { seen[$1] = 1; next }
-  !($1 in seen) && !($2 in own) && $5 == 1 && $8 > 1 && $9 > 1' \
+  !($1 in seen) && !($2 in own) && $5 ~ /^[1?]$/ && $8 > 1 && $9 > 1' \
   "$ev/own-pids.txt" "$ev/before-numbers.txt" "$ev/windows.tsv" > "$ev/windows-foreign.tsv"
 # On macOS 26 Control Center draws every menu-bar icon, the app's own included ("Item-0").
 awk -F'\t' '!($3 == "Control Center" && $10 ~ /^Item-[0-9]+$/)' "$ev/windows-foreign.tsv" > "$ev/windows-new.tsv"

@@ -446,6 +446,38 @@ test('today redrawn by the app is not a look', async ({ page }) => {
   await expect.poll(looks).toEqual(['today', 'today-redrawn', 'today']);
 });
 
+// Specs/391-dot-quick-sheet R-13, spec 1293 AC-28: Home asked for where it is already open on its own page is
+// a look, or the mark on Hyper and the dot would stay on beside the page being read: the sidebar's Home, ⌘1,
+// and the app's own call (the menu, a Dock click). Elsewhere, or under Settings, the call is not one.
+test('home asked for again is a look', async ({ page }) => {
+  await open(page, 'home.html#home');
+  const looks = () => page.evaluate(() => window.__mockEmitted.filter((e) => e.event === 'home://block-viewed').map((e) => e.payload));
+  const again = async () => (await looks()).filter((look) => look === 'today-again').length;
+  const asked = () => page.evaluate(() => window.homeAsked());
+  await expect.poll(looks).toEqual(['today']);
+  // Behind another app, redrawn by itself: not a look.
+  await page.evaluate(() => { window.dispatchEvent(new Event('blur')); window.__mockEmit('home://refresh', 'home'); });
+  await expect.poll(looks).toEqual(['today', 'today-redrawn']);
+  await page.locator('#sections a[data-id="home"]').click();
+  await expect.poll(again).toBe(1);
+  await page.keyboard.press('Meta+1');
+  await expect.poll(again).toBe(2);
+  await asked();
+  await expect.poll(again).toBe(3);
+  await page.evaluate(() => window.openSettings('general'));
+  await asked();
+  await page.evaluate(() => window.closeSettings());
+  await page.locator('#sections a[data-id="history"]').click();
+  await expect(page.locator('#page-home')).toHaveCount(0);
+  await asked();
+  expect(await again()).toBe(3);
+  // From another page, going to Home is one look: its opening.
+  const before = (await looks()).length;
+  await page.locator('#sections a[data-id="home"]').click();
+  await expect(page.locator('#page-home')).toBeVisible();
+  await expect.poll(async () => (await looks()).slice(before)).toEqual(['today']);
+});
+
 // Specs/1291-alerts AC-15 (R-30 to R-32, R-34; #531 AC-5, AC-6): the to-dos that are not for now sit
 // under a thin line below today's, with no heading, the next to come back first, three of them and
 // "Show n more"; today's number leaves them out. Such a row is quieter, with when it returns at its

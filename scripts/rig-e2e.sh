@@ -78,10 +78,11 @@ if [ $# -eq 3 ]; then tests=$(tests_of "$3") || exit 2; fi
 echo "# e2e" > "$tap"
 if [ $# -eq 3 ]; then part_line "$3" >> "$tap"; fi
 
-trap 'stop; capture_stop' EXIT
+trap 'stop; meet_disk_gone; capture_stop' EXIT
 finish() {
   local code=0 said line
   stop
+  meet_disk_gone
   capture_stop
   tally
   # The verdict, with the checks that await a slice (rig/awaiting-checks.txt): an awaiting test's
@@ -161,7 +162,8 @@ finish() {
 # the red team (rig/deep/attacks.json).
 # Spec 1293's `meetings`, one press and no Google account: its
 # streams and recognizer are made up, and the cleanup stand-in answers with notes a request that
-# holds what was said.
+# holds what was said. `meetdisk` is the same, and its sound goes to a small disk of its own
+# (meet_disk_make), which its second test fills.
 # Every start scripts the two add_tasks calls of #1027.
 scenario() {
   local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead hour
@@ -212,7 +214,7 @@ scenario() {
     echo "logs_dir = \"$dir/logs\""
     if [ "$1" = hidden ]; then printf 'hide_hyper = true\nold_max_length = true\n'; fi
     if [ "$1" = countdown ]; then printf 'hide_hyper = true\nmax_length_s = 30\n'; fi
-    if [ "$1" = meetings ] || [ "$1" = deep ]; then echo 'meetings = true'; fi
+    if [ "$1" = meetings ] || [ "$1" = meetdisk ] || [ "$1" = deep ]; then echo 'meetings = true'; fi
     # AC-6, AC-9: words that a recognizer started again after a crash still knows.
     if [ "$1" = meetings ]; then printf 'meeting_phrases = ["%s", "%s", "%s"]\n' "$MEET_KEPT" "$MEET_HELD" "$MEET_HELD_ME"; fi
     # Spec 12, AC-57 (`knowledge`): ten minutes of quiet in a chat is too long for a test.
@@ -274,7 +276,7 @@ scenario() {
       printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\n' "$CHAT_Q2" "$CHAT_A2"
       printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\n' "$CHAT_Q1" "$CHAT_A1"
     fi
-    if [ "$1" = meetings ]; then
+    if [ "$1" = meetings ] || [ "$1" = meetdisk ]; then
       printf "[[cleanup.replies]]\nsaid_has = \"%s\"\ntext = '%s'\n" "$MEET_THEM" "$MEET_NOTES"
       printf "[[cleanup.replies]]\nsaid_has = \"%s\"\ntext = '%s'\n" "$MEET_HALF" "$MEET_HALF_NOTES"
     fi
@@ -346,7 +348,7 @@ remind me to ring Ana on Thursday|add_tasks|{"tasks":[{"title":"ring Ana","remin
 recuérdame a las 5 regar la menta|add_tasks|{"tasks":[{"title":"regar la menta","due":"a las 5","due_iso":"2026-11-27T05:00"}]}
 remind me at 5 to fold the maps|add_tasks|{"tasks":[{"title":"fold the maps"}]}
 remind me at 5 to sort the stamps|add_tasks|{"tasks":[{"title":"sort the stamps","remind":"at 5"}]}
-recuérdame lo del informe el lunes|update_task|{"task":"lo del informe","remind":"el lunes"}
+recuérdame lo del informe el lunes|add_tasks|{"tasks":[{"title":"lo del informe","remind":"el lunes"}]}
 remind me of the budget in half an hour|update_task|{"task":"the budget","remind":"in half an hour"}
 recuérdamelo el jueves|update_task|{"task":"it","remind":"el jueves"}
 remind me of it tomorrow|update_task|{"task":"it","remind":"tomorrow"}
@@ -400,8 +402,8 @@ CALLS
     # Spec 1049 AC-7's empty To do (`empty`): no Google account, so no event, no mail and nothing
     # waiting; no task either. Nor `pause`'s, `dayturn`'s, `tabturn`'s, `dictations`', `chat`'s, `idle`'s,
     # `cards`', `historyoff`'s, `rebuild`'s and `rebuildmorning`'s (a mail would add to-dos to its store), `size`'s, `update`'s,
-    # `meetings`' or `knowledge`'s.
-    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ] && [ "$1" != historyoff ] && [ "$1" != rebuild ] && [ "$1" != rebuildmorning ] && [ "$1" != size ] && [ "$1" != update ] && [ "$1" != meetings ] && [ "$1" != pause ] && [ "$1" != knowledge ]; then
+    # `meetings`', `meetdisk`'s or `knowledge`'s.
+    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ] && [ "$1" != historyoff ] && [ "$1" != rebuild ] && [ "$1" != rebuildmorning ] && [ "$1" != size ] && [ "$1" != update ] && [ "$1" != meetings ] && [ "$1" != meetdisk ] && [ "$1" != pause ] && [ "$1" != knowledge ]; then
     echo "[google]"
     case "$1" in
       panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;
@@ -454,6 +456,7 @@ start_app() {
   local file
   if [ -n "$started" ]; then keep_keychain "$started"; fi
   stop
+  meet_disk_gone
   file=$(scenario "$1")
   if [ "$1" = main ]; then data_dir="$work/data"; else data_dir="$work/$1/data"; fi
   if [ "$1" = main ]; then draft_words=$cleaned; else draft_words=$reply; fi
@@ -462,6 +465,8 @@ start_app() {
   # shellcheck disable=SC2034 # read by the lib's alert_now
   alert_ahead=0
   say "#   start: $1"
+  # Without it the test that needs it says so, and the other one runs.
+  if [ "$1" = meetdisk ]; then meet_disk_make "$data_dir"; fi
   launch "$file" || return 1
   # Spec 1037, AC-6c: `auto`'s first launch writes the rig's config; it is made Automatic
   # (automatic_config) and the app starts again on it, as a restart keeps a config (rig.rs).

@@ -1672,13 +1672,16 @@ pub fn held_may_rise(kind: Option<&str>, parked: bool) -> bool {
 /// Whether cards that rise on their own wait instead of showing (spec 391 R-53, spec 577 R-8f
 /// as amended): while the quick sheet is open, while a draft panel state shows, while a cancelled
 /// dictation can still be undone (#1583), and while a Draft is parked (`parked`), so one never
-/// covers the card that parked it.
+/// covers the card that parked it. And while "Transcribe?" is up, 20 seconds: replaced, it is a no
+/// for the whole call (spec 1293 R-46).
 #[cfg(target_os = "macos")]
 pub fn holds_rising(kind: Option<&str>, card: Option<&Card>, parked: bool) -> bool {
     parked
         || match kind {
             Some("sheet" | "undo") => true,
-            Some("card") => card.is_some_and(Card::sheet_frame),
+            Some("card") => {
+                card.is_some_and(|card| card.sheet_frame() || matches!(card, Card::Meeting(_)))
+            }
             _ => false,
         }
 }
@@ -1957,6 +1960,15 @@ pub fn second_of<S>(
 #[cfg(target_os = "macos")]
 pub fn shows_command(card: Option<&Card>, serial: u64) -> bool {
     matches!(card, Some(Card::Command(view)) if view.serial == serial)
+}
+
+/// The serial of the command `card` shows, if it is a command's card.
+#[cfg(target_os = "macos")]
+pub fn command_serial(card: &Card) -> Option<u64> {
+    match card {
+        Card::Command(view) => Some(view.serial),
+        _ => None,
+    }
 }
 
 /// Whether "Transcribe?" with this serial is the card on the panel.
@@ -4902,6 +4914,20 @@ mod draft_card_tests {
         Card::Command(view)
     }
 
+    /// A key of the card on screen answers that card's command only: with a newer one armed, its card
+    /// not drawn yet, it takes nothing and the newer one stays to be read.
+    #[test]
+    fn a_key_never_answers_a_command_whose_card_is_not_shown() {
+        let mut slot = CommandSlot::default();
+        let mut view = view_of(ticket());
+        view.serial = slot.arm("shown").0;
+        let on_screen = Card::Command(view);
+        let (newer, _) = slot.arm("not drawn yet");
+        let serial = super::command_serial(&on_screen).unwrap();
+        assert_eq!(slot.take_for(serial), None);
+        assert_eq!(slot.current(), Some(newer));
+    }
+
     /// Spec 577 AC-13 (R-13a, R-15c): Close on a Draft's state acts only while that state's card
     /// is on the panel: under a ticket card that took its place, another serial or an empty
     /// panel, it does nothing.
@@ -5104,6 +5130,23 @@ mod draft_card_tests {
         assert!(!card(true).lingers());
         assert!(super::shows_meeting(Some(&card(true)), 3));
         assert!(!super::shows_meeting(Some(&card(true)), 4));
+    }
+
+    /// Spec 1293 AC-28 (R-46): the card of a call has its 20 seconds. One that rises on its own (the
+    /// morning card, a connector that needs an OK) waits behind it: in its place it would be a no
+    /// that nobody gave, for the whole call.
+    #[test]
+    fn ac28_1293_nothing_that_rises_takes_the_place_of_a_calls_card() {
+        let card = Card::Meeting(super::MeetingView {
+            serial: 3,
+            title: "In a call in Brave. Transcribe?".into(),
+            language: "Language: Spanish".into(),
+            other_language: "Change to English".into(),
+            who_reads: "No service gets the text unless you press Make notes.".into(),
+            never: Some("Don't ask in Brave".into()),
+            keys: false,
+        });
+        assert!(holds_rising(Some("card"), Some(&card), false));
     }
 
     /// Spec 1293 AC-28 (R-47): the card of a call takes the place of an alert to join, and of no

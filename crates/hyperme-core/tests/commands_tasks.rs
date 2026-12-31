@@ -1345,6 +1345,245 @@ async fn remind_me_of_it_is_the_one_known_or_asks() {
     }
 }
 
+/// The arguments of `add_tasks` for one new to-do put off to `remind`.
+fn new_reminder(title: &str, remind: &str) -> Value {
+    json!({"tasks": [{"title": title, "remind": remind}]})
+}
+
+/// Spec 1291, AC-26 (R-41): Haiku 5.5 answers "remind me of the budget" with a new to-do, as it did
+/// here on 30 December 2026. The to-do on the list is put off, and none is added.
+#[tokio::test]
+async fn a_new_reminder_of_a_to_do_on_the_list_puts_it_off() {
+    for (said, title, remind, on_the_list, at) in [
+        (
+            "remind me of the budget in half an hour",
+            "the budget",
+            "in half an hour",
+            "Review the budget",
+            datetime!(2026-11-26 14:30),
+        ),
+        (
+            "remind me about the report at 5:30",
+            "the report",
+            "at 5:30",
+            "Write the report",
+            datetime!(2026-11-26 17:30),
+        ),
+        (
+            "remind me of the tax form on Friday",
+            "tax form",
+            "on Friday",
+            "Send the tax form",
+            datetime!(2026-11-27 09:00),
+        ),
+        (
+            "remind me of the slides tonight at 9",
+            "the slides",
+            "tonight at 9",
+            "Prepare the slides",
+            datetime!(2026-11-26 21:00),
+        ),
+        (
+            "recuérdame lo del presupuesto en media hora",
+            "lo del presupuesto",
+            "en media hora",
+            "Revisar el presupuesto",
+            datetime!(2026-11-26 14:30),
+        ),
+        (
+            "recuérdame lo del informe a las cinco y media",
+            "lo del informe",
+            "a las cinco y media",
+            "Escribir el informe",
+            datetime!(2026-11-26 17:30),
+        ),
+        (
+            "recuérdame lo de la renta el viernes",
+            "lo de la renta",
+            "el viernes",
+            "Presentar la renta",
+            datetime!(2026-11-27 09:00),
+        ),
+        (
+            "recuérdame lo de las diapositivas esta noche a las 10",
+            "lo de las diapositivas",
+            "esta noche a las 10",
+            "Preparar las diapositivas",
+            datetime!(2026-11-26 22:00),
+        ),
+        // The time first, and a word of courtesy.
+        (
+            "on Friday remind me of the tax form, please",
+            "The tax form",
+            "on Friday",
+            "Send the tax form",
+            datetime!(2026-11-27 09:00),
+        ),
+        (
+            "recuérdame el viernes lo de la renta",
+            "La renta",
+            "el viernes",
+            "Presentar la renta",
+            datetime!(2026-11-27 09:00),
+        ),
+    ] {
+        let store = MemoryTaskStore::default();
+        let known = add(&store, on_the_list).await;
+        add(&store, "Call Ana").await;
+        let plan = plan_at(
+            &store,
+            said,
+            "add_tasks",
+            new_reminder(title, remind),
+            TWO,
+            &[],
+        )
+        .await
+        .unwrap();
+        assert!(plan.questions.is_empty(), "{said}: {:?}", plan.questions);
+        let applied = apply_at_two(&store, plan).await;
+        assert_eq!(applied.ids, [known], "{said}");
+        assert_eq!(reminder(&store, known).await, Some(at), "{said}");
+        assert_eq!(titles(&store).await, [on_the_list, "Call Ana"], "{said}");
+    }
+}
+
+/// Spec 1291, AC-26 (R-40, R-41): two that fit are asked, and any doubt adds a to-do, as before: the
+/// wrong one is never put off.
+#[tokio::test]
+async fn a_new_reminder_with_any_doubt_adds_a_to_do() {
+    let store = MemoryTaskStore::default();
+    for title in [
+        "Review the budget",
+        "Call Ana",
+        "Plant the tulips",
+        "Llamar al banco",
+        "Buy wine for the party",
+    ] {
+        add(&store, title).await;
+    }
+    for (said, title, remind) in [
+        // "Remind me to": always a new one.
+        (
+            "remind me to review the budget at 5",
+            "Review the budget",
+            "at 5",
+        ),
+        (
+            "remind me to ask Ana about the budget at 5",
+            "the budget",
+            "at 5",
+        ),
+        ("remind me to call Ana at 5", "Call Ana", "at 5"),
+        (
+            "recuérdame llamar al banco a las 5",
+            "Llamar al banco",
+            "a las 5",
+        ),
+        (
+            "recuérdame hablar de lo del banco a las 5",
+            "lo del banco",
+            "a las 5",
+        ),
+        // Not on the list, or only a word that starts alike.
+        ("remind me of the dentist at 5", "the dentist", "at 5"),
+        ("remind me of the plan at 5", "the plan", "at 5"),
+        // A to-do that only has the word: the call may be another, and the wine is not the party.
+        ("remind me about the call at 5", "the call", "at 5"),
+        ("remind me about the party at 8", "the party", "at 8"),
+        // Nothing here asks for a reminder as HyperMe reads it.
+        (
+            "podrías recordarme lo del banco a las 5",
+            "lo del banco",
+            "a las 5",
+        ),
+        // Not a known one: "a budget", "calling Ana".
+        ("remind me of a budget at 5", "budget", "at 5"),
+        ("remind me about calling Ana at 5", "calling Ana", "at 5"),
+        // More was said than the title and the time.
+        ("remind me of the budget meeting at 5", "the budget", "at 5"),
+        (
+            "remind me of the budget and the dentist at 5",
+            "the budget",
+            "at 5",
+        ),
+        // A deadline, not when to remind.
+        (
+            "recuérdame lo del banco para el viernes",
+            "lo del banco",
+            "para el viernes",
+        ),
+        // No reminder was asked for.
+        ("add the budget at 5", "the budget", "at 5"),
+    ] {
+        let plan = plan_at(
+            &store,
+            said,
+            "add_tasks",
+            new_reminder(title, remind),
+            TWO,
+            &[],
+        )
+        .await
+        .unwrap();
+        assert!(matches!(plan.change, Change::Add(_)), "{said}: {plan:?}");
+    }
+    let said = "remind me of the budget at 5";
+    for item in [
+        json!({"title": "the budget", "remind": "at 5", "notes": "With Ana"}),
+        json!({"title": "the budget", "remind": "at 5", "after": "call Ana"}),
+        json!({"title": "the budget"}),
+    ] {
+        let args = json!({"tasks": [item]});
+        let plan = plan_at(&store, said, "add_tasks", args, TWO, &[]).await;
+        assert!(matches!(plan.unwrap().change, Change::Add(_)));
+    }
+
+    // Two times: the to-do on the list never loses its due time.
+    let two_times =
+        json!({"tasks": [{"title": "the budget", "remind": "tomorrow at 9", "due": "on Friday"}]});
+    let words = "remind me tomorrow at 9 of the budget on Friday";
+    let plan = plan_at(&store, words, "add_tasks", two_times, TWO, &[]).await;
+    assert!(matches!(plan.unwrap().change, Change::Add(_)));
+
+    add(&store, "Send the budget").await;
+    let two = plan_at(
+        &store,
+        said,
+        "add_tasks",
+        new_reminder("the budget", "at 5"),
+        TWO,
+        &[],
+    );
+    assert!(
+        matches!(two.await.unwrap().questions.as_slice(), [Question::WhichTask { candidates, .. }] if candidates.len() == 2)
+    );
+    // One that is it, and one that may be: asked too.
+    for title in ["Write the report", "Send reports to Ana"] {
+        add(&store, title).await;
+    }
+    let args = new_reminder("the report", "at 5");
+    let either = plan_at(
+        &store,
+        "remind me of the report at 5",
+        "add_tasks",
+        args,
+        TWO,
+        &[],
+    )
+    .await;
+    assert!(
+        matches!(either.unwrap().questions.as_slice(), [Question::WhichTask { candidates, .. }] if candidates.len() == 2)
+    );
+    // More than the card can list: added, so that nothing is lost.
+    for title in ["Print the budget", "Check the budget"] {
+        add(&store, title).await;
+    }
+    let args = new_reminder("the budget", "at 5");
+    let many = plan_at(&store, said, "add_tasks", args, TWO, &[]).await;
+    assert!(matches!(many.unwrap().change, Change::Add(_)));
+}
+
 /// Spec 1291, AC-23, AC-25 (R-43, R-44): a time the model left out that is not clear asks, for each
 /// new to-do. With no reminder, a date in a title ("Thursday's demo") may be the one that was meant.
 #[tokio::test]

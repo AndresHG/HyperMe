@@ -232,6 +232,17 @@ pub fn plan(
                     change_of(item, "/tasks/0", None, dates, open, heard, &mut questions)?;
                 return Ok(Plan::new(change, questions, dates, moved));
             }
+            // "Remind me of the budget" as a new task: it is one on the list (R-41). A change that
+            // is not only a reminder, or that the card cannot ask about, adds it after all.
+            let mut asks = Vec::new();
+            if let [item] = items.as_slice()
+                && let Some(item) = known(item, open, heard)
+                && let Ok((change, moved)) =
+                    change_of(&item, "/tasks/0", None, dates, open, heard, &mut asks)
+                && matches!(&change, Change::Update { update, .. } if update.day.is_none() && update.due.is_none())
+            {
+                return Ok(Plan::new(change, asks, dates, moved));
+            }
             let alone = items.len() == 1;
             let mut all: Vec<Times> = (items.iter().enumerate())
                 .map(|(i, item)| times(item, &format!("/tasks/{i}"), dates, heard, alone))
@@ -273,6 +284,34 @@ pub fn plan(
         other => return Err(PlanError::NotATaskTool(other.to_owned())),
     };
     Ok(Plan::new(change, questions, dates, moved))
+}
+
+/// The new task `item` as a change to the open one it names (specs/1291-alerts, R-41), or `None`
+/// when it is a new one or there is any doubt: the wrong task must never be put off. One open task
+/// at least is just that thing, or one word and it: "Review the budget", and not "Call Ana" for
+/// "the call" nor "Buy wine for the party" for "the party".
+fn known(item: &Value, open: &[Task], heard: &Heard<'_>) -> Option<Value> {
+    let title = text(item, "title")?;
+    let times = texts(slice::from_ref(item), &["remind", "day", "due"]);
+    let more = !texts(slice::from_ref(item), &["notes", "after"]).is_empty();
+    if more
+        || times.is_empty()
+        || !remind::asked(heard.said)
+        || !remind::is_of(&title, &times, heard.said)
+    {
+        return None;
+    }
+    let words = significant(&title);
+    let is_it = |task: &&Task| {
+        let named = significant(&task.title);
+        named.ends_with(&words) && named.len() <= words.len() + 1
+    };
+    matching(&title, open).iter().find(|task| is_it(task))?;
+    let mut item = item.clone();
+    let fields = item.as_object_mut()?;
+    fields.remove("title");
+    fields.insert("task".to_owned(), title.into());
+    Some(item)
 }
 
 /// The change to an open task that `item`, at `pointer` in the arguments, describes, and whether its

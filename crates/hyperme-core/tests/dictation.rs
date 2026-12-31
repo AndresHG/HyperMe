@@ -1428,6 +1428,93 @@ async fn a_tap_read_late_does_not_lock_on_the_next_press() {
     assert_eq!(seen, [Status::Cancelled, Status::Idle, Status::Recording]);
 }
 
+/// R-5, #167 AC-1: a second press made inside the window is hands-free also when it is read after
+/// the window has ended the tap, by the clock or by the sound taken since. One made after the window
+/// is a dictation of its own.
+#[tokio::test(start_paused = true)]
+async fn a_second_press_read_late_still_locks() {
+    for (gap, blocks, locks) in [(300, 0, true), (300, 35, true), (500, 0, false)] {
+        let log = Log::new();
+        let speech = FakeSpeech::new(&log, "hands free on a busy Mac");
+        let cleanup = FakeCleanup::new(&log, "Hands-free on a busy Mac.");
+        let mut h = Harness::start(&log, speech, cleanup, settings());
+        h.send(Event::KeyDown).await;
+        h.until(&Status::Recording).await;
+        tokio::time::sleep(ms(100)).await;
+        let up = tokio::time::Instant::now().into_std();
+        h.send(Event::KeyUpAt(up)).await;
+        h.frames(0, blocks).await;
+        h.until(&Status::Idle).await;
+        let ended = tokio::time::Instant::now().into_std() - up;
+        assert_eq!(ended < ms(400), blocks > 0, "ended by the sound: {ended:?}");
+        tokio::time::sleep(ms(500)).await;
+        h.send(Event::KeyDown).await;
+        h.send(Event::PressedAt(up + ms(gap))).await;
+        h.until(&Status::Recording).await;
+        h.frames(0, 5).await;
+        tokio::time::sleep(ms(1000)).await;
+        h.send(Event::KeyUpAt(tokio::time::Instant::now().into_std()))
+            .await;
+        tokio::time::sleep(ms(1000)).await;
+        assert_eq!(
+            !log.has("finalize"),
+            locks,
+            "gap {gap}: {:?}",
+            log.entries()
+        );
+        if locks {
+            h.send(Event::KeyDown).await;
+        }
+        let seen = h.until(&Status::Idle).await;
+        assert_eq!(seen.contains(&Status::Locked), locks, "gap {gap}: {seen:?}");
+        assert_eq!(log.pasted(), ["Hands-free on a busy Mac."]);
+    }
+}
+
+/// R-5, #167 AC-2: the release and the press after it wait together, with no sound between, for an
+/// engine that was held past the window. The press's own time still says whether it locks: one made
+/// after the window ends on its release, and never leaves the microphone open.
+#[tokio::test(start_paused = true)]
+async fn a_press_after_the_window_never_locks_though_both_wait() {
+    for (gap, locks) in [(300, true), (800, false)] {
+        let log = Log::new();
+        let speech = FakeSpeech::new(&log, "said on a busy Mac");
+        let cleanup = FakeCleanup::new(&log, "Said on a busy Mac.");
+        let mut h = Harness::start(&log, speech, cleanup, settings());
+        h.send(Event::KeyDown).await;
+        h.until(&Status::Recording).await;
+        let up = tokio::time::Instant::now().into_std() + ms(100);
+        tokio::time::sleep(ms(1000)).await;
+        // One after the other, so the engine finds the three waiting.
+        h.send(Event::KeyUpAt(up)).await;
+        h.send(Event::KeyDown).await;
+        h.send(Event::PressedAt(up + ms(gap))).await;
+        tokio::time::sleep(ms(1000)).await;
+        h.frames(0, 5).await;
+        h.send(Event::KeyUpAt(tokio::time::Instant::now().into_std()))
+            .await;
+        tokio::time::sleep(ms(1000)).await;
+        assert_eq!(
+            !log.has("finalize"),
+            locks,
+            "gap {gap}: {:?}",
+            log.entries()
+        );
+        if locks {
+            h.send(Event::KeyDown).await;
+        }
+        let seen = h.until(&Status::Idle).await;
+        assert!(!seen.contains(&Status::Cancelled), "gap {gap}: {seen:?}");
+        // The pill goes back from hands-free too.
+        let holds = seen
+            .windows(2)
+            .any(|w| w == [Status::Locked, Status::Recording]);
+        assert_eq!(holds, !locks, "gap {gap}: {seen:?}");
+        assert_eq!(log.pasted(), ["Said on a busy Mac."]);
+        assert_eq!(count(&log, "mic start"), 1);
+    }
+}
+
 // ---- Hands-free (#167): double-tap to lock, tap again to stop ----
 
 /// Taps the hotkey, then presses it again `gap` after the release.

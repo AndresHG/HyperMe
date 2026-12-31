@@ -25,10 +25,21 @@ All notable changes to HyperMe are recorded here. The format follows
   tries again, and in rare cases a copy stays until its space is used again (#1438).
 - A very short tap of the dictation key is cancelled as a tap also when the Mac stalls just as you let
   go. It could count as a dictation and be sent and pasted.
+- A double tap starts hands-free also when the Mac stalls between the two presses. The second one could
+  count as a new dictation, which ended as you let go.
 - A reply's draft is no longer addressed to an address that holds a character nobody can see, and a
   card's title shows the sender's name without such characters.
+- "Hyper, remind me of the budget at 5" puts off the to-do you already have, such as "Review the budget".
+  It could add a second one and leave the first where it was. When it is not clear which one you mean,
+  Hyper asks or adds a new one (#1291).
+- The "Transcribe?" card of a call keeps its 20 seconds. A card that came up on its own meanwhile, such
+  as the morning card, took its place, and HyperMe did not ask again in that call. Now it waits, and
+  comes after (#1293).
+- An Enter meant for the app you are typing in no longer answers a card that has just come up. In a
+  card's first half second Enter goes to that app, and you then confirm the card with a click. Without
+  Input Monitoring, cards take clicks only.
 
-## [0.4.0] - not yet released
+## [0.4.0] - 2026-12-31
 
 HyperMe can turn a call into text and notes, with your yes, and the sound never leaves your Mac. It
 also reminds you by voice, and can hand a reply's draft to your own Claude Code.
@@ -72,8 +83,9 @@ also reminds you by voice, and can hand a reply's draft to your own Claude Code.
   whether Claude Code reports a plan or a key; if it then reports the other kind, HyperMe stops it
   before it gets the mail. HyperMe can't tell one plan, or one key, from another (#507).
 - "Hyper, remind me to call Ana on Thursday" adds a to-do that comes back then, and "remind me of the
-  budget in half an hour" does the same with one you have, in English or Spanish. If two fit, Hyper
-  asks which. After an alert, "remind me of it tomorrow" is enough (#1291).
+  budget in half an hour" does the same with one you have, in English or Spanish; that one can go wrong,
+  see Known limits. If two fit, Hyper asks which. After an alert, "remind me of it tomorrow" is enough
+  (#1291).
 - Settings → General → Alerts: how long before its time a to-do alerts, or not at all; whether
   meetings alert as in Google Calendar and 2 minutes before, only 2 minutes before, or not at all; and
   the hour meant by a day with no hour. A reminder you asked for always comes (#1291).
@@ -153,6 +165,20 @@ also reminds you by voice, and can hand a reply's draft to your own Claude Code.
 
 ### Known limits
 
+- In a call, "Transcribe?" may not come by itself, and HyperMe does not say so. If the card isn't there,
+  press **Start meeting** in the menu (#1293).
+- If you press **Start meeting** and HyperMe sees no call, it asks "Still in the meeting?" every 10
+  minutes. With no answer in 30 seconds it stops, and what was said after the question is deleted.
+- After a meeting, HyperMe keeps up to about 10 MB more memory than before it, until you restart it. In
+  our test, three meetings in a row added less than 1 MB after the first one. We are looking for the
+  cause (#1677).
+- "Remind me of the budget in half an hour" can add a second to-do when you already have that one,
+  instead of putting the reminder on it. The reminder is on the
+  new one, so keep that one (#1291).
+- On a very busy Mac, the row you are looking at in History can jump once while you scroll up fast.
+  Nothing is lost (#1603).
+- Our automatic tests do not cover live text in a real call, nor a meeting on a Mac that really goes to
+  sleep (#1293).
 - With History off, a dictation cancelled while a card or the quick panel is open cannot be undone
   (#1616).
 - Words of a deleted dictation, chat or command can stay for a while in a file on your Mac, also when
@@ -165,6 +191,8 @@ also reminds you by voice, and can hand a reply's draft to your own Claude Code.
   are back when you open 0.4.0 again.
 - If you end a meeting in the same instant the call ends, a moment said after the hang-up can stay in
   it; about 2 seconds at most (#1293).
+- In a meeting, the others' sound can be lost for a while without HyperMe saying so: the red sign stays,
+  and the finished meeting looks whole. We have only seen this on our test machines so far (#1630).
 - HyperMe does not notice that nobody is speaking: a call left open and empty is recorded until you
   press Stop, or until it asks "Still in the meeting?", after two hours at most (#1293).
 - HyperMe does not download Apple's speech model. If your Mac lacks the one for the call's language,

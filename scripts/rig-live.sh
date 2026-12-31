@@ -3,7 +3,7 @@
 # rig build dictates into a fixture app in front while a helper posts real gestures at the
 # bubble, and the fixture's own log says whether it kept the front and its selection.
 #
-#   bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak | --only "<checks>" | --sense-starts | --busy-starts]
+#   bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak | --part <part> [--no-soak] | --only "<checks>" | --sense-starts | --busy-starts]
 #
 # The rig build is e2e.yml's (`--features rig,custom-protocol` with app/src-tauri/rig/
 # tauri.rig.json as TAURI_CONFIG): the end-to-end driver is used only to read the pill's page
@@ -35,6 +35,8 @@
 #      one retry of a red night (design 9), whose soak, idle and budgets say "not measured".
 # With --lock, only live::sleep_ends_a_meeting: it locks the screen for good, so live.yml runs it after
 # everything else and adds its line to the night's. With --meeting-budgets, only live::meeting_budgets, by hand.
+# With --part <desk|long>, only the checks under that heading of rig/live-checks.txt and the starts they stand on:
+# live.yml gives each part a Mac of its own (design 9.3).
 # With --only "<check> <check>…", only these and the starts they stand on (live_starts_of), without the soak.
 # It says nothing of the others, so it is never the night's verdict.
 # With --sense-starts, none of these: only live::call_sense_delays_no_dictation (spec 1291), which is on no
@@ -59,15 +61,15 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 . "$root/rig/probe/guard.sh"
 rig_hosted_guard scripts/rig-live.sh
 
-case "$# ${5:-}" in
-  "4 " | "5 --no-soak" | "5 --sense-starts" | "5 --busy-starts" | "5 --lock" | "5 --meeting-budgets" | "6 --only") ;;
+case "$# ${5:-}${7:+ $7}" in
+  "4 " | "5 --no-soak" | "6 --part" | "7 --part --no-soak" | "5 --sense-starts" | "5 --busy-starts" | "5 --lock" | "5 --meeting-budgets" | "6 --only") ;;
   *)
-    echo "usage: bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak | --only \"<checks>\" | --sense-starts | --busy-starts | --lock | --meeting-budgets]" >&2
+    echo "usage: bash scripts/rig-live.sh <rig build with the driver> <fixture> <gesture helper> <work folder> [--no-soak | --part <part> [--no-soak] | --only \"<checks>\" | --sense-starts | --busy-starts | --lock | --meeting-budgets]" >&2
     exit 2
     ;;
 esac
 soak=1
-case "${5:-}" in --no-soak | --only) soak=0 ;; esac
+case "${7:-${5:-}}" in --no-soak | --only) soak=0 ;; esac
 sense_only=0
 [ "${5:-}" = --sense-starts ] && sense_only=1
 # #1630: --lock and --meeting-budgets, each one check of scripts/rig-live-meetings.sh and nothing else.
@@ -196,6 +198,14 @@ if [ "${5:-}" = --only ]; then
   checks="$work/only-checks.txt"
   say "#   only these checks:${live_only% }"
 fi
+# A part with no soak counts the crash files itself, where the soak would have (AC-8b-1).
+crash_line=0
+if [ "${5:-}" = --part ]; then
+  live_ask_part "$checks" "$6" "$work/part-checks.txt" "$work/part-awaiting.txt" || exit 2
+  checks="$work/part-checks.txt"
+  say "#   the part '$6': $(grep -c . "$checks") checks"
+  if [ "$soak" = 1 ] && ! check_wanted soak; then soak=0 crash_line=1; fi
+fi
 
 # The first scripted press, the gap between presses, and the press into the secure field, in ms
 # after the app wires its dictation: the fixture is in front well before the first, and the
@@ -246,10 +256,15 @@ newest_traced() { [ -n "$(outcome_of_newest)" ]; }
 native_panel_window() { awk -F'\t' -v pid="$pid" '$2 == pid && $5 == 1 && $10 == "Quick panel" { print $1 }' "$1" 2> /dev/null | head -1; }
 # shellcheck disable=SC2329 # called by sheet_open
 native_panel_shown() { [ -n "$(rw list 2> /dev/null | awk -F'\t' -v pid="$pid" '$2 == pid && $5 == 1 && $10 == "Quick panel"')" ]; }
+# native_panel_gone: a list was read; it is not on screen, and did not come or go as that was read.
+native_panel_gone() {
+  rw list > "$work/native-panel.tsv" 2> /dev/null
+  [ -s "$work/native-panel.tsv" ] && [ -z "$(native_panel_window "$work/native-panel.tsv")" ] && ! untold "$work/native-panel.tsv" "$pid" "Quick panel"
+}
 # shellcheck disable=SC2329 # called through until_n
 sheet_open() { [ "$(js pill "return !!document.getElementById('sheet')")" = true ] || native_panel_shown; }
 # shellcheck disable=SC2329
-sheet_closed() { ! sheet_open; }
+sheet_closed() { [ "$(js pill "return !!document.getElementById('sheet')")" != true ] && native_panel_gone; }
 # The answer card, by its answer: the morning card (spec 92) rises on its own in a fresh data
 # folder and is another card (the second trial run, 11 December 2026).
 # The answer as a JSON string literal, so any quote in it stays text in the page's script.
@@ -311,6 +326,7 @@ finish() {
   stop
   [ -n "$fixture_pid" ] && kill "$fixture_pid" 2> /dev/null
   [ -n "$tone_pid" ] && kill "$tone_pid" 2> /dev/null
+  if [ "$crash_line" = 1 ]; then no_crash_files "$(crash_count)"; fi
   # Issue 1156: a run without the soak leaves the three checks it never ran out of its exit line.
   if [ "$soak" = 1 ]; then live_close "$checks" false; else live_close "$checks" true; fi
   if [ "$failures" -ne 0 ]; then
@@ -722,11 +738,13 @@ fi
 
 # HyperMe's own filter without the app, before the fixture is there: nothing here needs the front.
 key_filter="$work/key-filter.tsv"
-if swiftc -O "$root/rig/fixture/KeyFilter.swift" -o "$work/key-filter" 2> "$work/key-filter-build.txt"; then
-  "$work/key-filter" "$key_filter" 2 "$(dirname "$binary")/examples/card_keys_hold" 2>> "$tap" \
-    || say "#   the key filter helper ended early"
-else
-  say "#   rig/fixture/KeyFilter.swift did not compile; the key filter is not checked"
+if check_wanted closing_keys_lose_no_click; then
+  if swiftc -O "$root/rig/fixture/KeyFilter.swift" -o "$work/key-filter" 2> "$work/key-filter-build.txt"; then
+    "$work/key-filter" "$key_filter" 2 "$(dirname "$binary")/examples/card_keys_hold" 2>> "$tap" \
+      || say "#   the key filter helper ended early"
+  else
+    say "#   rig/fixture/KeyFilter.swift did not compile; the key filter is not checked"
+  fi
 fi
 report_check closing_keys_lose_no_click key_filter_verdict "$key_filter"
 
@@ -740,7 +758,7 @@ call_busy=""
 call_heard=0
 call_kib=""
 call_lines() { wc -l < "$call_watch" 2> /dev/null | tr -d ' '; }
-if [ -x "$work/call-app" ]; then
+if check_wanted call_is_noticed && [ -x "$work/call-app" ]; then
   "$(dirname "$binary")/examples/call_watch" 15 > "$call_watch" 2> "$work/call-watch.txt" &
   watch_pid=$!
   # Its footprint before the sensor has a reader, after the rest and after the sounds.
@@ -1185,7 +1203,7 @@ hold_ms = 40000"; then
     i=$((i + 1))
     rw list > "$countdown/windows.tsv" 2> /dev/null
     if ! n=$("$dictation_drawn" "$countdown/windows.tsv" "$pid"); then
-      if [ "$look" = black ]; then printf '%s\t-\t-\t\n' "$(now_ms)" >> "$countdown/captures.tsv"; fi
+      if [ "$look" = black ] && pill_gone "$countdown/windows.tsv" "$pid"; then printf '%s\t-\t-\t\n' "$(now_ms)" >> "$countdown/captures.tsv"; fi
     elif screencapture -x -o -l "$n" "$countdown/$i.png" 2> /dev/null; then
       size=$(awk -F'\t' -v n="$n" '$1 == n { print $8 "\t" $9 }' "$countdown/windows.tsv")
       printf '%s\t%s\n' "$(now_ms)" "$size" >> "$countdown/captures.tsv"
@@ -2007,7 +2025,7 @@ title = \"Water the plants\""; then
       if [ $((${hyper_at%% *} - ${home_at%% *})) -ge 30 ]; then
         if until_n 3 panel_read; then
           click_outside "$d"
-        elif ! native_panel_shown; then
+        elif native_panel_gone; then
           echo yes > "$d/dragged-shut"
         else
           rm -f "$d/opened.jsonl"
@@ -2045,8 +2063,8 @@ title = \"Water the plants\""; then
         "$gesture" key escape hid
         wait "$click"
         sleep 1
-        window=no
-        native_panel_shown && window=yes
+        window=untold
+        if native_panel_gone; then window=no; elif [ -n "$(native_panel_window "$work/native-panel.tsv")" ]; then window=yes; fi
         echo "$n window=$window rust=$(rig_get /rig/panel-selection | jq -r '.open' 2> /dev/null) hyper=$(rig_get /rig/panel-log | jq -r '[.[] | select(.what == "hyper_side")] | last.open' 2> /dev/null)" >> "$d/rounds.txt"
       done
       close_panel
@@ -2818,7 +2836,9 @@ if [ -n "${RIG_READER:-}" ] && HYPERME_NO_WALKTHROUGH=1 start_app meeting-sign "
   if id=$(meet_begin) && [ -n "$id" ]; then
     front
     rw list > "$work/windows.tsv" 2> /dev/null
-    if [ -s "$work/windows.tsv" ] && ! bubble_centre "$work/windows.tsv" "$pid" > /dev/null; then echo hidden > "$d/hyper"; fi
+    there=0
+    bubble_centre "$work/windows.tsv" "$pid" > /dev/null || there=$?
+    if [ -s "$work/windows.tsv" ] && [ "$there" = 1 ]; then echo hidden > "$d/hyper"; fi
     task_db "SELECT started_ms FROM meeting" > "$d/started-ms"
     sign_seen window
     front
@@ -2851,6 +2871,95 @@ stop
 say_unseen 2l "$meet_dir/sign/logs/warnings.log" "$meet_dir/sign/started-ms"
 report_check recording_sign_is_always_there recording_sign_verdict "$meet_dir/sign"
 unset RIG_GESTURE
+data_dir=""
+
+# --- An Enter as a card rises (owner, 31 December 2026) ------------------------------------------
+
+# docs/UX.md, "keys until you type", in a start of its own: an event asked for by its words, its card
+# up by itself, and a real Return in its first half second, then one after it.
+early_dir="$work/early-enter"
+data_dir="$early_dir/data"
+mkdir -p "$early_dir"
+early=""
+early_click=""
+late=""
+# event_rises: asks for the event and prints when its card first said its keys (Unix ms, the page's own
+# clock), or nothing. Looked for without a pause, since half a second is all there is.
+event_rises() {
+  local at
+  clear_pill
+  js pill "window.__risen = 0;
+    const look = () => { if (!window.__risen && document.querySelector('#card button.main kbd')) window.__risen = Date.now(); };
+    window.__look?.disconnect();
+    window.__look = new MutationObserver(look);
+    window.__look.observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true});
+    return true" > /dev/null
+  invoke event sheet_ask '{"thread":null,"text":"Hyper, put the offsite on my calendar tomorrow at one"}'
+  for _ in $(seq 1 400); do
+    at=$(js pill "return window.__risen || 0")
+    if [ "${at:-0}" != 0 ]; then echo "$at"; return; fi
+  done
+}
+# event_return <wait s>: that card, the wait and a real Return: how long after the card's keys the Return went
+# down at the latest (ms), what the card says then, the Returns the fixture got and the events the calendar got.
+event_return() {
+  local risen sent before from says=other
+  before=$(google_writes)
+  from=$(wc -l < "$flog")
+  risen=$(event_rises)
+  if [ -z "$risen" ]; then say "#   early-enter: no card with its keys: $(pill_text)" >&2; return; fi
+  sleep "$1"
+  "$gesture" key return hid
+  sent=$(($(now_ms) - 120)) # The helper ends 120 ms after its key-down, at the least.
+  sleep 2
+  if page_has pill "Click to confirm"; then says=click; elif page_has pill "Added"; then says=added; fi
+  echo "$((sent - risen)) $says $(tail -n +$((from + 1)) "$flog" | grep -c '^keydown code=36$') $(($(google_writes) - before))"
+}
+front
+if HYPERME_NO_WALKTHROUGH=1 start_app early-enter "data_dir = \"$data_dir\"
+logs_dir = \"$early_dir/logs\"
+[speech]
+transcript = \"remind me to water the plants on friday\"
+delay_ms = 120
+[cleanup]
+text = \"$cleaned\"
+[[commands]]
+when = \"the offsite\"
+tool = \"create_event\"
+arguments = '{\"title\":\"The offsite\",\"when\":\"tomorrow at one\",\"when_iso\":\"$(date -v+1d +%F)T13:00\"}'
+[google]
+seed = \"$root/rig/google/two-threads.toml\"
+[[google.accounts]]
+label = \"rig\"
+features = [\"calendar\"]"; then
+  sleep "$SETTLED_S" # #1221
+  front
+  # A Return this run was too slow to send in time proves nothing: asked again, six times at most.
+  for _ in 1 2 3 4 5 6; do
+    sleep 1
+    early=$(event_return 0)
+    if [ -n "$early" ] && [ "${early%% *}" -le "$EARLY_ENTER_MS" ]; then break; fi
+    say "#   early-enter: not in time: '$early'"
+  done
+  # The card it left is still there, and a real click on its button confirms it.
+  before=$(google_writes)
+  if point=$(page_point "document.querySelector('#card button.main')"); then
+    # shellcheck disable=SC2086 # the point's "x y"
+    "$gesture" click $point
+    sleep 2
+    early_click=$(($(google_writes) - before))
+  else
+    missed_click "early-enter: no point for the card's button"
+  fi
+  front
+  sleep 1
+  late=$(event_return 1)
+  clear_pill
+else
+  say "#   early-enter: the rig build's driver did not answer in 60 s"
+fi
+stop
+report_check early_enter_goes_to_the_app early_enter_verdict "$early" "$early_click" "$late"
 data_dir=""
 
 # --- Run 2k: the question card and real keys (spec 507 slice 7, AC-33, AC-34, AC-75) -------------
@@ -3291,7 +3400,7 @@ pill_on() { rw list > "$1" 2> /dev/null; dictation_window "$1" "$pid" > /dev/nul
 # shellcheck disable=SC2329 # called through until_n
 pill_free() { pill_on "$1" && [ "$(frame_of "$1" "$pid" "Dictation pill" | cut -d' ' -f3)" = 140 ]; }
 # shellcheck disable=SC2329 # called through until_n
-pill_off() { ! pill_on "$1"; }
+pill_off() { rw list > "$1" 2> /dev/null; pill_gone "$1" "$pid"; }
 # hands_free <list>: a hands-free dictation, its pill in that list; ended by Escape without one.
 hands_free() {
   speak 80 2
@@ -3716,6 +3825,7 @@ arguments = '{}'"; then
     pill_text > "$work/run2i/card.txt" 2>&1
     include_sent=$(asked_with "$SELECTED_LOST" selection)
     before=$(returns_seen)
+    sleep 1 # A card leaves the ⇧↵ of its first half second to the app in front.
     "$gesture" key shift_return hid > "$work/run2i/key.txt" 2>&1 || true
     until_n 20 was_asked_with_it "$SELECTED_LOST" || say "#   run 2i: no request with the selected text 20 s after ⇧↵: $(pill_text)"
     include_sent="$include_sent $(asked_with "$SELECTED_LOST" selection) $(($(returns_seen) - before))"
@@ -3802,7 +3912,7 @@ $soak_keys"; then
     say "#   run 3: the rig build's driver did not answer in 60 s"
   fi
   data_dir=""
-else
+elif check_wanted soak; then
   say "#   the retry leaves out the soak, idle and the budget report (design 9)"
 fi
 if [ "$soak" = 1 ]; then

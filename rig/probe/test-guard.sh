@@ -74,15 +74,15 @@ for script in "$here"/*.sh "$here"/meet/*.sh; do
   case "${script#"$here"/}:$line" in
     guard.sh: | start-lib.sh: | verdict.sh: | test-guard.sh: | test-verdict.sh:) ;; # these change nothing by themselves
     children-verdict.sh: | marked.sh: | test-children-verdict.sh:) ;; # nor these: functions run-children.sh reads after the guard, and their test
-    claude-code-verdict.sh: | test-claude-code-verdict.sh:) ;; # nor these: the same for run-claude-code.sh
+    claude-code-verdict.sh: | record-lib.sh: | test-claude-code-verdict.sh:) ;; # nor these: the same for run-claude-code.sh and run-burst.sh
     meet/lib.sh:)
       if grep -q '^rig_hosted_guard .*|| exit 2$' "$script"; then echo "ok meet/lib.sh asks the guard itself"
       else echo "not ok meet/lib.sh does not ask the guard"; failures=$((failures + 1)); fi ;;
     grant.sh:) # sourced: one function and nothing outside it, whose first line asks, word for word
       # shellcheck disable=SC2016 # the text of the script, not this shell's
       if [ "$(grep -v '^#' "$script" | sed -n 2p)" = '  rig_hosted_check "$(id -un)" || { echo "grant runs only on a GitHub-hosted macOS runner" >&2; return 1; }' ] &&
-        [ "$(grep '^[^ #]' "$script")" = "$(printf 'grant() { # bundle-identifier\n}')" ] &&
-        [ "$(grep -v '^#' "$script" | sed -n '1p;$p')" = "$(printf 'grant() { # bundle-identifier\n}')" ]; then echo "ok grant.sh asks the guard before it gives anything"
+        [ "$(grep '^[^ #]' "$script")" = "$(printf 'grant() { # bundle-identifier service...\n}')" ] &&
+        [ "$(grep -v '^#' "$script" | sed -n '1p;$p')" = "$(printf 'grant() { # bundle-identifier service...\n}')" ]; then echo "ok grant.sh asks the guard before it gives anything"
       else echo "not ok grant.sh does not ask the guard first"; failures=$((failures + 1)); fi ;;
     *"|| exit 2") # loading the guard is not asking it: the next line must
       if grep -A1 '^\. ".*guard\.sh" || exit 2$' "$script" | grep -q '^rig_hosted_guard [^|&;]*$'; then echo "ok ${script#"$here"/} stops when the guard cannot be loaded, and asks it next"
@@ -90,5 +90,45 @@ for script in "$here"/*.sh "$here"/meet/*.sh; do
     *) echo "not ok ${script#"$here"/} goes on when the guard cannot be loaded"; failures=$((failures + 1)) ;;
   esac
 done
+
+# Who gets what (the owner allowed a list, and screen recording is not on it): grant writes what its caller
+# names and nothing else, and each caller's list is held here. The database is never reached: the only
+# `sudo` in this PATH is one that prints what it was asked.
+scratch=$(mktemp -d)
+mkdir "$scratch/bin"
+for tool in id date; do ln -s "$(command -v "$tool")" "$scratch/bin/$tool"; done
+# shellcheck disable=SC2016 # the stand-in's text
+printf '#!/bin/sh\necho "$*"\n' > "$scratch/bin/sudo"
+chmod +x "$scratch/bin/sudo"
+given() { # arguments of grant -> the services written, in both databases
+  shell=$(command -v bash)
+  # shellcheck disable=SC2016 # the inner shell's
+  PATH="$scratch/bin" "$shell" -c 'rig_hosted_check() { return 0; }; . "$1"; shift; grant "$@"' grant "$here/grant.sh" "$@" 2>&1 |
+    grep -o "values ('kTCCService[A-Za-z]*', '[^']*'" | sed "s/values ('kTCCService//; s/', '/ /; s/'\$//" | paste -sd, -
+}
+expect_given() { # want why got
+  if [ "$1" = "$3" ]; then echo "ok $2"; else
+    echo "not ok $2 (wanted '$1', got '$3')"
+    failures=$((failures + 1))
+  fi
+}
+expect_given "Microphone a.b,ListenEvent a.b,Microphone a.b,ListenEvent a.b" "grant writes what its caller names, in both databases" "$(given a.b Microphone ListenEvent)"
+expect_given "" "grant without a service writes nothing" "$(given a.b)"
+rm -rf "$scratch"
+callers() { # each call of grant in a file: the services, sorted
+  sed -nE 's/^ *grant (org[^ ]*|"\$\([^)]*\)") *([A-Za-z ]*).*/\2/p' "$1" | while read -r services; do
+    # shellcheck disable=SC2086 # one word per service
+    printf '%s\n' $services | sort | paste -sd' ' -
+  done | paste -sd, -
+}
+root="$here/../.."
+expect_given "Accessibility ListenEvent Microphone PostEvent" "run-children.sh gives its own app four" "$(callers "$here/run-children.sh")"
+expect_given "ListenEvent Microphone" "update-test.sh gives the installed test app two" "$(callers "$root/scripts/update-test.sh")"
+five="Accessibility ListenEvent Microphone PostEvent ScreenCapture"
+expect_given "$five,$five" "run-permissions.sh gives its two probes the five it always gave" "$(callers "$here/run-permissions.sh")"
+expect_given "rig/probe/run-permissions.sh" "no other script names screen recording as a permission to write" \
+  "$(cd "$root" && grep -rlE 'kTCCServiceScreenCapture|^ *grant .*ScreenCapture|for service in.*ScreenCapture' rig scripts .github | grep -v 'rig/probe/test-guard.sh' | paste -sd' ' -)"
+expect_given "rig/probe/run-children.sh rig/probe/run-permissions.sh scripts/update-test.sh" "nobody else gives permissions with grant.sh" \
+  "$(cd "$root" && grep -rlE '/grant\.sh"$' rig scripts | grep -v 'rig/probe/test-guard.sh' | sort | paste -sd' ' -)"
 
 [ "$failures" -eq 0 ]
