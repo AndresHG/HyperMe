@@ -20,6 +20,9 @@ All notable changes to HyperMe are recorded here. The format follows
 - "Hyper, remind me of the budget at 5" puts off the to-do you already have, such as "Review the budget".
   It could add a second one and leave the first where it was. When it is not clear which one you mean,
   Hyper asks or adds a new one (#1291).
+- The "Transcribe?" card of a call keeps its 20 seconds. A card that came up on its own meanwhile, such
+  as the morning card, took its place, and HyperMe did not ask again in that call. Now it waits, and
+  comes after (#1293).
 
 ## [0.4.0] - not yet released
 
