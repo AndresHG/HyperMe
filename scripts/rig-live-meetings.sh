@@ -749,6 +749,19 @@ live_press_keep_going() {
     && "$gesture" click "$x" "$y" && front
 }
 
+# live_raw_kept: the call's raw sound, compressed with nothing lost, and what is in its gaps. After the app has ended.
+live_raw_kept() {
+  local one
+  say "#   sitting: the raw call sound has $(cat "$live_dir"/raw/*.raw 2> /dev/null | wc -c | awk '{ printf "%.1f MB", $1 / 1e6 }')"
+  mkdir -p "$live_dir/kept"
+  for one in "$live_dir"/raw/*.raw; do
+    if gzip "$one" 2>> "$live_dir/tools.txt" && gzip -t "$one.gz" 2>> "$live_dir/tools.txt"; then mv "$one.gz" "$live_dir/kept/"; else say "#   sitting: $(basename "$one") could not be compressed"; fi
+  done
+  python3 -I "$root/rig/live/raw-gaps.py" "$live_dir"/kept/*.raw.gz > "$live_dir/raw-gaps.txt" 2>&1 || say "#   sitting: the raw call sound was not read whole"
+  say "#   sitting: compressed, $(cat "$live_dir"/kept/*.raw.gz 2> /dev/null | wc -c | awk '{ printf "%.1f MB", $1 / 1e6 }')"
+  while read -r one; do say "#   $one"; done < <(grep -E '^(stream|stretch)' "$live_dir/raw-gaps.txt" | cut -c1-300)
+}
+
 # meeting_of_the_sitting: the 20 minutes that the release candidate records on its owner's Mac, first here and
 # alone (--sitting, about 25 minutes): the same quiet tone and no call app, the same presses, the same reader.
 # Beside it, from before its recording to after it, the program that listens (`meet hold`), to say who lost what is
@@ -757,6 +770,8 @@ live_press_keep_going() {
 meeting_of_the_sitting() {
   local from began player one voice=2000
   live_begin real-sitting 2000 || return
+  live_raw="$live_dir/raw"
+  mkdir -p "$live_raw"
   # shellcheck disable=SC2034 # read by real_gesture, for this run alone
   RIG_GESTURE=$gesture
   front
@@ -801,6 +816,8 @@ meeting_of_the_sitting() {
   unset RIG_GESTURE
   live_look end
   stop
+  live_raw_kept
+  live_raw=""
   live_end
 }
 

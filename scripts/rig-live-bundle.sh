@@ -33,6 +33,8 @@ live_services() {
 }
 # The bundle that start_app opens, instead of the program itself; empty for every other run.
 live_app=""
+# Where the app writes the call's raw sound (meeting_capture/raw.rs); empty for every run but the sitting.
+live_raw=""
 # Why live_launch failed; empty when it did not.
 live_why=""
 
@@ -123,7 +125,7 @@ live_launch() {
   exe=$(live_exe)
   pid="" live_why=""
   until_n 10 live_gone "$exe" || { live_why="the app before it had not ended after 10 s"; return 1; }
-  open -g -n --stdout "$work/app-$1.out" --stderr "$work/app-$1-err.out" --env HYPERME_REQUIRE_TEST_COPY=1 --env HYPERME_NO_WALKTHROUGH=1 --env "HYPERME_RIG=$work/$1.toml" --env "TAURI_WEBDRIVER_PORT=$port" --env "GITHUB_ACTIONS=$GITHUB_ACTIONS" --env "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" --env "ImageOS=$ImageOS" "$live_app" || { live_why="macOS did not open the bundle"; return 1; }
+  open -g -n --stdout "$work/app-$1.out" --stderr "$work/app-$1-err.out" --env HYPERME_REQUIRE_TEST_COPY=1 --env HYPERME_NO_WALKTHROUGH=1 --env "HYPERME_RIG=$work/$1.toml" --env "TAURI_WEBDRIVER_PORT=$port" --env "GITHUB_ACTIONS=$GITHUB_ACTIONS" --env "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT" --env "ImageOS=$ImageOS" ${live_raw:+--env "HYPERME_RIG_RAW_CALL=$live_raw"} "$live_app" || { live_why="macOS did not open the bundle"; return 1; }
   pid=$(start_find_pid "$exe")
   [ -n "$pid" ] || { live_why="no process of the bundle 20 s after it was opened"; return 1; }
 }

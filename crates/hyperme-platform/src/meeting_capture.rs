@@ -19,6 +19,8 @@
 mod dictating;
 #[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(feature = "rig")]
+mod raw;
 #[cfg(test)]
 mod tests;
 
@@ -163,6 +165,8 @@ pub fn queue(rate: u32, flow: &Flow) -> (Feed, Ear) {
         block: Vec::new(),
         came: At::ZERO,
         timed: false,
+        #[cfg(feature = "rig")]
+        raw: None,
     };
     (Feed(ring), ear)
 }
@@ -225,6 +229,8 @@ pub struct Ear {
     block: Vec<f32>,
     came: At,
     timed: bool,
+    #[cfg(feature = "rig")]
+    raw: Option<raw::Raw>,
 }
 
 impl fmt::Debug for Ear {
@@ -261,6 +267,10 @@ impl Ear {
         ring.blocks_out.store(blocks_out + 1, Ordering::Release);
         self.came = came;
         self.timed = timed;
+        #[cfg(feature = "rig")]
+        if let Some(raw) = &self.raw {
+            raw.keep(came, timed, &self.block);
+        }
         Some(came.saturating_sub(lasting(frames, self.rate)))
     }
 }
@@ -958,6 +968,10 @@ impl<D: Devices> Owner<D> {
                 return;
             }
         };
+        #[cfg(feature = "rig")]
+        if self.side == Side::Them {
+            ear.raw = raw::Raw::asked_for(self.number, ear.rate);
+        }
         let mut state = shared.state();
         self.flow.begin();
         if let Some(stream) = state.streams.get_mut(&self.number) {

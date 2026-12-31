@@ -419,6 +419,7 @@ jobs:
             ${{ runner.temp }}/live-retry/real-freeze/kept/*.wav
             ${{ runner.temp }}/live/real-sitting/kept/*.flac
             ${{ runner.temp }}/live/real-sitting/kept/*.wav
+            ${{ runner.temp }}/live/real-sitting/kept/*.raw.gz
           retention-days: 3
           if-no-files-found: ignore
 

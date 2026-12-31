@@ -1835,3 +1835,25 @@ fn a_torn_call_on_trial_waits_for_its_rate() {
     }
     assert!(lasting(said, DEVICE) >= PACE, "too soon");
 }
+
+/// Run by `raw::tests::only_the_calls_side_is_written`, in a process of its own.
+#[cfg(feature = "rig")]
+#[test]
+#[ignore = "raw::tests runs it with a folder in the environment"]
+fn a_call_with_both_sides_for_the_raw_sound() {
+    let mut rig = Rig::new();
+    rig.open(Side::Me, 0);
+    rig.open(Side::Them, 1);
+    for (at, value) in [(10_010, 1e-7), (10_020, 0.5)] {
+        rig.mac.say(0, ms(at), ms(10), 0.25);
+        rig.mac.say(1, ms(at), ms(10), value);
+    }
+    rig.mac.is_taken(1);
+    let folder = std::env::var_os("HYPERME_RIG_RAW_CALL").unwrap();
+    let file = std::path::Path::new(&folder).join("2.raw");
+    drop(rig);
+    // Two blocks of 480 samples, and the end.
+    wait("it is written", || {
+        std::fs::metadata(&file).is_ok_and(|f| f.len() == 2 * (32 + 480 * 4) + 32)
+    });
+}

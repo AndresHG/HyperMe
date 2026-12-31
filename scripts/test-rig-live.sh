@@ -2479,6 +2479,18 @@ opened_with() (
   done
 )
 expect 0 "#1630: the bundle gets the scenario, the port and GitHub's variables" opened_with
+raw_asked() { [ "$(grep -c HYPERME_RIG_RAW_CALL "$scratch/opened")" = "$1" ]; }
+expect 0 "#1630: it writes no raw sound unless a run asks for it" raw_asked 0
+live_raw="$scratch/a folder/raw" expect 0 "#1630: the sitting asks for it" opened_with
+expect 0 "#1630: in one piece" grep -qxF "HYPERME_RIG_RAW_CALL=$scratch/a folder/raw" "$scratch/opened"
+# The app has ended by then, so its files are closed; and no other run asks.
+# shellcheck disable=SC2016 # the script's own line
+raw_after_stop() {
+  local script="$here/scripts/rig-live-meetings.sh"
+  [ "$(sed -n '/^meeting_of_the_sitting() {$/,/^}$/p' "$script" | grep -xE '  (stop|live_raw_kept|live_raw="")' | tr -d ' \n')" = 'stoplive_raw_keptlive_raw=""' ] \
+    && [ "$(grep -c 'live_raw="$live_dir/raw"' "$script")" = 1 ]
+}
+expect 0 "#1630: the raw sound is kept after the app has ended" raw_after_stop
 # shellcheck disable=SC2329 # called by live_launch
 not_opened() (
   RIG_E2E_TICK=0 tick=0 work="$scratch" binary=/x/hyperme live_app="$scratch/made-up/HyperMe Rig.app"
@@ -2546,15 +2558,16 @@ no_sound_kept() { ! sed -n "/Keep the run's evidence/,/retention-days/p" "$wf" |
 expect 0 "#1630: no sound goes out with the evidence" no_sound_kept
 # The invented sound of three meetings goes out on its own, for three days: their folders and no other, and in them
 # the two files of the meeting with tones and what the other program heard beside it, and the two files of the one
-# whose sound was held (live::lost_sound_comes_back). Of the sitting's, its two and the three that were beside it.
+# whose sound was held (live::lost_sound_comes_back). Of the sitting's, its two, the three that were beside it and
+# the call's raw sound.
 # shellcheck disable=SC2016 # the workflow's own lines and the script's
 invented_sound_only() {
   local step
   step=$(sed -n "/Keep the invented sound/,/if-no-files-found/p" "$wf")
-  [ "$(grep '^ *\$' <<< "$step" | tr -d ' ' | sort | tr '\n' ' ')" = '${{runner.temp}}/live-retry/real-freeze/kept/*.wav ${{runner.temp}}/live-retry/real-streams/kept/*.wav ${{runner.temp}}/live/real-freeze/kept/*.wav ${{runner.temp}}/live/real-sitting/kept/*.flac ${{runner.temp}}/live/real-sitting/kept/*.wav ${{runner.temp}}/live/real-streams/kept/*.wav ' ] \
+  [ "$(grep '^ *\$' <<< "$step" | tr -d ' ' | sort | tr '\n' ' ')" = '${{runner.temp}}/live-retry/real-freeze/kept/*.wav ${{runner.temp}}/live-retry/real-streams/kept/*.wav ${{runner.temp}}/live/real-freeze/kept/*.wav ${{runner.temp}}/live/real-sitting/kept/*.flac ${{runner.temp}}/live/real-sitting/kept/*.raw.gz ${{runner.temp}}/live/real-sitting/kept/*.wav ${{runner.temp}}/live/real-streams/kept/*.wav ' ] \
     && grep -qx ' *retention-days: 3' <<< "$step" \
-    && [ "$(grep -c '/kept' "$here/scripts/rig-live-meetings.sh")" = 7 ] \
-    && [ "$(cat "$here"/scripts/rig-live*.sh | grep -c 'live_dir/kept/')" = 4 ] \
+    && [ "$(grep -c '/kept' "$here/scripts/rig-live-meetings.sh")" = 11 ] \
+    && [ "$(cat "$here"/scripts/rig-live*.sh | grep -c 'live_dir/kept/')" = 5 ] \
     && sed -n '/^meeting_gets_its_sound_back() {/,/^}/p' "$here/scripts/rig-live-meetings.sh" \
       | grep -qF 'cp "$(meet_folder "$id")/me.wav" "$(meet_folder "$id")/them.wav" "$live_dir/kept/"'
 }
