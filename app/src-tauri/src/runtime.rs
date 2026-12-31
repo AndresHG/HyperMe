@@ -2942,13 +2942,16 @@ fn card_key_event(app: &AppHandle, serial: u64, event: hyperme_platform::card_ke
                 let now = unix_ms();
                 let card = shared.card.card();
                 let answer = card.and_then(|card| card.answer(*key, now));
+                // Of the card the key came from, as a click carries it: a newer command may be armed
+                // already, its card not drawn yet, and this key says nothing about it.
+                let command = card.and_then(pill::command_serial);
                 // Spec 577 R-12a: a key after the card's key window (a Mac that slept through
                 // its timer) lets the tap go at once, so the next one reaches the app in front.
                 let stray = answer.is_none() && card.is_some_and(|card| card.keys(now).is_empty());
                 if stray {
                     shared.card.keys().let_go();
                 }
-                (answer, shared.command.current(), stray)
+                (answer, command, stray)
             }
             CardEvent::Released | CardEvent::Lost => {
                 shared.card.keys().let_go();

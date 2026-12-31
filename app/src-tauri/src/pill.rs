@@ -1962,6 +1962,15 @@ pub fn shows_command(card: Option<&Card>, serial: u64) -> bool {
     matches!(card, Some(Card::Command(view)) if view.serial == serial)
 }
 
+/// The serial of the command `card` shows, if it is a command's card.
+#[cfg(target_os = "macos")]
+pub fn command_serial(card: &Card) -> Option<u64> {
+    match card {
+        Card::Command(view) => Some(view.serial),
+        _ => None,
+    }
+}
+
 /// Whether "Transcribe?" with this serial is the card on the panel.
 #[cfg(target_os = "macos")]
 pub fn shows_meeting(card: Option<&Card>, serial: u64) -> bool {
@@ -4885,6 +4894,20 @@ mod draft_card_tests {
         view.sheet_frame = false;
         view.title = "New issue in GitHub · demo/app".into();
         Card::Command(view)
+    }
+
+    /// A key of the card on screen answers that card's command only: with a newer one armed, its card
+    /// not drawn yet, it takes nothing and the newer one stays to be read.
+    #[test]
+    fn a_key_never_answers_a_command_whose_card_is_not_shown() {
+        let mut slot = CommandSlot::default();
+        let mut view = view_of(ticket());
+        view.serial = slot.arm("shown").0;
+        let on_screen = Card::Command(view);
+        let (newer, _) = slot.arm("not drawn yet");
+        let serial = super::command_serial(&on_screen).unwrap();
+        assert_eq!(slot.take_for(serial), None);
+        assert_eq!(slot.current(), Some(newer));
     }
 
     /// Spec 577 AC-13 (R-13a, R-15c): Close on a Draft's state acts only while that state's card

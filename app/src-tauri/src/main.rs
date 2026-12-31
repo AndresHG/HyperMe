@@ -1152,7 +1152,9 @@ mod tests {
         let read = &read[..read.find("\n    };\n").expect("the read's block")];
         assert!(read.contains("is_current(serial)"));
         assert!(read.contains("card.answer("));
-        assert!(read.contains("command.current()"));
+        // Its command is the shown card's, never the last one armed, whose card may not be up yet.
+        assert!(read.contains("card.and_then(pill::command_serial)"));
+        assert!(!read.contains("command.current()"));
         for head in ["if let ", "while let ", "match "] {
             for (at, _) in keys.match_indices(head) {
                 let condition = &keys[at..];
