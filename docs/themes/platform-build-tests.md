@@ -233,7 +233,8 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   run, and no `CI gate` of its own is ever green: when all of them passed the gate is skipped, a grey
   line that reads `'Draft, not judged' && 'CI gate'` (GitHub works out a job's name only when it
   runs), and when one failed or was cancelled it is a red `CI gate`. No skipped check is ever called
-  `CI gate`, so a pull request just made ready shows none until its own run answers. Grey is not a pass, though GitHub and the exit code of `gh pr checks`
+  `CI gate`: a pull request just made ready shows none, or the red one its draft had, until its own run
+  answers. Grey is not a pass, though GitHub and the exit code of `gh pr checks`
   count it as one: `gh pr checks <n> --json name,bucket --jq '.[] | select(.name == "CI gate").bucket'`
   must print `pass`. A red gate names a Mac job GitHub gave no machine as "not run: no Mac", apart
   from what failed. "Ready for review"
