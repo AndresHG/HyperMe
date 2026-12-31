@@ -61,7 +61,7 @@ INSERT INTO task (id, title, status, day, due_date, source, created_at, arrived_
                   remind_local)
 VALUES
   (108, 'Call the venue about the projector', 'open', '2026-11-30', NULL, 'hyperme',
-   1795424400000, '2026-11-23', 1796029200000, '2026-11-30T09:00'),
+   1795424400000, '2026-11-23', 1796025600000, '2026-11-30T09:00'),
   (109, 'Reply to Sam about the dates', 'open', NULL, NULL, 'hyperme', 1795510800000,
    '2026-11-24', 1795518000000, NULL);
 -- An alert the user answered, for the time 108 had before it was put off again. Losing it would show
@@ -100,6 +100,8 @@ VALUES
   ('0f1e2d3c4b', 1795683600000, 60, 1795684500000, 'hand', 'es-ES', 'cloud', 'groq',
    'https://api.example.com/v1', NULL, NULL, NULL, 'The speech reader did not answer.', 'es-ES',
    'kept', 0);
+-- The store takes more than 0.4.0's app does yet: a room, the clean step with its cleaned words, words
+-- corrected or forgotten. They are here so that a later version keeps them if they are there.
 -- The user's own row, which gives a line of the notes to him. 0.4.0 writes no other people.
 INSERT INTO meeting_person (id, meeting, is_user, presence)
 VALUES (701, 'a1b2c3d4e5', 1, 'invited');
@@ -132,7 +134,7 @@ VALUES
   (723, 'a1b2c3d4e5', 1, 2, 'them', 13000, 17000, 'en-US',
    'sam still has to book the catering', 'Sam still has to book the catering.', NULL, 0),
   (724, 'a1b2c3d4e5', 1, 3, 'me', 18000, 21000, 'en-US',
-   'i could print the badges too', 'I could print the badges too.', NULL, 0),
+   'i could print the badges too', NULL, NULL, 0),
   (725, 'f6a7b8c9d0', 2, 0, 'room', 2000, 8000, 'es-ES',
    'quedamos en repasar la lista el lunes', NULL, NULL, 0),
   (726, 'f6a7b8c9d0', 2, 1, 'room', 9000, 11000, 'es-ES', '', NULL, NULL, 1);
@@ -153,20 +155,22 @@ VALUES
    'proposed', NULL),
   (736, 'a1b2c3d4e5', 'open', 'Look at another room', 'en-US', NULL, NULL, NULL, NULL, NULL, 1,
    'removed', NULL);
+-- A summary's quote names its turn and holds no words, as 0.4.0 writes every one.
 INSERT INTO meeting_quote (id, item, turn, words, words_from)
 VALUES
   (741, 732, 722, 'hold it in the large room', 'corrected'),
   (742, 733, 721, 'send Ana the budget on Friday', 'cleaned'),
-  (743, 734, 723, 'sam still has to book the catering', 'raw'),
-  (744, 735, 724, 'print the badges', 'cleaned'),
-  (745, 736, 722, 'small room', 'raw');
+  (743, 734, 723, 'Sam still has to book the catering', 'cleaned'),
+  (744, 735, 724, 'print the badges', 'raw'),
+  (745, 736, 722, 'large room', 'corrected'),
+  (746, 731, 721, NULL, 'cleaned');
 INSERT INTO meeting_step (meeting, step, state, service, model, at_ms, reading, run,
                           from_older_words, by_itself, left_out)
 VALUES
-  ('a1b2c3d4e5', 'read', 'done', '', 'example-reader', 1795512605000, NULL, 1, 0, 1, 0),
+  ('a1b2c3d4e5', 'read', 'done', '', 'example-reader', 1795512610000, NULL, 1, 0, 1, 0),
   ('a1b2c3d4e5', 'clean', 'done', 'groq', 'example-small', 1795512620000, 1, 1, 0, 1, 0),
   ('a1b2c3d4e5', 'notes', 'done', 'groq', 'example-notes', 1795512630000, 1, 1, 0, 1, 1),
-  ('f6a7b8c9d0', 'read', 'done', '', 'example-reader', 1795599095000, 1, 2, 0, 0, 0),
+  ('f6a7b8c9d0', 'read', 'done', '', 'example-reader', 1795599100000, 1, 2, 0, 0, 0),
   ('0f1e2d3c4b', 'read', 'failed', '', 'example-reader', 1795684510000, NULL, 1, 0, 1, 0);
 -- A meeting the user deleted: its id stays so that it is never used again.
 INSERT INTO meeting_gone (id, deleted_ms) VALUES ('9a8b7c6d5e', 1795690000000);
