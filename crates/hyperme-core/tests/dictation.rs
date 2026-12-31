@@ -1505,6 +1505,11 @@ async fn a_press_after_the_window_never_locks_though_both_wait() {
         }
         let seen = h.until(&Status::Idle).await;
         assert!(!seen.contains(&Status::Cancelled), "gap {gap}: {seen:?}");
+        // The pill goes back from hands-free too.
+        let holds = seen
+            .windows(2)
+            .any(|w| w == [Status::Locked, Status::Recording]);
+        assert_eq!(holds, !locks, "gap {gap}: {seen:?}");
         assert_eq!(log.pasted(), ["Said on a busy Mac."]);
         assert_eq!(count(&log, "mic start"), 1);
     }
