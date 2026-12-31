@@ -56,7 +56,7 @@ Most of that memory was there at minute 5, in all four of HyperMe's processes. T
 Does each meeting add more? A second test, written for this question and not in the repository, [ran on a hosted
 Mac](https://github.com/AndresHG/HyperMe/actions/runs/53035012779) with the same app: one start, as many minutes with no
 meeting, then three meetings of 5 minutes, each stretch with 10 dictations and a reading 2 minutes after it. The rule was set
-before it: at most 3 MB more after the third meeting than after the first. **It was 0.75 MB: it levels off.**
+before it: at most 3 MB more after the third meeting than after the first. **It was 0.75 MB: within the rule.**
 
 | Memory, in KiB | At the start | No meeting | Meeting 1 | Meeting 2 | Meeting 3 |
 | --- | --- | --- | --- | --- | --- |
@@ -65,7 +65,7 @@ before it: at most 3 MB more after the third meeting than after the first. **It 
 | The page's | 19,586 | 21,202 | 21,570 | 21,954 | 22,354 |
 
 HyperMe's own process keeps about 4.5 MB from the first meeting and no more after it. The page's grows by about 0.4 MB in each
-stretch with a meeting; whether that is the meetings or the dictations is not known. A first try of this test gave no answer:
+stretch with a meeting, and is not shown to stop; whether that is the meetings or the dictations is not known. A first try of this test gave no answer:
 its script left a question unanswered and the meetings ended early.
 
 N-5 stays red. The owner accepted 0.4.0 with it as a known limit, in the candidate's record; the cause is
