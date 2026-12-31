@@ -19,8 +19,8 @@ macOS also gives a recording torn: some ms of exact zeros in every block, for a 
 again for that too, and says so (TORN). That excuses what is missing from its "torn since" to the tone's return, and
 only when that is one tear, the tone is back within BACK_S of its first zeros, HyperMe opened it with the fifth crumb and not later, and the
 other program's recording was torn or lost at the same moment. A torn stretch outside that is in `wrong`, and so is an
-opening for a tear where HyperMe's own file has no CRUMBS in the TORN_S before it, or none in the last SAME_S: that
-one begins with HARM.
+opening for a tear where HyperMe's own file has no CRUMBS in the TORN_S before it, or had its sound back for SAME_S:
+that one begins with HARM.
 
 A hosted Mac also drops all sound for some ms, which loses no recording. Such a break is the machine's own fault,
 seen by a witness, and passes in both files, up to MOST_MS: the other program told it at that moment and had the
@@ -166,13 +166,15 @@ def crumbs_of(silent):
 def mended(silent, since, opened, after):
     """What a torn recording opened again excuses in the file with those zeros of ZEROS_S: from, to, and what is wrong
     with it, or None. That is one tear, the one with the last crumb before the opening, and the silence that goes on from
-    it. `after`: what was torn until then was dealt with by an opening before, and says nothing here."""
-    crumbs = [c for c in crumbs_of(silent) if c[0] >= after]
-    recent = [c for c in crumbs if opened - TORN_S - HELD_S <= c[2] <= opened + HELD_S]
-    if len(recent) < CRUMBS or recent[-1][2] < opened - SAME_S:
+    it. `after`: the sound until then was dealt with by an opening before, and says nothing here. It is harm where the
+    sound was good, and silence is not: so what counts is how far that tear goes on, and all its crumbs."""
+    crumbs = [c for c in crumbs_of(silent) if c[1] >= after]
+    before = [c for c in crumbs if c[2] <= opened + HELD_S]
+    first, back = next(((a, b) for a, b in joined(silent) if before and a <= before[-1][0] < b), (0, 0))
+    recent = [c for c in before if c[2] >= opened - TORN_S - HELD_S or c[0] >= first]
+    if len(recent) < CRUMBS or back < opened - SAME_S:
         return since, opened, f"HARM: HyperMe opened its recording again as torn at {opened:.2f} s, and its file was not torn right before"
     begin = since - LEAD_S
-    first, back = next((a, b) for a, b in joined(silent) if a <= recent[-1][0] < b)
     ends = [to for _, _, to in crumbs if to > begin]
     if any(a >= first and to <= begin for a, _, to in crumbs):
         why = f"the call's sound was torn from {first:.2f} s, before the {since:.2f} s that HyperMe says"

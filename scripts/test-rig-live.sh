@@ -2762,6 +2762,10 @@ TORN_SAYS="missing from 7.00 to 7.50 s" expect 0 "#1630: a hole with good sound 
 TORN_SAYS=HARM expect 0 "#1630: opened again 0.6 s after the last crumb is harm" torn_tool 6-6.1 6-20 "[false,0,true]" "0.1-6.7 7.1-16" "0.1-20" "" "torn:6.03:6.7"
 TORN_SAYS=HARM expect 0 "#1630: so is a second opening right after the tone was back" torn_tool 6-6.2 6-20 "[false,1,true]" "0.1-6.2 6.6-16" "0.1-20" "" "torn:6.03:6.1 torn:6.6:6.65"
 TORN_SAYS=HARM expect 0 "#1630: and one right after a death's" torn_tool 6-6.1 6-20 "[false,1,true]" "0.1-6.1 6.5-16" "0.1-6.1" "6:20" "6:20:6.2 torn:6.5:6.55"
+# Silence since the tear is no good sound: red, and no harm.
+TORN_SAYS="before the 6.95 s" expect 0 "#1630: opened again 1.2 s after the last crumb, silent since, is no harm" torn_tool 6-7 6-20 "[false,0,true]" "0.1-7 8.6-16" "0.1-20" "" "torn:6.95:8.2"
+TORN_SAYS="before the 4.95 s" expect 0 "#1630: nor is it 6 s after" torn_tool 4-5 4-20 "[false,0,true]" "0.1-5 12-16" "0.1-20" "" "torn:4.95:11"
+TORN_SAYS="over 2 s" expect 0 "#1630: nor where the first crumb came after a death's opening, in its silence" torn_tool "" 6-20 "[false,0,true]" "0.1-6 6.55-6.56 6.9-6.91 7.3-7.31 7.8-7.81 8.45-8.46 8.9-16" "0.1-20" "6:20" "6:20:6.1 torn:6.56:8.5"
 TORN_SAYS=HARM expect 0 "#1630: nor one that says it was torn when it was not any more" torn_tool 6-7 6-20 "[false,0,true]" "0.1-16" "0.1-20" "" "torn:9.5:9.6"
 expect 0 "#1630: a torn one that was never opened again is red" torn_tool 6-7 6-7 "[false,0,true]" "0.1-16" "0.1-20" "" ""
 TEAR_MS=1.4 expect 0 "#1630: with 1.4 ms of zeros too" torn_tool 6-7 6-7 "[false,0,true]" "0.1-16" "0.1-20" "" ""
