@@ -154,8 +154,8 @@ pub enum Event {
     CommandKeyDown,
     /// When the key of the key-down just sent was pressed, by the system's own stamp on it
     /// (#1224 AC-10). Sent after that key-down, so the microphone never waits for it; it
-    /// labels the trace, can only make a hold longer, and tells the second press of a double tap
-    /// that is read late (R-5). A start with no key (the ask box's microphone) sends none.
+    /// labels the trace, can only make a hold longer, and says whether a press read late is the
+    /// second one of a double tap (R-5). A start with no key (the ask box's microphone) sends none.
     PressedAt(std::time::Instant),
     /// Esc, or the pill's ✕: cancel (R-6).
     Esc,
@@ -848,6 +848,8 @@ where
         let mut hold = Hold::Held;
         // When the key went down: earlier than `start` on a Mac out of breath.
         let mut pressed = start;
+        // The end of the window that the press just taken locked in, until its own time comes.
+        let mut locked_in: Option<Instant> = None;
         // #1485: the microphone is stopped, and the sound and keys that waited are being taken.
         let mut over = false;
         // Why the speech session failed, told once that sound is kept.
@@ -941,8 +943,9 @@ where
                         }
                     }
                     Some(Event::KeyDown | Event::CommandKeyDown) => match hold {
-                        Hold::Tapped(..) => {
+                        Hold::Tapped(until, _) => {
                             hold = Hold::Locked;
+                            locked_in = Some(until);
                             emit(Status::Locked);
                         }
                         // AC-3: the next key-down stops a locked dictation.
@@ -951,6 +954,16 @@ where
                     },
                     // #1224 AC-10: a press after `start` (a hands-free lock's) is no wait.
                     Some(Event::PressedAt(at)) => {
+                        // R-5: the press that locked was made after the window, and read as late
+                        // as the release. It is a hold, and its own release ends it.
+                        let made = Instant::from_std(at);
+                        if locked_in.take().is_some_and(|until| made > until)
+                            && made <= Instant::now()
+                        {
+                            hold = Hold::Held;
+                            pressed = made;
+                            emit(Status::Recording);
+                        }
                         if let Some(wait) = start.into_std().checked_duration_since(at) {
                             trace.press_wait(wait);
                             if wait < OLDEST_STAMP {
