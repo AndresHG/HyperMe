@@ -128,7 +128,7 @@ The full list, by version, is in the [changelog](CHANGELOG.md).
 
 - **In meetings**: the call's event and guests, meetings in a room, correcting the text, and search.
 - **Agents**: Hyper's own is planned for 0.5; the web, any connector, tickets, and full hand-off of a
-  task to your own Claude Code or Codex for 0.5.1.
+  task to your own Claude Code or Codex for 0.5.2.
 - **Memory** ("Hyper, remember …"), with people, companies and projects. Telling it something, and
   seeing, correcting and forgetting what it knows: planned for 0.5, before the agent. Answering from
   it, learning from mail and meetings, and preparing meetings: 0.6.
@@ -136,7 +136,8 @@ The full list, by version, is in the [changelog](CHANGELOG.md).
   1.0. There is no build for Intel Macs.
 - **A notarised build**: there is no Apple Developer account for now.
 - **Known issues**: "Hyper" at the start of a command is sometimes misheard, and the sentence is
-  then pasted as text. Each version's known limits are in the [changelog](CHANGELOG.md).
+  then pasted as text. In a call, "Transcribe?" may not come by itself: if you don't see it, press
+  **Start meeting** in the menu. Each version's known limits are in the [changelog](CHANGELOG.md).
 
 ## How it measures up
 
@@ -237,7 +238,8 @@ One minor version per phase; each version's list and gate are in
 | **0.3.5** | The quick panel as a native Mac panel, and fixes to pasting and to a stuck network | ✅ Released 25 December 2026 |
 | **0.4** | Meetings: transcribed on your Mac, with live text, notes and proposed to-dos; reply drafts handed to your own Claude Code, read-only; reminders by voice | 🟡 Being finished |
 | **0.5** | The core of the memory: tell it something, and see, correct or forget what it knows, in a folder on your Mac. Then Hyper's own agent | ⚪ Planned |
-| **0.5.1** | The agent goes further: the web, any connector, tickets, mail attachments after asking, and hand-off to your own Claude Code or Codex | ⚪ Planned |
+| **0.5.1** | Meetings, easier to start and keep | ⚪ Planned |
+| **0.5.2** | The agent goes further: the web, any connector, tickets, mail attachments after asking, and hand-off to your own Claude Code or Codex | ⚪ Planned |
 | **0.6** | What uses the memory: answers from it, learning from mail and meetings, and preparing meetings | ⚪ Planned |
 | **1.0** | All of the above, stable | ⚪ Planned |
 | **After 1.0** | Linux and Windows, local speech models, Microsoft 365, spoken answers, a wake word | ⚪ Ideas |
