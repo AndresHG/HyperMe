@@ -16,6 +16,29 @@ recognizer.
 
 ## What was done
 
-**None of the five steps was done.** The owner used the candidate for one day: two real calls in Google Meet in
-Brave. In the first, "Transcribe?" did not come and **Start meeting** recorded the call; in the second it came.
-Nothing was measured in them. The owner accepted 0.4.0 without these steps; the words are in the candidate's record.
+| Step | Result |
+| --- | --- |
+| N-1, N-2, N-4 | **Not done** |
+| N-3 | Done once, on 31 December 2026, on the owner's Mac with the installed candidate. **NOT WHOLE: not a pass**, by the line set before it |
+| N-5 | Not run |
+
+N-3, by the reader agreed before the recording, and by a stricter one that also looks for torn sound. Both say NOT WHOLE:
+
+| Measured | |
+| --- | --- |
+| The call's sound; the microphone's | 1,199.92 s; 1,199.94 s |
+| Small breaks; torn stretches; times the recording was opened again; stretches of zeros on the microphone's side | 0; 0; 0; 0 |
+| Against the clock | 0.013 s |
+| Another sound hid the tone, so nothing can be said of that time | 2.1 s |
+
+Why it is not a pass: the first "Still in the meeting?", at 10 minutes, was answered with **Keep going**. The second went
+unanswered, so HyperMe ended the meeting by itself. The files stop at the question, 30 seconds before the end the
+reader expects and 0.08 s short of 20 minutes. That cut is as specified (spec 1293, R-12 and R-13: what is recorded
+after the question is held apart, and deleted if nobody answers). For the same reason the microphone's file is not the
+0.2 s shorter that **Stop** would leave.
+
+The coordinator's reading, which does not change the result: no lost sound was seen in the time recorded, and the run is
+not repeated. Not checked by the reader: up to 0.15 s missing from the user's own side.
+
+The owner also had two real calls in Google Meet in Brave with the candidate. In the first, "Transcribe?" did not come and
+**Start meeting** recorded the call; in the second it came. Nothing was measured in them.
