@@ -15,6 +15,8 @@ All notable changes to HyperMe are recorded here. The format follows
   tries again, and in rare cases a copy stays until its space is used again (#1438).
 - A very short tap of the dictation key is cancelled as a tap also when the Mac stalls just as you let
   go. It could count as a dictation and be sent and pasted.
+- A double tap starts hands-free also when the Mac stalls between the two presses. The second one could
+  count as a new dictation, which ended as you let go.
 - A reply's draft is no longer addressed to an address that holds a character nobody can see, and a
   card's title shows the sender's name without such characters.
 - "Hyper, remind me of the budget at 5" puts off the to-do you already have, such as "Review the budget".

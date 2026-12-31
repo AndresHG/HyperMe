@@ -154,8 +154,8 @@ pub enum Event {
     CommandKeyDown,
     /// When the key of the key-down just sent was pressed, by the system's own stamp on it
     /// (#1224 AC-10). Sent after that key-down, so the microphone never waits for it; it
-    /// labels the trace and can only make a hold longer (R-5). A start with no key (the ask box's
-    /// microphone) sends none.
+    /// labels the trace, can only make a hold longer, and tells the second press of a double tap
+    /// that is read late (R-5). A start with no key (the ask box's microphone) sends none.
     PressedAt(std::time::Instant),
     /// Esc, or the pill's ✕: cancel (R-6).
     Esc,
@@ -400,6 +400,9 @@ pub struct Engine<M, S, C, I, F, H, N> {
     commands: Option<Commands>,
     /// The last edit that failed, for Retry (spec 151, R-27).
     failed_edit: Option<FailedEdit>,
+    /// Until when a second press would have locked the tap that has just ended (R-5): one made by
+    /// then may be read only now.
+    tap_until: Option<Instant>,
 }
 
 /// Gives this dictation's providers the last saved dictionary (spec 93, R-10a; specs/96, R-8):
@@ -540,6 +543,7 @@ where
             questions: None,
             commands: None,
             failed_edit: None,
+            tap_until: None,
         }
     }
 
@@ -675,8 +679,10 @@ where
             questions,
             commands,
             failed_edit,
+            tap_until,
             ..
         } = self;
+        let last_tap = tap_until.take();
         let Parts {
             mic,
             providers,
@@ -855,7 +861,8 @@ where
             let tapped = match hold {
                 // The window's sound is past and no press came with it: the tap is over, whatever
                 // still waits. The clock below says so only with an empty queue.
-                Hold::Tapped(_, sound) if samples > sound => {
+                Hold::Tapped(until, sound) if samples > sound => {
+                    *tap_until = Some(until);
                     stop_mic(mic);
                     discard(history);
                     emit(Status::Cancelled);
@@ -948,6 +955,11 @@ where
                             trace.press_wait(wait);
                             if wait < OLDEST_STAMP {
                                 pressed = Instant::from_std(at);
+                                // R-5: the second press of a double tap, read after its tap ended.
+                                if hold == Hold::Held && last_tap.is_some_and(|t| pressed <= t) {
+                                    hold = Hold::Locked;
+                                    emit(Status::Locked);
+                                }
                             }
                         }
                     }
@@ -972,6 +984,7 @@ where
                 },
                 // R-5, AC-2: no second key-down; dropping the session closes it (AC-4).
                 () = sleep_until(tapped.unwrap_or(start)), if tapped.is_some() && events.is_empty() => {
+                    *tap_until = tapped;
                     stop_mic(mic);
                     discard(history);
                     emit(Status::Cancelled);

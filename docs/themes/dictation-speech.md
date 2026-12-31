@@ -155,6 +155,8 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   and the double-tap window counts from there. The release comes as `KeyUpAt`, with macOS's stamp on
   it, as the press's `PressedAt`. A stamp 5 s old or more is on another clock and is not believed: the
   press then counts from the engine's start, and the release from when the listener read it.
+  A second press stamped inside the window but read after the tap ended starts a new recording, which
+  is hands-free from there. What was said before it was read is lost.
 - The choice of microphone is one pure function, `hyperme_core::microphones::choose` (next to
   `pick`); the platform answers its questions through the `Inputs` trait. A start decides from
   the cached kind of each input and never asks the system for one (spec 671); kinds are learnt at
