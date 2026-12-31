@@ -330,6 +330,65 @@ impl Rig {
             }
         }
     }
+
+    /// Gives a stream this sound in blocks of 512 frames, from `from` on, as the recorder goes on.
+    fn say_raw(&mut self, stream: usize, from: At, sound: &[f32]) {
+        for (n, block) in sound.chunks(512).enumerate() {
+            let began = from + lasting(n * 512, DEVICE);
+            let came = began + lasting(block.len(), DEVICE);
+            // So late that the microphone's side is read too.
+            self.goes(came + LEAD);
+            // The lock is let go before `is_taken` takes it.
+            {
+                let script = self.mac.script();
+                script.feeds[&stream].0.put(came, Some(began), block, 1);
+            }
+            if n % 100 == 0 {
+                self.mac.is_taken(stream);
+            }
+        }
+        self.mac.is_taken(stream);
+    }
+
+    /// Gives zeros from `from` until `to`, to this stream and to each that is opened after it, whose
+    /// first block follows. When each was opened, to 0.1 s.
+    fn silent(&mut self, mut stream: usize, mut from: At, to: At) -> Vec<At> {
+        let mut opened = Vec::new();
+        while from < to {
+            let came = from + ms(100);
+            self.goes(came);
+            let last = self.capture.0.state().last;
+            if last > stream as u64 + 1 {
+                stream += 1;
+                self.is_heard(Side::Them, stream);
+                opened.push(from);
+            }
+            self.mac.say_late(stream, came, Some(from), ms(100), 0.0);
+            // One that is opened again meanwhile takes no more.
+            wait("it is taken", || {
+                let script = self.mac.script();
+                let ring = &script.feeds[&stream].0.0;
+                let all = ring.blocks_in.load(Ordering::SeqCst);
+                let taken = ring.blocks_out.load(Ordering::SeqCst) == all;
+                drop(script);
+                taken || self.capture.0.state().last > stream as u64 + 1
+            });
+            from = came;
+        }
+        opened
+    }
+
+    /// The time goes on to this moment, and the recorder with it.
+    fn goes(&mut self, to: At) {
+        loop {
+            let now = self.mac.script().now;
+            self.mac.at(to.min(now + ms(4000)));
+            self.capture.keep_open(&self.session);
+            if now >= to {
+                return;
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1304,4 +1363,338 @@ fn a_dead_call_that_gets_no_thread_is_lost() {
     assert_eq!(mac.script().asked, 0);
     let heard = heard.lock().unwrap();
     assert_eq!(heard.last().unwrap().what, What::Lost);
+}
+
+/// Sound at [`DEVICE`]: so many frames of a tone, or of exact zeros.
+fn raw(parts: &[(usize, bool)]) -> Vec<f32> {
+    let parts = parts
+        .iter()
+        .flat_map(|&(n, loud)| (0..n).map(move |i| (i, loud)));
+    let value = |(i, loud)| {
+        if loud {
+            0.3 * (0.0576 * (i + 1) as f32).sin()
+        } else {
+            0.0
+        }
+    };
+    parts.map(value).collect()
+}
+
+/// Blocks of 512 frames that begin with so many zeros each, as macOS gives a torn call.
+fn torn(zeros: usize, blocks: usize) -> Vec<f32> {
+    raw(&[(zeros, false), (512 - zeros, true)].repeat(blocks))
+}
+
+/// 3.8 ms of zeros in each block.
+const TEAR: usize = 182;
+
+/// AC-36, 6.5: the call's sound comes torn, with no break in time: with zeros in every block, many or
+/// few, or as single blocks between long zeros. It is opened again with the fifth crumb and not
+/// before, no side is told as lost, and all that the torn one gave is handed on.
+#[test]
+fn a_torn_call_is_opened_again() {
+    let far = (57_600 - 512, false);
+    let crumbs = [far, (512, true)].repeat(5);
+    let cases = [
+        (torn(TEAR, 5), torn(TEAR, 1)),
+        (torn(72, 5), torn(72, 1)),
+        // One every 1.2 s.
+        (raw(&crumbs), raw(&[(512, false)])),
+    ];
+    for (before, fifth) in cases {
+        let mut rig = Rig::new();
+        rig.open(Side::Them, 0);
+        let whole = raw(&[(512 * 40, true)]);
+        let begins = ms(10_000) + lasting(whole.len(), DEVICE);
+        rig.say_raw(0, ms(10_000), &whole);
+        rig.say_raw(0, begins, &before);
+        assert_eq!(rig.starts(0), 1, "not yet");
+        rig.say_raw(0, begins + lasting(before.len(), DEVICE), &fifth);
+        rig.is_heard(Side::Them, 1);
+        assert_eq!(rig.starts(0), 2);
+        assert_eq!(rig.count(Side::Them, &What::Lost), 0);
+        let given = (whole.len() + before.len() + fifth.len()) / 3;
+        assert!(rig.samples(Side::Them).abs_diff(given) <= 1);
+    }
+}
+
+/// AC-36, 6.5: what is not torn is left alone. Neither is the microphone ever opened again for it.
+#[test]
+fn a_call_with_silences_of_its_own_is_not_torn() {
+    let long = |ms: usize, loud| (ms * 48, loud);
+    let said = |words: &[(usize, usize)], times: usize| {
+        let parts = words
+            .iter()
+            .flat_map(|&(word, pause)| [long(word, true), long(pause, false)]);
+        raw(&parts.collect::<Vec<_>>().repeat(times))
+    };
+    // The noise of one step of 16 bits, up, down or none.
+    let mut seed = 1_u32;
+    let noise = (0..DEVICE * 5).map(|_| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        ((seed >> 16) % 3) as f32 / 32_768.0 - 1.0 / 32_768.0
+    });
+    let mut begins = said(&[(10, 100)], 5);
+    begins.extend(said(&[(300, 100)], 5));
+    let cases = [
+        ("a tone", Side::Them, raw(&[long(5_000, true)])),
+        ("faint noise", Side::Them, noise.collect()),
+        (
+            "a minute of zeros",
+            Side::Them,
+            raw(&[long(100, true), long(60_000, false)]),
+        ),
+        (
+            "words through a gate",
+            Side::Them,
+            said(&[(80, 40), (400, 300), (120, 60), (250, 700), (90, 30)], 5),
+        ),
+        (
+            "very fast ones",
+            Side::Them,
+            said(&[(50, 10), (60, 20)], 40),
+        ),
+        ("a click every 1.3 s", Side::Them, said(&[(10, 1290)], 8)),
+        ("0.9 ms of zeros", Side::Them, torn(43, 100)),
+        // The first of the five has no zeros before it.
+        ("the start of a call", Side::Them, begins),
+        ("the microphone", Side::Me, torn(TEAR, 100)),
+    ];
+    for (what, side, sound) in cases {
+        let mut rig = Rig::new();
+        rig.open(side, 0);
+        rig.say_raw(0, ms(10_000), &sound);
+        assert_eq!(rig.starts(0), 1, "{what}");
+        assert_eq!(rig.count(side, &What::Lost), 0, "{what}");
+    }
+}
+
+/// AC-36, 6.5: a call that is torn each time it is opened again waits longer each time, a minute at
+/// most, and is heard meanwhile. After a minute with none torn the waits begin again.
+#[test]
+fn a_call_that_is_always_torn_is_opened_ever_less_often() {
+    let mut rig = Rig::new();
+    rig.open(Side::Them, 0);
+    rig.say_raw(0, ms(10_000), &torn(TEAR, 6));
+    let mut stream = 0;
+    for wait in [4, 8, 16, 32, 60, 60, 0, 4] {
+        stream += 1;
+        rig.is_heard(Side::Them, stream);
+        assert_eq!(rig.starts(stream), stream as u64 + 1);
+        let opened = rig.mac.script().now;
+        if wait == 0 {
+            rig.goes(opened + ms(61_000));
+            rig.say_raw(stream, opened + ms(61_000), &torn(TEAR, 6));
+            continue;
+        }
+        rig.say_raw(stream, opened, &torn(TEAR, 6));
+        let early = opened + ms(wait * 1000 - 500);
+        rig.goes(early);
+        let had = rig.samples(Side::Them);
+        rig.say_raw(stream, early, &torn(TEAR, 6));
+        assert_eq!(rig.starts(stream), stream as u64 + 1, "before {wait} s");
+        assert!(rig.samples(Side::Them) > had);
+        rig.goes(opened + ms(wait * 1000));
+    }
+    rig.is_heard(Side::Them, stream + 1);
+    assert_eq!(rig.count(Side::Them, &What::Lost), 0);
+}
+
+/// AC-36, 6.5: a torn call that waits and is whole again meanwhile is left alone.
+#[test]
+fn a_torn_call_that_mends_is_left_alone() {
+    let mut rig = Rig::new();
+    rig.open(Side::Them, 0);
+    rig.say_raw(0, ms(10_000), &torn(TEAR, 6));
+    rig.is_heard(Side::Them, 1);
+    rig.say_raw(1, ms(11_000), &torn(TEAR, 6));
+    rig.goes(ms(15_000));
+    rig.is_heard(Side::Them, 2);
+    rig.say_raw(2, ms(15_500), &torn(TEAR, 6));
+    let whole = raw(&[(DEVICE as usize * 6, true)]);
+    rig.say_raw(2, ms(15_500) + lasting(6 * 512, DEVICE), &whole);
+    rig.goes(ms(30_000));
+    rig.say_raw(2, ms(30_000), &whole);
+    assert_eq!(rig.starts(2), 3);
+}
+
+/// AC-36, R-30, 6.5: a call that dies while a torn one would have to wait is opened again 2 seconds
+/// after the last time, as any that dies.
+#[test]
+fn a_torn_call_that_dies_does_not_wait_longer() {
+    let mut rig = Rig::new();
+    rig.open(Side::Them, 0);
+    rig.say_raw(0, ms(10_000), &torn(TEAR, 6));
+    rig.is_heard(Side::Them, 1);
+    rig.say_raw(1, ms(11_000), &torn(TEAR, 6));
+    rig.say_parts(1, 11_500, &DIES);
+    rig.goes(ms(12_000));
+    assert_eq!(rig.starts(1), 2, "not yet");
+    rig.goes(ms(12_500));
+    rig.is_heard(Side::Them, 2);
+    assert_eq!(rig.count(Side::Them, &What::Lost), 0);
+}
+
+/// AC-36, R-7, 6.5: while an earlier stream has not closed a torn one stays, and is not told as lost:
+/// it still gives most of the sound. It is opened again once that one closes.
+#[test]
+fn a_torn_call_stays_while_an_earlier_one_is_open() {
+    let mut rig = Rig::new();
+    rig.mac.script().clings = true;
+    rig.open(Side::Them, 0);
+    rig.open(Side::Them, 1);
+    rig.say_raw(1, ms(10_000), &torn(TEAR, 6));
+    rig.say_raw(1, ms(10_100), &torn(TEAR, 6));
+    assert_eq!(rig.starts(1), 2);
+    assert_eq!(rig.count(Side::Them, &What::Lost), 0);
+    rig.mac.script().clings = false;
+    rig.is_heard(Side::Them, 2);
+}
+
+/// AC-36, 6.5: ten minutes of a voice, over faint noise or through a gate that leaves exact zeros
+/// between the words, are never opened again.
+#[test]
+fn ten_minutes_of_a_voice_are_never_opened_again() {
+    let words = [
+        (80, 40),
+        (400, 300),
+        (120, 60),
+        (250, 700),
+        (90, 30),
+        (180, 90),
+    ];
+    let gated = words.map(|(word, pause)| [(word * 48, true), (pause * 48, false)]);
+    let gated = raw(&gated.concat());
+    let voice: Vec<f32> = gated
+        .iter()
+        .zip(1..)
+        .map(|(s, n)| s + 1e-4 * (n as f32).sin())
+        .collect();
+    assert!(voice.iter().all(|sample| *sample != 0.0));
+    for (what, said) in [("over noise", voice), ("through a gate", gated)] {
+        let mut rig = Rig::new();
+        rig.open(Side::Them, 0);
+        let mut at = ms(10_000);
+        while at < ms(610_000) {
+            rig.say_raw(0, at, &said);
+            at += lasting(said.len(), DEVICE);
+        }
+        assert_eq!(rig.starts(0), 1, "{what}");
+        assert_eq!(rig.count(Side::Them, &What::Lost), 0, "{what}");
+    }
+}
+
+/// AC-36, R-30, 6.5: a call that is torn for 35 seconds and then gives only zeros, while a torn one
+/// waits its minute, is opened again as any that dies: with the next break, and without it not.
+#[test]
+fn a_call_torn_for_long_that_dies_is_opened_again_as_any() {
+    let mut rig = Rig::new();
+    rig.open(Side::Them, 0);
+    rig.say_raw(0, ms(10_000), &torn(TEAR, 6));
+    for (stream, wait) in [(1, 4), (2, 8), (3, 16), (4, 32)] {
+        rig.is_heard(Side::Them, stream);
+        let opened = rig.mac.script().now;
+        rig.say_raw(stream, opened, &torn(TEAR, 6));
+        rig.goes(opened + ms(wait * 1000));
+    }
+    rig.is_heard(Side::Them, 5);
+    let opened = rig.mac.script().now;
+    let long = torn(TEAR, 35 * DEVICE as usize / 512);
+    let died = opened + lasting(long.len(), DEVICE);
+    rig.say_raw(5, opened, &long);
+    let zeros = raw(&[(20 * DEVICE as usize, false)]);
+    rig.say_raw(5, died, &zeros);
+    assert_eq!(rig.starts(5), 6, "no break yet");
+    // Just over the half second that shows it.
+    rig.say_raw(5, died + ms(20_027), &zeros[..512 * 47]);
+    rig.is_heard(Side::Them, 6);
+    assert_eq!(rig.count(Side::Them, &What::Lost), 0);
+}
+
+/// A call whose sound is torn at 10 s, and which is opened again at once.
+fn opened_for_a_tear() -> (Rig, At, At) {
+    let mut rig = Rig::new();
+    rig.open(Side::Them, 0);
+    let tear = torn(TEAR, 6);
+    rig.say_raw(0, ms(10_000), &tear);
+    rig.is_heard(Side::Them, 1);
+    let opened = rig.mac.script().now;
+    (rig, ms(10_000) + lasting(tear.len(), DEVICE), opened)
+}
+
+/// Whether these moments are so many seconds after `from`, 0.3 s more for each look at most.
+fn come_after(from: At, moments: &[At], seconds: &[u64]) {
+    let apart: Vec<_> = std::iter::once(&from)
+        .chain(moments)
+        .zip(moments)
+        .map(|(one, next)| next.saturating_sub(*one))
+        .collect();
+    let right = |(apart, wait): (&Duration, &u64)| {
+        (ms(wait * 1000 - 100)..=ms(wait * 1000 + 300)).contains(apart)
+    };
+    assert_eq!(apart.len(), seconds.len(), "{apart:?}");
+    assert!(apart.iter().zip(seconds).all(right), "{apart:?}");
+}
+
+/// AC-36, R-30, 6.5: a call opened in the place of a torn one that gives only zeros from its first
+/// block is opened again after 2 seconds, however soon after the torn one it began, and the next
+/// after 4. With sound that ends: it dies as any then, 2 seconds after the last time, and zeros with
+/// no break are a quiet call.
+#[test]
+fn a_call_that_is_dead_in_a_torn_ones_place_is_opened_again() {
+    for hole in [0, 3, 40] {
+        for deaths in [&[2][..], &[2, 4]] {
+            let (mut rig, end, opened) = opened_for_a_tear();
+            let last: u64 = deaths.iter().sum();
+            let from = end + ms(hole);
+            let times = rig.silent(1, from, opened + ms(last * 1000 + 500));
+            come_after(opened, &times, deaths);
+            let stream = deaths.len() + 1;
+            let from = rig.mac.script().now.as_millis() as u64;
+            let end = rig.say_parts(stream, from, &[sound(0, 50)]);
+            rig.mac.is_taken(stream);
+            let end = rig.say_parts(stream, end, &[zeros(0, 80)]);
+            rig.goes(ms(end + 3_000));
+            assert_eq!(rig.starts(stream), stream as u64 + 1, "a quiet call");
+            rig.say_parts(stream, end, &DIES);
+            rig.is_heard(Side::Them, stream + 1);
+            let again = rig.mac.script().now;
+            rig.say_parts(stream + 1, end + 2_000, &DIES);
+            rig.goes(again + ms(1_900));
+            assert_eq!(rig.starts(stream + 1), stream as u64 + 2, "not yet");
+            rig.goes(again + ms(2_000));
+            rig.is_heard(Side::Them, stream + 2);
+            assert_eq!(rig.count(Side::Them, &What::Lost), 0);
+        }
+    }
+}
+
+/// AC-36, 6.5: three minutes in which nobody speaks, after a tear that may be a false one: opened 7
+/// times in all, ever less often. The recorder has its frames all the while, so no side is lost.
+#[test]
+fn a_silent_call_in_a_torn_ones_place_is_opened_ever_less_often() {
+    let (mut rig, end, opened) = opened_for_a_tear();
+    let times = rig.silent(1, end + ms(40), opened + ms(180_000));
+    come_after(opened, &times, &[2, 4, 8, 16, 32, 60]);
+    let sound = rig.sound(Side::Them);
+    let ends = |(from, pcm): &(At, Vec<i16>)| *from + length_of(pcm.len() as u64);
+    let hole = |two: &[(At, Vec<i16>)]| two[1].0.saturating_sub(ends(&two[0]));
+    assert!(sound.windows(2).all(|two| hole(two) < ms(1_000)));
+    assert!(ends(sound.last().unwrap()) > opened + ms(179_000));
+    assert_eq!(rig.count(Side::Them, &What::Lost), 0);
+}
+
+/// AC-36, R-30: only zeros from the first block are a quiet call, as ever, on a stream that was not
+/// opened in the place of a torn one: after a death like any other, or when the recorder asks.
+#[test]
+fn a_silent_call_in_no_torn_ones_place_is_left_alone() {
+    let mut rig = Rig::new();
+    rig.open(Side::Them, 0);
+    let end = ms(rig.say_parts(0, 10_000, &DIES));
+    rig.is_heard(Side::Them, 1);
+    assert!(rig.silent(1, end, end + ms(10_000)).is_empty());
+
+    let (mut rig, end, _) = opened_for_a_tear();
+    rig.open(Side::Them, 2);
+    assert!(rig.silent(2, end, end + ms(10_000)).is_empty());
 }
