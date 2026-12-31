@@ -72,12 +72,15 @@ const DEAD: Duration = Duration::from_millis(500);
 const REOPEN: Duration = Duration::from_secs(2);
 /// The call's sound is torn when so many crumbs of it come within [`TORN`]. A crumb is a piece of
 /// sound shorter than [`CRUMB`] between two stretches of exact zeros of [`GAP`] or more. A virtual
-/// Mac gave 1.4 to 4 ms of zeros in every block of 10.7 ms (30 December 2026). No sound but the
-/// very faintest has 1 ms of them, and a syllable is no crumb.
+/// Mac gave 1.4 to 4 ms of zeros in every block of 10.7 ms (30 December 2026). A syllable is no
+/// crumb. Nor is a piece that nobody hears, with no sample of [`AUDIBLE`]: any sound that fades out
+/// in 16 bits ends in such pieces, its last steps up and down with zeros between them.
 const CRUMBS: usize = 5;
 const TORN: Duration = Duration::from_secs(5);
 const CRUMB: Duration = Duration::from_millis(50);
 const GAP: Duration = Duration::from_millis(1);
+/// About -60 dB.
+const AUDIBLE: f32 = 0.001;
 /// The most that a torn stream waits to be opened again, and how long none may be torn for the next
 /// one to wait [`REOPEN`] again.
 const CALM: Duration = Duration::from_secs(60);
@@ -386,6 +389,8 @@ struct Tear {
     zeros: usize,
     /// The frames since the last stretch of zeros. `None` before the first.
     frames: Option<usize>,
+    /// The loudest sample since then.
+    peak: f32,
     /// When the last crumbs came, the oldest first.
     crumbs: [Option<At>; CRUMBS],
 }
@@ -397,6 +402,7 @@ impl Tear {
         for sample in &ear.block {
             self.frames = self.frames.map(|frames| frames + 1);
             if *sample != 0.0 {
+                self.peak = self.peak.max(sample.abs());
                 self.zeros = 0;
                 continue;
             }
@@ -404,11 +410,15 @@ impl Tear {
             if self.zeros < gap {
                 continue;
             }
-            if self.zeros == gap && self.frames.is_some_and(|frames| frames - gap < crumb) {
+            if self.zeros == gap
+                && self.peak >= AUDIBLE
+                && self.frames.is_some_and(|frames| frames - gap < crumb)
+            {
                 self.crumbs.rotate_left(1);
                 self.crumbs[CRUMBS - 1] = Some(ear.came);
             }
             self.frames = Some(0);
+            self.peak = 0.0;
         }
     }
 }
@@ -420,7 +430,10 @@ impl Watch {
         self.tear.take(ear);
         let long = lasting(ear.block.len(), ear.rate);
         let silent = ear.block.iter().all(|sample| *sample == 0.0);
-        self.place.take_if(|_| !silent);
+        if !silent && self.place.take().is_some() {
+            // A break before this sound is judged as any other.
+            self.doubt = None;
+        }
         let Some(end) = self.end else {
             self.end = Some(ear.came);
             self.doubt = self.place.map(|(after, _)| Doubt {
@@ -791,11 +804,13 @@ impl<D: Devices> Shared<D> {
                     && let Some(doubt) = listening.watch.as_mut().and_then(Watch::died)
                 {
                     let wait = place.map_or(REOPEN, |(_, wait)| wait);
-                    if call.reopened.is_some_and(|at| now < at + wait) {
+                    let open = left_open(&state.streams, meeting, side, Some(start.number)) > 0;
+                    // One in a place may only be quiet, and is not lost while the torn one closes.
+                    if call.reopened.is_some_and(|at| now < at + wait) || open && place.is_some() {
                         if !std::mem::replace(&mut doubt.waits, true) {
                             tracing::warn!("meeting: the stream of {side:?} died again, and waits");
                         }
-                    } else if left_open(&state.streams, meeting, side, Some(start.number)) > 0 {
+                    } else if open {
                         tracing::warn!("meeting: the stream of {side:?} died, one is still open");
                         ended = true;
                     } else {

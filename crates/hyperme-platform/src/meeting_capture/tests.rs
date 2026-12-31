@@ -1494,7 +1494,8 @@ fn a_call_that_is_always_torn_is_opened_ever_less_often() {
         rig.say_raw(stream, early, &torn(TEAR, 6));
         assert_eq!(rig.starts(stream), stream as u64 + 1, "before {wait} s");
         assert!(rig.samples(Side::Them) > had);
-        rig.goes(opened + ms(wait * 1000));
+        // A little late: one that is torn all the while has no calm minute.
+        rig.goes(opened + ms(wait * 1000 + 100));
     }
     rig.is_heard(Side::Them, stream + 1);
     assert_eq!(rig.count(Side::Them, &What::Lost), 0);
@@ -1697,4 +1698,113 @@ fn a_silent_call_in_no_torn_ones_place_is_left_alone() {
     let (mut rig, end, _) = opened_for_a_tear();
     rig.open(Side::Them, 2);
     assert!(rig.silent(2, end, end + ms(10_000)).is_empty());
+}
+
+/// A voice in 16 bits: words of 0.2 s, one every 0.7 s, that fade to exact zeros.
+fn voice(pitch: f32, fade: f32, loud: f32, rate: u32) -> Vec<f32> {
+    let every = rate as usize * 7 / 10;
+    let word: Vec<f32> = (0..every)
+        .map(|n| {
+            let t = n as f32 / rate as f32;
+            let w = std::f32::consts::TAU * pitch * t;
+            let sound = w.sin() + 0.5 * (2.0 * w).sin() + 0.3 * (5.0 * w).sin();
+            in_16_bits(loud * sound * ((0.2 - t) / fade).min(0.0).exp())
+        })
+        .collect();
+    word.repeat(10)
+}
+
+fn in_16_bits(sample: f32) -> f32 {
+    (sample * 32_768.0).round() / 32_768.0
+}
+
+/// Whether the capture ever finds this sound torn.
+fn is_torn(sound: &[f32], rate: u32) -> bool {
+    let (feed, mut ear) = queue(rate, &Flow::default());
+    let mut watch = Watch::default();
+    sound.chunks(512).enumerate().any(|(n, block)| {
+        let began = ms(10_000) + lasting(n * 512, rate);
+        feed.put(began + lasting(block.len(), rate), Some(began), block, 1);
+        let from = ear.next(None).unwrap();
+        watch.take(from, &ear);
+        watch.torn().is_some()
+    })
+}
+
+/// AC-36, 6.5: the last steps of a sound that fades in 16 bits have exact zeros between them, and are
+/// no crumbs: nobody hears them. A torn voice is found all the same, down to a very quiet one.
+#[test]
+fn a_sound_that_fades_is_not_torn() {
+    for rate in [DEVICE, 16_000] {
+        for pitch in [100.0, 150.0, 200.0, 250.0] {
+            for fade in [0.003, 0.005, 0.01, 0.02, 0.05] {
+                let sound = voice(pitch, fade, 0.2, rate);
+                assert!(!is_torn(&sound, rate), "{pitch} Hz, {fade} s, at {rate}");
+            }
+        }
+    }
+    let song = (0..DEVICE * 7).map(|n| {
+        let t = n as f32 / DEVICE as f32;
+        let loud = 0.3 * (1.0 - t / 6.0).max(0.0).powi(3);
+        in_16_bits(loud * ((345.6 * t).sin() + 0.4 * (1382.0 * t).sin()))
+    });
+    assert!(!is_torn(&song.collect::<Vec<_>>(), DEVICE), "a song");
+
+    for (loud, found) in [(0.2, true), (0.02, true), (0.005, true), (0.0005, false)] {
+        let mut sound = voice(150.0, 0.01, loud, DEVICE);
+        for (_, sample) in sound.iter_mut().enumerate().filter(|(n, _)| n % 512 < TEAR) {
+            *sample = 0.0;
+        }
+        assert_eq!(is_torn(&sound, DEVICE), found, "torn at {loud}");
+    }
+}
+
+/// AC-36, R-7, 6.5: a call in a torn one's place that gives only zeros may be a quiet one: while the
+/// torn one has not closed it is not told as lost, and is opened again after that.
+#[test]
+fn a_silent_call_stays_while_the_torn_one_is_open() {
+    let mut rig = Rig::new();
+    rig.open(Side::Them, 0);
+    rig.mac.script().clings = true;
+    rig.say_raw(0, ms(10_000), &torn(TEAR, 6));
+    rig.is_heard(Side::Them, 1);
+    let from = rig.mac.script().now;
+    assert!(rig.silent(1, from, from + ms(4_000)).is_empty());
+    assert_eq!(rig.count(Side::Them, &What::Lost), 0);
+    rig.mac.script().clings = false;
+    rig.is_heard(Side::Them, 2);
+}
+
+/// AC-36, R-30: a call that is quiet at first, has a break before its first sound and then dies is
+/// opened again, in the place of a torn one as in any other.
+#[test]
+fn a_call_that_dies_with_its_first_sound_is_opened_again() {
+    let parts = [zeros(0, 20), sound(27, 1), zeros(0, 60)];
+    let mut rig = Rig::new();
+    rig.open(Side::Them, 0);
+    rig.say_parts(0, 10_000, &parts);
+    rig.is_heard(Side::Them, 1);
+
+    let (mut rig, end, opened) = opened_for_a_tear();
+    rig.say_parts(1, end.as_millis() as u64 + 40, &parts);
+    rig.goes(opened + ms(2_000));
+    rig.is_heard(Side::Them, 2);
+}
+
+/// AC-36, 6.5: a torn stream on trial for its rate is not opened again before that is known.
+#[test]
+fn a_torn_call_on_trial_waits_for_its_rate() {
+    let mut rig = Rig::new();
+    rig.open(Side::Them, 0);
+    for call in rig.capture.0.state().calls.values_mut() {
+        call.sides.get_mut(&Side::Them).unwrap().on_trial = true;
+    }
+    let mut said = 0;
+    while rig.starts(0) == 1 {
+        let from = ms(10_000) + lasting(said, DEVICE);
+        rig.say_raw(0, from, &torn(TEAR, 1));
+        said += 512;
+        assert!(said < 3 * DEVICE as usize, "never opened again");
+    }
+    assert!(lasting(said, DEVICE) >= PACE, "too soon");
 }
