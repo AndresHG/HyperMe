@@ -418,20 +418,23 @@ def judge(them, me, started, closed, tone_log, app_log, clock, app_clock, minute
     found["missing"] = {"seconds": round(total, 3), "of_it_repaired": round(repaired, 3), "percent": round(share * 100, 3)}
     if share > lost.MOST_SHARE:
         why.append("over 1 % of the call's time is missing in all")
-    # The marks count what is torn whole, also where the tone in it is strong enough for the reader.
-    sizes = [b - a + sum(cut for x, y, cut in losses if a <= x and y <= b) for a, b in joined([(a, b) for a, b, _ in losses] + torn)]
+    # The marks count what is torn whole, also where the tone in it is strong enough for the reader, and a late start.
+    late = first if first > lost.START_S else 0
+    sizes = [late] + [b - a + sum(cut for x, y, cut in losses if a <= x and y <= b) for a, b in joined([(a, b) for a, b, _ in losses] + torn)]
     whole = joined([(a, b) for a, b, _ in losses] + torn + hiding)
-    all_of_it = sum(b - a for a, b in whole) + sum(cut for _, _, cut in losses)
-    found["marks"] = marks(sizes, all_of_it / (last - first) * 100, torn, [s[:2] for s in torn_swaps], harm)
+    all_of_it = late + sum(b - a for a, b in whole) + sum(cut for _, _, cut in losses)
+    covered = last - max(tone.made[0][0], 0) >= minutes * 60
+    found["marks"] = marks(sizes, all_of_it / (last - first + late) * 100, torn, [s[:2] for s in torn_swaps], harm, covered)
     return found
 
 
-def marks(sizes, percent, torn, swaps, harm):
-    """The proof that opening a torn recording again helps, by the marks set before it ran. It says nothing of the verdict."""
+def marks(sizes, percent, torn, swaps, harm, covered):
+    """The proof that opening a torn recording again helps, by the marks set before it ran. It says nothing of the verdict.
+    `covered`: the tone played for all the minutes. Harm is harm also when it did not."""
     longest = max(sizes, default=0)
     if harm:
         word = "HARM"
-    elif not torn:
+    elif not torn or not covered:
         word = "NO ANSWER"
     elif percent >= 10 or any(b - a > 10 for a, b in torn):
         word = "DOES NOT HELP"

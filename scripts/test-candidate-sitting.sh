@@ -78,14 +78,14 @@ reads() {
   while [ $# -gt 0 ] && [ "$1" != -- ]; do vars+=("$1"); shift; done
   (for v in ${vars[@]+"${vars[@]}"}; do export "${v?}"; done; made_up "$d") || { fail "$name (not made)"; return; }
   if [ "${1:-}" = -- ]; then (cd "$d" && eval "$2"); fi
-  local closed=1060.2 v
-  for v in ${vars[@]+"${vars[@]}"}; do case "$v" in CLOSED=*) closed=${v#*=} ;; esac; done
-  got=$(python3 -I - "$root" "$d" "$closed" 2>&1 << 'PY'
+  local closed=1060.2 minutes=0.9 v
+  for v in ${vars[@]+"${vars[@]}"}; do case "$v" in CLOSED=*) closed=${v#*=} ;; MINUTES=*) minutes=${v#*=} ;; esac; done
+  got=$(python3 -I - "$root" "$d" "$closed" "$minutes" 2>&1 << 'PY'
 import json, sys
 sys.path.insert(0, sys.argv[1] + "/rig/live")
 import candidate
 d = sys.argv[2]
-found = candidate.judge(f"{d}/them.wav", f"{d}/me.wav", 1000.0, float(sys.argv[3]), f"{d}/tone.jsonl", f"{d}/warnings.log", 900.0, -6100.0, 0.9)
+found = candidate.judge(f"{d}/them.wav", f"{d}/me.wav", 1000.0, float(sys.argv[3]), f"{d}/tone.jsonl", f"{d}/warnings.log", 900.0, -6100.0, float(sys.argv[4]))
 print(candidate.told(found)[0], json.dumps({**found, "txt": list(candidate.proof(found))}))
 PY
   )
@@ -175,7 +175,7 @@ says '.marks == null and (.txt[0] | startswith("MARKS OF THE PROOF: NO ANSWER"))
 # The marks at their edges: <word> <longest hole> <percent> <longest torn stretch>
 marks() {
   local got
-  got=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import candidate; a, b, c = map(float, sys.argv[2:]); print(candidate.marks([a], b, [(20, 20 + c)], [], [])["word"])' "$root/rig/live" "$2" "$3" "$4")
+  got=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import candidate; a, b, c = map(float, sys.argv[2:]); print(candidate.marks([a], b, [(20, 20 + c)], [], [], True)["word"])' "$root/rig/live" "$2" "$3" "$4")
   if [ "$got" = "$1" ]; then pass "a hole of $2 s, $3 % and $4 s torn: $1"; else fail "a hole of $2 s, $3 % and $4 s torn: $1 (said $got)"; fi
 }
 marks BETTER 10 3 1
@@ -200,6 +200,13 @@ harm "opened again 0.9 s after it" 1 RIPPED=20-20.1 HOLES=21-21.4 RIPS=20.03:21
 harm "a second opening in good sound, 3 s after a late first" 1 RIPPED=20-21 HOLES=21-21.4 "RIPS=20.03:21 23.9:24"
 harm "a second opening right after the tone was back" 1 RIPPED=20-20.2 HOLES=20.2-20.6 "RIPS=20.03:20.1 20.6:20.65"
 harm "and right after a death's" 1 RIPPED=20-20.1 HOLES=20.1-20.5 SWAPS=20:27:20.2 RIPS=20.5:20.55
+# Silence since the tear is no good sound: red, and no harm.
+no_harm() { # <name> [VARIABLE=value…]
+  reads "NOT WHOLE" "$@"
+  says '.marks.word != "HARM" and .marks.harm == [] and (.marks.torn_swaps | length) == 1' "  is no harm"
+}
+no_harm "opened again 1.2 s after the last crumb, silent since" RIPPED=20-21 HOLES=21-22.6 RIPS=20.95:22.2
+no_harm "opened again after a death, in the silence it left" "HOLES=20-20.55 20.56-20.9 20.91-21.3 21.31-21.8 21.81-22.45 22.46-22.9" SWAPS=20:20:20.1 RIPS=20.56:22.5
 # The mended one is still judged as any loss is.
 reads "NOT WHOLE" "0.15 s cut out where a tear was mended" RIPPED=20-20.1 HOLES=20.1-20.3 CUTS=20.3:0.15 RIPS=20.03:20.1
 says '.call | length == 1 and (.[0] | contains("missing from 20.00 to 20.30 s"))' "  and is no mended one"
@@ -212,6 +219,18 @@ reads "NOT WHOLE" "8 tears of 9 s in 10 minutes, with 3 ms of zeros in each bloc
 says '.marks.word == "DOES NOT HELP" and (.marks.torn | length) == 8 and .marks.missing_percent > 11.9 and .marks.missing_percent < 12.2 and .marks.longest_hole > 8.9 and .marks.longest_hole < 9.2' "  all of them count"
 reads "NOT WHOLE" "5 s cut out with nothing in their place" CUTS=20:5
 says '.marks.longest_hole > 4.9 and .marks.longest_hole < 5.1 and .marks.missing_percent > 8' "  are a hole of 5 s for the marks"
+# Silence at the ends: a late start is a hole, and a tone that did not last answers nothing.
+ten=(SECS=600 CLOSED=1600.2 MINUTES=9.9 RIPPED=30-30.1 RIPS=30.05:30.1)
+reads "NOT WHOLE" "a call silent for its first 12 s of 10 minutes" "${ten[@]}" "HOLES=0-12 30.1-30.5" TONE_ENDS=610
+says '.marks.word == "IN BETWEEN" and .marks.longest_hole == 12 and .marks.missing_percent > 2 and .marks.missing_percent < 2.1' "  has a hole of 12 s for the marks"
+reads "NOT MEASURED" "one silent from 320 to 570 s, with a tone that ended at 300 s" "${ten[@]}" "HOLES=30.1-30.5 320-570" TONE_ENDS=300
+says '.marks.word == "NO ANSWER" and (.marks.torn | length) == 1' "  gives no answer"
+reads "NOT MEASURED" "a tone that began before the recording and ended 7 s before it" RIPPED=30-30.1 HOLES=30.1-30.5 RIPS=30.05:30.1 TONE_ENDS=53
+says '.marks.word == "NO ANSWER"' "  gives none either"
+reads REPAIRED "a call silent for its first 2 s" RIPPED=30-30.1 "HOLES=0-2 30.1-30.5" RIPS=30.05:30.1
+says '.marks.word == "BETTER" and .marks.longest_hole < 0.6 and .marks.missing_percent < 1' "  began as any does"
+reads "NOT WHOLE" "a harm found before the tone ended" SECS=600 CLOSED=1600.2 MINUTES=9.9 RIPS=30.05:30.1 TONE_ENDS=300
+says '.marks.word == "HARM"' "  is still harm"
 odd() { # <what it lacks> <sed>
   rm -rf "$scratch/case"
   (export RIPS=20.03:20.1; made_up "$scratch/case") && sed -i.b "$2" "$scratch/case/warnings.log"
