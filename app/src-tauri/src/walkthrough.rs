@@ -97,7 +97,7 @@ pub fn reopen(app: &AppHandle) {
             if let Some(window) = app.get_webview_window(crate::home::HOME) {
                 let _ = window.unminimize();
             }
-            crate::home::bring_to_front(app);
+            crate::home::back_as_left(app);
         }
         onboarding::Reopen::Home => crate::home::open(app, "home"),
     }

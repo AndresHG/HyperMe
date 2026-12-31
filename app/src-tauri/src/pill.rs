@@ -1672,13 +1672,16 @@ pub fn held_may_rise(kind: Option<&str>, parked: bool) -> bool {
 /// Whether cards that rise on their own wait instead of showing (spec 391 R-53, spec 577 R-8f
 /// as amended): while the quick sheet is open, while a draft panel state shows, while a cancelled
 /// dictation can still be undone (#1583), and while a Draft is parked (`parked`), so one never
-/// covers the card that parked it.
+/// covers the card that parked it. And while "Transcribe?" is up, 20 seconds: replaced, it is a no
+/// for the whole call (spec 1293 R-46).
 #[cfg(target_os = "macos")]
 pub fn holds_rising(kind: Option<&str>, card: Option<&Card>, parked: bool) -> bool {
     parked
         || match kind {
             Some("sheet" | "undo") => true,
-            Some("card") => card.is_some_and(Card::sheet_frame),
+            Some("card") => {
+                card.is_some_and(|card| card.sheet_frame() || matches!(card, Card::Meeting(_)))
+            }
             _ => false,
         }
 }
@@ -5086,6 +5089,23 @@ mod draft_card_tests {
         assert!(!card(true).lingers());
         assert!(super::shows_meeting(Some(&card(true)), 3));
         assert!(!super::shows_meeting(Some(&card(true)), 4));
+    }
+
+    /// Spec 1293 AC-28 (R-46): the card of a call has its 20 seconds. One that rises on its own (the
+    /// morning card, a connector that needs an OK) waits behind it: in its place it would be a no
+    /// that nobody gave, for the whole call.
+    #[test]
+    fn ac28_1293_nothing_that_rises_takes_the_place_of_a_calls_card() {
+        let card = Card::Meeting(super::MeetingView {
+            serial: 3,
+            title: "In a call in Brave. Transcribe?".into(),
+            language: "Language: Spanish".into(),
+            other_language: "Change to English".into(),
+            who_reads: "No service gets the text unless you press Make notes.".into(),
+            never: Some("Don't ask in Brave".into()),
+            keys: false,
+        });
+        assert!(holds_rising(Some("card"), Some(&card), false));
     }
 
     /// Spec 1293 AC-28 (R-47): the card of a call takes the place of an alert to join, and of no
