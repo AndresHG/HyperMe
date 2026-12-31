@@ -5088,6 +5088,23 @@ mod draft_card_tests {
         assert!(!super::shows_meeting(Some(&card(true)), 4));
     }
 
+    /// Spec 1293 AC-28 (R-46): the card of a call has its 20 seconds. One that rises on its own (the
+    /// morning card, a connector that needs an OK) waits behind it: in its place it would be a no
+    /// that nobody gave, for the whole call.
+    #[test]
+    fn ac28_1293_nothing_that_rises_takes_the_place_of_a_calls_card() {
+        let card = Card::Meeting(super::MeetingView {
+            serial: 3,
+            title: "In a call in Brave. Transcribe?".into(),
+            language: "Language: Spanish".into(),
+            other_language: "Change to English".into(),
+            who_reads: "No service gets the text unless you press Make notes.".into(),
+            never: Some("Don't ask in Brave".into()),
+            keys: false,
+        });
+        assert!(holds_rising(Some("card"), Some(&card), false));
+    }
+
     /// Spec 1293 AC-28 (R-47): the card of a call takes the place of an alert to join, and of no
     /// other: a to-do in it would go unseen.
     #[test]
