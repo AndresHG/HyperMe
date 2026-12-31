@@ -2809,6 +2809,7 @@ expect 0 "#1630: and one torn elsewhere" torn_tool "6-6.4 11-12" 6-20 "[false,1,
 TORN_SAYS=HARM expect 0 "#1630: opened again as torn where the sound was good is harm" torn_tool "" 6-20 "[false,0,true]" "$back" "0.1-20" "" "torn:6.05:6.4"
 TORN_SAYS=HARM expect 0 "#1630: also when nothing was lost by it" torn_tool "" "" "[false,0,true]" "0.1-16" "0.1-20" "" "torn:6.05:6.4"
 TORN_SAYS=HARM expect 0 "#1630: 4 pieces of sound between zeros are not torn" torn_tool 6-6.0474 6-20 "[false,0,true]" "$back" "0.1-20" "" "torn:6.05:6.4"
+TORN_SAYS=HARM expect 0 "#1630: nor with a tear over 5 s before them" torn_tool "1-1.1 6-6.0474" 1-20 "[false,0,true]" "$back" "0.1-20" "" "torn:6.05:6.4"
 TORN_SAYS=HARM expect 0 "#1630: nor is what was torn over 5 s before" torn_tool 1-1.2 1-20 "[false,0,true]" "$back" "0.1-20" "" "torn:6.05:6.4"
 TORN_SAYS="still heard the call" expect 0 "#1630: torn in HyperMe's recording alone is red" torn_tool 6-6.4 "" "[false,0,true]" "$back" "0.1-20" "" "torn:6.05:6.4"
 TORN_SAYS="still heard the call" expect 0 "#1630: and in the other's only a second later" torn_tool 6-6.4 7.6-20 "[false,0,true]" "$back" "0.1-20" "" "torn:6.05:6.4"
