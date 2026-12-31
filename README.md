@@ -120,7 +120,8 @@ The full list, by version, is in the [changelog](CHANGELOG.md).
   service only to write its notes: when you press **Make notes**, or after each call if you choose
   that. A deep task gives the mail and what it reads to your own Claude Code and through it to
   Anthropic, and its web searches, the addresses it opens and what it asks your tool servers can
-  leave your Mac too. The full list is in Settings > Privacy. HyperMe takes no dictation in a
+  leave your Mac too. A tool you add to Claude Code is a program on your Mac and can read what Hyper
+  knows. The full list is in Settings > Privacy. HyperMe takes no dictation in a
   field that macOS marks as a password field.
   **No telemetry**: **Report a problem** builds a bundle you read before you attach it to an issue
   yourself.
