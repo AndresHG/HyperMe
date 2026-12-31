@@ -69,7 +69,7 @@ def write(path, rate, x):
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate); w.writeframes(x.tobytes())
 
 
-def made(change=None, swaps=(), **what):
+def made(change=None, swaps=(), rips=(), **what):
     log = []
     for name in NAMES:
         rate, x, lines = recording(name, what.get(name.replace("-", "_"), []))
@@ -83,6 +83,8 @@ def made(change=None, swaps=(), **what):
         f.write("1010000\tWARN\tx\tmicrophone: A buffer underrun or overrun occurred.\n")
         for at, opened in swaps:
             f.write(f"{(1000 + opened) * 1000:.0f}\tWARN\tx\tmeeting: the others' recording went silent after a break of 17 ms at {(7100 + at) * 1000:.0f}, opening it again at {(7100 + opened) * 1000:.0f}, 600 ms not heard so far\n")
+        for since, opened in rips:
+            f.write(f"{(1000 + opened) * 1000:.0f}\tWARN\tx\tmeeting: the others' recording is torn since {(7100 + since) * 1000:.0f}, opening it again at {(7100 + opened) * 1000:.0f}\n")
     if change: change()
     return whose.compare(f"{d}/hyperme.wav", f"{d}/me.wav", 1000.0, f"{d}/tone.jsonl", f"{d}/warnings.log", 900.0, -6100.0, d, f"{d}/held.jsonl", VOICE)
 
@@ -168,6 +170,10 @@ inside("the voice in the tone's place is named", ("voice", 10, 13), lambda x: x[
 inside("a tone from other moments is not the voice, and no silence", ("torn", 10, 13), lambda x: x["zeros"]["count"] == 0 and "2000 Hz" not in x["other"] and not x["shape"].startswith("one"))
 # The file ends 0.6 s early for it: a second stretch.
 inside("a cut is told, with its length", ("cut", 10, 10.6), lambda x: x["cut_out_ms"] and abs(x["cut_out_ms"] - 600) < 5, (whose.OURS,) * 2)
+
+found = case("one that was opened again because it was torn is told as that", [whose.OURS], hyperme=HOLE, rips=[(11.9, 12.4)])
+ok("  with since when and where", found["stretches"][0]["opened_again"] == [{"torn_since": 11.9, "opened_at": 12.4}], found["stretches"][0]["opened_again"])
+ok("  in its lines too", any('"torn_since": 11.9' in line for line in whose.told(found)))
 
 # Whether the reader that gives the red may call a tone missing that is there.
 inside("a tone at half its level is called missing by that reader, and this one says what it is", ("half", 10, 13), lambda x: x["shape"].startswith("torn: the tone at another level"))

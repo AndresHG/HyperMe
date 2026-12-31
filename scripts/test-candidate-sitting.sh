@@ -22,6 +22,8 @@ random.seed(1)
 holes, loud, faint, noise = spans("HOLES"), spans("LOUD"), spans("FAINT"), spans("NOISE")
 # TORN: noise, with 6 ms of zeros every 57.
 other, torn = spans("OTHER"), spans("TORN")
+# RIPPED: the tone with RIP_MS of zeros in every block of 10.67 ms, as macOS tears a recording.
+ripped, rip = spans("RIPPED"), float(env("RIP_MS", 3.5)) / 1000
 # <at>:<seconds> cut out, and nothing put in its place; <at>:-<seconds> comes twice.
 cuts = [tuple(map(float, x.split(":"))) for x in env("CUTS", "").split()]
 def turns(own): return 400 * own + .3 * own * own
@@ -33,6 +35,7 @@ def own(t): return (t - begun - sum(max(0, min(b, t) - a) for a, b in still)) * 
 def them(i):
     t = i / rate
     if within(holes, t) or (within(torn, t) and t % .057 < .006): return 0
+    if any(a <= t < b and (t - a) % (512 / 48000) < rip for a, b in ripped): return 0
     s = 328 * math.sin(2 * math.pi * (turns(own(t + sum(c for at, c in cuts if t >= at))) % 1))
     if within(other, t): s = 328 * math.sin(2 * math.pi * 1000 * t)
     if within(faint, t): s = random.choice((-2, 1, 2))
@@ -58,6 +61,10 @@ with open(f"{d}/warnings.log", "w") as f:
     for x in env("SWAPS", "").split():
         at, ms, opened = map(float, x.split(":"))
         f.write(f"{(1000 + opened) * 1000:.0f}\tWARN\thyperme_platform::meeting_capture\tmeeting: the others' recording went silent after a break of {ms:.0f} ms at {(7100 + at) * 1000:.0f}, opening it again at {(7100 + opened) * 1000:.0f}, {(opened - at) * 1000:.0f} ms not heard so far\n")
+    # RIPS: <torn since>:<opened>
+    for x in env("RIPS", "").split():
+        since, opened = map(float, x.split(":"))
+        f.write(f"{(1000 + opened) * 1000:.0f}\tWARN\thyperme_platform::meeting_capture\tmeeting: the others' recording is torn since {(7100 + since) * 1000:.0f}, opening it again at {(7100 + opened) * 1000:.0f}\n")
     if env("SIGN"): f.write(f"{(1000 + float(env('SIGN'))) * 1000:.0f}\tWARN\thyperme::x\tmeetings: the red sign is not on the screen; red icon: true\n")
 PY
 }
@@ -79,7 +86,7 @@ sys.path.insert(0, sys.argv[1] + "/rig/live")
 import candidate
 d = sys.argv[2]
 found = candidate.judge(f"{d}/them.wav", f"{d}/me.wav", 1000.0, float(sys.argv[3]), f"{d}/tone.jsonl", f"{d}/warnings.log", 900.0, -6100.0, 0.9)
-print(candidate.told(found)[0], json.dumps(found))
+print(candidate.told(found)[0], json.dumps({**found, "txt": list(candidate.proof(found))}))
 PY
   )
   case "$got" in
@@ -128,6 +135,62 @@ reads "NOT WHOLE" "one repair does not excuse another hole" "HOLES=20-20.5 40-40
 reads "NOT WHOLE" "an opening again elsewhere excuses nothing" HOLES=20-20.5 SWAPS=40:27:40.4
 reads "NOT WHOLE" "an opening again where nothing was lost" SWAPS=20:27:20.4
 reads "NOT WHOLE" "back after 2.5 s is too late" HOLES=20-22.5 SWAPS=20:27:20.4
+# The recording is torn, and HyperMe opens it again for that.
+reads REPAIRED "a torn call that HyperMe opened again" RIPPED=20-20.1 HOLES=20.1-20.5 RIPS=20.03:20.1
+says '.repaired == [[20.0, 20.5]] and .missing.seconds >= 0.5 and .missing.seconds < 0.61 and .missing.of_it_repaired == .missing.seconds' "  told, and all of it counts as missing"
+says '.marks.word == "BETTER" and .marks.torn_swaps == [[20.03, 20.1]] and .marks.harm == [] and (.marks.torn | length) == 1' "  better, by the marks of the proof"
+says '.txt | length == 5 and (.[0] | startswith("MARKS OF THE PROOF: BETTER")) and (.[1] | test("longest hole: 0\\.5")) and (.[2] | test("missing in all: (0\\.[89]|1\\.0)")) and (.[3] | startswith("torn stretches: 1: 20.0-20.1 s (0.1 s)")) and (.[4] | startswith("torn swaps: 1: since 20.03 s, opened at 20.10 s; harm: 0"))' "  each told"
+reads "NOT WHOLE" "one that came back over 2 s after the opening" RIPPED=20-20.1 HOLES=20.1-22.2 RIPS=20.03:20.1
+reads "NOT WHOLE" "one that was torn before it says so" RIPPED=20-20.5 HOLES=20.5-20.9 RIPS=20.4:20.5
+reads "NOT WHOLE" "one left torn until it was opened again" RIPPED=20-22 HOLES=22-22.4 RIPS=20.03:22
+reads "NOT WHOLE" "one never opened again" RIPPED=20-20.5
+reads "NOT WHOLE" "nor with 1.4 ms of zeros in each block" RIPPED=20-20.5 RIP_MS=1.4
+says '(.marks.torn | length) == 1 and .marks.torn_swaps == []' "  told as torn"
+reads REPAIRED "opened again, such a one passes too" RIPPED=20-20.3 RIP_MS=1.4 HOLES=20.3-20.5 RIPS=20.03:20.3
+says '.missing.seconds >= 0.5 and .missing.seconds < 0.61' "  and all of it counts as missing"
+reads "NOT WHOLE" "one excuses no hole elsewhere" RIPPED=20-20.1 "HOLES=20.1-20.5 40-40.5" RIPS=20.03:20.1
+reads "NOT WHOLE" "one that never came back" RIPPED=59-59.1 HOLES=59.1-60 RIPS=59.03:59.1
+reads "NOT MEASURED" "two of them over 1 % in all" "RIPPED=20-20.1 30-30.1" "HOLES=20.1-20.5 30.1-30.5" "RIPS=20.03:20.1 30.03:30.1"
+says '(.repaired | length) == 2 and .marks.word == "BETTER"' "  and the word is not the verdict"
+reads "NOT WHOLE" "opened again as torn where the sound was good" HOLES=20.1-20.5 RIPS=20.03:20.1
+says '.marks.word == "HARM" and (.marks.harm | length) == 1 and (.call | any(startswith("HARM")))' "  is harm, and named so"
+reads "NOT WHOLE" "also when that lost nothing" RIPS=20.03:20.1
+says '.marks.word == "HARM" and .missing.seconds == 0' "  harm too"
+reads "NOT WHOLE" "harm beside a tear that was mended" RIPPED=20-20.1 "HOLES=20.1-20.5" "RIPS=20.03:20.1 40:40.1"
+says '.marks.word == "HARM"' "  is the word"
+reads REPAIRED "a death with crumbs in it is as it was" RIPPED=20-20.1 HOLES=20.1-20.5 SWAPS=20:27:20.4
+says '.marks.word == "NO ANSWER" and .marks.torn == []' "  and is no tear"
+reads "NOT WHOLE" "torn for 11 s" RIPPED=20-31
+says '.marks.word == "DOES NOT HELP" and .marks.longest_hole > 10.9 and .marks.longest_hole < 11.2' "  does not help"
+reads "NOT WHOLE" "torn for 1 s, and 6 s of zeros" RIPPED=20-21 HOLES=40-46
+says '.marks.word == "DOES NOT HELP" and .marks.missing_percent > 10' "  10 % does not help either"
+reads "NOT WHOLE" "torn for 1 s, and 3 s of zeros" RIPPED=20-21 HOLES=40-43
+says '.marks.word == "IN BETWEEN"' "  is in between"
+reads "NOT WHOLE" "torn for 0.5 s, and 11 s of zeros in a longer call" RIPPED=20-20.5 HOLES=40-51 SECS=160 TONE_ENDS=170 CLOSED=1160.2
+says '.marks.word == "IN BETWEEN" and .marks.missing_percent < 10' "  is in between too"
+reads WHOLE "a whole call"
+says '.marks.word == "NO ANSWER" and (.txt[0] | startswith("MARKS OF THE PROOF: NO ANSWER"))' "  gives no answer"
+reads "NOT MEASURED" "nor does one with no count of the tone" -- ': > tone.jsonl'
+says '.marks == null and (.txt[0] | startswith("MARKS OF THE PROOF: NO ANSWER"))' "  and says it"
+# The marks at their edges: <word> <longest hole> <percent> <longest torn stretch>
+marks() {
+  local got
+  got=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import candidate; a, b, c = map(float, sys.argv[2:]); print(candidate.marks([a], b, [(20, 20 + c)], [], [])["word"])' "$root/rig/live" "$2" "$3" "$4")
+  if [ "$got" = "$1" ]; then pass "a hole of $2 s, $3 % and $4 s torn: $1"; else fail "a hole of $2 s, $3 % and $4 s torn: $1 (said $got)"; fi
+}
+marks BETTER 10 3 1
+marks "IN BETWEEN" 10.1 3 1
+marks "IN BETWEEN" 10 3.1 1
+marks "IN BETWEEN" 10 9.9 10
+marks "DOES NOT HELP" 10 2 10.1
+marks "DOES NOT HELP" 10 10 1
+odd() { # <what it lacks> <sed>
+  rm -rf "$scratch/case"
+  (export RIPS=20.03:20.1; made_up "$scratch/case") && sed -i.b "$2" "$scratch/case/warnings.log"
+  if python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import lost; lost.swaps_of(sys.argv[2], 7100, 7160)' "$root/rig/live" "$scratch/case/warnings.log" 2> /dev/null; then fail "$1"; else pass "$1"; fi
+}
+odd "its line in other words is not read" 's/torn since/torn from/'
+odd "nor half of it" 's/, opening it again.*//'
 reads "NOT WHOLE" "a loss for good" HOLES=20-60
 reads "NOT WHOLE" "a loss for good that was opened again" HOLES=20-60 SWAPS=20:27:20.4
 reads "NOT WHOLE" "a loss in the last second" HOLES=59.5-60
@@ -200,6 +263,7 @@ open(sys.argv[2], "w").write(said)
 PY
   now=$(date +%s)
   runs 0 "the meeting that began then is found, and the other is not opened" $((now - 60)) $((now + 60))
+  if jq -e '.proof | length == 5 and (.[0] | startswith("MARKS OF THE PROOF: NO ANSWER"))' "$scratch/said.json" > /dev/null; then pass "  with the marks in words"; else fail "  with the marks in words"; fi
   if [ "$(jq -r .meeting "$scratch/said.json")" = this ]; then pass "  by its name"; else fail "  by its name"; fi
   runs 2 "none that began then" $((now - 600)) $((now - 500))
   runs 2 "two that began then" 0 $((now + 60))

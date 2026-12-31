@@ -369,7 +369,9 @@ def compare(them, me, started, tone_log, app_log, clock, app_clock, folder, log,
             "only_hyperme": [{"from": round(p, 2), "to": round(q, 2), "seconds": round(x, 3), "taps": len(taps),
                               "played": word(state(others["played"], ours, p, q))}
                              for p, q, x in (only_ours(a, b, list(taps.values())) if by != READER or inside["hyperme"]["lost_s"] > MOST_S else [])],
-            "opened_again": [{"break_ms": ms, "break_at": round(at, 2), "opened_at": round(to, 2)} for ms, at, to in swaps if a - 1 <= to <= b + 1],
+            # With 0 ms it was opened again because it was torn (lost.py).
+            "opened_again": [{**({"break_ms": ms, "break_at": round(at, 2)} if ms else {"torn_since": round(at, 2)}), "opened_at": round(to, 2)}
+                             for ms, at, to in swaps if a - 1 <= to <= b + 1],
             "microphone_warnings": sorted({g for g in glitches if a - 0.5 <= g <= b + 0.5}),
             "user_side_zeros_ms": round(sum(min(y, b) - max(x, a) for x, y in mine if y > a and x < b) * 1000, 1),
             "tone_not_made_ms": round(tone.missed(a, b) * 1000),

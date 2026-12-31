@@ -321,6 +321,7 @@ def judge(them, me, started, closed, tone_log, app_log, clock, app_clock, minute
     if last - first < minutes * 60:
         why.append(f"only {(last - first) / 60:.1f} minutes with the tone, not {minutes:g}")
     out = [(a, min(b, last)) for a, b in out if a > 0 and a < last]
+    silent = lost.stretches(RATE, samples, lost.ZEROS_S)
     seen = judged(samples, tone, first, last, out, found)
     found["other_sound"] = round(found["other_sound"], 1)
     if seen is None:
@@ -328,8 +329,24 @@ def judge(them, me, started, closed, tone_log, app_log, clock, app_clock, minute
         return found
     away, hidden, sure = seen
 
+    # What was opened again as torn, and what that excuses: all of it counts as missing, crumbs and all.
+    mended, harm, after = [], [], 0
+    torn_swaps = [s[1:] for s in swaps if s[0] == 0]
+    swaps = [s for s in swaps if s[0] > 0]
+    for since, opened in torn_swaps:
+        a, b, bad = lost.mended(silent, since, opened, after)
+        if not bad and b >= last - 1e-6:
+            bad = f"the call's sound never came back after {a:.2f} s"
+        if bad:
+            call.append(bad)
+            if bad.startswith("HARM"):
+                harm.append(round(opened, 2))
+        else:
+            mended.append((a, b))
+            after = b
+
     # Each loss: from, to, and what was cut out there besides, by the pitch before and after it.
-    losses = [[a, b, 0.0] for a, b in joined(out + away)]
+    losses = [[a, b, 0.0] for a, b in joined(out + away + mended)]
     for (t, was), (u, now) in zip(sure, sure[1:]):
         cut = now - was
         if cut > STEP_S:
@@ -339,9 +356,13 @@ def judge(them, me, started, closed, tone_log, app_log, clock, app_clock, minute
             else:
                 losses.append([t, t, cut])
     losses.sort()
-    repaired = 0.0
+    repaired, deaths = 0.0, found["repaired"]
     for a, b, cut in losses:
         size = b - a + cut
+        # The pieces that the tone is judged in are no finer than this.
+        if cut <= MOST_S and any(a >= x - lost.PIECE_S and b <= y + lost.PIECE_S for x, y in mended) and tone.missed(a, b) < (b - a) / 2:
+            repaired += size
+            continue
         swap = lost.beside(swaps, a, b) if size > MOST_S and b > a else None
         if size <= MOST_S:
             continue
@@ -350,7 +371,7 @@ def judge(them, me, started, closed, tone_log, app_log, clock, app_clock, minute
         elif b > a and b >= last - 1e-6:
             call.append(f"the call's sound never came back after {a:.2f} s")
         elif swap and b - a <= lost.BACK_S and cut <= MOST_S:
-            found["repaired"].append((round(a, 3), round(b, 3)))
+            deaths.append((round(a, 3), round(b, 3)))
             repaired += size
         elif swap:
             call.append(f"{size:.2f} s of the call are missing at {a:.2f} s, over {lost.BACK_S} s or cut out, though HyperMe opened its recording again")
@@ -361,6 +382,12 @@ def judge(them, me, started, closed, tone_log, app_log, clock, app_clock, minute
     for ms, at, _ in swaps:
         if first < at < last:
             call.append(f"HyperMe opened its recording again at {at:.2f} s, where its file lost nothing")
+
+    # The crumbs of a recording that died are no tear.
+    torn = lost.left_torn(silent, deaths, last)
+    for a, b in lost.left_torn(silent, deaths + mended, last):
+        call.append(f"the call's sound is torn {lost.said(a, b)}, and HyperMe left it so")
+    found["repaired"] = sorted(deaths + [(round(a, 3), round(b, 3)) for a, b in mended])
 
     # The call's file against the clock.
     if sure:
@@ -394,7 +421,39 @@ def judge(them, me, started, closed, tone_log, app_log, clock, app_clock, minute
     found["missing"] = {"seconds": round(total, 3), "of_it_repaired": round(repaired, 3), "percent": round(share * 100, 3)}
     if share > lost.MOST_SHARE:
         why.append("over 1 % of the call's time is missing in all")
+    found["marks"] = marks([b - a + cut for a, b, cut in losses], share * 100, torn, torn_swaps, harm)
     return found
+
+
+def marks(sizes, percent, torn, swaps, harm):
+    """The proof that opening a torn recording again helps, by the marks set before it ran. It says nothing of the verdict."""
+    longest = max(sizes, default=0)
+    if harm:
+        word = "HARM"
+    elif not torn:
+        word = "NO ANSWER"
+    elif percent >= 10 or any(b - a > 10 for a, b in torn):
+        word = "DOES NOT HELP"
+    elif longest <= 10 and percent <= 3:
+        word = "BETTER"
+    else:
+        word = "IN BETWEEN"
+    return {"word": word, "longest_hole": round(longest, 2), "missing_percent": round(percent, 2), "harm": harm,
+            "torn": [(round(a, 2), round(b, 2)) for a, b in torn], "torn_swaps": [(round(a, 2), round(b, 2)) for a, b in swaps]}
+
+
+def proof(found):
+    """The marks in words, one a line."""
+    m = found.get("marks")
+    if not m:
+        return ["MARKS OF THE PROOF: NO ANSWER: the call's sound was not read"]
+    torn = ", ".join(f"{a:.1f}-{b:.1f} s ({b - a:.1f} s)" for a, b in m["torn"])
+    swaps = ", ".join(f"since {a:.2f} s, opened at {b:.2f} s" for a, b in m["torn_swaps"])
+    return [f"MARKS OF THE PROOF: {m['word']} (this is not the verdict)",
+            f"longest hole: {m['longest_hole']:.2f} s", f"missing in all: {m['missing_percent']:.2f} %",
+            f"torn stretches: {len(m['torn'])}" + (f": {torn}" if torn else ""),
+            f"torn swaps: {len(m['torn_swaps'])}" + (f": {swaps}" if swaps else "") + f"; harm: {len(m['harm'])}"
+            + "".join(f", at {at:.2f} s" for at in m["harm"])]
 
 
 def told(found):
@@ -412,7 +471,7 @@ def main(meetings, begin, end, tone_log, app_log, minutes):
     files = [os.path.join(folder, name) for name in ("them.wav", "me.wav")]
     found = judge(*files, started, os.stat(files[0]).st_mtime, tone_log, app_log, *clocks, float(minutes))
     verdict, code = told(found)
-    print(json.dumps({"verdict": verdict, "meeting": os.path.basename(folder), **found}))
+    print(json.dumps({"verdict": verdict, "meeting": os.path.basename(folder), **found, "proof": proof(found)}))
     return code
 
 

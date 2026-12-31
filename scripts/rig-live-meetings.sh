@@ -780,6 +780,9 @@ meeting_of_the_sitting() {
     python3 -I "$root/rig/live/candidate.py" "$data_dir/meetings" "${began:-0}" "$((${began:-0} + 60))" "$live_dir/tone/tone.jsonl" \
       "$live_dir/logs/warnings.log" 20 > "$live_dir/candidate.json" 2>> "$live_dir/tools.txt"
     echo $? > "$live_dir/candidate-status.txt"
+    # The marks of the proof that opening a torn recording again helps. They change no verdict.
+    jq -er '.proof[]' "$live_dir/candidate.json" > "$live_dir/candidate.txt" 2>> "$live_dir/tools.txt" || echo "MARKS OF THE PROOF: NO ANSWER: the reader said none" > "$live_dir/candidate.txt"
+    while read -r one; do say "#   $one"; done < <(cut -c1-400 "$live_dir/candidate.txt")
     python3 -I "$root/rig/live/whose.py" "$data_dir/meetings" "$live_dir/candidate.json" "$live_dir/tone/tone.jsonl" \
       "$live_dir/logs/warnings.log" "$live_dir/held" "$live_dir/held.jsonl" "$voice" "$live_dir/whose.json" > "$live_dir/whose.txt" 2>> "$live_dir/tools.txt" \
       || say "#   sitting: who lost it was not measured"
