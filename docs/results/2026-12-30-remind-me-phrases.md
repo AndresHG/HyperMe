@@ -44,7 +44,7 @@ before, and always two after; its day was right in every round.
 **0.4 ships with this mark red, as a known limit, and the fix goes in 0.5** (owner, 30 December 2026: «Sí, en la 0.5»).
 
 The fix is in the app, not in what the model is told: when the model answers "remind me of the X" with a new to-do, the
-app looks for X on the list (`task_actions::known`). So the saved answers could be put through it, at b59ba82, with no
+app looks for X on the list (`task_actions::known`). So the saved answers could be put through it, at 71846f4, with no
 new request:
 
 | Saved answers | As the run scored them | Through the fix |
