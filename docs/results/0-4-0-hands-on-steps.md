@@ -13,3 +13,9 @@ recognizer.
 | N-3 | [#1630](https://github.com/AndresHG/HyperMe/issues/1630), AC-36: 20 minutes keep the call's sound | The Mac's own speakers playing a quiet tone that a program counts; "Who writes the notes" Off | "Start a meeting, press Keep going at 10 and at 20 minutes, and Stop at 21." | The call's file has the whole tone: nothing over 100 ms missing, or the recording opened again within 2 seconds with its line in HyperMe's log. The total missing is shown | not automated yet, #1630: hosted Macs lose sound by themselves, so no hosted run can answer for a user's Mac [not automated: #1630] | `crates/hyperme-platform/src/meeting_capture.rs` |
 | N-4 | #1630, AC-8: a real sleep | A meeting recording | "Put the Mac to sleep from the Apple menu, wake it after a minute, and dictate a sentence." | The meeting has ended by itself, what was recorded is kept, and nothing records again. Hyper is in its place, and the sentence is pasted | not automated yet, #1630: a hosted Mac refuses to sleep. A machine sees a real lock (`live::sleep_ends_a_meeting`), and the rule is a unit test (`meeting::tests::sleep_closes`) [not automated: #1630] | `crates/hyperme-core/src/meeting.rs` |
 | N-5 | #1630, AC-15: the budgets with a meeting open, and of 20 minutes of recording | A hosted Mac | "Start `meeting_budgets` by hand." | Key-down and the release of the key stay within their budgets with a meeting open; memory and processor time within theirs | MACHINE: a live check started by hand, never run [run: live::meeting_budgets] | — |
+
+## What was done
+
+**None of the five steps was done.** The owner used the candidate for one day: two real calls in Google Meet in
+Brave. In the first, "Transcribe?" did not come and **Start meeting** recorded the call; in the second it came.
+Nothing was measured in them. The owner accepted 0.4.0 without these steps; the words are in the candidate's record.
