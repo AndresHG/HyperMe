@@ -244,6 +244,7 @@ One minor version per phase; each version's list and gate are in
 | **0.5.1** | Meetings, easier to start and keep | ⚪ Planned |
 | **0.5.2** | The agent goes further: the web, any connector, tickets, mail attachments after asking, and hand-off to your own Claude Code or Codex | ⚪ Planned |
 | **0.6** | What uses the memory: answers from it, learning from mail and meetings, and preparing meetings | ⚪ Planned |
+| **0.6.1** | After a meeting, as one experience: tickets, sending the notes and what goes to the memory | ⚪ Planned |
 | **1.0** | All of the above, stable | ⚪ Planned |
 | **After 1.0** | Linux and Windows, local speech models, Microsoft 365, spoken answers, a wake word | ⚪ Ideas |
 

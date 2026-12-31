@@ -71,9 +71,10 @@ into an assistant that knows you, better every month (V-1).
   knowledge linked to the person or project at hand, never all of it (V-11). How far that goes
   depends on how the knowledge base is built, so it is decided in its definition.
 - **How to build it.** The owner does not know the best way yet: plain files, a graph, links
-  between entities. A research thread compares the options and proposes one, reviewed with the
-  owner, before the functional definition (V-10).
-- **When.** Its own version, **0.6, before 1.0** (owner, V-12). 0.4 (meetings) keeps what 0.6 will
+  between entities. A research thread compared the options and proposed one, reviewed with the
+  owner (V-10). Research, functional definition and spec are done (approved 23 December 2026,
+  [pull request #1228](https://github.com/AndresHG/HyperMe/pull/1228)).
+- **When.** Its own version, **0.6, before 1.0** (owner, V-12); its core in 0.5 (owner, 28 December 2026: "Sí, adelántala"). 0.4 (meetings) keeps what 0.6 will
   need.
 
 ### Where its knowledge comes from
@@ -104,13 +105,14 @@ The order of versions, with no dates (owner, 9 December 2026: no dates on versio
 | 0.5 | The core of the knowledge base first; Hyper's own agent for "do something" when no fixed command fits, off by default; the first-run guide; the pill's new animation and Hyper's moves (owner, 30 December 2026) | Hyper gets things done that have no ready command |
 | 0.5.1 | Meetings, easier to start and keep, with a local trail of what Meetings decides (owner, 31 December 2026) | A meeting is easy to start and to keep |
 | 0.5.2 | The agent's harness first, then web answers, tickets, any connector, attachments after asking, and handing a task, coding included, to the user's own Claude Code or Codex (owner, 31 December 2026) | Hyper does more, and passes real work on |
-| 0.6 | The personal knowledge base: facts, decisions, people, companies and projects, learned from meetings, Hyper, Chat, agent sessions and, with a card, work mail and calendar; used to answer, and to prepare meetings and work | Hyper knows your work, and prepares you with it |
+| 0.6 | The rest of the personal knowledge base: facts, decisions, people, companies and projects, learned from meetings, Hyper, Chat, agent sessions and, with a card, work mail and calendar; used to answer, and to prepare meetings and work | Hyper knows your work, and prepares you with it |
 | 0.6.1 | After a meeting, as one experience: tickets, sending the notes, what was said to Hyper during the call, and what goes to the knowledge base (owner, 31 December 2026) | The work that comes out of a meeting is ready |
 | 1.0 | 0.1 to 0.6, stable | |
 | After 1.0 | All wanted, order open (owner, V-13): full voice (Hyper speaks, keyless "Hyper"); Linux and Windows; a local mode with downloaded models and no keys; more work connectors, Microsoft 365 first | Hyper speaks; more computers and more services |
 
 Deep runs stay in 0.4, as decided on 2 December, for a reply draft only; full delegation, decided
-for 0.5 on 21 December, is in 0.5.2 (owner, 31 December 2026).
+for 0.5 on 21 December, moved out of 0.5 on 30 December and was
+numbered 0.5.2 on 31 December 2026.
 
 ## How the story is told
 
@@ -137,7 +139,7 @@ before. Proposed, not decided by him: open source stays among the first things s
 | V-10 | Storage and design | Markdown folder on the Mac in principle; research the best build (graph or not, links) and review it with the owner |
 | V-11 | First use | Asking it; better work and meeting prep with only the relevant knowledge, settled in the definition |
 | V-12 | When | 0.6, before 1.0. Amended: its core opens 0.5 (owner, 28 December 2026: "Sí, adelántala") |
-| V-13 | Deep runs, after 1.0 | Deep runs 0.4 and delegation 0.5 unchanged; after 1.0 all four directions wanted, order open. Amended: delegation is 0.5.2 (owner, 31 December 2026) |
+| V-13 | Deep runs, after 1.0 | Deep runs 0.4 and delegation 0.5 unchanged; after 1.0 all four directions wanted, order open. Amended: delegation moved out of 0.5 on 30 December and was numbered 0.5.2 on 31 December 2026 |
 | V-14 | The story | Open with the vision, then what works today; claims only when earned; the name in branding |
 
 ## Decisions of 24 December 2026
@@ -155,9 +157,10 @@ matter, so it is dropped.
 
 ## Next
 
-1. Research: the best way to build the knowledge base (files, graph, entity links, retrieving only
-   what is relevant), with a proposal reviewed with the owner.
-2. The knowledge base's functional definition (0.6), then its spec.
+1. Done: research on the best way to build the knowledge base (files, graph, entity links,
+   retrieving only what is relevant), with a proposal reviewed with the owner.
+2. Done: the knowledge base's functional definition and spec (approved 23 December 2026,
+   [pull request #1228](https://github.com/AndresHG/HyperMe/pull/1228)).
 3. A deep dive per version: 0.4, 0.5, 0.6.
 4. The landing page, told as above. The English line and the README's opening are approved
    ([PITCH.md](PITCH.md#one-line)).

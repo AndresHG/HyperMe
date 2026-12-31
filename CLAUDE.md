@@ -110,8 +110,8 @@ passed. When a gate passes, record the evidence in `docs/results/`.
 - 0.5 is agents (owner, 21 December 2026, by button), before 1.0, which now means 0.1 to 0.6 stable
   (owner, 22 December 2026): Hyper's own agent ("Hyper, do something" when no fixed command fits, on
   the small in-process loop above, no framework). Full delegation of a task, coding work included,
-  to the user's own Claude Code or Codex is in 0.5.2 (owner, 30 December 2026). Its gate is to be
-  specified. See `docs/RELEASES.md`.
+  to the user's own Claude Code or Codex moved out of 0.5 on 30 December and was numbered 0.5.2 on
+  31 December 2026 (owner). Its gate is to be specified. See `docs/RELEASES.md`.
 - Deep runs (owner, 2 December 2026; 0.4): a heavy task (a reply draft, a call summary, a Chat
   question) may be handed, when the user starts it, to the user's own Claude Code or Codex on their
   own login, in a project they chose. The material of that one task and the user's words may go to
@@ -143,7 +143,7 @@ passed. When a gate passes, record the evidence in `docs/results/`.
   every time and never records without a yes; tags are two-level contexts (Customers > Amazon),
   each a file in the memory folder; facts and to-dos link to meetings only through contexts. See
   `docs/ROADMAP.md`, "Notes, memory and contexts".
-- People, companies and the graph (owner, 29 November 2026; in 0.6 with memory since 22 December 2026): three kinds
+- People, companies and the graph (owner, 29 November 2026; in 0.6 with memory since 22 December 2026, its core in 0.5 since 28): three kinds
   of thing (person, organisation, context), each a file in the memory folder with a stable id;
   groups are labels, not folders (amends the line above); a spoken name links on a clear match
   and asks on a tie; no person or company is created or merged without a yes (facts about them may arrive by themselves, V-9); no Contacts access
@@ -153,8 +153,8 @@ passed. When a gate passes, record the evidence in `docs/results/`.
   Anthropic key, paid by their plan's monthly API credits on Max, Ultra and Team. Launching a Claude
   Code or Codex task by voice uses their own command line on the user's login, never an embedded
   interface; deep runs bring a read-only result back in 0.4 (below), and full delegation, coding
-  hand-offs included, is in 0.5.2 (owner, 30 December 2026). See
-  `docs/research/2026-11-27-paid-accounts-and-agent-sessions.md`.
+  hand-offs included, moved out of 0.5 on 30 December and was numbered 0.5.2 on 31 December 2026
+  (owner). See `docs/research/2026-11-27-paid-accounts-and-agent-sessions.md`.
 - HyperMe stays standalone (owner, 27 November 2026): it is the one that learns and grows
   (facts, notes, memory, contexts), and other tools may read that memory through its MCP server.
   It never indexes or searches the user's files or answers questions over them, and has no
