@@ -20,7 +20,7 @@ recognizer.
 | --- | --- |
 | N-1, N-2, N-4 | **Not done** |
 | N-3 | Done once, on 31 December 2026, on the owner's Mac with the installed candidate. **NOT WHOLE: not a pass**, by the line set before it |
-| N-5 | Started on a hosted Mac on this commit; its result is written here before this is merged |
+| N-5 | **RED**, [run once on a hosted Mac](https://github.com/AndresHG/HyperMe/actions/runs/53025168239) on 31 December 2026: one of its seven limits was missed |
 
 N-3, by the reader agreed before the recording, and by a stricter one that also looks for torn sound. Both say NOT WHOLE:
 
@@ -39,6 +39,20 @@ after the question is held apart, and deleted if nobody answers). For the same r
 
 The coordinator's reading, which does not change the result: no lost sound was seen in the time recorded, and the run is
 not repeated. Not checked by the reader: up to 0.15 s missing from the user's own side.
+
+N-5, with one meeting of 20 minutes in which 10 dictations were made:
+
+| Measured | Without a meeting | With one | Limit |
+| --- | --- | --- | --- |
+| Key-down to recording, median | 29.5 ms | 16.5 ms | 5 ms more |
+| Key release to text, median | 159.5 ms | 155.5 ms | 800 ms |
+| Memory at minute 20 | | 70,566 KiB | 409,600 KiB |
+| Memory, from minute 5 to 20 | | 960 KiB more | 10,240 KiB more |
+| **Memory 2 minutes after the meeting** | 59,238 KiB before it | **69,014 KiB: 9,776 more** | **5,120 KiB more** |
+| Processor | 0.30% of a core before it | 4.48% inside, 0.25% after | 15% inside |
+
+Most of that memory was there at minute 5, in all four of HyperMe's processes. The cause is not known. One meeting, with
+nothing to compare it with, does not say whether each meeting adds more.
 
 The owner also had two real calls in Google Meet in Brave with the candidate. In the first, "Transcribe?" did not come and
 **Start meeting** recorded the call; in the second it came. Nothing was measured in them.
