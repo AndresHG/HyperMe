@@ -17,6 +17,7 @@ use hyperme_core::sync;
 use hyperme_core::tasks::{
     DayRules, Finish, Group, LaterLine, NewTask, Source, TaskId, TaskStore, TaskUpdate, order_later,
 };
+use hyperme_core::waiting_mark::Group as MarkGroup;
 use hyperme_platform::task_store::SqliteTaskStore;
 use serde::Serialize;
 use time::{Date, Duration, PlainDateTime, UtcDateTime};
@@ -259,7 +260,7 @@ pub fn start(app: &tauri::AppHandle, presence: hyperme_platform::presence::MacPr
         crate::events::HomeBlockViewed::listen_any(&app.clone(), move |event| {
             match page_look(&event.payload.0) {
                 Some(PageLook::Opened) => today_seen(&app),
-                Some(PageLook::Redrawn) => today_shown(&app),
+                Some(PageLook::Redrawn) => today_shown(&app, PageLook::Redrawn),
                 None => {}
             }
         });
@@ -486,7 +487,7 @@ pub(crate) fn today_seen(app: &tauri::AppHandle) {
     {
         plan_nudges(app);
     }
-    today_shown(app);
+    today_shown(app, PageLook::Opened);
 }
 
 /// The user asked for Home's page that holds Today ([`Alerts::opens`]).
@@ -512,6 +513,13 @@ enum PageLook {
     Redrawn,
 }
 
+impl PageLook {
+    /// The part of the mark on Hyper that was looked at.
+    fn sees(&self) -> Option<MarkGroup> {
+        Some(MarkGroup::Today)
+    }
+}
+
 fn page_look(payload: &str) -> Option<PageLook> {
     match payload {
         "today" => Some(PageLook::Opened),
@@ -523,7 +531,7 @@ fn page_look(payload: &str) -> Option<PageLook> {
 /// Today is on screen, opened or redrawn: what is new there clears. An alert that is up stays: a
 /// Home left open behind another app is redrawn by every sync, and nobody looked (specs/1291-alerts,
 /// R-9).
-fn today_shown(app: &tauri::AppHandle) {
+fn today_shown(app: &tauri::AppHandle, look: PageLook) {
     {
         // A read of Today that began before this look no longer sets the dot (review of PR 538).
         let mut reads = lock_reads();
@@ -536,7 +544,9 @@ fn today_shown(app: &tauri::AppHandle) {
         }
     }
     // Missed cards clear even with daily tasks off (review of PR 535).
-    crate::waiting_mark::look(app, hyperme_core::waiting_mark::Group::Today);
+    if let Some(group) = look.sees() {
+        crate::waiting_mark::look(app, group);
+    }
 }
 
 /// Today's looks and reads in this run (review of PR 538; #1134): a read of Today sets Home's dot

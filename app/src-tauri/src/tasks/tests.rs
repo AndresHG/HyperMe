@@ -3385,6 +3385,15 @@ fn a_redraw_of_home_is_not_a_look_at_today() {
     assert!(page.contains("redrawn ? 'today-redrawn' : 'today'"));
 }
 
+/// Spec 1293 AC-28 (R-46), spec 391 R-31: Home redrawn by HyperMe shows nobody a card that waits, so the
+/// morning card held under the card of a call keeps its mark, without which it never rises. Going to
+/// the page is a look.
+#[test]
+fn a_redraw_of_home_keeps_the_card_nobody_saw() {
+    assert_eq!(PageLook::Redrawn.sees(), None);
+    assert_eq!(PageLook::Opened.sees(), Some(MarkGroup::Today));
+}
+
 /// Specs/1291-alerts AC-12: Home knows the undo that can never work by these words.
 #[test]
 fn home_knows_the_undo_that_can_never_work() {
