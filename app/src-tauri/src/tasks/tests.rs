@@ -3380,6 +3380,7 @@ fn today_ends_at_the_next_day_start_in_the_offset_then() {
 fn a_redraw_of_home_is_not_a_look_at_today() {
     assert_eq!(page_look("today"), Some(PageLook::Opened));
     assert_eq!(page_look("today-redrawn"), Some(PageLook::Redrawn));
+    assert_eq!(page_look("today-again"), Some(PageLook::Again));
     assert_eq!(page_look("brief"), None);
     let page = include_str!("../../../web/src/home/TodayPage.svelte");
     assert!(page.contains("redrawn ? 'today-redrawn' : 'today'"));
@@ -3392,6 +3393,7 @@ fn a_redraw_of_home_is_not_a_look_at_today() {
 fn a_redraw_of_home_keeps_the_card_nobody_saw() {
     assert_eq!(PageLook::Redrawn.sees(), None);
     assert_eq!(PageLook::Opened.sees(), Some(MarkGroup::Today));
+    assert_eq!(PageLook::Again.sees(), Some(MarkGroup::Today));
 }
 
 /// Specs/1291-alerts AC-12: Home knows the undo that can never work by these words.
