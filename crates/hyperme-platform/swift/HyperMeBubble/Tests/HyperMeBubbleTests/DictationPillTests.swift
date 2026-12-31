@@ -356,8 +356,8 @@ final class DictationPillTests: XCTestCase {
         XCTAssertEqual(look.bars[5].bounds.height, 3 + 17 * 0.756, accuracy: 0.001)
     }
 
-    /// #1435 AC-6: one loud level is at the middle bar at once and at the edge ten levels later, a
-    /// third of a second: half as fast as the 0.4's.
+    /// #1435 AC-6: one loud level is at the middle bar at once and at the edge ten levels later:
+    /// half as fast as the 0.4's.
     func testTheVoiceRunsOutwardsTwoLevelsABar() {
         let look = PillLayer()
         look.draw(size: held.size, handsFree: false)

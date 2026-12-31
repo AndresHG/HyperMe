@@ -27,8 +27,8 @@ enum PillLook {
     /// How far a bar goes to a higher level at once, and to a lower one: it falls softly (#1435).
     static let barRise: CGFloat = 0.9
     static let barFall: CGFloat = 0.16
-    /// How many levels, 30 a second, the voice takes from a bar to the next one outwards: it was one,
-    /// and too fast for the owner (31 December 2026).
+    /// How many levels, about 25 a second, the voice takes from a bar to the next one outwards: it was
+    /// one, and too fast for the owner (31 December 2026).
     static let barLag = 2
     /// The change with Hyper with Reduce motion: opacity only (R-9). Otherwise it is the visor's.
     static let fade = Tokens.Motion.fast
