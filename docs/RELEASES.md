@@ -100,6 +100,7 @@ valen", to this table). A new ask finds its group first, and its version from th
 | Hyper remembers | Tell it something and see, correct or forget what it knows about people, companies and projects, in a folder on your Mac | Partly built, off; its page is approved | 0.5, first |
 | Hyper uses what it knows | Answers from it, learns from mail and meetings, prepares a meeting | Partly designed | 0.6 |
 | Meetings, easier to start and keep | Start one from Hyper's panel (a tab of its own) or from the Meetings page; Join opens the meeting's page, ready to transcribe; give a meeting another name; one row to make the notes, with who writes them to choose; and when something fails, a trail on the Mac that says why, to read or to attach to a report | Asked for by the owner on 31 December 2026; being designed | 0.5.1 |
+| The panel, worth staying in | Home, Chat and Dictations look and work the same in Hyper's panel and in the main window | Asked for by the owner on 31 December 2026 (#1668); not designed | 0.6 or 0.6.1 |
 | After a meeting | Tickets, sending the notes, "Hyper, remember …" said in a call; notes by theme, with the next steps under who does them and names that link to people, companies and projects | Not designed; its design comes before any code | 0.6.1 |
 
 ## Triage: where a new ask goes
