@@ -112,9 +112,9 @@ agents ([RESEARCH.md](RESEARCH.md) section 2).
 | J-3 | think "this needs a ticket", "remind me", "tell X" | say it and confirm a preview | the task is captured in my tools in seconds | 3 |
 | J-4 | start or plan my day, or remember something mid-task | see what's next and what's pending, and add to it by voice | nothing slips | 4 |
 | J-5 | face my inbox | get it triaged and replies drafted | mail takes minutes, and nothing is sent without me | 4 |
-| J-6 | finish a meeting | get notes, action points and proposed tickets | the meeting becomes work, not a document | 5 |
-| J-7 | want code written or a bug looked at | say it and have the task handed to Claude Code | I start the work without switching apps; the agent does the coding, not HyperMe | 0.5 (owner, 21 December 2026) |
-| J-8 | use it every day | have it learn my words, names, people, projects and style | it gets better the more I use it | 2 (dictionary), 0.6 (knowledge base; owner, 22 December 2026) |
+| J-6 | finish a meeting | get notes, action points and proposed tickets | the meeting becomes work, not a document | 5; tickets out of 0.4 (owner, 26 December 2026), in 0.6.1 (owner, 30 December 2026) |
+| J-7 | want code written or a bug looked at | say it and have the task handed to Claude Code | I start the work without switching apps; the agent does the coding, not HyperMe | 0.5.2 (owner: out of 0.5 on 30 December, numbered 0.5.2 on 31 December 2026) |
+| J-8 | use it every day | have it learn my words, names, people, projects and style | it gets better the more I use it | 2 (dictionary), 0.5 (knowledge core; owner, 28 December 2026), 0.6 (the rest of the knowledge base; owner, 22 December 2026) |
 
 ## 6. Principles
 
@@ -218,15 +218,15 @@ commands (owner, Q-6). Meetings follow daily tasks and email, or run in parallel
 | --- | --- | --- | --- |
 | Live transcript on device (Apple's recognizer), grey to white cleanup | 5 | P0 | Owner, 26 November 2026 |
 | Two tracks: me (microphone) and them (system audio) | 5 | P0 | Visible indicator always on |
-| Notes, action points and proposed tickets with owner and quote | 5 | P0 | Tickets go through the preview |
+| Notes, action points and proposed tickets with owner and quote | 5; tickets 0.6.1 | P0 | Tickets go through the preview; they are out of 0.4 (owner, 26 December 2026), in 0.6.1 (owner, 30 December 2026) |
 | Diarization after the meeting | 5+ | P2 | FluidAudio (Apache-2.0) |
 | A "Transcribe?" card when a call is detected; nothing records without a yes | 5 | P0 | Owner, N-1. [ROADMAP](ROADMAP.md#notes-memory-and-contexts) |
 | One Meetings page, with or without a calendar event (attached by time overlap) | 5 | P0 | Owner, 27 November 2026 |
 
 ### 7.5 Memory and learning (J-8)
 
-Decided by the owner on 26 November 2026 (M-1 to M-3); version 0.6, before 1.0 (owner, 22 December 2026; after 1.0 from 27 November until then, [RELEASES.md](RELEASES.md)). **Amended 22 December 2026** ([VISION.md](VISION.md), V-6 to V-12): the personal knowledge base is version 0.6, before 1.0; learning is decided feature by feature; facts arrive without approval from meetings HyperMe transcribed (behind a switch), what the user tells Hyper, Chat and agent sessions; work mail and calendar go through an accept card; a new person or company, or a merge, still waits for a yes. The bullets below follow these decisions. How the learning works is still to be
-designed: a design proposal will compare how other assistants build memory, before a spec.
+Decided by the owner on 26 November 2026 (M-1 to M-3); version 0.6, before 1.0 (owner, 22 December 2026), its core in 0.5 (owner, 28 December 2026: "Sí, adelántala") (after 1.0 from 27 November until 22 December, [RELEASES.md](RELEASES.md)). **Amended 22 December 2026** ([VISION.md](VISION.md), V-6 to V-12): the personal knowledge base is version 0.6, before 1.0 (since 28 December 2026 its core is in 0.5); learning is decided feature by feature; facts arrive without approval from meetings HyperMe transcribed (behind a switch), what the user tells Hyper, Chat and agent sessions; work mail and calendar go through an accept card; a new person or company, or a merge, still waits for a yes. The bullets below follow these decisions. How the learning works was settled by the
+knowledge base's spec, approved on 23 December 2026 (Q-16).
 
 - **How it learns.** "Hyper, remember that …" saves at once. Hyper also notices things (a name
   corrected twice, a person mentioned often). Facts from meetings HyperMe transcribed, what the
@@ -250,17 +250,18 @@ designed: a design proposal will compare how other assistants build memory, befo
 | Feature | Phase | Priority | Notes |
 | --- | --- | --- | --- |
 | Dictionary learned from corrections, editable by hand | 2 | P0 | See 7.1 |
-| "Hyper, remember …", the approval list, the Markdown folder | 0.6 | P0 | Answers and actions use it for people and projects |
-| Contexts in two levels, as files in the memory folder; matched by name and alias | 0.6 | P0 | Owner, N-3 and N-4 |
+| "Hyper, remember …", the Knowledge page (Undo, Wrong, Forget), the Markdown folder of people, companies and projects | 0.5 | P0 | The core (owner, 28 December 2026) |
+| The approval list for facts from mail and calendar; answers and actions that use what is known about people and projects | 0.6 | P0 | V-8, V-9 |
+| Contexts in two levels, as files in the memory folder; matched by name and alias | 0.5 | P0 | Owner, N-3 and N-4 |
 | Contexts on tasks and a filter by context | 0.6 | P1 | Owner, N-4 |
-| Facts from use (meetings, what you tell Hyper, Chat, agent sessions; work mail and calendar through a card) | 0.6 | P0 | Without approval except mail, calendar, new people and companies, and merges (V-8, V-9) |
+| Facts from use: what you tell Hyper and questions in Chat in 0.5; meetings, agent sessions, and work mail and calendar through a card in 0.6 | 0.5, 0.6 | P0 | Without approval except mail, calendar, new people and companies, and merges (V-8, V-9) |
 | Graph view of the knowledge base | Later | P2 | Or open the folder in Obsidian |
 
 ### 7.6 Later
 
 A free local mode with speech and cleanup models you download in the app, so no key is
 needed (owner, Q-5); handing a task to Claude Code by voice ("Hyper, create this and send it to
-Claude Code"), a trigger and nothing more at first (since 21 December 2026 this is full delegation in 0.5, no longer Later: see [RELEASES.md](RELEASES.md)), through MCP or the agent's own interface (owner, Q-6). Not urgent: it waits until the first-wave commands (tasks, reminders, email drafts) are working; then it is one action that starts Claude Code (cloud or this Mac) or Codex through their own command line on the user's own login, behind the preview card, then shows an Open link; no embedded interface (owner, 27 November 2026, [research](research/2026-11-27-paid-accounts-and-agent-sessions.md)). Deep runs, which bring a read-only result back from the user's own agent into a HyperMe card, moved to 0.4 (owner, 2 December 2026, DD-7, [research](research/2026-12-02-deep-drafts.md)). Linux and Windows; a wake word; spoken answers (text-to-speech), not for now, maybe in the future
+Claude Code"), a trigger and nothing more at first (since 21 December 2026 this is full delegation, no longer Later, and it moved out of 0.5 on 30 December and was numbered 0.5.2 on 31 December 2026: see [RELEASES.md](RELEASES.md)), through MCP or the agent's own interface (owner, Q-6). Not urgent: it waits until the first-wave commands (tasks, reminders, email drafts) are working; then it is one action that starts Claude Code (cloud or this Mac) or Codex through their own command line on the user's own login, behind the preview card, then shows an Open link; no embedded interface (owner, 27 November 2026, [research](research/2026-11-27-paid-accounts-and-agent-sessions.md)). Deep runs, which bring a read-only result back from the user's own agent into a HyperMe card, moved to 0.4 (owner, 2 December 2026, DD-7, [research](research/2026-12-02-deep-drafts.md)). Linux and Windows; a wake word; spoken answers (text-to-speech), not for now, maybe in the future
 (owner, Q-14). Jira is not on the roadmap; it may come later, and an MCP server the user
 adds already works (owner, 26 November 2026).
 
@@ -310,7 +311,7 @@ adds already works (owner, 26 November 2026).
 | 2 | Fewer edits than Wispr Flow on the owner's samples; first public release |
 | 3 | Commands used every day for two weeks |
 | 4 | A week of daily planning and mail drafts relied on |
-| 5 | Over 5 real meetings, the owner accepts at least 8 of every 10 of his own proposed items with at most a small edit, and none is invented ([spec 1293](../specs/1293-meetings/spec.md), section 11); recorded after 0.4 ships. Proposed tickets move to the after-a-meeting work of 0.6.1 |
+| 5 | Over 5 real meetings, the owner accepts at least 8 of every 10 of his own proposed items with at most a small edit, and none is invented ([spec 1293](../specs/1293-meetings/spec.md), section 11); recorded after shipping (owner, 30 December 2026). Tickets left 0.4 (owner, 26 December 2026); proposed tickets move to the after-a-meeting work of 0.6.1 |
 
 ### Budgets
 
@@ -348,7 +349,7 @@ Asked in the interview of 26 November 2026. Recommendations first.
 | Q-3 | One key or two | One key; "Hyper, …" routes to commands; optional command key | Decided 26 November 2026: one key, "Hyper" prefix. 27 November 2026: the name must come in the first words; no intent detection without it ([research](research/2026-11-27-voice-commands.md)) |
 | Q-4 | First outside user | Developers who dictate into coding agents and chat | Decided 26 November 2026: people in tech companies, developers first, product owners and data people too. Amended 22 December 2026 (V-2): no group first |
 | Q-5 | Keys model for outside users | Bring your own keys only in version 1 | Decided 26 November 2026: own keys with a recommended setup and cost estimate; other providers in Advanced; a local mode in a later version |
-| Q-6 | Email (phase 4) before meetings (phase 5) | Keep email first | Decided 26 November 2026: daily tasks and email first, meetings next or in parallel; coding agents move to later, as a hand-off only. Amended 2 December 2026 (DD-7): deep runs, read-only results from the user's own agent, come in 0.4; coding hand-offs stay in Later. Amended 21 December 2026: full delegation of a task to Claude Code or Codex, coding included, moves to 0.5 with Hyper's own agent |
+| Q-6 | Email (phase 4) before meetings (phase 5) | Keep email first | Decided 26 November 2026: daily tasks and email first, meetings next or in parallel; coding agents move to later, as a hand-off only. Amended 2 December 2026 (DD-7): deep runs, read-only results from the user's own agent, come in 0.4; coding hand-offs stay in Later. Amended 21 December 2026: full delegation of a task to Claude Code or Codex, coding included, moves to 0.5 with Hyper's own agent. Amended 30 and 31 December 2026: that delegation moved out of 0.5 on 30 December and was numbered 0.5.2 on 31 December |
 | Q-7 | Mail and calendar provider | Google first | Decided 26 November 2026: Google first, Microsoft 365 later |
 | Q-8 | Ticket creation: wait for Enter or fire at once | Wait for Enter, per-tool relaxing later | Decided 26 November 2026: wait for Enter |
 | Q-9 | Adoption measure | Downloads, stars, 10 outside weekly users in three months | Decided 26 November 2026: as recommended |
@@ -358,7 +359,7 @@ Asked in the interview of 26 November 2026. Recommendations first.
 | M-1 to M-3 | Memory: how it learns, where it lives, when | | Decided 26 November 2026: see 7.5 |
 | D-1 to D-3 | Daily tasks: whose list, how the day arrives, when | | Decided 26 November 2026: see 7.3 |
 | Q-15 | Quick notes ("Hyper, note that …"): a note in the memory folder, an item on the task list, or both | Into the task list when it has an action, into the memory folder otherwise | Open; decide with the phase 3 spec |
-| Q-16 | How self-learning memory works | A design proposal comparing how other assistants build memory | Storage and linking researched 27 November 2026 ([research](research/2026-11-27-notes-memory-tags.md)): files plus a SQLite index, deterministic linking, new things through the approval list. How Hyper notices facts is still open, before the memory spec |
+| Q-16 | How self-learning memory works | A design proposal comparing how other assistants build memory | Decided 23 December 2026: the owner approved the knowledge base's spec (`specs/12-knowledge-base/spec.md`, in [pull request #1228](https://github.com/AndresHG/HyperMe/pull/1228)). Storage and linking researched 27 November 2026 ([research](research/2026-11-27-notes-memory-tags.md)): files plus a SQLite index, deterministic linking |
 | N-1 | What HyperMe does when it notices a call | Ask every time | Decided 27 November 2026: ask every time, never record without a yes |
 | N-2 | Link facts and to-dos to a meeting | Through contexts only | Decided 27 November 2026: contexts only; a direct link stays in Later |
 | N-3 | Shape of tags | Two levels, each context a memory file | Decided 27 November 2026: as recommended. Amended 29 November 2026 (E-2): groups are labels, not folders, so one person can be in two |
