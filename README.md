@@ -12,7 +12,7 @@ Open source, light, and on your own keys. For Mac.
 [![CI](https://github.com/AndresHG/hyperme/actions/workflows/ci.yml/badge.svg)](https://github.com/AndresHG/hyperme/actions/workflows/ci.yml)
 [![Licence: MIT OR Apache-2.0](https://img.shields.io/badge/licence-MIT%20OR%20Apache--2.0-7C5CFF)](#licence)
 [![Platform: macOS](https://img.shields.io/badge/platform-macOS-111113?logo=apple&logoColor=white)](#install)
-[![Release: 0.3.5](https://img.shields.io/badge/release-0.3.5-F59E0B)](https://github.com/AndresHG/hyperme/releases/tag/v0.3.5)
+[![Release: 0.4.0](https://img.shields.io/badge/release-0.4.0-F59E0B)](https://github.com/AndresHG/hyperme/releases/tag/v0.4.0)
 [![Built with Rust and Tauri 2](https://img.shields.io/badge/built%20with-Rust%20%2B%20Tauri%202-B7410E?logo=rust&logoColor=white)](docs/SPEC.md)
 
 [Install](#install) · [What it does](#what-it-does) · [Not yet](#not-there-yet) ·
@@ -35,7 +35,7 @@ your cursor in any app, in English or Spanish. Start with "Hyper" and it acts:
 In the morning it shows you your day and the mail that waits for your answer. Nothing is created
 outside the app until you press Enter, and mail is only ever a draft.
 
-From 0.4, when a call ends, HyperMe can also leave you its text and, if you ask, notes and to-dos. It
+Since 0.4, when a call ends, HyperMe can also leave you its text and, if you ask, notes and to-dos. It
 records only if you said yes to "Transcribe?".
 
 **What comes next:** the core of a memory, and then an agent for what has no ready command (0.5); later,
@@ -43,11 +43,9 @@ a memory that answers from what it knows and learns from your mail and meetings 
 in a release yet.
 
 > [!IMPORTANT]
-> **Early software.** This page describes HyperMe 0.4, which is not released yet. Until it is, the
-> download is 0.3.5, and [its own page](https://github.com/AndresHG/hyperme/blob/v0.3.5/README.md)
-> says what that one does and what it sends. HyperMe runs on Macs with Apple silicon only, and the
-> build is not notarised by Apple (see [Install](#install)). Expect rough edges, and please
-> [open an issue](https://github.com/AndresHG/hyperme/issues) when you find one.
+> **Early software.** This page describes HyperMe 0.4.0, the latest release. HyperMe runs on Macs with
+> Apple silicon only, and the build is not notarised by Apple (see [Install](#install)). Expect rough
+> edges, and please [open an issue](https://github.com/AndresHG/hyperme/issues) when you find one.
 
 ## What it does
 
@@ -183,7 +181,7 @@ You need:
 - For Google mail and calendar only: **your own Google Cloud client**. See
   [below](#google-mail-and-calendar).
 
-1. Download the `.dmg` (for example `HyperMe_0.3.5_aarch64.dmg`) from the
+1. Download the `.dmg` (for example `HyperMe_0.4.0_aarch64.dmg`) from the
    [latest release](https://github.com/AndresHG/hyperme/releases/latest) and drag HyperMe to
    Applications.
 2. The build is not notarised by Apple, so macOS blocks its first open. Open it once from

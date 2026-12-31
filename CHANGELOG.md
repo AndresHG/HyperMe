@@ -6,7 +6,7 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
-## [0.4.0] - not yet released
+## [0.4.0] - 2026-12-31
 
 HyperMe can turn a call into text and notes, with your yes, and the sound never leaves your Mac. It
 also reminds you by voice, and can hand a reply's draft to your own Claude Code.
@@ -132,6 +132,13 @@ also reminds you by voice, and can hand a reply's draft to your own Claude Code.
 
 ### Known limits
 
+- In a call, "Transcribe?" may not come by itself, and HyperMe does not say so. If the card isn't there,
+  press **Start meeting** in the menu (#1293).
+- If you press **Start meeting** and HyperMe sees no call, it asks "Still in the meeting?" every 10
+  minutes. With no answer in 30 seconds it stops, and what was said after the question is deleted.
+- After a meeting, HyperMe keeps up to about 10 MB more memory than before it, until you restart it. In
+  our test, three meetings in a row added less than 1 MB after the first one. We are looking for the
+  cause (#1677).
 - "Remind me of the budget in half an hour" can add a second to-do when you already have that one,
   instead of putting the reminder on it. The reminder is on the
   new one, so keep that one (#1291).
