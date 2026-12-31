@@ -26,7 +26,10 @@ enum PillLook {
     static let digits: CGFloat = 13
     /// How far a bar goes to a higher level at once, and to a lower one: it falls softly (#1435).
     static let barRise: CGFloat = 0.9
-    static let barFall: CGFloat = 0.3
+    static let barFall: CGFloat = 0.16
+    /// How many levels, 30 a second, the voice takes from a bar to the next one outwards: it was one,
+    /// and too fast for the owner (31 December 2026).
+    static let barLag = 2
     /// The change with Hyper with Reduce motion: opacity only (R-9). Otherwise it is the visor's.
     static let fade = Tokens.Motion.fast
     static let fadeKey = "pillFade"
@@ -87,9 +90,9 @@ final class PillLayer: CALayer {
     private var began: CGFloat = 0
     /// Going back to Hyper as the visor: his eyes show even from the digits.
     private var eyesBack = false
-    /// The last levels, the newest first: each bar takes the level one after its neighbour nearer
-    /// the middle, so the voice runs outwards with no timer.
-    private var levels = [CGFloat](repeating: 0, count: PillLook.mostBars / 2 + 1)
+    /// The last levels, the newest first: each bar takes the level `barLag` after its neighbour
+    /// nearer the middle, so the voice runs outwards with no timer.
+    private var levels = [CGFloat](repeating: 0, count: PillLook.mostBars / 2 * PillLook.barLag + 1)
     /// The capsule as drawn now (a closure so tests can hold a change half way).
     lazy var capsuleShown: () -> CALayer? = { [unowned self] in capsule.presentation() }
     private static let visorKey = "visor"
@@ -372,7 +375,7 @@ final class PillLayer: CALayer {
             let out = Self.out(i)
             // The web pill's shape: the middle bars reach higher.
             let shape = 0.55 + 0.45 * cos(out / (middle + 1) * .pi / 2)
-            let height = low + (high - low) * levels[Int(abs(out))] * shape
+            let height = low + (high - low) * levels[Int(abs(out)) * PillLook.barLag] * shape
             // A tenth of a point is a tenth of a pixel at each end: nobody sees it.
             guard abs(height - bar.bounds.height) >= 0.1 else { continue }
             bar.bounds.size.height = height

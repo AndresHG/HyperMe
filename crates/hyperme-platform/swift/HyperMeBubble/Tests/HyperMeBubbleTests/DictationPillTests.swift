@@ -353,9 +353,21 @@ final class DictationPillTests: XCTestCase {
         look.setLevel(1)
         XCTAssertEqual(look.bars[5].bounds.height, 3 + 17 * 0.9, accuracy: 0.001)
         look.setLevel(0)
-        XCTAssertEqual(look.bars[5].bounds.height, 3 + 17 * 0.63, accuracy: 0.001)
-        XCTAssertGreaterThan(look.bars[4].bounds.height, look.bars[5].bounds.height, "the last level runs outwards")
-        XCTAssertEqual(look.bars[4].bounds.height, look.bars[6].bounds.height)
+        XCTAssertEqual(look.bars[5].bounds.height, 3 + 17 * 0.756, accuracy: 0.001)
+    }
+
+    /// #1435 AC-6: one loud level is at the middle bar at once and at the edge ten levels later, a
+    /// third of a second: half as fast as the 0.4's.
+    func testTheVoiceRunsOutwardsTwoLevelsABar() {
+        let look = PillLayer()
+        look.draw(size: held.size, handsFree: false)
+        var arrived: [Int: Int] = [:]
+        for n in 0...10 {
+            look.setLevel(n == 0 ? 1 : 0)
+            for out in 0...5 where arrived[out] == nil && look.bars[5 + out].bounds.height > 3 { arrived[out] = n }
+            for out in 1...5 { XCTAssertEqual(look.bars[5 - out].bounds.height, look.bars[5 + out].bounds.height) }
+        }
+        XCTAssertEqual(arrived, [0: 0, 1: 2, 2: 4, 3: 6, 4: 8, 5: 10])
     }
 
     /// #1435 AC-7: from the last seconds, the eyes' two bars come back in the digits' place.

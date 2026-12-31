@@ -27,10 +27,13 @@ final class DictationPillRenderTests: XCTestCase {
         Case(name: "countdown-hands-free-beside", width: 96, handsFree: true, left: 10),
     ]
 
+    /// A voice long enough to have reached the outer bars.
+    private static let voice: [CGFloat] = [0.3, 0.5, 0.8, 0.6, 0.9, 0.7].flatMap { [$0, $0] }
+
     private func render(_ c: Case, on backdrop: Backdrop) throws -> CGImage {
         let pill = PillLayer()
         pill.draw(size: CGSize(width: c.width, height: 32), handsFree: c.handsFree)
-        [0.3, 0.5, 0.8, 0.6, 0.9, 0.7].forEach(pill.setLevel)
+        Self.voice.forEach(pill.setLevel)
         pill.setCountdown(c.left)
         pill.setHovered(c.hovered)
         pill.opacity = 1
@@ -88,7 +91,7 @@ final class DictationPillRenderTests: XCTestCase {
                 let name = "pill-visor-free-\(Int(open * 100))-\(backdrop.rawValue).png"
                 let pill = PillLayer()
                 pill.draw(size: CGSize(width: 140, height: 32), handsFree: true)
-                [0.3, 0.5, 0.8, 0.6, 0.9, 0.7].forEach(pill.setLevel)
+                Self.voice.forEach(pill.setLevel)
                 for move in pill.freeMoves(before: 120, slide: 10) { put(move, at: open) }
                 pill.opacity = 1
                 layerTree(pill).forEach { $0.contentsScale = OffscreenRender.scale }
@@ -117,7 +120,7 @@ final class DictationPillRenderTests: XCTestCase {
         hyper.opacity = Float(hyperShows(open))
         let pill = PillLayer()
         pill.draw(size: CGSize(width: 120, height: 32), handsFree: false)
-        [0.3, 0.5, 0.8, 0.6, 0.9, 0.7].forEach(pill.setLevel)
+        Self.voice.forEach(pill.setLevel)
         var spot = VisorSpot(pose)
         spot.centre.x += 12
         spot.centre.y -= 32
