@@ -240,6 +240,11 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   cancel the one under way.
   The check reads the workflows with a YAML parser (Ruby's, then jq): two reviews found ordinary
   layouts that a reader made of patterns let through.
+- CI installs one fixed Rust version (#1336), pinned in each workflow as
+  `dtolnay/rust-toolchain@<version>` and held to `rust=` in `scripts/ci-wiring.sh`, which fails on
+  any other, `stable` included. It is not a `rust-toolchain.toml`: that would also change, and
+  download, the Rust of everyone who builds here, so a build on a Mac still uses its own. Who raises
+  it and when: [CONTRIBUTING.md](../../CONTRIBUTING.md), "Pull requests".
 - 0.3.0 was published on 9 December 2026 from 1ad7d11, after the owner's re-check of that build
   passed. What was left of the milestone moved to 0.3.1, among it the quarantine's gaps
   (#731 to #734).

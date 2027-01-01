@@ -134,6 +134,9 @@ release never contains them, and CI checks that (spec 182, R-17). Warnings and e
 - Fill in the template, including `## Lessons` ("None" is a valid answer).
 - Keep it in draft while you are still pushing. A draft runs the Linux checks and no Mac job, so
   its `CI gate` stays red; mark it ready for review to run the full set.
+- CI runs on one fixed Rust version. The maintainer (or the coordinator session, for them) raises
+  it by hand in a pull request of its own, after each new stable release (every six weeks) and at
+  once for a security fix in the toolchain: `rust=` in `scripts/ci-wiring.sh` and every workflow it names.
 - Small commits with clear messages. A commit that adds a crate says why it is needed.
 - Anything you defer gets its own issue, linked from `## Not done`.
 
