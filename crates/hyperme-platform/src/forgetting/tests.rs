@@ -631,6 +631,26 @@ fn what_waits_is_said_as_the_card_said_it() {
     assert!(!left.has.iter().any(|stay| stay.place == "Bea Lin"));
 }
 
+/// R-18, R-127: a page that had the words and cannot be read any more is said with what the card said of it,
+/// and another that has lost them is not said for it.
+#[test]
+fn a_page_that_cannot_be_read_keeps_what_the_card_said_of_it() {
+    let home = hard();
+    let plan = look(&mut home.folder(), &mut home.waits(), "twopages00", NOW).unwrap();
+    let of = |stays: &[Stay], place: &str| {
+        let stays = stays.iter().filter(|stay| stay.place == place);
+        stays.cloned().collect::<Vec<_>>()
+    };
+    let bea = of(&plan.stays, "Bea Lin");
+    assert!(!bea.is_empty() && !of(&plan.stays, "Broken").is_empty());
+    home.write(BEA, b"\xff\xfe");
+    home.write(BROKEN, page("broken", "Broken", "Nothing of it.\n"));
+    let left = left_by(&home.folder(), &plan);
+    assert_eq!(of(&left.has, "Bea Lin"), bea);
+    assert!(of(&left.has, "Broken").is_empty());
+    assert!(!left.may.contains(&"Bea Lin".to_owned()));
+}
+
 /// R-18, R-127: a page that left the folder since is said only if the fact or its words were on it.
 #[test]
 fn a_page_that_left_is_said_if_the_fact_was_on_it() {

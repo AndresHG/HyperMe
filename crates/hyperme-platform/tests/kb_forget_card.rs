@@ -945,6 +945,32 @@ async fn words_that_come_during_the_yes() {
     }
 }
 
+/// R-127: two pages that cannot be read by the time of the erasing. The card said that one had a copy of the
+/// fact, so it still has it. Nobody knows of the other, so it only may.
+#[tokio::test]
+async fn a_page_that_had_a_copy_and_one_that_nobody_read() {
+    let desk = desk();
+    let mut held = Held::default();
+    let (fact, _) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+    let ana = std::fs::read_to_string(desk.path(ANA)).unwrap();
+    let line = ana.lines().find(|line| line.contains(FACT)).unwrap();
+    desk.add(ACME, &format!("\n### From other pages\n\n{line}\n"));
+    let card = card::open(&desk, &mut held, &fact).unwrap();
+    part(&card.goes, "On the page of Acme");
+    *desk.meanwhile.lock().unwrap() = Some(|desk| {
+        for path in [ACME, "people/New.md"] {
+            std::fs::write(desk.path(path), b"\xff\xfe").unwrap();
+        }
+    });
+    let end = card::yes(&desk, &mut held, card.number, &[]).unwrap();
+    let End::NotAll { pages, may, .. } = end else {
+        panic!("{end:?}");
+    };
+    // Its own page is the last that loses it, so that it can be asked for again.
+    assert_eq!(whats(&pages), ["The page of Ana Ruiz", "The page of Acme"]);
+    assert_eq!(whats(&may), ["The page of New"]);
+}
+
 /// AC-8, R-18: a page with the words, the user's own or a copy of the fact, that leaves the folder after the
 /// last look is said too: it may come back with them.
 #[tokio::test]
