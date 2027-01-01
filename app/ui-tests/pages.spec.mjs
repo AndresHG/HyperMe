@@ -5777,7 +5777,7 @@ test('pill-chat-answer-keys', async ({ page }) => {
   await expect(page.locator('#card kbd')).toHaveCount(0);
   await expect(page.locator('#card')).toContainText('Click to confirm');
 
-  // A failed answer keeps the line on its keys too, and the longest one fits beside its three buttons.
+  // A failed answer keeps the line on its keys too; the longest one lies over none of its buttons.
   await emitKeys('unavailable');
   await show({ text: '', failed: 'Took too long' });
   await expect(page.locator('#card .keys .hint')).toHaveText('Keys need Accessibility · click');
