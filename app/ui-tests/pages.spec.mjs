@@ -5252,7 +5252,7 @@ test('knowledge-gone', async ({ page }) => {
 
   // A search looks only among them.
   const search = page.getByRole('searchbox', { name: 'Search knowledge' });
-  await search.fill('l');
+  await search.fill('acme');
   await expect(page.locator('.press[data-key]')).toHaveCount(2);
   await search.fill('');
   await expect(page.locator('.press[data-key]')).toHaveCount(3);
