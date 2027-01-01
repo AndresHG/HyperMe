@@ -5254,12 +5254,17 @@ test('knowledge-forget', async ({ page }) => {
   await page.locator('#knowledge-fact').getByRole('button', { name: 'Forget…' }).click();
   await set({ says: forgetCard(4, { again: true }) });
   await sheet.getByRole('checkbox').first().check();
+  // The clock held, so Forget's second off passes only when the test says.
+  await page.clock.pauseAt(new Date('2026-11-27T09:30:30+01:00'));
   await press('Forget').dblclick();
   await expect(sheet.getByRole('alert')).toHaveText('Something changed. Look again');
   await expect(sheet.getByRole('checkbox', { checked: true })).toHaveCount(0);
+  await page.clock.runFor(999);
   await expect(press('Forget')).toBeDisabled();
   expect(await yeses()).toEqual([[3, [0]]]);
+  await page.clock.runFor(1);
   await expect(press('Forget')).toBeEnabled();
+  await page.clock.resume();
 
   // AC-94: while it works, neither Esc nor a click outside closes it.
   await set({ wait: true, says: { says: 'still', parts: [{ what: '1 to-do', day: '2026-11-27', words: [] }], short: false } });
