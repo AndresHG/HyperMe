@@ -56,7 +56,7 @@
   {#if card?.kind === 'answer'}
     <h1 class="question">{card.title}</h1>
     <!-- Spec 391, R-29: Open in Chat on every answer, whatever its length, failed or not; it
-         opens this answer's thread. On the agent's card its key gives way to a note, which is read whole. -->
+         opens this answer's thread. Its key gives way to a note, which is read whole. -->
     {#if card.failed}
       <div class="answer failed">{card.failed}</div>
       <div class="more-row">

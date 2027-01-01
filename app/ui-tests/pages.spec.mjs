@@ -5733,7 +5733,7 @@ test('pill-answer-card', async ({ page }) => {
   expect(await page.evaluate(() => window.__mockCalls)).toContain('answer_retry');
 });
 
-// Spec 391 R-29 and spec 922 R-33: Chat's own card names its keys while it holds them, from the
+// Spec 391 R-29 and spec 922 R-13a: Chat's own card names its keys while it holds them, from the
 // first piece of the answer to the whole one, though Copy and Paste wait for the end. A note takes
 // the place of ⌘O, and a card of another kind names no key until its own keys are told.
 test('pill-chat-answer-keys', async ({ page }) => {
@@ -5777,6 +5777,13 @@ test('pill-chat-answer-keys', async ({ page }) => {
   await expect(page.locator('#card kbd')).toHaveCount(0);
   await expect(page.locator('#card')).toContainText('Click to confirm');
 
+  // A failed answer keeps the line on its keys too, and the longest one fits beside its three buttons.
+  await emitKeys('unavailable');
+  await show({ text: '', failed: 'Took too long' });
+  await expect(page.locator('#card .keys .hint')).toHaveText('Keys need Accessibility · click');
+  expect(await layoutProblems(page)).toEqual([]);
+
+  await show({ text: whole, done: true });
   await emitKeys('held');
   await expect(page.locator('#card kbd')).not.toHaveCount(0);
   await page.evaluate((c) => window.__mockEmit('card', c), { kind: 'alert', title: 'Weekly planning in 2 min', detail: '10:30–11:00', action: 'Join', link: null, copy: null });
