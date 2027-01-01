@@ -1819,8 +1819,8 @@ else
   pass "1496 AC-1: a half that does not exist lists no test"
 fi
 # A test with no start of its own runs in the start before it, so it goes where that start goes.
-got=$(halves_of "home_opens_once first_loose the_first_dictation_pastes_while_the_app_is_busy second_loose panel_holds_cards third_loose deep_draft_off_shows_nothing fourth_loose" 'first_loose | second_loose | third_loose | fourth_loose) echo "" ;;' | command paste -sd '|' -)
-if [ "$got" = "home_opens_once first_loose|the_first_dictation_pastes_while_the_app_is_busy second_loose|panel_holds_cards third_loose|deep_draft_off_shows_nothing fourth_loose" ]; then
+got=$(halves_of "home_opens_once first_loose meeting_needs_a_yes second_loose panel_holds_cards third_loose deep_draft_off_shows_nothing fourth_loose" 'first_loose | second_loose | third_loose | fourth_loose) echo "" ;;' | command paste -sd '|' -)
+if [ "$got" = "home_opens_once first_loose|meeting_needs_a_yes second_loose|panel_holds_cards third_loose|deep_draft_off_shows_nothing fourth_loose" ]; then
   pass "1496 AC-2: a test with no start of its own stays with the start before it"
 else
   fail "1496 AC-2: a test with no start of its own stays with the start before it (got: $got)"
