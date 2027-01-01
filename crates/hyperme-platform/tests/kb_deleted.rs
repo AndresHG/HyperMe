@@ -1520,13 +1520,14 @@ async fn one_refused_does_not_stop_the_others() {
     let mac = knows_two().await;
     keep(&mac, vec![of_two("Ana Ruiz", BUYS)]).await;
     cut(&mac, ANA, "signs the offer");
-    cut(&mac, ANA, BUYS);
+    // The page has the name as a link.
+    cut(&mac, ANA, "buys paper");
     let root = mac.0.home.0.join("kb");
     let disk = Refuses(Some(ErrorKind::PermissionDenied));
     let mut store = KnowledgeStore::with_disk(&root, "this-mac", disk);
     deleted::look(&mut store, "2026-03-04T10:00:00Z").unwrap();
     let acme = read(&mac, ACME);
-    let left = ["signs the offer", BUYS].map(|words| acme.contains(words));
+    let left = ["signs the offer", "buys paper"].map(|words| acme.contains(words));
     assert_eq!(left.iter().filter(|there| **there).count(), 1, "{acme}");
 }
 
