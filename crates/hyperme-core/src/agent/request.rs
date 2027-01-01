@@ -383,12 +383,12 @@ fn reply(
     }
     if unsent.contact {
         notes.push(if es {
-            "He dejado una búsqueda sin hacer: tenía que ver con una dirección, un número o una palabra con un \
-             punto dentro. Escribe en un solo mensaje todo lo que deba buscar, sin cortar nada."
+            "He dejado una búsqueda sin hacer: tenía que ver con una dirección, un número o una palabra con cifras, \
+             punto o @. Escribe en un solo mensaje todo lo que deba buscar, sin cortar nada."
                 .to_owned()
         } else {
-            "I left out one search: it had to do with an address, a number or a word with a dot in \
-             it. Write all I should look for in one message, with nothing cut."
+            "I left out one search: it had to do with an address, a number or a word with a digit, \
+             a dot or @ in it. Write all I should look for in one message, with nothing cut."
                 .to_owned()
         });
     }
@@ -943,8 +943,8 @@ mod tests {
                 "I have reached the limit of words of my own that I can search for in this chat. \
                  Say all the words to look for in one message.",
                 "I have reached the limit of searches of this chat. Start a new one to search for more.",
-                "I left out one search: it had to do with an address, a number or a word with a dot in \
-                 it. Write all I should look for in one message, with nothing cut.",
+                "I left out one search: it had to do with an address, a number or a word with a digit, \
+                 a dot or @ in it. Write all I should look for in one message, with nothing cut.",
                 "I left out one search in: studio. After an answer, I use only your words there. \
                  Write days over a year away like 2024-03-05. Try “Search for Nora Quay”.",
                 "I left out one search. Tell me in your own words what to look for.",
@@ -957,8 +957,8 @@ mod tests {
                 "He llegado al límite de palabras mías que puedo buscar en este chat. Dime en un \
                  solo mensaje todas las palabras que busco.",
                 "He llegado al límite de búsquedas de este chat. Empieza uno nuevo para buscar más.",
-                "He dejado una búsqueda sin hacer: tenía que ver con una dirección, un número o una palabra con un \
-                 punto dentro. Escribe en un solo mensaje todo lo que deba buscar, sin cortar nada.",
+                "He dejado una búsqueda sin hacer: tenía que ver con una dirección, un número o una palabra con cifras, \
+                 punto o @. Escribe en un solo mensaje todo lo que deba buscar, sin cortar nada.",
                 "He dejado una búsqueda sin hacer en: studio. Después de una respuesta, ahí solo uso \
                  palabras tuyas. Escribe los días a más de un año así: 2024-03-05. Prueba \
                  con «Busca Nora Quay».",

@@ -5871,10 +5871,10 @@ test('pill-agent-left-out', async ({ page }) => {
   const lines = [
     ['words-en', en, 'I left out one search in: studio. After an answer, I use only your words there. Write days over a year away like 2024-03-05. Try “Search for Nora Quay”.'],
     ['words-es', es, 'He dejado una búsqueda sin hacer en: studio. Después de una respuesta, ahí solo uso palabras tuyas. Escribe los días a más de un año así: 2024-03-05. Prueba con «Busca Nora Quay».'],
-    ['address-en', en, 'I left out one search: it had to do with an address, a number or a word with a dot in it. Write all I should look for in one message, with nothing cut.'],
-    ['address-es', es, 'He dejado una búsqueda sin hacer: tenía que ver con una dirección, un número o una palabra con un punto dentro. Escribe en un solo mensaje todo lo que deba buscar, sin cortar nada.'],
+    ['address-en', en, 'I left out one search: it had to do with an address, a number or a word with a digit, a dot or @ in it. Write all I should look for in one message, with nothing cut.'],
+    ['address-es', es, 'He dejado una búsqueda sin hacer: tenía que ver con una dirección, un número o una palabra con cifras, punto o @. Escribe en un solo mensaje todo lo que deba buscar, sin cortar nada.'],
   ];
-  // 206, four rows for each added line (pill.rs counts 46 letters a row: 152, 179, 151 and 180
+  // 206, four rows for each added line (pill.rs counts 46 letters a row: 152, 179, 165 and 182
   // letters), the heading and one used row (pill.rs `Card::size`): 206 + (4 + 1 + 1) × 20 = 326.
   await open(page, 'pill.html', { width: 360, height: 206 + 6 * 20 });
   const added = page.locator('#card .added');
