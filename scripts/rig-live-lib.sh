@@ -3294,6 +3294,7 @@ live_starts_of() {
     black_pill_held | black_pill_cut_short | black_pill_buttons | black_pill_second_click | black_pill_beside_panel | black_pill_dragged | black_pill_keeps_focus | black_pill_full_screen) echo black-pill black-pill-reduced ;;
     nothing_recorded_before_yes | each_side_in_its_own_file | dictation_inside_a_meeting | stops_after_hang_up | killed_while_recording) echo real-streams real-streams-killed ;;
     lost_sound_comes_back) echo real-freeze ;;
+    agent_card_keeps_focus | agent_esc_cancels | agent_words_pasted | agent_words_placed | agent_card_after_typing | agent_event_takes_return) echo run2l run2l-agent ;;
     *) return 1 ;;
   esac
 }

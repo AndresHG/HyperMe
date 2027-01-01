@@ -2201,12 +2201,14 @@ ask_only() ( live_ask_only "$here/rig/live-checks.txt" "$scratch/only.txt" "$1" 
 expect 0 "#1630: checks are run by their names" ask_only "bubble_countdown each_side_in_its_own_file"
 expect 1 "#1630: a name that is on no list is refused" ask_only "bubble_countdown not_a_check"
 expect 1 "#1630: a check that stands on no start of its own is refused" ask_only "soak"
+expect 0 "spec 922: the agent's checks are run by their names" ask_only "$(live_names "$here/rig/live-checks.txt" | grep '^agent_' | tr '\n' ' ')"
 expect 1 "#1630: a name twice is refused" ask_only "bubble_countdown bubble_countdown"
 expect 1 "#1630: no name at all is refused" ask_only " "
 only_starts() ( # <names> <start>
   live_ask_only "$here/rig/live-checks.txt" "$scratch/only.txt" "$1" > /dev/null && start_wanted "$2"
 )
 expect 0 "#1630: the start of a named check is made" only_starts "black_pill_held bubble_countdown" black-pill-reduced
+expect 0 "spec 922: the start that gives the agent its model is made for its checks" only_starts "agent_words_pasted" run2l
 expect 0 "#1630: run 1 is always made" only_starts "bubble_countdown" run1
 expect 1 "#1630: another start is not" only_starts "bubble_countdown" ask-box
 expect 1 "#1630: nor one whose name begins alike" only_starts "bubble_countdown" count
