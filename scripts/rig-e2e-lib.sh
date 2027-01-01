@@ -1416,6 +1416,10 @@ remember_a_fact() {
     after=$(model_requests)
     if [ "$((${after:-0} - ${before:-0}))" != 1 ]; then
       why="it took $((${after:-0} - ${before:-0})) model requests, not one"
+    elif ! rig_get /rig/said | jq -e --arg w "$words" '[.[][][] | select(contains($w))] | length > 0' > /dev/null 2>&1; then
+      why="the rig does not show the request, so what it held is not known"
+    elif rig_get /rig/said | jq -e '[.[][][] | select(contains("likes tea"))] | length > 0' > /dev/null 2>&1; then
+      why="the request had a fact of the page"
     elif ! card_press "Undo" || ! until_n 10 known_lacks "$page" "$words"; then
       why="Undo on the card left the fact on the page"
     fi
@@ -2337,6 +2341,14 @@ forget_open() {
   js home "[...document.querySelectorAll('#knowledge-fact button')].find(b => b.innerText.trim() === 'Forget…')?.click(); return true" > /dev/null
   until_n 10 page_has home "This cannot be undone"
 }
+# copied_last: "Copy last dictation" of the menu, then what the clipboard holds. It takes the same text as
+# "Paste last dictation", in the same lines of the app, and needs no field to paste in.
+copied_last() {
+  printf 'rig clipboard' | pbcopy
+  rig_post /rig/menu/copy-last > /dev/null
+  sleep 2
+  clip
+}
 # AC-96 and AC-97: with a card of "remember" on screen Forget is refused and the fact stays; then,
 # with all ticked, no file of the app has its word.
 forget_everywhere() {
@@ -2369,6 +2381,8 @@ forget_everywhere() {
       why="the question had no answer in Chat: $(pill_text)"
     elif ! key_pressed || ! until_n 60 forget_dictated; then
       why="no dictation with it in History"
+    elif ! copied_last | grep -qiF "$FORGET_WORD"; then
+      why="the last dictation is not copied before Forget either: $(clip)"
     elif ! open_home home || ! forget_open; then
       why="no second card of Forget: $(js home 'return document.body.innerText.slice(0, 300)')"
     else
@@ -2380,7 +2394,11 @@ forget_everywhere() {
       else
         shot home forget-done
         left=$(forget_kept)
-        if [ -n "$left" ]; then why="its word is still in: $(echo "$left" | tr '\n' ' ')"; fi
+        if [ -n "$left" ]; then
+          why="its word is still in: $(echo "$left" | tr '\n' ' ')"
+        elif copied_last | grep -qiF "$FORGET_WORD"; then
+          why="the last dictation still has it after Forget: $(clip)"
+        fi
       fi
     fi
     if home_is_open; then gone_home; fi

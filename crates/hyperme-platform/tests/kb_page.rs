@@ -931,6 +931,13 @@ async fn says_what_it_cannot_read() {
         (0, vec!["Ana Ruiz".to_owned()])
     );
 
+    // A waiting fact whose row is broken.
+    learn(&mac, vec![plain("Acme", "has a blue gate")]).await;
+    assert_eq!(open(&mac).unwrap().unread, 0);
+    let db = rusqlite::Connection::open(mac.0.home.0.join("knowledge.sqlite3")).unwrap();
+    let broken = db.execute("UPDATE fact SET body = '{}'", []).unwrap();
+    assert_eq!((broken, open(&mac).unwrap().unread), (1, 1));
+
     // Somebody else's folder: nothing is made or read in it.
     let mac = self::mac();
     std::fs::remove_dir_all(path(&mac, ".hyperme")).unwrap();

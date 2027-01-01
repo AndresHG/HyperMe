@@ -404,6 +404,24 @@ async fn names_every_place() {
     assert!(!whats(&card.stays).contains(&"The chat it came from"));
 }
 
+/// AC-91: the chat it came from is named when it stays, and not once it is gone.
+#[tokio::test]
+async fn names_its_source() {
+    let desk = desk();
+    let mut held = Held::default();
+    let (fact, question) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+    let chat = desk.mac.chats(|h| h.threads(None, 1))[0].id;
+    let (_, other) = desk.mac.ask(Some(chat), "What is a good first week?");
+    desk.mac.chats(|h| h.delete_turn(question));
+    let card = card::open(&desk, &mut held, &fact).unwrap();
+    assert!(card.choices.is_empty());
+    let source = part(&card.stays, "The chat it came from");
+    assert_eq!(source.day.as_deref(), Some("2026-03-03"));
+    desk.mac.chats(|h| h.delete_turn(other));
+    let card = card::open(&desk, &mut held, &fact).unwrap();
+    assert!(!whats(&card.stays).contains(&"The chat it came from"));
+}
+
 /// AC-91: of an edit by voice, "Show all" has the text before it and what was asked, which go too.
 #[tokio::test]
 async fn an_edit_is_shown_whole() {

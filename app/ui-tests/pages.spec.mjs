@@ -5009,6 +5009,56 @@ test('knowledge', async ({ page }) => {
   expect(answers[0].seen).toEqual({ fact: 'w4', words: 'Beta Studio\'s offer goes out on Friday', page: 'p1', ends: 'The offer goes out on Thursday', against: null });
 });
 
+// Every control in `where` is reached, and shows that it has the keyboard.
+// Option-Tab: WebKit on a Mac goes to buttons with it, or with Tab once Full Keyboard Access is on.
+const walkByKeyboard = async (page, where) => {
+  const all = await page.locator(where).evaluate((top) => {
+    const can = 'button, a[href], input, select, textarea, [role="button"]';
+    const list = [...top.querySelectorAll(can)].filter((e) => !e.disabled && e.getClientRects().length);
+    list.forEach((e, n) => (e.dataset.walk = n));
+    document.activeElement?.blur();
+    return list.map((e) => e.getAttribute('aria-label') || e.innerText || e.type);
+  });
+  expect(all.length).toBeGreaterThan(0);
+  const met = new Set();
+  for (let n = 0; n < all.length + 60 && met.size < all.length; n++) {
+    await page.keyboard.press('Alt+Tab');
+    const at = await page.evaluate(() => {
+      const e = document.activeElement;
+      const s = e && getComputedStyle(e);
+      const near = e?.parentElement && getComputedStyle(e.parentElement);
+      const marked = (c) => c && ((c.outlineStyle !== 'none' && c.outlineWidth !== '0px') || c.boxShadow !== 'none');
+      return e?.dataset.walk === undefined ? null : { n: Number(e.dataset.walk), seen: Boolean(marked(s) || marked(near)) };
+    });
+    if (!at) continue;
+    expect(at.seen, `${all[at.n]} shows that it has the keyboard`).toBe(true);
+    met.add(at.n);
+  }
+  expect(all.filter((_, n) => !met.has(n)), `not reached in ${where}`).toEqual([]);
+};
+
+// AC-85: every control is reached by keyboard and shows it, on the page, in the opened fact and, in the next test, in its settings.
+test('knowledge-by-keyboard', async ({ page }) => {
+  await mockKnowledge(page);
+  await open(page, 'home.html#knowledge');
+  await expect(page.locator('#knowledge-waiting > [data-key]')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Show all 8' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#knowledge-waiting > [data-key]')).toHaveCount(8);
+  await walkByKeyboard(page, '#page-knowledge');
+  await page.locator('.press[data-key="l2"]').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#knowledge-fact')).toBeVisible();
+  await walkByKeyboard(page, '#knowledge-fact');
+});
+
+test('knowledge-settings-by-keyboard', async ({ page }) => {
+  const model = { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-sonnet-5-6' };
+  await mockKnowledgeSettings(page, { model, month_usd: 3, chat: 'off' });
+  await openKnowledgeSettings(page);
+  await walkByKeyboard(page, '#knowledge');
+});
+
 // AC-87, AC-76, AC-78 (R-108, R-111, R-120): the row stays where it was, with Undo, until the page is left.
 test('knowledge-wrong-click', async ({ page }) => {
   await mockKnowledge(page);

@@ -402,6 +402,14 @@ final class DictationPillTests: XCTestCase {
         let eye = try XCTUnwrap(look.bars[4].animation(forKey: "visor.opacity") as? CAKeyframeAnimation)
         XCTAssertEqual(eye.values as? [CGFloat], eye.values.flatMap { ($0 as? [CGFloat])?.sorted() }, "they come in")
         XCTAssertEqual((eye.values as? [CGFloat])?.last, 1)
+        // The digits go as the eyes come, in the same time and never both whole.
+        let digits = try XCTUnwrap(look.sublayers?.first { $0.bounds.height == PillLook.digits && $0 is CAShapeLayer })
+        let going = try XCTUnwrap(digits.animation(forKey: "visor.opacity") as? CAKeyframeAnimation)
+        let (gone, seen) = try (XCTUnwrap(going.values as? [CGFloat]), XCTUnwrap(eye.values as? [CGFloat]))
+        XCTAssertEqual(gone.first, 1)
+        XCTAssertEqual(gone.last, 0)
+        XCTAssertEqual(gone.count, seen.count)
+        for (digit, bar) in zip(gone, seen) { XCTAssertEqual(digit + bar, 1, accuracy: 0.001) }
         controller.apply(.activity(.listening, pill: held))
         XCTAssertTrue(look.bars.allSatisfy { !$0.isHidden }, "a new recording has its bars")
     }

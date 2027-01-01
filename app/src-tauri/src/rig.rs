@@ -744,6 +744,8 @@ const SPEECH_PACE_MAX_MS: u64 = 5_000;
 /// - `POST /rig/bubble-click`: a click on Hyper, through the bubble's own handler
 ///   (`native_bubble::mac::rig_click`), as Swift's callback reports one. 202 once handed over;
 ///   503 until `setup` kept the app's handle.
+/// - `POST /rig/menu/<paste-last|copy-last>` (spec 12, AC-96): that line of the menu, through its own
+///   handler (`runtime::menu_action`). 202, or 503 before the app's handle is kept.
 /// - `POST /rig/shortcut`: the quick-panel shortcut (⌥Space), through its own handler
 ///   (`runtime::rig_shortcut`), as the key listener reports a press (AC-10b). 202 once handed
 ///   over; 503 until `setup` kept the app's handle.
@@ -807,6 +809,22 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
         let sent = app.is_some_and(crate::runtime::rig_esc);
         return Some(if sent {
             ("202 Accepted", json!({"sent": "esc"}).to_string())
+        } else {
+            (
+                "503 Service Unavailable",
+                json!({"why": "no app yet"}).to_string(),
+            )
+        });
+    }
+    // Spec 12, AC-96: the last dictation, as the menu gives it.
+    if let Some(id) = line
+        .strip_prefix("POST /rig/menu/")
+        .and_then(|rest| rest.split(' ').next())
+        .filter(|id| ["paste-last", "copy-last"].contains(id))
+    {
+        let sent = app.map(|app| crate::runtime::menu_action(app, id));
+        return Some(if sent.is_some() {
+            ("202 Accepted", json!({"sent": id}).to_string())
         } else {
             (
                 "503 Service Unavailable",
