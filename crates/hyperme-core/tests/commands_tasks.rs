@@ -119,6 +119,7 @@ async fn plan_by(
         zone: &Utc,
         rules,
         it,
+        remember: hyperme_core::knowledge::to_do::asks_to_remember(said),
     };
     task_actions::plan(&call, &dates, &open, &heard)
 }
@@ -184,6 +185,7 @@ async fn a_due_time_before_the_day_start_is_on_the_day_before() {
         zone: &Utc,
         rules: &rules,
         it: &[],
+        remember: false,
     };
     let plan = task_actions::plan(&call, &dates, &[], &heard).unwrap();
     let today = rules.day_of(night);
@@ -428,6 +430,7 @@ async fn undo_of_an_update_removes_only_the_blocker_it_added() {
     let report = add(&store, "Write the report").await;
     add(&store, "Book the room").await;
     let update = Plan {
+        worked_out: false,
         change: Change::Update {
             task: Pick::Task(report),
             update: TaskUpdate::default(),
@@ -526,6 +529,7 @@ async fn a_blocker_loop_writes_nothing() {
 
     for blocker in [a, b] {
         let change = Plan {
+            worked_out: false,
             change: Change::Update {
                 task: Pick::Task(a),
                 update: TaskUpdate {
@@ -561,6 +565,7 @@ async fn a_failed_chain_leaves_nothing() {
         after,
     };
     let chain = Plan {
+        worked_out: false,
         change: Change::Add(vec![
             task(
                 "Book the room",
@@ -860,6 +865,7 @@ async fn undo_anyway_skips_a_reused_id_and_a_finished_task() {
     store.reopen(id).await.unwrap();
     let finish = task_actions::apply(
         Plan {
+            worked_out: false,
             change: Change::Finish {
                 task: Pick::Task(id),
                 how: Finish::Dropped,
@@ -2075,4 +2081,169 @@ async fn no_time_in_a_reminder_asks_when() {
         reminder(&store, id).await,
         Some(datetime!(2026-11-26 14:30))
     );
+}
+
+/// Spec 27 R-11: a deadline given only in part keeps the day the rest of the words show, in "remind me"
+/// too.
+#[tokio::test]
+async fn a_deadline_keeps_the_day_worked_out() {
+    let store = MemoryTaskStore::default();
+    for said in [
+        "apunta mandar el informe para el viernes 4",
+        "recuérdame mandar el informe para el viernes 4",
+    ] {
+        let task =
+            json!({"title": "Mandar el informe", "due": "el viernes", "due_iso": "2026-12-04"});
+        let plan = plan(&store, said, "add_tasks", json!({"tasks": [task]}));
+        let plan = plan.await.unwrap();
+        assert!(plan.worked_out, "{said}");
+        let Change::Add(tasks) = plan.change else {
+            panic!("{said}");
+        };
+        let due = tasks[0].due.map(|due| due.date);
+        assert_eq!(due, Some(date!(2026 - 12 - 04)), "{said}");
+    }
+}
+
+/// Spec 27 R-11, in a reminder: the day the model gave with only a part of its words, wherever it put them.
+/// What has no such words beside its weekday, or is another date's, stays as it is read.
+#[tokio::test]
+async fn a_reminder_keeps_the_day_worked_out() {
+    let fourth = datetime!(2026-12-04 09:00);
+    let friday = datetime!(2026-11-27 09:00);
+    let late = datetime!(2026-12-04 17:00);
+    for (said, fields, wanted, worked_out) in [
+        (
+            "recuérdame llamar a Ana el viernes 4",
+            json!({"remind": "el viernes", "remind_iso": "2026-12-04"}),
+            fourth,
+            true,
+        ),
+        (
+            "recuérdame el viernes 4 llamar a Ana",
+            json!({"day": "el viernes", "day_iso": "2026-12-04"}),
+            fourth,
+            true,
+        ),
+        (
+            "remind me on Friday 4 to call Ana",
+            json!({"remind": "on Friday", "remind_iso": "2026-12-04T09:00"}),
+            fourth,
+            true,
+        ),
+        (
+            "recuérdame el viernes 4 a las 5 llamar a Ana",
+            json!({"remind": "el viernes a las 5", "remind_iso": "2026-12-04T17:00"}),
+            late,
+            true,
+        ),
+        (
+            "recuérdame el viernes 4 llamar a Ana a las 5",
+            json!({"day": "el viernes", "day_iso": "2026-12-04", "remind": "a las 5"}),
+            late,
+            true,
+        ),
+        // The model's day with no word for it.
+        (
+            "recuérdame llamar a Ana el viernes",
+            json!({"remind": "el viernes", "remind_iso": "2026-12-04"}),
+            friday,
+            false,
+        ),
+        (
+            "remind me on Friday to buy 4 lamps",
+            json!({"remind": "on Friday", "remind_iso": "2026-12-04"}),
+            friday,
+            false,
+        ),
+        // No weekday in the reminder's own words.
+        (
+            "recuérdame a las 9 lo del jueves 3",
+            json!({"title": "Lo del jueves 3", "remind": "a las 9",
+                   "remind_iso": "2026-12-03T09:00"}),
+            datetime!(2026-11-26 21:00),
+            false,
+        ),
+        (
+            "recuérdame mañana lo del viernes 4",
+            json!({"title": "Lo del viernes 4", "remind": "mañana", "remind_iso": "2026-12-04"}),
+            friday,
+            false,
+        ),
+        // The 4th is another thing's day.
+        (
+            "recuérdame el viernes lo del viernes 4",
+            json!({"title": "Lo del viernes 4", "remind": "el viernes",
+                   "remind_iso": "2026-11-27", "day": "viernes 4", "day_iso": "2026-12-04"}),
+            friday,
+            false,
+        ),
+        (
+            "recuérdame el viernes lo del viernes 4",
+            json!({"title": "Lo del viernes 4", "remind": "el viernes",
+                   "remind_iso": "2026-12-04"}),
+            friday,
+            false,
+        ),
+        (
+            "recuérdame el viernes la demo del viernes 4",
+            json!({"title": "La demo del viernes 4", "remind": "el viernes",
+                   "remind_iso": "2026-12-04"}),
+            friday,
+            false,
+        ),
+    ] {
+        let store = MemoryTaskStore::default();
+        let mut item = json!({"title": "Llamar a Ana"});
+        for (key, value) in fields.as_object().unwrap() {
+            item[key] = value.clone();
+        }
+        let tasks = json!({"tasks": [item]});
+        let plan = plan_at(&store, said, "add_tasks", tasks, TWO, &[]).await;
+        let plan = plan.unwrap();
+        assert!(plan.questions.is_empty(), "{said}: {:?}", plan.questions);
+        assert_eq!(plan.worked_out, worked_out, "{said}");
+        let id = apply_at_two(&store, plan).await.ids[0];
+        assert_eq!(reminder(&store, id).await, Some(wanted), "{said}");
+    }
+}
+
+/// Spec 12, R-135: "remember" with a day comes back that day, as "remind me" does, wherever the
+/// model put the day; with none it is in Today and does not alert. A deadline stays one.
+#[tokio::test]
+async fn remember_comes_back_as_remind_me_does() {
+    let thursday = datetime!(2026-12-03 09:00);
+    let friday = datetime!(2026-11-27 09:00);
+    for (said, fields, wanted) in [
+        (
+            "recuerda llamar a Ana el jueves",
+            json!({"day": "el jueves", "day_iso": "2026-12-03"}),
+            Some(thursday),
+        ),
+        (
+            "remember to call Ana on Thursday",
+            json!({"remind": "on Thursday", "remind_iso": "2026-12-03"}),
+            Some(thursday),
+        ),
+        (
+            "recuerda que el viernes entregamos el informe",
+            json!({"day": "el viernes", "day_iso": "2026-11-27"}),
+            Some(friday),
+        ),
+        ("recuerda llamar a Ana", json!({}), None),
+        (
+            "recuerda que hay que mandar las actas antes del viernes",
+            json!({"due": "antes del viernes"}),
+            None,
+        ),
+    ] {
+        let mut item = fields;
+        item["title"] = json!("Llamar a Ana");
+        let store = MemoryTaskStore::default();
+        let plan = plan(&store, said, "add_tasks", json!({"tasks": [item]})).await;
+        let plan = plan.unwrap();
+        assert!(plan.questions.is_empty(), "{said}: {:?}", plan.questions);
+        let applied = apply(&store, plan).await;
+        assert_eq!(reminder(&store, applied.ids[0]).await, wanted, "{said}");
+    }
 }

@@ -28,7 +28,7 @@ const PHONE: std::ops::RangeInclusive<usize> = 7..=15;
 const PHONE_END: usize = 8;
 
 /// The start of keys and tokens whose maker marks them (R-14a).
-const KEY_STARTS: &[&str] = &[
+pub(crate) const KEY_STARTS: &[&str] = &[
     "sk-",
     "sk_live_",
     "sk_test_",

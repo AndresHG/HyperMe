@@ -91,3 +91,9 @@ export function marks(text: string, words: string[]): { text: string; marked: bo
   }
   return pieces;
 }
+
+/** "today", "yesterday" or "18 December", of a day such as 2026-12-18. */
+export function dayOf(day: string): string {
+  const label = dayLabel(new Date(`${day}T12:00:00`).getTime());
+  return label === 'Today' || label === 'Yesterday' ? label.toLowerCase() : label.replace(/^\S+,? /, '');
+}

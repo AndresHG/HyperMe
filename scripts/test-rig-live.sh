@@ -1967,6 +1967,12 @@ expect 1 "early Enter: a card that never takes Enter is red" early_enter_verdict
 expect 1 "early Enter: no later card is red" early_enter_verdict "280 click 1 0" 1 ""
 expect 1 "early Enter: one sent too late is not green" early_enter_verdict "430 added 0 1" 1 "1240 added 0 1"
 expect 1 "early Enter: no card at all is not green" early_enter_verdict "" "" ""
+expect 0 "early number: the app's at first, the card's later" early_number_verdict "280 click 1" "1240 chosen 0"
+expect 1 "early number: a choice made by it is red" early_number_verdict "280 chosen 0" "1240 chosen 0"
+expect 1 "early number: one that nobody got is red" early_number_verdict "280 click 0" "1240 chosen 0"
+expect 1 "early number: a card that never takes it is red" early_number_verdict "280 click 1" "1240 click 1"
+expect 1 "early number: no later card is red" early_number_verdict "280 click 1" ""
+expect 1 "early number: one sent too late is not green" early_number_verdict "430 chosen 0" "1240 chosen 0"
 
 s5_case 0 "1293 AC-4: each stray ↵ reached the fixture and the card's own did not" meetcard meeting_return_verdict
 s5_case 3 "1293 AC-4: an app that did not start is not measured" meetcard meeting_return_verdict 'rm started'
@@ -3602,6 +3608,7 @@ verdict_for() {
     first_key_goes_to_the_app) echo first_key_verdict ;;
     meeting_card_takes_no_stray_return) echo meeting_return_verdict ;;
     early_enter_goes_to_the_app) echo early_enter_verdict ;;
+    early_number_goes_to_the_app) echo early_number_verdict ;;
     nothing_recorded_before_yes) echo nothing_before_yes_verdict ;;
     each_side_in_its_own_file) echo own_file_verdict ;;
     dictation_inside_a_meeting) echo dictation_inside_verdict ;;
@@ -3630,7 +3637,7 @@ verdict_for() {
     quitting_puts_the_clipboard_back) echo quit_restores_clipboard_verdict ;;
     ask_card_keys) echo ask_keys_verdict ;;
     deep_draft_esc_* | deep_ask_esc_* | deep_ask_during_a_dictation_leaves_its_esc) echo real_esc_verdict ;;
-    deep_folder_panel) echo deep_live_verdict ;;
+    deep_folder_panel | deep_start_enter_after_a_project) echo deep_live_verdict ;;
     dictation_during_a_check) echo deep_dictation_verdict ;;
     ending_pastes_nothing) echo ending_pastes_nothing_verdict ;;
     history_flick_keeps_place) echo flick_verdict ;;
@@ -3859,6 +3866,21 @@ status_is 3 "1364: no list is not measured" changed good_held 'rm ./*.tsv' black
 status_is 3 "1364: no look said is not measured" changed good_held : black_pill_verdict held "" 77 "$bp"
 status_is 1 "1364 AC-14: a pill's window with the glass look is red" changed good_held : black_pill_verdict held glass 77 "$bp"
 status_is 0 "1364 AC-14: none with the glass look is green" changed good_held 'rm held.tsv' black_pill_verdict held glass 77 "$bp"
+
+good_short() {
+  pill_list held.tsv 452 120
+  pill_list after.tsv - 0
+  printf '0\t464\t569\t96\t96\t-\t-\t-\t-\n1\t464\t569\t96\t96\t452\t601\t120\t32\n' > "$bp/frames.tsv"
+  put hyper-after.txt 90
+}
+status_is 0 "1435 AC-3: Hyper alone after the changes cut short" changed good_short : black cut_short
+status_is 1 "1435 AC-3: a pill that stays is red" changed good_short 'cp held.tsv after.tsv' black cut_short
+status_is 1 "1435 AC-3: neither of them is red" changed good_short 'put hyper-after.txt 1' black cut_short
+status_is 3 "1435 AC-3: a pill that had opened first is not measured" changed good_short 'printf "500\t464\t569\t96\t96\t452\t601\t120\t32\n" >> frames.tsv' black cut_short
+status_is 0 "1435 AC-3: a pill seen for 269 ms was cut short" changed good_short 'printf "270\t464\t569\t96\t96\t452\t601\t120\t32\n" >> frames.tsv' black cut_short
+status_is 3 "1435 AC-3: a pill seen for 271 ms may have opened" changed good_short 'printf "272\t464\t569\t96\t96\t452\t601\t120\t32\n" >> frames.tsv' black cut_short
+status_is 3 "1435 AC-3: a pill that never came is not measured" changed good_short 'sed -i.old 2d frames.tsv' black cut_short
+status_is 3 "1435 AC-3: Hyper not captured is not measured" changed good_short 'rm hyper-after.txt' black cut_short
 
 good_buttons() {
   local s

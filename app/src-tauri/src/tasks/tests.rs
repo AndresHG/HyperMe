@@ -1130,6 +1130,22 @@ fn alert_keys(s: &Setup, at: UtcDateTime) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Spec 12, AC-96 (R-19): the plan in memory has a due to-do's words after its row is gone, and the next
+/// plan has not: Forget plans before it closes the alert.
+#[test]
+fn a_forgotten_to_do_says_nothing_after_a_plan() {
+    let store = store("forgotten_alert");
+    let id = block_on(store.add(due_task("Call Alex Example", 9, 5))).unwrap();
+    let mut s = setup(store.clone(), local(FRI, 9, 0), Feeds::default(), false);
+    block_on(s.runner.plan_alerts());
+    let at = local(FRI, 9, 5);
+    assert!(said(&s, &[], at).alert.is_some());
+    block_on(store.remove(id)).unwrap();
+    assert!(said(&s, &[], at).alert.is_some(), "from memory");
+    s.runner.alerts.plan(&FixedClock(at));
+    assert!(said(&s, &[], at).alert.is_none());
+}
+
 /// AC-10, R-22: the card says what and when, with Join for a meeting's web link, which answers that
 /// meeting, and Open Today for a task. (Its words: `alert_speaker.rs` in hyperme-core.)
 #[test]
@@ -3037,6 +3053,7 @@ fn a_task_added_with_no_morning_card_is_new_until_undone() {
     };
     assert!(!has_new());
     let plan = Plan {
+        worked_out: false,
         change: Change::Add(vec![AddTask {
             title: "Check the mark".into(),
             notes: None,

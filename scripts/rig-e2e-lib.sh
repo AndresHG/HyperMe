@@ -89,6 +89,24 @@ tests="$tests the_no_key_card_opens_the_key_box"
 # #1086 (the owner, again "Sí, con botón"): "Commands could not start" opens Advanced at the
 # Voice commands model, with "Show advanced" off; after the no-key test, in the same start.
 tests="$tests the_could_not_start_card_opens_advanced"
+# Spec 12 AC-12 and AC-14: "Hyper, remember …", in a start of its own (`knowledge`), in this
+# order: the first needs the folder not made yet, and the second makes the page the other two write on.
+tests="$tests remember_not_in_their_folder remember_unknown_name remember_a_fact remember_something_private"
+# Spec 12 AC-102 and AC-103, in the same start: "Hyper, remember …" with something to do, and the key
+# that makes one the other.
+tests="$tests remember_something_to_do remember_the_other_way"
+# Spec 12 AC-57: a question in Chat teaches nothing with the switch off, and with it on puts a fact in
+# what waits; in the same start, in this order: each starts the app again, the second with the switch.
+tests="$tests learning_is_off learn_from_a_question"
+# Spec 12 AC-81: Settings' Knowledge page turns that same switch off and on; after the test before it,
+# which shows that with it on a request does go.
+tests="$tests learning_settings"
+# Spec 12 AC-83: the Knowledge page, on the fact that the test before it left waiting.
+tests="$tests knowledge_page"
+# Spec 12 AC-96 and AC-97: Forget, on a fact of its own that was told, asked about and dictated.
+tests="$tests forget_everywhere"
+# Spec 12 AC-96: the alert of a to-do that is forgotten does not come back; last, since it moves the clock.
+tests="$tests forget_a_to_do_that_speaks"
 # #1146: a key saved on the Language model page keeps its Works line, in a start of its own
 # (`keysave`, Automatic's config as `auto`'s) whose scored stand-in has no key until the test
 # saves it: no other start's test then sees that key.
@@ -181,6 +199,8 @@ tests="$tests panel_todo_empty"
 tests="$tests panel_dictations_empty"
 # Spec 1049 AC-7 (Chat's empty line, slice 5): the same start, with no chat.
 tests="$tests panel_chat_empty"
+# Spec 12 AC-73, last in the same start: Knowledge on a fresh install.
+tests="$tests knowledge_on_a_fresh_install"
 # #1333: History with history off lists the failed dictations a page at a time, in a start of its
 # own (`historyoff`) whose config the run turns history off in, over a seeded store.
 tests="$tests history_off_loads_in_pages"
@@ -229,6 +249,8 @@ tests="$tests panel_keeps_the_size_short_of_room"
 # Spec 1049 AC-16 (R-17a), in a start of its own (`update`): after an update from 0.3.4 the panel is
 # the native one, and Hyper's place and the panel's size survive the way back and the return.
 tests="$tests panel_after_an_update_from_0_3_4"
+# Spec 12 AC-73, in the same start: Knowledge after an update.
+tests="$tests knowledge_after_an_update"
 # Spec 1049 AC-10a (slice 5): a nudge that comes while the panel is open is held, in a start of its
 # own (`cards`) with a task due a few minutes after it starts.
 tests="$tests panel_holds_cards"
@@ -1306,6 +1328,204 @@ key_box_shown() {
   [ "$(js home "const p = document.querySelector('#commands');
     return !!p && p.classList.contains('on') && !!p.querySelector('input[aria-label=' + JSON.stringify($(jq -n --arg n "$scored_name key" '$n')) + ']')")" = true ]
 }
+# --- "Hyper, remember …" (spec 12, AC-12 and AC-14) ---
+
+# known <page>: that page of the start's knowledge folder; nothing when it is not there.
+known() { cat "${data_dir:-$work/data}/Knowledge/$1" 2> /dev/null; }
+known_has() { known "$1" | grep -qF -- "$2"; }
+known_lacks() { ! known_has "$1" "$2"; }
+# card_press <label>: the first button of the pill's card with those words in it, whatever key it
+# shows beside them, past the half second in which a click is taken for a double click on the card before.
+card_press() {
+  sleep 1
+  [ "$(js pill "const b = [...document.querySelectorAll('button')].find(b => b.textContent.includes($(jq -n --arg t "$1" '$t')) && !b.disabled);
+    if (b) b.click(); return !!b")" = true ]
+}
+# model_requests: how many the stand-in has answered, over every model.
+model_requests() { rig_get /rig/requests | jq '[.. | numbers] | add // 0' 2> /dev/null; }
+# remember_said <words>: types them, as the ask box does.
+remember_said() {
+  invoke remember sheet_ask "{\"thread\":null,\"text\":$(jq -n --arg t "$1" '$t')}"
+  answer remember > /dev/null
+}
+
+# R-1: a folder in that place with other files in it is not HyperMe's: nothing is written there, and
+# the card says so. It is moved away at the end, so the next test finds none.
+remember_not_in_their_folder() {
+  local why="" there folder="${data_dir:-$work/data}/Knowledge"
+  if [ -e "$folder" ]; then
+    why="the knowledge folder was there before the first remember"
+  else
+    mkdir -p "$folder" && echo theirs > "$folder/README.md"
+    remember_said "Hyper, remember that Alex Example likes tea"
+    if ! until_n 15 page_has pill "already has other files in it"; then
+      why="the card read: $(pill_text)"
+    elif [ "$(js pill "const l = [...document.querySelectorAll('.line')];
+      return l.length > 0 && l.every(l => l.scrollWidth <= l.clientWidth)")" != true ]; then
+      why="a line of the card is cut: $(pill_text)"
+    else
+      shot pill remember-not-ours
+    fi
+    there=$(ls -A "$folder")
+    if [ "$there" != README.md ]; then
+      why="${why:+$why; }it wrote in their folder: $(echo "$there" | tr '\n' ' ')"
+    fi
+    mv "$folder" "$work/their-folder"
+  fi
+  clear_pill
+  report remember_not_in_their_folder "$why"
+}
+# AC-12 and R-25: an unknown name saves nothing before the user picks; the page is then made of the
+# kind they say.
+remember_unknown_name() {
+  local why=""
+  remember_said "Hyper, remember that Alex Example likes tea"
+  if ! until_n 15 page_has pill "Who or what is"; then
+    why="the card read: $(pill_text)"
+  elif grep -rqF "likes tea" "${data_dir:-$work/data}/Knowledge" 2> /dev/null; then
+    why="it was saved before a pick"
+  else
+    shot pill remember-asks
+    if ! until_n 5 card_press "New page: Alex Example" || ! until_n 10 page_has pill "What is"; then
+      why="New page did not ask what it is: $(pill_text)"
+    elif ! until_n 5 card_press "A person" || ! until_n 10 known_has "people/Alex Example.md" "- likes tea"; then
+      why="no page with the fact after the pick; the card read: $(pill_text)"
+    elif ! until_n 5 page_has pill "Remembered"; then
+      why="the card did not say it was remembered: $(pill_text)"
+    fi
+  fi
+  clear_pill
+  report remember_unknown_name "$why"
+}
+# AC-12 and R-14: a known name is saved with one model request, the card shows the words, the page
+# and Undo, and Undo takes it back, on the card and, with the older fact it replaced (R-13), on the
+# Commands page.
+remember_a_fact() {
+  local why="" before after words="prefers a call" page="people/Alex Example.md"
+  before=$(model_requests)
+  remember_said "Hyper, remember that Alex Example prefers a call"
+  if ! until_n 15 known_has "$page" "- $words"; then
+    why="the fact is not on the page; the card read: $(pill_text)"
+  elif ! until_n 5 page_has pill "On: Alex Example" || ! page_has pill "$words"; then
+    why="the card does not show the words and the page: $(pill_text)"
+  else
+    after=$(model_requests)
+    if [ "$((${after:-0} - ${before:-0}))" != 1 ]; then
+      why="it took $((${after:-0} - ${before:-0})) model requests, not one"
+    elif ! card_press "Undo" || ! until_n 10 known_lacks "$page" "$words"; then
+      why="Undo on the card left the fact on the page"
+    fi
+  fi
+  clear_pill
+  if [ -z "$why" ]; then
+    remember_said "Hyper, remember that Alex Example prefers a call"
+    until_n 15 known_has "$page" "- $words"
+    if until_n 5 page_has pill "Replaces: likes tea"; then shot pill remember-replaces; fi
+    if ! until_n 5 card_press "Replaces: likes tea" || ! until_n 10 page_has pill "Replaced: likes tea"; then
+      why="no key replaced the older fact: $(pill_text)"
+    fi
+    shot pill remember-saved
+    clear_pill
+  fi
+  if [ -z "$why" ]; then
+    until_n 10 command_ended_as "$words" "done"
+    if ! open_home home || ! until_n 15 undo_on_page "$words" || ! until_n 10 known_lacks "$page" "$words"; then
+      why="Undo on the Commands page left the fact on the page (it ended $(command_ended "$words"))"
+    elif ! until_n 10 command_ended_as "$words" undone; then
+      why="the command did not end as undone: $(command_ended "$words")"
+    elif ! known "$page" | sed '/^## History/,$d' | grep -qF "likes tea"; then
+      why="the older fact is not current again"
+    fi
+    gone_home
+  fi
+  report remember_a_fact "$why"
+}
+# AC-14 and R-81: something private is saved at once with its mark, and the card says what it does.
+remember_something_private() {
+  local why="" page="people/Alex Example.md"
+  remember_said "Hyper, remember that Alex Example is on sick leave"
+  if ! until_n 15 known_has "$page" "is on sick leave"; then
+    why="the fact is not on the page; the card read: $(pill_text)"
+  elif ! known "$page" | grep -F "is on sick leave" | grep -qF "#private"; then
+    why="the line has no private mark"
+  elif ! until_n 5 page_has pill "not used in drafts or summaries"; then
+    why="the card does not say what private means: $(pill_text)"
+  else
+    shot pill remember-private
+  fi
+  clear_pill
+  report remember_something_private "$why"
+}
+# AC-102, R-132 and R-135: something to do is a to-do that comes back the day said, as "remind me"
+# does, and nothing of it is in the folder.
+remember_something_to_do() {
+  local why="" asked folder="${data_dir:-$work/data}/Knowledge"
+  asked=$(alert_now)
+  remember_said "Hyper, recuerda llamar a Ana el jueves"
+  if ! until_n 15 page_has pill "To-do"; then
+    why="the card read: $(pill_text)"
+  elif ! page_has pill "Llamar a Ana" || ! page_has pill "reminder" || ! page_has pill "Remember it instead"; then
+    why="the card does not show the to-do, its reminder and the other choice: $(pill_text)"
+  else
+    shot pill remember-to-do
+    why=$(remind_verdict "el jueves" "thursday 09:00" "$asked" "$(remind_at "Llamar a Ana")")
+  fi
+  if grep -rqiF "llamar a Ana" "$folder" 2> /dev/null; then why="${why:+$why; }it is in the knowledge folder too"; fi
+  clear_pill
+  report remember_something_to_do "$why"
+}
+# AC-103, R-134 and R-136: what "we" owe is a to-do though the model called it a fact; 1 makes it a
+# fact, once the card knows whose, and 1 again a to-do, each gone from where it was; Undo leaves
+# neither. A fact that cannot be saved leaves the to-do.
+remember_the_other_way() {
+  local why="" title="Mañana entregamos el informe" words="mañana entregamos el informe"
+  local folder="${data_dir:-$work/data}/Knowledge" away="$work/knowledge-away"
+  # The pages only: its log keeps the line of a fact taken back.
+  in_folder() { grep -rqF --include='*.md' -- "- $words" "$folder" 2> /dev/null; }
+  not_in_folder() { ! in_folder; }
+  is_to_do() { [ -n "$(task_id "$title")" ]; }
+  is_no_to_do() { [ -z "$(task_id "$title")" ]; }
+  remember_said "Hyper, recuerda que $words"
+  if ! until_n 15 page_has pill "To-do" || ! is_to_do || in_folder; then
+    why="what we owe is not only a to-do; the card read: $(pill_text)"
+  elif ! card_press "Remember it instead" || ! until_n 10 page_has pill "Whose is this?"; then
+    why="the card did not ask whose it is: $(pill_text)"
+  elif ! is_to_do || in_folder; then
+    why="the to-do did not stay while the card asked"
+  elif ! card_press "Keep it on my own page" || ! until_n 10 page_has pill "Remembered"; then
+    why="it was not remembered: $(pill_text)"
+  elif ! in_folder || is_to_do; then
+    why="made a fact, it is not only in the folder"
+  else
+    shot pill remember-other-way
+    if ! card_press "Make it a to-do" || ! until_n 10 page_has pill "Remember it instead"; then
+      why="it was not made a to-do: $(pill_text)"
+    elif ! is_to_do || in_folder; then
+      why="made a to-do, it is not only in the list"
+    elif [ "$(remind_at "$title")" = none ]; then
+      why="made a to-do, it does not come back tomorrow"
+    elif ! card_press "Undo" || ! until_n 10 is_no_to_do || ! not_in_folder; then
+      why="Undo left one of the two: $(pill_text)"
+    fi
+  fi
+  clear_pill
+  if [ -z "$why" ]; then
+    remember_said "Hyper, recuerda que $words"
+    until_n 15 page_has pill "To-do"
+    mv "$folder" "$away"
+    if ! card_press "Remember it instead" || ! until_n 10 page_has pill "Not changed"; then
+      why="with no folder the card read: $(pill_text)"
+    elif ! is_to_do; then
+      why="a fact that could not be saved took the to-do with it"
+    else
+      shot pill remember-not-changed
+    fi
+    if [ -e "$folder" ]; then why="${why:+$why; }the folder was made again"; else mv "$away" "$folder"; fi
+    clear_pill
+  fi
+  report remember_the_other_way "$why"
+}
+
 the_no_key_card_opens_the_key_box() {
   local asked why=""
   if ! keyless_pick; then
@@ -1776,6 +1996,317 @@ a_normal_start_has_meetings() {
   gone_home
 }
 meetings_listed() { [ "$(js home "return !!document.querySelector('#sections a[href=\"#meetings\"]')")" = true ]; }
+
+# --- Learning from the user's questions (spec 12, AC-57) ---
+
+# The start's quiet time, in seconds (its scenario's learn_quiet_s), and what its questions say.
+LEARN_QUIET_S=10
+LEARN_OFF="runs the night shift"
+LEARN_FACT="leads the design team"
+FORGET_WORD="cello"
+FORGET_FACT="plays the $FORGET_WORD"
+# learn_sent: every request that asks a model for facts, one JSON string a line; fails when the rig
+# gave no answer.
+learn_sent() { rig_get /rig/said | jq -ec '[.[][][] | select(contains("save_facts"))] | (length, .[])' 2> /dev/null; }
+learn_count() { learn_sent | head -1; }
+learn_asked() { [ "$(learn_count)" -ge 1 ] 2> /dev/null; }
+# learn_question <fact>: asks about it in a chat of its own and waits for the answer.
+learn_question() {
+  local thread
+  invoke learn sheet_ask "{\"thread\":null,\"text\":\"Hyper, what is a good first week now that Alex Example $1?\"}"
+  thread=$(answer learn | jq -r '.ok.thread // empty' 2> /dev/null)
+  is_number "$thread" && until_n 15 learn_answered "$thread"
+}
+learn_answered() { [ "$(sql "SELECT count(*) FROM chat_turns WHERE thread_id = $1 AND state = 'answered'")" = 1 ]; }
+# learn_waiting <words>: how many facts wait for a yes, and how many of them say that.
+learn_waiting() {
+  sqlite3 "file:${data_dir:-$work/data}/knowledge.sqlite3?mode=ro" \
+    "SELECT count(*) || ' ' || coalesce(sum(instr(body, '$1') > 0), 0) FROM fact WHERE change IS NULL" 2> /dev/null
+}
+learn_waits() { [ "$(learn_waiting "$LEARN_FACT")" = "1 1" ]; }
+# knowledge_untouched <test>: AC-73, where nothing was ever remembered: the page is there and empty, learning
+# from Chat is off, no model was asked for facts, and looking made no folder and no file. The settings of an
+# older version, and that a question asked long ago sends nothing, are kb_page's an_update and learning_is_off.
+knowledge_untouched() {
+  local why="" sent made data="${data_dir:-$work/data}"
+  if ! open_home home || ! until_n 10 page_has home "Knowledge"; then
+    why="no Knowledge in the sidebar: $(js home 'return document.body.innerText.slice(0, 300)')"
+  else
+    js home "location.hash = '#knowledge'; return true" > /dev/null
+    if ! until_n 10 page_has home "Nothing yet." || ! until_n 10 page_has home "It is off."; then
+      why="the page is not the empty one: $(js home 'return document.body.innerText.slice(0, 300)')"
+    elif shot home "$1"; ! until_n 10 settings_place knowledge "!!document.querySelector('#knowledge.on input[type=checkbox]:disabled:not(:checked)') && document.querySelector('#knowledge').innerText.includes('It is made with the first thing Hyper keeps')"; then
+      why="Settings does not show learning from Chat as off: $(js home 'return document.body.innerText.slice(0, 300)')"
+    fi
+  fi
+  gone_home
+  made=$(cd "$data" && for it in Knowledge knowledge.sqlite3 knowledge-writer; do [ ! -e "$it" ] || printf '%s ' "$it"; done)
+  sent=$(learn_count)
+  if [ -n "$made" ]; then why="${why:+$why; }looking made: $made"; fi
+  if [ "$sent" != 0 ]; then why="${why:+$why; }requests for facts: ${sent:-unread}"; fi
+  report "$1" "$why"
+}
+knowledge_on_a_fresh_install() { knowledge_untouched knowledge_on_a_fresh_install; }
+knowledge_after_an_update() { knowledge_untouched knowledge_after_an_update; }
+
+# learn_config: all that learning needs but its switch, with a model of its own on the stand-in.
+learn_config() {
+  cat >> "${data_dir:-$work/data}/config.toml" << EOF
+
+# Spec 12, AC-57 (scripts/rig-e2e-lib.sh, learn_config).
+[[providers.rig-cleanup.models]]
+id = "rig-learning"
+tools = true
+price_input_per_million_usd = 0
+price_output_per_million_usd = 0
+
+[learning]
+month_usd = 1.0
+
+[learning.model]
+provider = "rig-cleanup"
+model = "rig-learning"
+EOF
+}
+# learn_switch: turns it on, from now.
+learn_switch() {
+  printf '\n[learning.questions]\nsince = "%s"\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "${data_dir:-$work/data}/config.toml"
+}
+# learn_restart <change>: starts the app again on the same folder, with that change to its config.
+learn_restart() {
+  keep_keychain knowledge
+  stop
+  "$1" && launch "$work/knowledge/scenario.toml"
+}
+
+# AC-57: with only the switch missing no model is asked for facts, well after the chat is quiet. That
+# the wait is long enough and the rest is there, learn_from_a_question shows.
+learning_is_off() {
+  local why="" sent
+  if ! learn_restart learn_config; then
+    why="the app did not start again with learning's model"
+  elif ! learn_question "$LEARN_OFF"; then
+    why="the question had no answer in Chat: $(pill_text)"
+  else
+    sleep $((LEARN_QUIET_S * 2))
+    sent=$(learn_count)
+    if [ "$sent" != 0 ]; then why="requests for facts with the switch off: ${sent:-unread}"; fi
+  fi
+  clear_pill
+  report learning_is_off "$why"
+}
+# AC-57: with it on, one request goes, with the question and neither its answer nor the chat from
+# before; the fact waits, and no page has it.
+learn_from_a_question() {
+  local why="" sent
+  if ! learn_restart learn_switch; then
+    why="the app did not start again with learning on"
+  elif ! learn_question "$LEARN_FACT"; then
+    why="the question had no answer in Chat: $(pill_text)"
+  elif ! until_n $((LEARN_QUIET_S * 2)) learn_asked; then
+    why="no request for facts, $((LEARN_QUIET_S * 2)) s after the answer"
+  elif ! until_n 10 learn_waits; then
+    why="facts that wait, and those that say it: $(learn_waiting "$LEARN_FACT")"
+  else
+    sent=$(learn_sent)
+    if [ "$(head -1 <<< "$sent")" != 1 ]; then
+      why="$(head -1 <<< "$sent") requests for facts, not one"
+    elif ! grep -qF "$LEARN_FACT" <<< "$sent"; then
+      why="the request does not have the question"
+    elif grep -qF "$reply" <<< "$sent"; then
+      why="the request has the answer"
+    elif grep -qF "$LEARN_OFF" <<< "$sent"; then
+      why="the request has a chat from before the switch"
+    elif grep -rqF "$LEARN_FACT" "${data_dir:-$work/data}/Knowledge" 2> /dev/null; then
+      why="a page has the fact before a yes"
+    fi
+  fi
+  clear_pill
+  report learn_from_a_question "$why"
+}
+# learn_since: the moment in the settings file from which chats are read; nothing when it is off.
+learn_since() { sed -n 's/^since = "\(.*\)"$/\1/p' "${data_dir:-$work/data}/config.toml"; }
+learn_is_off() { [ -z "$(learn_since)" ]; }
+learn_is_on() { [ -n "$(learn_since)" ]; }
+learn_place() { settings_place knowledge "!!document.querySelector('#knowledge.on input[type=checkbox]:not(:disabled)')"; }
+# learn_click: clicks Chat's switch in Settings.
+learn_click() {
+  [ "$(js home "const b = document.querySelector('#knowledge input[type=checkbox]:not(:disabled)'); if (b) b.click(); return !!b")" = true ]
+}
+# AC-81: Chat's switch in Settings, off, takes the moment out of the file and no question goes to the
+# model; Meetings, Mail and To-dos have nothing to turn on, and a click on them changes nothing; on
+# again, it begins from now.
+learning_settings() {
+  local why="" sent was file="${data_dir:-$work/data}/config.toml"
+  sent=$(learn_count)
+  was=$(learn_since)
+  if ! open_home home || ! until_n 10 learn_place; then
+    why="no switch for Chat in Settings: $(js home 'return document.body.innerText.slice(0, 300)')"
+  elif [ "$(js home "return document.querySelector('#knowledge input[type=checkbox]').checked")" != true ]; then
+    why="the switch does not show that learning is on"
+  elif shot home settings-knowledge-on; ! learn_click || ! until_n 10 learn_is_off; then
+    why="the switch turned off left learning on in the settings file"
+  elif [ "$(js home "const rows = [...document.querySelectorAll('#knowledge .not-yet')];
+      rows.forEach(r => { r.click(); r.querySelector('.tag').click(); });
+      return rows.length === 3 && !rows.some(r => r.querySelector('input, button, select, a'))")" != true ]; then
+    why="Meetings, Mail and To-dos are not three rows with nothing to turn on"
+  elif ! learn_question "$LEARN_OFF"; then
+    why="the question had no answer in Chat: $(pill_text)"
+  else
+    sleep $((LEARN_QUIET_S * 2))
+    if [ "$(learn_count)" != "$sent" ]; then
+      why="requests for facts with the switch off: $(learn_count), and $sent before"
+    elif learn_is_on || grep -qE '^\[learning\.(mail|meetings|tasks|todos)' "$file"; then
+      why="a click on a row that is not yet changed the settings file"
+    elif ! learn_place || ! learn_click || ! until_n 10 learn_is_on; then
+      why="the switch did not turn learning on again"
+    elif [ "$(learn_since)" = "$was" ]; then
+      why="on again, it begins from the first time and not from now"
+    fi
+  fi
+  clear_pill
+  gone_home
+  report learning_settings "$why"
+}
+# knowledge_press <button> <list>: presses that button on the row of the Knowledge page with the fact,
+# in `#knowledge-waiting` or in `.press`, what was learned; fails while there is none.
+knowledge_press() {
+  [ "$(js home "const row = [...document.querySelectorAll('$2[data-key]')].find(r => r.innerText.includes('$LEARN_FACT'));
+    const b = row && [...row.querySelectorAll('button')].find(b => b.innerText.trim() === '$1' && !b.disabled);
+    if (b) b.click(); return !!b")" = true ]
+}
+# AC-83: Home says that the fact waits, Keep on the Knowledge page saves it on its page, and Undo takes
+# it off.
+knowledge_page() {
+  local why="" page="people/Alex Example.md"
+  if ! open_home home || ! until_n 15 page_has home "1 fact waits for you"; then
+    why="Home does not say that a fact waits: $(js home 'return document.body.innerText.slice(0, 300)')"
+  else
+    shot home knowledge-home-line
+    js home "document.querySelector('#facts-line a').click(); return true" > /dev/null
+    if ! until_n 15 page_has home "now that Alex Example $LEARN_FACT"; then
+      why="the page does not show the exact words: $(js home 'return location.hash + " " + document.body.innerText.slice(0, 300)')"
+    elif known_has "$page" "$LEARN_FACT"; then
+      why="the page of the folder had it before the yes"
+    else
+      shot home knowledge-waits
+      if ! knowledge_press Keep "#knowledge-waiting " || ! until_n 10 known_has "$page" "- $LEARN_FACT"; then
+        why="Keep did not save it on its page: $(js home 'return document.body.innerText.slice(0, 300)')"
+      elif [ "$(learn_waiting "$LEARN_FACT")" != "0 0" ]; then
+        why="it still waits after Keep: $(learn_waiting "$LEARN_FACT")"
+      elif ! until_n 10 knowledge_press Undo .press; then
+        why="no Undo on what was learned: $(js home 'return document.body.innerText.slice(0, 300)')"
+      elif ! until_n 10 known_lacks "$page" "$LEARN_FACT"; then
+        why="Undo left it on its page"
+      fi
+      shot home knowledge-undone
+    fi
+  fi
+  gone_home
+  report knowledge_page "$why"
+}
+
+# forget_kept: the files of the app that have the word no other test says, by their names.
+forget_kept() { grep -rlaiF "$FORGET_WORD" "${data_dir:-$work/data}" "$work/knowledge/logs" 2> /dev/null; }
+forget_dictated() { [ "$(sql "SELECT count(*) FROM dictations WHERE state = 'done' AND instr(text, '$FORGET_WORD') > 0")" -ge 1 ] 2> /dev/null; }
+# forget_press <button> [all]: presses it in Forget's sheet, with every box ticked first.
+forget_press() {
+  [ "$(js home "const s = document.querySelector('#forget');
+    if ('${2:-}') s?.querySelectorAll('input[type=checkbox]').forEach(b => b.checked || b.click());
+    const b = s && [...s.querySelectorAll('button')].find(b => b.innerText.trim() === '$1' && !b.disabled);
+    if (b) b.click(); return !!b")" = true ]
+}
+# forget_open: opens the fact on the Knowledge page, and Forget's card from it.
+forget_open() {
+  js home "location.hash = '#knowledge'; return true" > /dev/null
+  until_n 15 page_has home "$FORGET_WORD" || return 1
+  js home "[...document.querySelectorAll('.press[data-key]')].find(r => r.innerText.includes('$FORGET_WORD'))?.click(); return true" > /dev/null
+  until_n 5 page_has home "If it is not right" || return 1
+  js home "[...document.querySelectorAll('#knowledge-fact button')].find(b => b.innerText.trim() === 'Forget…')?.click(); return true" > /dev/null
+  until_n 10 page_has home "This cannot be undone"
+}
+# AC-96 and AC-97: with a card of "remember" on screen Forget is refused and the fact stays; then,
+# with all ticked, no file of the app has its word.
+forget_everywhere() {
+  local why="" page="people/Alex Example.md" left
+  remember_said "Hyper, remember that Alex Example $FORGET_FACT"
+  if ! until_n 15 known_has "$page" "- $FORGET_FACT" || ! until_n 5 page_has pill "Remembered"; then
+    why="it was not remembered: $(pill_text)"
+  elif [ ! -d "$work/knowledge/logs" ] || [ -z "$(forget_kept)" ]; then
+    why="its word is in no file before Forget, so the files are not where this test looks"
+  fi
+  clear_pill
+  if [ -n "$why" ]; then
+    report forget_everywhere "$why"
+    return
+  fi
+  # The other command comes when Forget's card is open already: its own card stays about ten seconds.
+  if ! open_home home || ! forget_open; then
+    why="no card of Forget: $(js home 'return document.body.innerText.slice(0, 300)')"
+  elif remember_said "Hyper, remember that Alex Example prefers a call"; ! until_n 15 page_has pill "Remembered"; then
+    why="no card of remember over Forget's: $(pill_text)"
+  elif ! forget_press Forget || ! until_n 10 page_has home "Close the card of your last command first"; then
+    why="Forget was not refused with the card of remember on screen: $(js home 'return document.querySelector("#forget")?.innerText')"
+  elif ! known_has "$page" "$FORGET_FACT"; then
+    why="a Forget that was refused took it off its page"
+  fi
+  if home_is_open; then gone_home; fi
+  clear_pill
+  if [ -z "$why" ]; then
+    if ! learn_question "$FORGET_FACT"; then
+      why="the question had no answer in Chat: $(pill_text)"
+    elif ! key_pressed || ! until_n 60 forget_dictated; then
+      why="no dictation with it in History"
+    elif ! open_home home || ! forget_open; then
+      why="no second card of Forget: $(js home 'return document.body.innerText.slice(0, 300)')"
+    else
+      shot home forget-card
+      if ! page_has home "The whole question and its answer" || ! page_has home "The whole dictation"; then
+        why="the card does not name the chat and the dictation: $(js home 'return document.querySelector("#forget").innerText')"
+      elif ! forget_press Forget all || ! until_n 20 forget_said; then
+        why="it did not say Forgotten: $(js home 'return document.querySelector("#forget")?.innerText')"
+      else
+        shot home forget-done
+        left=$(forget_kept)
+        if [ -n "$left" ]; then why="its word is still in: $(echo "$left" | tr '\n' ' ')"; fi
+      fi
+    fi
+    if home_is_open; then gone_home; fi
+  fi
+  clear_pill
+  report forget_everywhere "$why"
+}
+# AC-96: a to-do with the fact's words comes due while Forget's card is open. After the yes its alert goes
+# and is not said again from the plan that the app keeps in memory.
+forget_a_to_do_that_speaks() {
+  local why="" page="people/Alex Example.md" title="Hear how Alex $FORGET_FACT" due left
+  alert_begin
+  remember_said "Hyper, remember that Alex Example $FORGET_FACT"
+  if ! until_n 15 known_has "$page" "- $FORGET_FACT"; then why="it was not remembered: $(pill_text)"; fi
+  clear_pill
+  due=$(alert_due 20)
+  [ -n "$why" ] || why=$(alert_task "$title" "$due")
+  if [ -n "$why" ]; then
+    :
+  elif ! open_home home || ! forget_open || ! page_has home "$title"; then
+    why="no card of Forget with the to-do: $(js home 'return document.body.innerText.slice(0, 300)')"
+  elif ! alert_go "$due" || ! until_n 10 alert_up "$title"; then
+    why="its alert did not come: $(alerts_of "$title")"
+  elif ! forget_press Forget all || ! until_n 20 forget_said; then
+    why="it did not say Forgotten: $(js home 'return document.querySelector("#forget")?.innerText')"
+  elif ! until_n 5 alert_down "$title"; then
+    why="its alert is still up"
+  elif until_n 5 alert_up "$title"; then
+    why="its alert came back after Forgotten"
+  else
+    left=$(forget_kept)
+    if [ -n "$left" ]; then why="its word is still in: $(echo "$left" | tr '\n' ' ')"; fi
+  fi
+  if home_is_open; then gone_home; fi
+  clear_pill
+  report forget_a_to_do_that_speaks "$why"
+}
+forget_said() { [ "$(js home 'return document.querySelector("#forget h2")?.innerText')" = '"Forgotten"' ]; }
 
 # M-9 of docs/results/0-3-1-hands-on-steps.md, typed in the quick sheet's box: a question after
 # the name is asked in Chat without the name, in the store and on the page; the answer is the
@@ -13371,6 +13902,10 @@ start_of() {
     a_limit_without_fallback_says_so) echo limitraw ;;
     a_long_dictation_is_pasted_in_paragraphs) echo paragraphs ;;
     a_saved_key_keeps_its_works_line) echo keysave ;;
+    remember_not_in_their_folder | remember_unknown_name | remember_a_fact | remember_something_private | \
+      remember_something_to_do | remember_the_other_way) echo knowledge ;;
+    learning_is_off | learn_from_a_question | learning_settings | knowledge_page | forget_everywhere | \
+      forget_a_to_do_that_speaks) echo knowledge ;;
     privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
     a_spoken_command_reaches_only_the_commands_host | the_commands_model_is_set_under_advanced) echo auto ;;
     the_selected_text_goes_only_when_the_words_refer_to_it) echo selected ;;
@@ -13391,7 +13926,7 @@ start_of() {
     panel_todo_ten_rows) echo panel-twelve ;;
     panel_join_refused_says_why) echo panel-http ;;
     web_sheet_keeps_its_tab_and_waiting) echo websheet ;;
-    panel_todo_empty | panel_dictations_empty | panel_chat_empty) echo empty ;;
+    panel_todo_empty | panel_dictations_empty | panel_chat_empty | knowledge_on_a_fresh_install) echo empty ;;
     history_off_loads_in_pages | a_cancelled_dictation_leaves_nothing_with_history_off) echo historyoff ;;
     undo_outlasts_what_rises) echo historyoff ;;
     a_dictation_does_not_wait_for_the_rebuild) echo rebuild ;;
@@ -13405,7 +13940,7 @@ start_of() {
     panel_chat_retry_reads_again | panel_box_waits_for_a_dictation) echo chat ;;
     panel_box_takes_a_dictation | panel_idle_close) echo idle ;;
     panel_opens_at_the_remembered_size | panel_keeps_the_size_short_of_room) echo size ;;
-    panel_after_an_update_from_0_3_4) echo update ;;
+    panel_after_an_update_from_0_3_4 | knowledge_after_an_update) echo update ;;
     panel_holds_cards) echo cards ;;
     the_rig_moves_the_clock | the_rig_fails_the_task_store) echo cards ;;
     todo_alerts_ahead_and_on_time | todo_set_late_alerts_on_time) echo cards ;;
@@ -13467,13 +14002,14 @@ half_of_start() {
     giveway | countdown | stall | rebuildmorning) echo 1 ;;
     # deepred is the last start, and the run's own end tests go with it.
     rebuild | selected | deepred) echo 2 ;;
-    tabturn | panel-twelve | panel-http | empty | historyoff | dictations | chat) echo 2 ;;
-    idle | size | update | meetings | pause | calendar | hidden) echo 2 ;;
+    tabturn | panel-twelve | panel-http | empty | historyoff | dictations) echo 2 ;;
+    idle | size | update | meetings | pause | calendar) echo 2 ;;
     # The alerts take 24 minutes. They have no Google account, and the end check needs a record of one.
     cards | websheet) echo 3 ;;
     # Deep tasks, whose tests of the check of Claude Code (spec 507-check-it) take their time.
-    # And two meetings that go wrong, since this part is the shortest.
-    deep | meetdisk) echo 4 ;;
+    # And what the longer parts have no room for: two meetings that go wrong, the panel's chat, the
+    # hidden bubble and the knowledge base (spec 12).
+    deep | meetdisk | chat | hidden | knowledge) echo 4 ;;
     *) return 1 ;;
   esac
 }

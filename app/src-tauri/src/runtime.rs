@@ -568,7 +568,7 @@ fn wire(app: &AppHandle, history: Arc<Mutex<HistoryInner>>) -> Result<(), String
     // Spec 27, slice 6: voice commands.
     engine.commands(Some(
         hyperme_core::commands::handler::Commands::from_config(
-            &config,
+            &crate::remember_card::with_keywords(Arc::clone(&config)),
             Arc::new(crate::voice_commands::AppCommands(app.clone())),
         ),
     ));
@@ -2141,6 +2141,9 @@ pub(crate) fn say_alert(app: &AppHandle, alerts: &crate::tasks::Alerts) -> Optio
         // The user opened or closed the choices with a click while dictating: drawn all the same.
         by_click = conditions.busy && on.choices().is_empty() != new.choices().is_empty();
         keep_keys = by_click || pill::alert_keeps_keys(on, new, holding);
+        if let Some(up) = &up {
+            up.goes_on_as(&mut want, on, new);
+        }
     }
     let own = pill::OwnCard::moments(want);
     match show_card_as(app, card, keep_keys, by_click, Some(own), same, |_| {}) {
@@ -2179,6 +2182,17 @@ pub fn withdraw_own_card(app: &AppHandle, key: &str) {
     let _ = hide_when(app, |shared| {
         shared.own.as_ref().is_some_and(|own| own.key == key)
     });
+}
+
+/// What was forgotten (spec 12 R-130) is on no card any more: neither on the one on screen nor on one
+/// that waits to rise after it, which go first.
+pub fn close_cards_saying(app: &AppHandle, has: &dyn Fn(&str) -> bool) {
+    {
+        let mut shared = lock(app);
+        shared.held.retain(|(card, _)| !card.says(has));
+        shared.gave_way.take_if(|card| card.says(has));
+    }
+    crate::chats::close_saying(app, has);
 }
 
 /// Issue 692: the card that rose on its own under `key` is replaced by `card` while it is on
@@ -2834,8 +2848,10 @@ fn hold_card_keys_if(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) -> bool
         if let Some(view) = started {
             shared.card.show(pill::Card::Command(view), true);
         }
+        let by_hand = (shared.card.card()).is_some_and(|card| card.by_hand(alert_up(&shared)));
         let state = shared.card.hold_keys(
             keys_of,
+            |_| by_hand,
             // An input method composing counts as typing: click to confirm. So does not knowing
             // whether the user types.
             || card_keys::typing_now() || crate::global_keys::deaf() || !input_is_ascii(),
@@ -3755,7 +3771,7 @@ fn later_choices(app: &AppHandle, serial: Option<u64>, named: Option<&[i64]>, op
         if open && up.later(named).is_empty() {
             return;
         }
-        up.choosing = open.then(Instant::now);
+        up.choose(open, Instant::now());
         shared.card_touched = Instant::now();
     }
     // The key that asked was the card's: it is no reason for the new keys to start released.
@@ -4160,6 +4176,9 @@ fn arm_command_card(
             }
             return;
         }
+        // The same card only while it is there to be drawn again: one that waits, or that takes another
+        // card's place, is new when it shows.
+        view.by_hand &= !undo && pill::same_choices(shared.card.card(), &view);
         if undo {
             // #1583: nor does an earlier command's card take the place of Undo; it shows once the
             // notice is over ([`command_after_undo`]). A newer one takes this one's place.
@@ -5371,6 +5390,11 @@ pub fn dictation_busy(app: &AppHandle) -> bool {
     shared.busy || shared.panel.box_mic
 }
 
+/// A voice command is on screen, at work or waiting for the user.
+pub fn command_on_screen(app: &AppHandle) -> bool {
+    matches!(lock(app).card.card(), Some(pill::Card::Command(_)))
+}
+
 /// A click on the ask box's microphone (spec 391, R-16, R-23): on the open sheet with nothing
 /// running, the box takes the cursor and a dictation starts into it, sent where the hotkey's
 /// key-down goes; a second click sends the key-up, as releasing the key would. `cancel` (Esc in
@@ -6386,6 +6410,21 @@ pub fn history_enabled(app: &AppHandle) -> bool {
     lock(app).history_enabled
 }
 
+/// Runs `work` on the history store and on the last dictation as it is kept to paste it again, for
+/// Forget (spec 12, `forget.md`, R-130).
+pub fn with_history_and_last<T>(
+    app: &AppHandle,
+    work: impl FnOnce(&mut SqliteHistory, &mut Option<String>) -> T,
+) -> Result<T, String> {
+    let history = lock(app).history.clone();
+    let mut inner = history.lock().unwrap_or_else(PoisonError::into_inner);
+    let HistoryInner { store, last_text } = &mut *inner;
+    let store = store
+        .as_mut()
+        .ok_or_else(|| "History is not available yet".to_owned())?;
+    Ok(work(store, last_text))
+}
+
 /// Runs `change` on the history store, for Home's actions.
 pub fn with_history_mut<T>(
     app: &AppHandle,
@@ -6442,14 +6481,12 @@ pub fn with_history<T>(
 pub fn menu_action(app: &AppHandle, id: &str) {
     match id {
         "paste-last" | "copy-last" => {
-            let text = {
-                let shared = lock(app);
-                let inner = shared
-                    .history
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                inner.last_text()
-            };
+            // The app's lock is let go of first: Forget may be holding History's (spec 12, R-131).
+            let history = lock(app).history.clone();
+            let text = history
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .last_text();
             let Some(text) = text else {
                 set_status(app, "No dictation yet");
                 return;

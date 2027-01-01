@@ -1288,6 +1288,22 @@ early_enter_verdict() {
   fi
   return "$bad"
 }
+# early_number_verdict <early> <late>: the same for a number (docs/UX.md), on a to-do's card that offers 1:
+# number_one's words: the latest the 1 can have gone down (ms), what the card says and the fixture's 1s. The
+# early one is the fixture's, and the card keeps its to-do and says to click; the late one is the card's.
+early_number_verdict() {
+  local early=$1 late=$2 bad=0
+  if ! is_count "${early%% *}" || [ "${early%% *}" -gt "$EARLY_ENTER_MS" ]; then
+    echo "not measured: no 1 within $EARLY_ENTER_MS ms of the card's keys: '$early'"
+    return 3
+  fi
+  if [ "${early#* }" != "click 1" ]; then echo "early: '$early', not a to-do to click and a 1 for the app"; bad=1; fi
+  if ! is_count "${late%% *}" || [ "${late#* }" != "chosen 0" ]; then
+    echo "late: '$late', not a choice made on the card and no 1 for the app"
+    bad=1
+  fi
+  return "$bad"
+}
 # meeting_return_verdict <folder>: spec 1293 AC-4 (R-3, R-52). In each of typed (↵ again and again while
 # the card rises), dictated (right after a dictation) and returned (a card that came by itself with nobody
 # at the Mac), every real ↵ sent reached the fixture, no stream was asked for and the card was still up.
@@ -1769,6 +1785,43 @@ real_esc_verdict() {
   if [ -s "$1/why.txt" ] && grep -q . "$1/why.txt"; then cat "$1/why.txt"; return 1; fi
   got=$(grep -cx 'keydown code=53' "$1/keys.txt" 2> /dev/null || true)
   if [ "$got" != 1 ]; then echo "the app in front received '$got' Esc, not 1"; return 1; fi
+}
+
+# R-4a: a real 2 on the start card chooses the second project, and a real ↵ right after it, inside half a
+# second, is that same card's: the run starts there. Prints why not.
+deep_start_enter_after_a_project() {
+  local why mark at took="" file="${data_dir:-$work/data}/config.toml" dir="$work/$deep_place"
+  mark=$(record_count)
+  mkdir -p "$dir/second"
+  deep_projects "$file" "$(deep_project Sample "$dir/project"), $(deep_project Handbook "$dir/second")"
+  deep_turns "[$deep_reply]"
+  why=$(deep_card "Runs in your Claude Code")
+  if [ -z "$why" ]; then
+    front
+    sleep 1
+    # The ↵ waits for the card to name the second project; too late for one, the first project again.
+    for _ in 1 2 3 4 5 6; do
+      "$gesture" key 1 hid
+      sleep 1
+      at=$(now_ms)
+      "$gesture" key 2 hid
+      for _ in 1 2 3 4 5; do if page_has pill "Deep task · Handbook"; then break; fi; done
+      if [ $(($(now_ms) - at)) -gt $((EARLY_ENTER_MS - 100)) ]; then continue; fi
+      "$gesture" key return hid
+      took=$(($(now_ms) - at - 120)) # The helper ends 120 ms after its key-down, at the least.
+      break
+    done
+    if [ -z "$took" ] || [ "$took" -gt "$EARLY_ENTER_MS" ]; then
+      why="not measured: no ↵ within $EARLY_ENTER_MS ms of the 2 (${took:-never in time})"
+    elif ! until_n 30 deep_landed; then
+      why="a ↵ right after the 2 started nothing: $(pill_text)"
+    elif ! tail -1 "$(deep_agent)/started" | grep -q "/second\""; then
+      why="the run was not in the second project's folder"
+    fi
+  fi
+  [ -n "$why" ] || why=$(deep_unsaved "$mark")
+  deep_projects "$file" "$(deep_project Sample "$dir/project")"
+  echo "$why"
 }
 
 # Spec 507-check-it, in the same start as the real Esc. Each prints why it failed (deep_live_verdict).
@@ -2506,6 +2559,25 @@ pill_held_verdict() {
   return "$bad"
 }
 
+# #1435 AC-3: frames.tsv (`rig-windows frames`) has the pill each time Escape ended it; after.tsv has
+# Hyper alone, and hyper-after.txt counts his colours: he is drawn. The way back takes 180 ms, so a
+# pill that had opened first is up 360 ms at least. The sampler sees it again within one slow list
+# (tens of ms) and a frame, and its going within a frame: seen for less than 270 ms, it was cut short.
+pill_cut_short_verdict() {
+  local pid=$1 d=$2 bad=0 n seen
+  read -r n seen <<< "$(awk -F'\t' '
+    function ends() { if (up) { seen = seen " " int(last - first); if (last - first < 270) cut++ } up = 0 }
+    /^#/ || NF < 9 { next }
+    $6 == "-" { ends(); next }
+    { if (!up) first = $1; up = 1; last = $1 }
+    END { ends(); print cut + 0, seen }' "$d/frames.tsv" 2> /dev/null)"
+  if [ "${n:-0}" = 0 ]; then echo "not measured: no change was cut short (the pill seen for ms: ${seen:-never})"; return 3; fi
+  no_pill "$d/after.tsv" "$pid" || bad=1
+  if ! is_count "$(cat "$d/hyper-after.txt" 2> /dev/null)"; then echo "not measured: Hyper's window was not captured"; [ "$bad" = 1 ] || return 3; return 1; fi
+  if [ "$(cat "$d/hyper-after.txt")" -le 2 ]; then echo "Hyper is not back after the changes cut short"; bad=1; fi
+  return "$bad"
+}
+
 # AC-3: <text>: in finish/ and cancel/ the pill is 140 pt (free.tsv) and still there after a click
 # between its buttons (middle.tsv), which opened nothing; one click on ✓ left exactly <text> in the
 # fixture's emptied field and one done dictation more (done.txt), one on ✕ nothing and none.
@@ -3131,9 +3203,9 @@ live_starts_of() {
   case "$1" in
     bubble_countdown) echo countdown ;;
     meeting_card_takes_no_stray_return) echo meeting-card ;;
-    early_enter_goes_to_the_app) echo early-enter ;;
+    early_enter_goes_to_the_app | early_number_goes_to_the_app) echo early-enter ;;
     recording_sign_is_always_there) echo meeting-sign ;;
-    black_pill_held | black_pill_buttons | black_pill_second_click | black_pill_beside_panel | black_pill_dragged | black_pill_keeps_focus | black_pill_full_screen) echo black-pill black-pill-reduced ;;
+    black_pill_held | black_pill_cut_short | black_pill_buttons | black_pill_second_click | black_pill_beside_panel | black_pill_dragged | black_pill_keeps_focus | black_pill_full_screen) echo black-pill black-pill-reduced ;;
     nothing_recorded_before_yes | each_side_in_its_own_file | dictation_inside_a_meeting | stops_after_hang_up | killed_while_recording) echo real-streams real-streams-killed ;;
     lost_sound_comes_back) echo real-freeze ;;
     *) return 1 ;;

@@ -15,6 +15,7 @@
 
 mod chats;
 mod commands;
+mod holding;
 mod usage;
 
 pub use chats::{ChatSettings, MAIL_KEPT_MS, MailRef, Thread, ThreadId, Turn, TurnId, TurnState};
@@ -236,6 +237,11 @@ fn system_now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// How long a sound file of this many bytes is.
+pub(crate) fn sound_ms(bytes: u64) -> u64 {
+    bytes.saturating_sub(HEADER_BYTES) * 1000 / (u64::from(SAMPLE_RATE) * 2)
 }
 
 impl SqliteHistory {

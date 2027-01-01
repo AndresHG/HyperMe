@@ -85,6 +85,8 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"
 swift-rs = { version = "=1.0.9", features = ["build"] }
 
 [dev-dependencies]
+# Dates written in the tests (kb_remembering.rs), also with this crate built alone.
+time = { workspace = true, features = ["macros"] }
 # Makes the odd paths that no one writes by hand (`agent::tests`).
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 # test-util: a paused clock, for the time limit of a meeting's notes (tests/meeting_steps.rs).

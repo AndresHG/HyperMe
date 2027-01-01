@@ -28,6 +28,9 @@ and how this repository's own agents work ([platform-build-tests.md](platform-bu
 - A run may use the tool servers its project has configured, with no list to pick from (owner, 24 December 2026; he is not firm on the
   list). One yes per project on a card that shows each command, asked again only if the list changes; servers that need a key or a sign-in, and
   those added to Claude Code for one project, stay out of the trial (owner, by button, the same day; spec 507, section 12, slice 7b).
+- A tool server that a deep task starts can read what Hyper knows, and no card says so (owner, 1 January 2027: whoever adds a tool
+  should take it as understood; [#1357](https://github.com/AndresHG/hyperme/issues/1357)). The README says it. Claude Code itself is
+  kept out of the knowledge folder and of HyperMe's own data. Codex runs and coding tasks are asked about in 0.5.2.
 - Paid accounts (owner, 27 November 2026): no sign-in replaces the speech key; "Continue with
   ChatGPT" is the only plan sign-in; a Claude Code or Codex task runs on their own command line
   on the user's login, never an embedded interface

@@ -10,7 +10,7 @@ use std::slice;
 use serde_json::Value;
 use time::{Date, PrimitiveDateTime, SignedDuration, Time, UtcDateTime};
 
-use super::dates::{self, CheckedDate, DateCheck, Reading};
+use super::dates::{self, CheckedDate, DateCheck, Reading, parse_iso};
 use super::remind::{self, Choice, NoReminder};
 use super::tools::ValidCall;
 use crate::dictionary;
@@ -58,6 +58,16 @@ pub struct Heard<'a> {
     pub rules: &'a DayRules,
     /// What "it" may mean (R-42): one is that one, several are asked, none asks among all.
     pub it: &'a [TaskId],
+    /// "Remember" with something to do reminds as "remind me" does (spec 12, R-135). Only while the
+    /// knowledge base is on.
+    pub remember: bool,
+}
+
+impl Heard<'_> {
+    /// Whether a day or an hour in it is when to remind (R-40).
+    fn asks(&self) -> bool {
+        self.remember || remind::asked(self.said)
+    }
 }
 
 /// By hand: `Zone` has no `Debug`, and what was said stays out of any log.
@@ -117,6 +127,9 @@ pub enum Question {
 pub struct Plan {
     pub change: Change,
     pub questions: Vec<Question>,
+    /// A day in it is the model's, from words beside those it gave ([`CheckedDate::worked_out`]): the
+    /// card says so.
+    pub worked_out: bool,
 }
 
 /// Why a call cannot become a change.
@@ -172,6 +185,9 @@ pub enum Undo {
         created_at: i64,
         finished_at: Option<i64>,
     },
+    /// Take back these changes of the knowledge folder, the last one first (spec 12, R-14): the
+    /// folder's own log has what they did. No task is concerned, so [`undo`] has nothing to do.
+    Remembered(Vec<String>),
 }
 
 /// Why ⌘Z did nothing.
@@ -202,37 +218,37 @@ pub fn plan(
 ) -> Result<Plan, PlanError> {
     let args = &call.arguments;
     let mut questions = Vec::new();
+    let mut moved = false;
     let change = match call.tool.name.as_str() {
         "add_tasks" => {
             let chain = args["chain"].as_bool().unwrap_or(false);
             let items = args["tasks"].as_array().cloned().unwrap_or_default();
             // "Remind me of it" as a new task: no to-do is called "it".
             if let [item] = items.as_slice()
-                && remind::asked(heard.said)
+                && heard.asks()
                 && remind::is_it(&text(item, "title").unwrap_or_default())
             {
-                let change = change_of(item, "/tasks/0", None, dates, open, heard, &mut questions)?;
-                return Ok(Plan { change, questions });
+                let (change, moved) =
+                    change_of(item, "/tasks/0", None, dates, open, heard, &mut questions)?;
+                return Ok(Plan::new(change, questions, dates, moved));
             }
             // "Remind me of the budget" as a new task: it is one on the list (R-41). A change that
             // is not only a reminder, or that the card cannot ask about, adds it after all.
             let mut asks = Vec::new();
             if let [item] = items.as_slice()
                 && let Some(item) = known(item, open, heard)
-                && let Ok(change) =
+                && let Ok((change, moved)) =
                     change_of(&item, "/tasks/0", None, dates, open, heard, &mut asks)
                 && matches!(&change, Change::Update { update, .. } if update.day.is_none() && update.due.is_none())
             {
-                return Ok(Plan {
-                    change,
-                    questions: asks,
-                });
+                return Ok(Plan::new(change, asks, dates, moved));
             }
             let alone = items.len() == 1;
             let mut all: Vec<Times> = (items.iter().enumerate())
                 .map(|(i, item)| times(item, &format!("/tasks/{i}"), dates, heard, alone))
                 .collect();
             account(&items, &mut all, heard);
+            moved = all.iter().any(Times::is_moved);
             let mut tasks = Vec::new();
             for ((i, item), times) in items.iter().enumerate().zip(all) {
                 let at = Some(i);
@@ -254,7 +270,9 @@ pub fn plan(
         }
         "update_task" => {
             let title = text(args, "title").map(|t| task_title(&t));
-            change_of(args, "", title, dates, open, heard, &mut questions)?
+            let change = change_of(args, "", title, dates, open, heard, &mut questions)?;
+            moved = change.1;
+            change.0
         }
         "finish_task" => Change::Finish {
             task: target(args, open, true, &mut questions)?,
@@ -265,7 +283,7 @@ pub fn plan(
         },
         other => return Err(PlanError::NotATaskTool(other.to_owned())),
     };
-    Ok(Plan { change, questions })
+    Ok(Plan::new(change, questions, dates, moved))
 }
 
 /// The new task `item` as a change to the open one it names (specs/1291-alerts, R-41), or `None`
@@ -296,8 +314,9 @@ fn known(item: &Value, open: &[Task], heard: &Heard<'_>) -> Option<Value> {
     Some(item)
 }
 
-/// The change to an open task that `item`, at `pointer` in the arguments, describes. In a
-/// reminder the task may be "it" (specs/1291-alerts, R-42), as it is when a new task is called so.
+/// The change to an open task that `item`, at `pointer` in the arguments, describes, and whether its
+/// reminder [is moved](Times::is_moved). In a reminder the task may be "it" (specs/1291-alerts, R-42),
+/// as it is when a new task is called so.
 fn change_of(
     item: &Value,
     pointer: &str,
@@ -306,8 +325,8 @@ fn change_of(
     open: &[Task],
     heard: &Heard<'_>,
     questions: &mut Vec<Question>,
-) -> Result<Change, PlanError> {
-    let asked = remind::asked(heard.said);
+) -> Result<(Change, bool), PlanError> {
+    let asked = heard.asks();
     let said = text(item, "task").or_else(|| text(item, "title"));
     let task = match said {
         Some(said) if asked && remind::is_it(&said) => it(said, open, heard, questions)?,
@@ -322,7 +341,8 @@ fn change_of(
         times.remind = Some(Remind::Ask { past: false });
     }
     account(slice::from_ref(item), slice::from_mut(&mut times), heard);
-    Ok(Change::Update {
+    let moved = times.is_moved();
+    let change = Change::Update {
         task,
         update: TaskUpdate {
             title,
@@ -335,7 +355,8 @@ fn change_of(
             ..TaskUpdate::default()
         },
         after,
-    })
+    };
+    Ok((change, moved))
 }
 
 /// The day, the due time and the reminder of one task in a command.
@@ -345,9 +366,15 @@ struct Times {
     remind: Option<Remind>,
     /// The words of the reminder and of the due time.
     saved: Vec<String>,
+    /// The reminder's day is the model's ([`dates::other_week`]).
+    moved: bool,
 }
 
 impl Times {
+    fn is_moved(&self) -> bool {
+        self.moved && matches!(self.remind, Some(Remind::At(_)))
+    }
+
     fn is_empty(&self) -> bool {
         self.day.is_none() && self.due.is_none() && self.remind.is_none()
     }
@@ -408,7 +435,7 @@ fn times(
     };
     let words = text(item, "remind");
     let iso = text(item, "remind_iso");
-    if !remind::asked(heard.said) {
+    if !heard.asks() {
         let hour = words.filter(|words| due.is_none() && remind::all_in(words, heard.said));
         if let Some(words) = hour {
             // The hour of the day beside it, wherever the two were said.
@@ -431,6 +458,7 @@ fn times(
             due,
             remind: None,
             saved: Vec::new(),
+            moved: false,
         };
     }
 
@@ -440,7 +468,12 @@ fn times(
         let by = text(item, key).filter(|words| remind::is_deadline(words, heard.said));
         if let Some(by) = by.filter(|_| key == "due" || due.is_none()) {
             let iso = text(item, &format!("{key}_iso"));
-            due = deadline(&by, iso.as_deref(), local, heard.rules);
+            let field = format!("{pointer}/{key}");
+            let worked_out = dates.iter().find(|d| d.worked_out && d.field == field);
+            due = match worked_out.and_then(|d| value(&d.check)) {
+                Some((date, time)) => Some(Due { date, time }),
+                None => deadline(&by, iso.as_deref(), local, heard.rules),
+            };
             due_said = due.and(Some(by));
         }
     }
@@ -475,11 +508,34 @@ fn times(
         let named = named.join(" ");
         words = remind::find(heard.said, &named, heard.now, heard.zone, heard.rules);
     }
+    let saved = words.iter().cloned().chain(due_said).collect();
+    let mut remind = words
+        .as_ref()
+        .map(|words| read_reminder(words, iso.as_deref(), heard));
+    // With another task or a due date, what stands beside the day may be theirs.
+    let other = match (&words, &iso, &remind) {
+        (Some(words), Some(iso), Some(Remind::At(reminder))) if alone && due.is_none() => {
+            reminder.local.and_then(|ours| {
+                let day = dates::other_week(words, ours.date(), iso, heard.said)?;
+                Some(Reminder::on(day, ours.time(), heard.zone))
+            })
+        }
+        _ => None,
+    };
+    let moved = other.is_some();
+    if let Some(other) = other {
+        remind = Some(if other.instant() > heard.now {
+            Remind::At(other)
+        } else {
+            Remind::Ask { past: true }
+        });
+    }
     Times {
         day: None,
         due,
-        saved: words.iter().cloned().chain(due_said).collect(),
-        remind: words.map(|words| read_reminder(&words, iso.as_deref(), heard)),
+        remind,
+        saved,
+        moved,
     }
 }
 
@@ -508,7 +564,7 @@ fn deadline(by: &str, iso: Option<&str>, now: PrimitiveDateTime, rules: &DayRule
 /// costs less than a wrong hour or a time that is lost. Of several tasks, one with no time asks
 /// when another has one: "remind me tomorrow to call Ana and buy milk".
 fn account(items: &[Value], all: &mut [Times], heard: &Heard<'_>) {
-    if !remind::asked(heard.said) {
+    if !heard.asks() {
         return;
     }
     let saved: Vec<String> = all.iter().flat_map(|times| times.saved.clone()).collect();
@@ -572,6 +628,20 @@ fn read_reminder(words: &str, iso: Option<&str>, heard: &Heard<'_>) -> Remind {
 }
 
 impl Plan {
+    /// `moved`: a reminder's day is the model's. A day in `dates` counts only if it is saved as one.
+    fn new(change: Change, questions: Vec<Question>, dates: &[CheckedDate], moved: bool) -> Plan {
+        let sets_a_day = match &change {
+            Change::Add(tasks) => (tasks.iter()).any(|t| t.day.is_some() || t.due.is_some()),
+            Change::Update { update, .. } => update.day.is_some() || update.due.is_some(),
+            Change::Finish { .. } => false,
+        };
+        Plan {
+            change,
+            questions,
+            worked_out: moved || (sets_a_day && dates.iter().any(|date| date.worked_out)),
+        }
+    }
+
     /// Answers the first open question with the 0-based choice the card's key gave.
     pub fn answer(&mut self, choice: usize) -> Result<(), AnswerError> {
         let question = self
@@ -930,6 +1000,8 @@ fn steps(undo: Undo) -> Vec<RevertStep> {
             created_at,
             finished_at,
         }],
+        // Not a task: the knowledge folder undoes it.
+        Undo::Remembered(_) => vec![],
     }
 }
 
@@ -956,7 +1028,7 @@ pub fn offline(words: &str, now_ms: i64, today: Date) -> NewTask {
 /// path) is left as it was, so names, acronyms, URLs and paths are never changed. A domain,
 /// path or file name is a word with a `/` in it, or a `.` followed by a letter or digit
 /// ("example.com", "src/main.rs", "package.json"; #1057); "etc." still gets its capital.
-fn task_title(title: &str) -> String {
+pub fn task_title(title: &str) -> String {
     let Some((at, first)) = title.char_indices().find(|(_, c)| c.is_alphanumeric()) else {
         return title.to_owned();
     };
@@ -1123,21 +1195,4 @@ fn value(check: &DateCheck) -> Option<(Date, Option<Time>)> {
         | DateCheck::Disagree { ours: value, .. }
         | DateCheck::ModelOnly(value) => parse_iso(value),
     }
-}
-
-/// `2026-11-27`, or `2026-11-27T10:00` with seconds and an offset that are ignored.
-fn parse_iso(value: &str) -> Option<(Date, Option<Time>)> {
-    let year: i32 = value.get(..4)?.parse().ok()?;
-    let month: u8 = value.get(5..7)?.parse().ok()?;
-    let day: u8 = value.get(8..10)?.parse().ok()?;
-    let date = Date::from_calendar_date(year, time::Month::try_from(month).ok()?, day).ok()?;
-    let time = match value.get(10..11) {
-        Some("T") => {
-            let h: u8 = value.get(11..13)?.parse().ok()?;
-            let m: u8 = value.get(14..16)?.parse().ok()?;
-            Some(Time::from_hms(h, m, 0).ok()?)
-        }
-        _ => None,
-    };
-    Some((date, time))
 }

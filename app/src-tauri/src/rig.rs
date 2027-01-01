@@ -115,6 +115,9 @@ pub struct Scenario {
     /// real sound could be taken for one of them.
     #[serde(default)]
     pub meeting_phrases: Vec<String>,
+    /// Spec 12, AC-57: how long a chat is quiet before HyperMe learns from it, in place of ten minutes.
+    #[serde(default)]
+    pub learn_quiet_s: Option<u64>,
     /// #1498 AC-4: how long the app's end takes, as when it has traces to send or a meeting to
     /// close ([`hold_exit`]).
     #[serde(default)]
@@ -2375,6 +2378,7 @@ mod tests {
             old_max_length: false,
             meetings: false,
             meeting_phrases: Vec::new(),
+            learn_quiet_s: None,
             exit_ms: 0,
             real_call_sense: false,
             real_streams: false,

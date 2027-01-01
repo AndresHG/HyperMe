@@ -701,6 +701,15 @@ pub(crate) fn plan_nudges(app: &tauri::AppHandle) {
     }
 }
 
+/// Plans the alerts again before this returns, off the main thread. What they keep in memory holds the
+/// to-dos' titles, and an alert that is asked for before the scheduler plans takes its words from there:
+/// a to-do that was forgotten must not speak again (spec 12, R-19).
+pub(crate) fn plan_alerts_now(app: &tauri::AppHandle) {
+    if let Ok(tasks) = tasks_on(app) {
+        tasks.alerts.plan(&AppClock);
+    }
+}
+
 /// Whether today's morning card is still to rise and its time has come (specs/1291-alerts, R-12):
 /// the to-dos wait for it. Not while its job builds it: an alert of to-dos that rises in that moment
 /// gives its place to the card.

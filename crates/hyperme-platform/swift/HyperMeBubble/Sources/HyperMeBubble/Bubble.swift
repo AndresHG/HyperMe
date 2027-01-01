@@ -349,6 +349,8 @@ public final class BubbleController {
             // one that is not a number (NaN passes min and max) is never drawn.
             guard state.activity.listens, level.isFinite else { return }
             state.level = min(max(level, 0), 1)
+            // Under the black pill nobody else hears it, 30 times a second (#1659).
+            if state.covered, let pill { return pill.view.look.setLevel(CGFloat(state.level)) }
         case .countdown(let left):
             // As the level: one queued before Listening or after it is dropped.
             guard state.activity.listens else { return }
@@ -379,11 +381,11 @@ public final class BubbleController {
             return
         }
         switch command {
-        case .level: pill.view.look.setLevel(CGFloat(state.level))
         case .countdown: pill.view.look.setCountdown(state.countdown)
         case .activity, .show:
-            pill.show(at: offset, handsFree: state.activity == .handsFree)
+            // First: the change is made of the bars or of the digits.
             pill.view.look.setCountdown(state.countdown)
+            pill.show(at: offset, handsFree: state.activity == .handsFree)
         case .place: pill.place(at: offset)
         default: break
         }
@@ -747,6 +749,8 @@ final class BubbleView: NSView, HandsFreeButtons {
     #if DEBUG
     /// How many level commands drew the bars (tests: once each, only while listening).
     private(set) var levelsDrawn = 0
+    /// How many commands drew the bubble (tests).
+    private(set) var draws = 0
     #endif
     /// Reduce motion, for Hyper and its mark (a closure so tests can pin it).
     var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion } {
@@ -796,6 +800,9 @@ final class BubbleView: NSView, HandsFreeButtons {
     /// nothing. The one exception is the level while listening, drawn once more (see below).
     func draw(_ state: DrawnState) {
         defer { refreshHandsFreeAids() }
+        #if DEBUG
+        draws += 1
+        #endif
         let before = drawn
         drawn = state
         let next = modes.activity(state.activity)
@@ -856,15 +863,22 @@ final class BubbleView: NSView, HandsFreeButtons {
         }
     }
 
-    /// Hyper goes under the black pill or comes back: his drawing fades, he never moves.
+    /// Hyper goes under the black pill or comes back: his drawing fades, he never moves. Before the
+    /// pill is told, so both set out from how open it is now.
     private func cover(_ state: DrawnState) {
         covered = state.covered
         if !covered { uncoveredAt = pointer() }
-        if state.shown {
-            PillLook.fade(drawing, to: covered ? 0 : 1)
-        } else {
-            PillLook.set(drawing, to: 1)
+        guard state.shown else { return PillLook.set(drawing, to: 1) }
+        guard !reduceMotion(), let look = controller?.pill?.view.look else {
+            return PillLook.fade(drawing, to: covered ? 0 : 1)
         }
+        let change = VisorChange(from: look.openShown, to: covered ? 1 : 0)
+        CATransaction.begin()
+        defer { CATransaction.commit() }
+        PillLook.set(drawing, to: covered ? 0 : 1)
+        drawing.add(
+            change.animation(VisorMove(layer: drawing, keyPath: "opacity") { hyperShows($0) }),
+            forKey: PillLook.fadeKey)
     }
 
     /// The pill's window has gone: what is under the pointer may be Hyper again.

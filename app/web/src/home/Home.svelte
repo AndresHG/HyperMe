@@ -16,6 +16,8 @@
   let info = $state<HomeInfo>({ history: true, dictionary: false, unknown_settings: 0, dictation_key: 'Fn' });
   let attention = $state(false);
   let ready = $state(false);
+  // Spec 12, R-122: how many facts wait, for Home's line and the dot.
+  let facts = $state(0);
   let hash = $state(location.hash);
   // A new value redraws the section from scratch (`home://refresh`).
   let generation = $state(0);
@@ -86,7 +88,7 @@
   // Commands reloads its own rows in place, keeping its filter, search and open sheet; Calendar
   // likewise keeps the day shown (spec 232, R-19), and Meetings what is open or being edited.
   on('home://refresh', (target) => {
-    if (target === route.id && target !== 'commands' && target !== 'calendar' && target !== 'meetings') redrawn = ++generation;
+    if (target === route.id && target !== 'commands' && target !== 'calendar' && target !== 'meetings' && target !== 'knowledge') redrawn = ++generation;
   });
   // Spec 1293, R-22: while a meeting is recorded nothing plays here. With Meetings off it is not
   // listed, and nothing is asked.
@@ -103,6 +105,7 @@
   }
   on('home://refresh', (target) => {
     if (target === 'meetings') void readRecorded();
+    if (target === 'knowledge') countFacts();
   });
   // A retry's progress on its row, wherever the row is (R-16).
   on('home://retry', ({ id, state, message }) => {
@@ -129,11 +132,17 @@
     settingsWasOpen = open;
   });
 
+  /** Never holds the page. */
+  function countFacts() {
+    commands.knowledgeWaiting().then((n) => (facts = n)).catch(() => {});
+  }
+
   onMount(async () => {
     [info, sections] = await Promise.all([commands.homeInfo(), commands.homeSections()]);
     void readRecorded();
     attention = await commands.homeAttention();
     ready = true;
+    countFacts();
     const pending = await commands.settingsPending();
     if (pending) openSettings(pending);
   });
@@ -142,7 +151,7 @@
 <svelte:window {onkeydown} onhashchange={() => { hash = location.hash; redrawn = -1; }} />
 
 <div id="titlebar" data-tauri-drag-region></div>
-<Sidebar {sections} current={route.id} {attention} {homeAsked} dictationKey={info.dictation_key} />
+<Sidebar {sections} current={route.id} attention={attention || facts > 0} {homeAsked} dictationKey={info.dictation_key} />
 <main id="main" bind:this={scroller}>
   {#if info?.unknown_settings}
     <!-- #327: settings a newer HyperMe (or a typo far from any real name) wrote; kept, ignored. -->
@@ -181,6 +190,11 @@
         {#await import('./Meetings.svelte') then { default: Meetings }}
           <Meetings id={route.block} />
         {/await}
+      {:else if route.id === 'knowledge'}
+        <!-- Spec 12: its own chunk, fetched the first time Knowledge opens. -->
+        {#await import('./Knowledge.svelte') then { default: Knowledge }}
+          <Knowledge changed={countFacts} />
+        {/await}
       {:else if route.id === 'dictionary'}
         <!-- Spec 93, D4: the Dictionary page lives only here, as in Wispr Flow (V0.1 redesign). -->
         <section id="page-dictionary" aria-label="Dictionary">
@@ -194,7 +208,7 @@
           <Dictionary say={(m) => (dictError = m)} />
         </section>
       {:else}
-        <TodayPage block={route.block} redrawn={generation === redrawn} />
+        <TodayPage {facts} block={route.block} redrawn={generation === redrawn} />
       {/if}
     {/key}
   {/if}

@@ -47,7 +47,7 @@ use std::fmt;
 
 use hyperme_core::config::ReasoningWire;
 use hyperme_core::llm::{End, Event, LanguageModel, Message, Opaque, Output, Request, ToolChoice};
-use hyperme_core::traits::Error;
+use hyperme_core::traits::{Error, ErrorKind};
 use serde_json::{Value, json};
 
 use super::{
@@ -236,11 +236,12 @@ impl OpenAiResponses {
                 let why = response["incomplete_details"]["reason"]
                     .as_str()
                     .unwrap_or("unknown");
-                Some(stopped(
-                    &self.host,
-                    &self.model,
-                    &format!("the answer was cut off ({why})"),
-                ))
+                let what = format!("the answer was cut off ({why})");
+                let mut error = stopped(&self.host, &self.model, &what);
+                if why == "max_output_tokens" {
+                    error.kind = ErrorKind::CutOff;
+                }
+                Some(error)
             }
             _ => None,
         }

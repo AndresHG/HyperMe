@@ -2883,18 +2883,20 @@ mkdir -p "$early_dir"
 early=""
 early_click=""
 late=""
-# event_rises: asks for the event and prints when its card first said its keys (Unix ms, the page's own
-# clock), or nothing. Looked for without a pause, since half a second is all there is.
-event_rises() {
+early_one=""
+late_one=""
+# card_rises <key's selector> <words>: asks for that and prints when its card first said its keys (Unix ms,
+# the page's own clock), or nothing. Looked for without a pause, since half a second is all there is.
+card_rises() {
   local at
   clear_pill
   js pill "window.__risen = 0;
-    const look = () => { if (!window.__risen && document.querySelector('#card button.main kbd')) window.__risen = Date.now(); };
+    const look = () => { if (!window.__risen && document.querySelector('$1')) window.__risen = Date.now(); };
     window.__look?.disconnect();
     window.__look = new MutationObserver(look);
     window.__look.observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true});
     return true" > /dev/null
-  invoke event sheet_ask '{"thread":null,"text":"Hyper, put the offsite on my calendar tomorrow at one"}'
+  invoke event sheet_ask "{\"thread\":null,\"text\":\"$2\"}"
   for _ in $(seq 1 400); do
     at=$(js pill "return window.__risen || 0")
     if [ "${at:-0}" != 0 ]; then echo "$at"; return; fi
@@ -2906,7 +2908,7 @@ event_return() {
   local risen sent before from says=other
   before=$(google_writes)
   from=$(wc -l < "$flog")
-  risen=$(event_rises)
+  risen=$(card_rises "#card button.main kbd" "Hyper, put the offsite on my calendar tomorrow at one")
   if [ -z "$risen" ]; then say "#   early-enter: no card with its keys: $(pill_text)" >&2; return; fi
   sleep "$1"
   "$gesture" key return hid
@@ -2914,6 +2916,20 @@ event_return() {
   sleep 2
   if page_has pill "Click to confirm"; then says=click; elif page_has pill "Added"; then says=added; fi
   echo "$((sent - risen)) $says $(tail -n +$((from + 1)) "$flog" | grep -c '^keydown code=36$') $(($(google_writes) - before))"
+}
+# number_one <wait s>: the card of a to-do, which offers 1, the wait and a real 1: when it went down, as above,
+# what the card says then and the 1s the fixture got.
+number_one() {
+  local risen sent from says=other
+  from=$(wc -l < "$flog")
+  risen=$(card_rises "#card:has(button.pick) .keys kbd" "Hyper, recuerda llamar a Ana el jueves")
+  if [ -z "$risen" ]; then say "#   early-enter: no to-do's card with its keys: $(pill_text)" >&2; return; fi
+  sleep "$1"
+  "$gesture" key 1 hid
+  sent=$(($(now_ms) - 120))
+  sleep 2
+  if page_has pill "Remember it instead" && page_has pill "Click to confirm"; then says=click; elif page_has pill "Who or what is"; then says=chosen; fi
+  echo "$((sent - risen)) $says $(tail -n +$((from + 1)) "$flog" | grep -c '^keydown code=18$')"
 }
 front
 if HYPERME_NO_WALKTHROUGH=1 start_app early-enter "data_dir = \"$data_dir\"
@@ -2927,6 +2943,14 @@ text = \"$cleaned\"
 when = \"the offsite\"
 tool = \"create_event\"
 arguments = '{\"title\":\"The offsite\",\"when\":\"tomorrow at one\",\"when_iso\":\"$(date -v+1d +%F)T13:00\"}'
+[[commands]]
+when = \"llamar a Ana el jueves\"
+tool = \"remember\"
+arguments = '{\"sentence\":\"llamar a Ana el jueves\",\"about\":{\"said\":\"Ana\"},\"kind\":\"event\",\"sensitive\":false}'
+[[commands]]
+when = \"llamar a Ana el jueves\"
+tool = \"add_tasks\"
+arguments = '{\"tasks\":[{\"title\":\"llamar a Ana\",\"day\":\"el jueves\"}]}'
 [google]
 seed = \"$root/rig/google/two-threads.toml\"
 [[google.accounts]]
@@ -2954,12 +2978,21 @@ features = [\"calendar\"]"; then
   front
   sleep 1
   late=$(event_return 1)
+  for _ in 1 2 3 4 5 6; do
+    sleep 1
+    early_one=$(number_one 0)
+    if [ -n "$early_one" ] && [ "${early_one%% *}" -le "$EARLY_ENTER_MS" ]; then break; fi
+    say "#   early-enter: not in time: '$early_one'"
+  done
+  sleep 1
+  late_one=$(number_one 1)
   clear_pill
 else
   say "#   early-enter: the rig build's driver did not answer in 60 s"
 fi
 stop
 report_check early_enter_goes_to_the_app early_enter_verdict "$early" "$early_click" "$late"
+report_check early_number_goes_to_the_app early_number_verdict "$early_one" "$late_one"
 data_dir=""
 
 # --- Run 2k: the question card and real keys (spec 507 slice 7, AC-33, AC-34, AC-75) -------------
@@ -3070,6 +3103,7 @@ features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
     esc_check deep_draft_esc_after_another_card_leaves_the_run
     esc_check deep_ask_esc_key_answers_only_the_ask
     esc_check deep_ask_during_a_dictation_leaves_its_esc
+    esc_check deep_start_enter_after_a_project
     # Spec 507-check-it, on the same Claude Code.
     esc_check deep_folder_panel
     esc_check dictation_during_a_check
@@ -3086,6 +3120,7 @@ report_check deep_draft_esc_after_a_dictation_leaves_the_run real_esc_verdict "$
 report_check deep_draft_esc_after_another_card_leaves_the_run real_esc_verdict "$ask_keys/deep_draft_esc_after_another_card_leaves_the_run"
 report_check deep_ask_esc_key_answers_only_the_ask real_esc_verdict "$ask_keys/deep_ask_esc_key_answers_only_the_ask"
 report_check deep_ask_during_a_dictation_leaves_its_esc real_esc_verdict "$ask_keys/deep_ask_during_a_dictation_leaves_its_esc"
+report_check deep_start_enter_after_a_project deep_live_verdict "$ask_keys/deep_start_enter_after_a_project"
 report_check deep_folder_panel deep_live_verdict "$ask_keys/deep_folder_panel"
 report_check dictation_during_a_check deep_dictation_verdict "$ask_keys/dictation_during_a_check"
 
@@ -3376,6 +3411,7 @@ report_check panel_idle_waits_for_the_pointer idle_pointer_verdict "$panel6/idle
 # reads in a folder under look/black-pill, which the workflow keeps on both tries, with a picture of
 # the pill (pill.png). The app says its look at start and each verdict asserts that one (section 8):
 #   held/      AC-2     one held dictation, and Hyper's own window during it and after
+#   short/     #1435    Escape as soon as the pill is up, three times
 #   buttons/   AC-3     hands-free twice: a click between the buttons, then ✓ (finish) or ✕ (cancel)
 #   second/    AC-5     full/ and reduced/: two quick clicks on ✓ and on ✕, and one a second later
 #   beside/    AC-8     Hyper at the right edge, the panel open, the cursor in its box: a dictation
@@ -3490,7 +3526,7 @@ if HYPERME_NO_WALKTHROUGH=1 start_app black-pill "$pill_scenario" && until_n 30 
   sleep "$SETTLED_S" # #1221
   # A card of the start would make the pill 96 pt (R-7).
   clear_pill
-  mkdir -p "$pills"/{held,buttons/finish,buttons/cancel,beside/box,beside/click,dragged,focus,space} "$work/panel"
+  mkdir -p "$pills"/{held,short,buttons/finish,buttons/cancel,beside/box,beside/click,dragged,focus,space} "$work/panel"
 
   # AC-2.
   d="$pills/held"
@@ -3507,6 +3543,25 @@ if HYPERME_NO_WALKTHROUGH=1 start_app black-pill "$pill_scenario" && until_n 30 
   fi
   wait "$holding"
   until_n 30 done_over "$was" || say "#   run 2i: the held dictation not done in 30 s"
+  pill_ended "$d/after.tsv"
+  sleep 1
+  hyper_colours "$d" after
+
+  # #1435 AC-3: cut short by Escape: a short tap keeps recording for the double press, so it cuts
+  # nothing.
+  d="$pills/short"
+  cp "$pills/held/held.tsv" "$d/held.tsv" 2> /dev/null
+  rw frames "$pid" 8 "$d/frames.tsv" "Dictation pill" > "$d/sampler.txt" 2>&1 &
+  sampler=$!
+  sleep 1
+  for _ in 1 2 3; do
+    speak 900
+    for _ in $(seq 40); do pill_on "$work/windows.tsv" && break; done
+    "$gesture" key escape hid
+    wait "$holding"
+    sleep 0.8
+  done
+  wait "$sampler"
   pill_ended "$d/after.tsv"
   sleep 1
   hyper_colours "$d" after
@@ -3701,6 +3756,7 @@ stop
 ask_motion full
 data_dir=""
 report_check black_pill_held black_pill_verdict held "$look" "$pill_pid" "$pills/held"
+report_check black_pill_cut_short black_pill_verdict cut_short "$look" "$pill_pid" "$pills/short"
 report_check black_pill_buttons black_pill_verdict buttons "$look" "$pill_pid" "$pills/buttons" "$cleaned"
 report_check black_pill_second_click black_pill_verdict second_click "$look" "$pill_pid" "$pills/second"
 report_check black_pill_beside_panel black_pill_verdict beside_panel "$look" "$pill_pid" "$pills/beside" "$cleaned"

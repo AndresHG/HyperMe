@@ -6,6 +6,22 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- "Hyper, remember that …" keeps a fact about a person, a company or a project in files on your Mac, in
+  the folder `HyperMe` of your home folder. Something to do becomes a to-do, and one key on the card
+  makes it the other.
+- Knowledge, a page of Home: what Hyper knows, with Undo, Wrong and Forget. Forget shows first all that
+  goes and what stays, then erases it from HyperMe's files on your Mac.
+- Learning from Chat, off until you turn it on in Settings → Knowledge: what your questions say about
+  people, companies and projects that Hyper knows goes to the provider you chose for it.
+
+### Changed
+
+- When you dictate, Hyper's visor grows into the black pill and his eyes become two of its bars; when you
+  finish they turn back into him. The bars rise with your voice and fall softly. With Reduce motion it is
+  a plain fade (#1435).
+
 ### Fixed
 
 - What you delete from History now leaves all of HyperMe's files, usually about a second later; until
@@ -26,8 +42,8 @@ All notable changes to HyperMe are recorded here. The format follows
   as the morning card, took its place, and HyperMe did not ask again in that call. Now it waits, and
   comes after (#1293).
 - An Enter meant for the app you are typing in no longer answers a card that has just come up. In a
-  card's first half second Enter goes to that app, and you then confirm the card with a click. Without
-  Input Monitoring, cards take clicks only.
+  card's first half second Enter, or the number of one of its choices, goes to that app, and you then
+  answer the card with a click. A card that your own key draws again takes its keys at once. Without Input Monitoring, cards take clicks only.
 
 ## [0.4.0] - 2026-12-31
 

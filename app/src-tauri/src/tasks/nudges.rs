@@ -272,6 +272,8 @@ impl Alerts {
                 clicks: said.clicks,
                 todos,
                 choosing: None,
+                by_hand: false,
+                changed: false,
             };
             (card, up)
         });

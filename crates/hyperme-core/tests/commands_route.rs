@@ -137,6 +137,23 @@ fn the_command_key_routes_whatever_was_said() {
     }
 }
 
+/// Spec 12, R-24: a polite word first is dropped with the command key as it is after the name, so
+/// "please remember that …" starts with "remember".
+#[test]
+fn a_polite_word_first_is_dropped_with_the_command_key() {
+    let ana = "recuerda que Ana prefiere llamadas";
+    let alex = "remember that Alex prefers calls";
+    for (said, text) in [
+        (format!("Por favor, {ana}"), ana),
+        (format!("Please {alex}"), alex),
+        (alex.to_owned(), alex),
+    ] {
+        assert_eq!(route(&said, true, false), command(text), "{said}");
+        assert_eq!(route(&said, false, false), Route::Dictation, "{said}");
+    }
+    assert_eq!(route("Please.", true, false), Route::Dictation);
+}
+
 /// R-5 (spec 151, R-2): with a selection, a command is an edit of it; without the name or the
 /// key, a selection changes nothing.
 #[test]

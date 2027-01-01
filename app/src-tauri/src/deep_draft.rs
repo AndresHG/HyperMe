@@ -215,6 +215,15 @@ impl Told {
             self.chosen = at;
         }
     }
+
+    /// The start card after the key `n`: the same card, which the user is looking at.
+    fn picked(&mut self, n: u8) -> CommandView {
+        self.pick(n);
+        CommandView {
+            by_hand: true,
+            ..self.view()
+        }
+    }
 }
 
 /// Whether Enter may start a run, from what is on this Mac now (R-11, R-12).

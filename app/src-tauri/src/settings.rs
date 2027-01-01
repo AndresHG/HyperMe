@@ -653,8 +653,15 @@ pub fn settings_set(
         use_new_providers(&app);
         return Ok(());
     }
+    // Spec 12, R-116: with chats not kept, learning from them is off, and does not come back by itself.
+    let chats = (section == "history" && key == "keep_chats")
+        .then(|| value.as_bool())
+        .flatten();
     let value = toml_value(&value)?;
-    rewrite_config(&app, |text| config::set_value(text, &section, &key, &value))?;
+    rewrite_config(&app, |text| match chats {
+        Some(keep) => config::set_learning(text, config::SetLearning::KeepChats(keep)),
+        None => config::set_value(text, &section, &key, &value),
+    })?;
     // A change to a model row reaches the next dictation or command (AC-12).
     if section == "speech" || section == "cleanup" || section == "commands" {
         use_new_providers(&app);

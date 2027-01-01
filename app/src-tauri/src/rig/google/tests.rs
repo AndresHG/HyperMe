@@ -100,6 +100,7 @@ fn scenario(dir: &Path, google: Google) -> Scenario {
         old_max_length: false,
         meetings: false,
         meeting_phrases: Vec::new(),
+        learn_quiet_s: None,
         exit_ms: 0,
         real_call_sense: false,
         real_streams: false,
@@ -288,9 +289,14 @@ fn one_registry_builder() {
             continue;
         }
         let text = std::fs::read_to_string(&file).unwrap();
-        let code = text
-            .find("\n#[cfg(test)]\nmod ")
-            .map_or(text.as_str(), |end| &text[..end]);
+        let code = [
+            "\n#[cfg(test)]\nmod ",
+            "\n#[cfg(test)]\npub(crate) mod tests {",
+        ]
+        .iter()
+        .filter_map(|tests| text.find(tests))
+        .min()
+        .map_or(text.as_str(), |end| &text[..end]);
         for (n, line) in code.lines().enumerate() {
             if [
                 "connector_settings::registry(",

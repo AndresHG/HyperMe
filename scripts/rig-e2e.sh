@@ -132,7 +132,8 @@ finish() {
 # command is pressed when its test asks (/rig/press). Spec 1037's `nokey`, no press: Automatic's
 # config as `auto`'s, whose scored stand-in's key is never saved; its test picks that stand-in while
 # the app runs (the rig refuses to start on a task sent elsewhere than the cleanup stand-in), so a
-# typed command shows "Commands have no key" (#1086). #1146's `keysave`, no press: the same
+# typed command shows "Commands have no key" (#1086). Spec 12's `knowledge`, no press and no Google
+# account: the calls of "remember" and the facts of one question. #1146's `keysave`, no press: the same
 # Automatic config, whose scored stand-in's key its one test saves on the Language model page.
 # Spec 1049's `dictations` (AC-7, slice 4), no timed press and no Google account: its test presses
 # three times (/rig/press); the speech stand-in answers the first two sessions with the short and
@@ -192,6 +193,8 @@ scenario() {
     said="the light in the kitchen is warm"
     text="The light in the kitchen is warm."
   fi
+  # Spec 12 AC-96: the dictation of forget_everywhere.
+  if [ "$1" = knowledge ]; then said="and alex example $FORGET_FACT on sundays"; fi
   if [ "$1" = dictations ]; then
     said="meet me at the harbour at six"
     delay=3000
@@ -214,6 +217,8 @@ scenario() {
     if [ "$1" = meetings ] || [ "$1" = meetdisk ] || [ "$1" = deep ]; then echo 'meetings = true'; fi
     # AC-6, AC-9: words that a recognizer started again after a crash still knows.
     if [ "$1" = meetings ]; then printf 'meeting_phrases = ["%s", "%s", "%s"]\n' "$MEET_KEPT" "$MEET_HELD" "$MEET_HELD_ME"; fi
+    # Spec 12, AC-57 (`knowledge`): ten minutes of quiet in a chat is too long for a test.
+    if [ "$1" = knowledge ]; then echo "learn_quiet_s = $LEARN_QUIET_S"; fi
     if [ "$1" = stall ]; then printf 'hide_hyper = true\nmax_length_s = 18\n'; fi
     # Spec 1049 AC-7 (`dayturn`): the day starts on a whole minute 3 to 4 minutes from now, local,
     # so the panel's header can be seen to turn; panel_date_turns reads the time from turn.at.
@@ -259,6 +264,9 @@ scenario() {
       printf '[[cleanup.replies]]\nsaid_has = "quarterly"\ntext = "%s"\n' "$DICTATION_LONG"
       printf '[[cleanup.replies]]\nsaid_has = "lighthouse"\ntext = "%s"\n' "$DICTATION_SHORT"
     fi
+    if [ "$1" = knowledge ]; then
+      printf '[[cleanup.replies]]\nsaid_has = "on sundays"\ntext = "And Alex Example %s on Sundays."\n' "$FORGET_FACT"
+    fi
     if [ "$1" = chat ] || [ "$1" = idle ]; then
       printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\n' "$BOX_SAID" "$BOX_WORDS"
       printf '[[cleanup.replies]]\nsaid_has = "%s"\ntext = "%s"\npiece_ms = %s\n' "$CHAT_STREAM_Q" "$CHAT_STREAM_A" "$CHAT_PIECE_MS"
@@ -293,6 +301,25 @@ scenario() {
       '{"tasks":[{"title":"call the bank"}]}'
     printf "[[commands]]\nwhen = \"llamar al banco\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
       '{"tasks":[{"title":"llamar al banco"}]}'
+    # Spec 12 (`knowledge`): what the model calls for each sentence of its tests.
+    if [ "$1" = knowledge ]; then
+      for fact in "likes tea" "prefers a call" "is on sick leave" "$FORGET_FACT"; do
+        case "$fact" in *sick*) private=true kind=status ;; *) private=false kind=preference ;; esac
+        printf "[[commands]]\nwhen = \"%s\"\ntool = \"remember\"\narguments = '%s'\n" "$fact" \
+          "{\"sentence\":\"$fact\",\"about\":{\"said\":\"Alex Example\",\"whole\":\"Alex Example\",\"other\":\"\"},\"kind\":\"$kind\",\"sensitive\":$private}"
+      done
+      # Offered `remember`, the model would take it: something to do must not offer it (R-132).
+      printf "[[commands]]\nwhen = \"llamar a Ana el jueves\"\ntool = \"remember\"\narguments = '%s'\n" \
+        '{"sentence":"llamar a Ana el jueves","about":{"said":"Ana"},"kind":"event","sensitive":false}'
+      printf "[[commands]]\nwhen = \"llamar a Ana el jueves\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
+        '{"tasks":[{"title":"llamar a Ana","day":"el jueves"}]}'
+      # The model calls it a fact: that it is a to-do is the app's to say.
+      printf "[[commands]]\nwhen = \"mañana entregamos el informe\"\ntool = \"remember\"\narguments = '%s'\n" \
+        '{"sentence":"entregamos el informe mañana","about":{"said":"nosotros"},"kind":"commitment","sensitive":false,"due":"mañana"}'
+      # AC-57: what the model finds in the question of learn_from_a_question.
+      printf "[[commands]]\nwhen = \"%s\"\ntool = \"save_facts\"\narguments = '%s'\n" "$LEARN_FACT" \
+        "{\"facts\":[{\"sentence\":\"$LEARN_FACT\",\"about\":{\"said\":\"Alex Example\",\"whole\":\"Alex Example\",\"other\":\"\"},\"kind\":\"role\",\"sensitive\":false,\"piece\":1,\"quote\":\"now that Alex Example $LEARN_FACT\",\"matters\":2}]}"
+    fi
     # Issue 1361: the three done cards.
     printf "[[commands]]\nwhen = \"feed the cat\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
       '{"tasks":[{"title":"feed the cat"}]}'
@@ -374,9 +401,9 @@ CALLS
     fi
     # Spec 1049 AC-7's empty To do (`empty`): no Google account, so no event, no mail and nothing
     # waiting; no task either. Nor `pause`'s, `dayturn`'s, `tabturn`'s, `dictations`', `chat`'s, `idle`'s,
-    # `cards`', `historyoff`'s, `rebuild`'s and `rebuildmorning`'s (a mail would add to-dos to its store), `size`'s, `update`'s
-    # `meetings`' or `meetdisk`'s.
-    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ] && [ "$1" != historyoff ] && [ "$1" != rebuild ] && [ "$1" != rebuildmorning ] && [ "$1" != size ] && [ "$1" != update ] && [ "$1" != meetings ] && [ "$1" != meetdisk ] && [ "$1" != pause ]; then
+    # `cards`', `historyoff`'s, `rebuild`'s and `rebuildmorning`'s (a mail would add to-dos to its store), `size`'s, `update`'s,
+    # `meetings`', `meetdisk`'s or `knowledge`'s.
+    if [ "$1" != empty ] && [ "$1" != dayturn ] && [ "$1" != tabturn ] && [ "$1" != dictations ] && [ "$1" != chat ] && [ "$1" != idle ] && [ "$1" != cards ] && [ "$1" != historyoff ] && [ "$1" != rebuild ] && [ "$1" != rebuildmorning ] && [ "$1" != size ] && [ "$1" != update ] && [ "$1" != meetings ] && [ "$1" != meetdisk ] && [ "$1" != pause ] && [ "$1" != knowledge ]; then
     echo "[google]"
     case "$1" in
       panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;

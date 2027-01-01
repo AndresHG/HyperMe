@@ -7,7 +7,7 @@
   import { LOCALE, dayFormat, duration, greeting } from '../lib/format';
   import Today from './Today.svelte';
 
-  let { block, redrawn = false }: { block: string | null; redrawn?: boolean } = $props();
+  let { block, redrawn = false, facts = 0 }: { block: string | null; redrawn?: boolean; facts?: number } = $props();
 
   const hello = greeting();
   const date = dayFormat.format(new Date());
@@ -80,9 +80,11 @@
     </div>
     <p class="lead">Say "Hyper, add a task…"</p>
   </header>
-  {#if suggested}
+  {#if facts || suggested}
     <p class="suggested-line" id="suggested-line">
-      {suggested === 1 ? '1 suggested word' : suggested + ' suggested words'} · <a href="#dictionary">Review</a>
+      <!-- Spec 12, L-3: one quiet line for both. -->
+      {#if facts}<span class="facts" id="facts-line">{facts === 1 ? '1 fact waits for you' : facts + ' facts wait for you'} · <a href="#knowledge">Review</a></span>{/if}
+      {#if suggested}{suggested === 1 ? '1 suggested word' : suggested + ' suggested words'} · <a href="#dictionary">Review</a>{/if}
     </p>
   {/if}
   {#if blocks.length}
@@ -97,6 +99,7 @@
 
 <style>
   .suggested-line { margin: 0 0 var(--space-4); color: var(--color-label-secondary); }
+  .facts { margin-right: var(--space-4); }
   .suggested-line a { color: var(--color-accent-text); }
   #blocks { margin-bottom: var(--space-5); }
 </style>

@@ -408,9 +408,11 @@ fn a_deep_task_has_no_way_round_the_check() {
     assert_eq!(run.matches("find_program(").count(), 1);
     // Every folder of the project is judged before the mail is read (R-8).
     let gather = run.split_once("let gather = async {").unwrap().1;
-    let judged = gather
-        .find("deep_folder(&whole(folder, &account.home)")
-        .unwrap();
+    let judged = gather.find("deep_folder(").unwrap();
+    // The knowledge folder is one of those it refuses, here and when a folder is added (#1357).
+    assert!(gather[judged..].contains("&[&data, &knowledge]"));
+    let page = read("app/src-tauri/src/deep_page.rs");
+    assert!(page.contains("&[&runtime::data_dir(&app), &knowledge]"));
     assert!(judged < gather.find("draft::read_for_reply(").unwrap());
     // A quit drops nothing, so it ends the run itself. A restart goes through Exit too (#1465).
     let main = read("app/src-tauri/src/main.rs");

@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use hyperme_core::alerts::{self, PlanTime};
 use hyperme_core::connectors::{AccountData, RequestLog, Usage};
 use hyperme_core::health::{AccountStatusStore, ServerState, ServerStatus, ServerStatusStore};
+use hyperme_core::knowledge::forget::Words;
 use hyperme_core::people::Mailbox;
 use hyperme_core::schedule::Schedule;
 use hyperme_core::scheduler::{Job, JobKind, JobStatus, JobStore};
@@ -30,6 +31,7 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use time::{Date, Month, PlainDateTime, SignedDuration, Time, UtcDateTime, Weekday};
 
 use crate::deleted_words::{self, empty_log_after};
+use crate::holding;
 
 /// One entry per schema version: entry n takes `user_version` from n to n + 1.
 const MIGRATIONS: &[&str] = &[
@@ -1490,6 +1492,49 @@ impl SqliteTaskStore {
     /// Every open task with its blockers, at once: for a caller already on a blocking thread.
     pub fn open_now(&self) -> Result<Vec<Task>, TaskError> {
         open_tasks(&self.db())
+    }
+
+    /// Every row, of any table, that holds `words`: what the user is shown before they forget a fact
+    /// (spec 12, R-19).
+    pub(crate) fn rows_with(&self, words: &Words) -> Result<Vec<holding::Row>, TaskError> {
+        let tables = sql(holding::tables(&self.db()))?;
+        let mut all = Vec::new();
+        for table in tables {
+            let mut from = None;
+            loop {
+                // The file is let go between them: a meeting that starts writes to it first.
+                let (some, next) = sql(holding::some(&self.db(), &table, from))?;
+                if some.is_empty() {
+                    break;
+                }
+                from = next;
+                all.extend(some.into_iter().filter(|row| !row.lines(words).is_empty()));
+            }
+        }
+        Ok(all)
+    }
+
+    /// Whether nothing deleted is left in the write-ahead log.
+    pub(crate) fn empty_log(&self) -> Result<bool, TaskError> {
+        sql(deleted_words::empty_log(&self.db()))
+    }
+
+    /// Deletes the task when its row is still `whole`, or gone already. `false`: it says something
+    /// else now, or its id is another one's, and it stays.
+    pub(crate) fn remove_as(&self, id: TaskId, whole: &str) -> Result<bool, TaskError> {
+        let mut db = self.db();
+        let tx = sql(db.transaction())?;
+        let now = sql(holding::read(&tx, "task", "WHERE id = ?1", [id], |_| true))?;
+        if let Some(now) = now.first() {
+            if now.whole() != whole {
+                return Ok(false);
+            }
+            remove_in(&tx, id)?;
+        }
+        sql(tx.commit())?;
+        empty_log_after(&db);
+        self.forget_closings(&[id]);
+        Ok(true)
     }
 
     fn remove_now(&self, id: TaskId) -> Result<(), TaskError> {

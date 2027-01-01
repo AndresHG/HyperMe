@@ -210,6 +210,9 @@ live::deep_draft_esc_after_another_card_leaves_the_run
 live::deep_ask_esc_key_answers_only_the_ask
 # R-20, R-31a: Esc while the user dictates cancels the dictation, not the question that waits.
 live::deep_ask_during_a_dictation_leaves_its_esc
+# R-4a, docs/UX.md: a real 2 on the start card, then a real ↵ inside half a second: the same card's, and the
+# run starts in the second project.
+live::deep_start_enter_after_a_project
 # Spec 507-check-it AC-12a: Add folder… opens macOS's own panel, and the folder typed there with real keys
 # is on the page and in the config.
 live::deep_folder_panel
@@ -223,6 +226,9 @@ live::meeting_card_takes_no_stray_return
 # docs/UX.md, "keys until you type": a real ↵ in the first half second of an event's card reaches the fixture,
 # adds nothing and leaves the card to a click, which adds it; one a second later is the card's.
 live::early_enter_goes_to_the_app
+# The same for a number: a real 1 in the first half second of a to-do's card, which offers it, reaches the
+# fixture and changes nothing; one a second later is the card's.
+live::early_number_goes_to_the_app
 # Spec 1293 AC-5 (R-7, R-8): with Hyper hidden, the red sign and the red icon show on the screen over the
 # fixture's window and over it in full screen, from the yes to the end; a real click opens the sign and the
 # fixture keeps the focus; a real Esc is the fixture's and does not stop the recording.
@@ -237,6 +243,9 @@ live::shift_return_includes_the_selected_text
 # AC-2: a real held dictation shows one "Dictation pill" window, 120 by 32, over Hyper, who is not
 # drawn under it, and no words pill; after it the window is gone and Hyper is back.
 live::black_pill_held
+# #1435 AC-3: Escape as soon as the pill is up, three times: at least once before it had opened, or it
+# is not measured; after them its window is gone and Hyper is drawn.
+live::black_pill_cut_short
 # AC-3: hands-free the pill is 140 pt; a real click between its buttons does nothing, one on ✓
 # pastes once, one on ✕ pastes nothing, each at a point outside Hyper's cell.
 live::black_pill_buttons

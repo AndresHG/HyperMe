@@ -291,6 +291,74 @@ async fn a_run_gives_its_reply_and_every_ask_gets_its_answer() {
     assert!(answer("c4").contains(r#""Which plan?":"Full""#), "{told}");
 }
 
+mod kb_runs {
+    use super::*;
+
+    /// Spec 12, AC-22 (R-54, #1357): a whole run that asks for the knowledge folder and for HyperMe's own
+    /// data, by path, with `..` and through a link, is refused each time with no card. The project's own
+    /// file is read.
+    #[tokio::test]
+    async fn folder_is_refused() {
+        let root = Folder::new("knowledge");
+        let at = |path: &str| root.0.join(path);
+        for folder in ["project", "HyperMe/people", "data"] {
+            std::fs::create_dir_all(at(folder)).unwrap();
+        }
+        for file in ["project/plan.md", "HyperMe/people/sam.md", "data/chats.db"] {
+            std::fs::write(at(file), "words").unwrap();
+        }
+        for (to, link) in [
+            ("HyperMe", "project/notes"),
+            ("data/chats.db", "project/chats.md"),
+        ] {
+            std::os::unix::fs::symlink(at(to), at(link)).unwrap();
+        }
+        let asks = [
+            ("Read", json!({"file_path": at("HyperMe/people/sam.md")})),
+            ("Read", json!({"file_path": at("data/chats.db")})),
+            ("Read", json!({"file_path": "~/HyperMe/people/sam.md"})),
+            ("Read", json!({"file_path": "../HyperMe/people/sam.md"})),
+            ("Read", json!({"file_path": "../data/chats.db"})),
+            ("Read", json!({"file_path": "notes/people/sam.md"})),
+            ("Read", json!({"file_path": "chats.md"})),
+            ("Grep", json!({"pattern": "words", "path": at("HyperMe")})),
+            ("Grep", json!({"pattern": "words", "path": at("data")})),
+            ("Glob", json!({"pattern": "notes/**/*.md"})),
+            ("Glob", json!({"pattern": "../data/*"})),
+        ];
+        let refused = asks.len();
+        let plan = ("Read", json!({"file_path": at("project/plan.md")}));
+        let calls = asks.iter().chain([&plan]).enumerate();
+        let mut turns: Vec<Vec<Value>> = calls
+            .map(|(n, (name, input))| vec![hook(&format!("c{n}"), name, input)])
+            .collect();
+        turns.push(vec![done(&json!({
+            "body": "It opens on Tuesday.", "sources": [], "open_questions": [],
+        }))]);
+        let spec = RunSpec {
+            policy: RunPolicy::new(vec![at("project")], BTreeMap::new(), &[]).unwrap(),
+            ..spec(&root.0, program(&root.0, &turns, ""))
+        };
+        let watch = Mutex::new(Watch::new("Sample"));
+        let (_say, mut heard) = mpsc::channel(32);
+        let start = start(spec, SignIn::Key);
+        let project = project();
+        let went = drive(start, None, &project, &root.0, unasked(&watch), &mut heard).await;
+        assert_eq!(body(went), "It opens on Tuesday.");
+        let told = std::fs::read_to_string(at("heard")).unwrap();
+        for n in 0..=refused {
+            let id = format!(r#""request_id":"hook-c{n}""#);
+            let said: Vec<&str> = told.lines().filter(|line| line.contains(&id)).collect();
+            let answer = if n < refused { "deny" } else { "allow" };
+            let answer = format!(r#""permissionDecision":"{answer}""#);
+            assert!(
+                said.len() == 1 && said[0].contains(&answer),
+                "{n}: {said:?}"
+            );
+        }
+    }
+}
+
 fn body(went: Result<deep::Answer, Not>) -> String {
     match went {
         Ok(deep::Answer::Reply(reply)) => reply.body,

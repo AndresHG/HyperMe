@@ -210,8 +210,7 @@ async fn start(app: &AppHandle, quick: Quick, told: Told, said: Said, again: boo
 pub fn pick(step: Step, said: Said, n: u8) -> Next {
     match step {
         Step::Start(quick, mut told) => {
-            told.pick(n);
-            let view = told.view();
+            let view = told.picked(n);
             (deep(Step::Start(quick, told), said), view)
         }
         step => step.into_quick().back(said),
@@ -603,11 +602,16 @@ async fn prepare(
     let before = Not::Before;
     let account = account(app).ok_or_else(|| before("There is no home folder".to_owned()))?;
     let data = runtime::data_dir(app);
+    let (knowledge, _) = crate::remember_card::places(app).map_err(before)?;
     let gather = async {
         let mut folders = Vec::new();
         // Judged as when it was added, by where it leads now (specs/507-check-it, R-8).
         for folder in &project.folders {
-            let real = deep_folder(&whole(folder, &account.home), &account.home, &data);
+            let real = deep_folder(
+                &whole(folder, &account.home),
+                &account.home,
+                &[&data, &knowledge],
+            );
             folders.push(real.map_err(|why| before(format!("{folder}: {why}")))?);
         }
         // The user's yes was for the servers of that folder.

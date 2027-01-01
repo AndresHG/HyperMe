@@ -112,7 +112,7 @@ pub struct ToolRegistry {
 
 /// A date said as words comes back twice (R-11): the words, and the model's ISO value, which
 /// `check` (a schema fragment) holds to its form.
-pub(super) fn when(words: &str, iso: &str, check: Value) -> [(String, Value); 2] {
+pub(crate) fn when(words: &str, iso: &str, check: Value) -> [(String, Value); 2] {
     let mut value = json!({"type": "string", "description": "The same as an ISO 8601 value in the user's time zone."});
     if let (Some(value), Value::Object(check)) = (value.as_object_mut(), check) {
         value.extend(check);
@@ -126,13 +126,10 @@ pub(super) fn when(words: &str, iso: &str, check: Value) -> [(String, Value); 2]
     ]
 }
 
-/// An ISO 8601 date and time, with or without its offset: models often leave the offset out,
-/// and the app reads a value without one in the user's time zone (R-11). The `date-time` format
-/// would refuse those, so the whole call would fail.
-const DATE_TIME: &str = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$";
-
-/// As [`DATE_TIME`], or a day alone: "remind me on Thursday" names no hour (specs/1291-alerts,
-/// R-22).
+/// An ISO 8601 day, alone or with its time: "due Friday" and "remind me on Thursday" name no hour
+/// (specs/1291-alerts, R-22). The offset may be missing: models often leave it out, and the app reads
+/// a value without one in the user's time zone (R-11). The `date-time` format would refuse those, so
+/// the whole call would fail.
 const DATE_MAYBE_TIME: &str =
     r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$";
 
@@ -158,7 +155,7 @@ pub(crate) fn text(name: &str, description: &str) -> (String, Value) {
 fn task_fields() -> Vec<(String, Value)> {
     let mut fields = vec![text("notes", "Anything else said about the task.")];
     fields.extend(when("day", "day_iso", json!({"format": "date"})));
-    fields.extend(when("due", "due_iso", json!({"pattern": DATE_TIME})));
+    fields.extend(when("due", "due_iso", json!({"pattern": DATE_MAYBE_TIME})));
     let [_, remind_iso] = when("remind", "remind_iso", json!({"pattern": DATE_MAYBE_TIME}));
     fields.push(text(
         "remind",
@@ -341,6 +338,12 @@ impl ToolRegistry {
             ToolSource::BuiltIn,
         ));
         self
+    }
+
+    /// With "Hyper, remember …" (spec 12, R-24), which the app adds.
+    pub fn with_remember(self) -> ToolRegistry {
+        use crate::knowledge::remember::{DESCRIPTION, NAME, schema};
+        self.with_built_in(NAME, DESCRIPTION, schema(), ToolClass::Local)
     }
 
     pub fn tools(&self) -> &[Tool] {

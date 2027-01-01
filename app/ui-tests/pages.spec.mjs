@@ -1164,6 +1164,18 @@ async function historyScroller(page, words = WIDE) {
       if (late) seen.push(late);
       return seen;
     };
+    // A scroll that goes on until what this returns is called, however slow the Mac: the page hears
+    // one in every frame. Its frame is asked for before the one in which the list would take the
+    // scroll as stopped, so it runs first and puts that off.
+    window.__keepScrolling = () => {
+      let next;
+      const tell = () => {
+        main.dispatchEvent(new Event('scroll'));
+        next = requestAnimationFrame(tell);
+      };
+      tell();
+      return () => cancelAnimationFrame(next);
+    };
     // The list's first heading against its own place, and the rows in view with no hole over them.
     window.__topOfList = () => {
       const list = document.getElementById('list').getBoundingClientRect();
@@ -1457,24 +1469,26 @@ for (const id of [1955, 3]) {
 test('history-arrow-key-in-a-scroll-shows-the-row', async ({ page }) => {
   await historyScroller(page);
   await page.evaluate(() => window.__scrollTo(60000));
-  const { written, at, later } = await page.evaluate(async () => {
+  const { early, written, at, later } = await page.evaluate(async () => {
+    window.__writes.length = 0;
+    const stop = window.__keepScrolling();
     await window.__scrollUp(120, 52000);
     const main = document.querySelector('main').getBoundingClientRect();
     const row = [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().top >= main.top);
     row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    // The scroll goes on, however long the steps above took.
-    document.querySelector('main').dispatchEvent(new Event('scroll'));
-    window.__writes.length = 0;
+    const early = window.__writes.splice(0);
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }));
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
     const at = () => Math.round((document.querySelector('.row.sel')?.getBoundingClientRect().top ?? NaN) - main.top);
     const now = at();
-    const written = window.__writes.length;
+    const written = [...window.__writes];
+    stop();
     await new Promise((r) => setTimeout(r, 500));
-    return { written, at: now, later: at() };
+    return { early, written, at: now, later: at() };
   });
+  expect(early, 'written while the scroll went on, before the key').toEqual([]);
   // One write puts the waiting height into the scroll, one shows the row: height was waiting.
-  expect(written).toBe(2);
+  expect(written, 'written by the key').toHaveLength(2);
   expect(at).toBe(8);
   expect(later).toBe(8);
 });
@@ -1484,31 +1498,33 @@ test('history-arrow-key-in-a-scroll-shows-the-row', async ({ page }) => {
 test('history-new-dictation-in-a-scroll', async ({ page }) => {
   await historyScroller(page);
   await page.evaluate(() => window.__scrollTo(60000));
-  const { waiting, added, filled, settled } = await page.evaluate(async () => {
+  const { early, added, filled, settled } = await page.evaluate(async () => {
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r))));
     const all = window.__mockOverrides.home_page({ before: null });
     window.__mockOverrides.home_page = () => [{ ...all[0], id: 2001, text: 'A new one.' }, all[0]];
 
+    window.__writes.length = 0;
+    const stop = window.__keepScrolling();
     await window.__scrollUp(120, 52000);
     const row = [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().top > 100);
     const y = () => row.getBoundingClientRect().top;
     const list = document.getElementById('list');
     const tall = list.offsetHeight;
     const was = y();
-    // The scroll goes on, however long the steps above took.
-    document.querySelector('main').dispatchEvent(new Event('scroll'));
-    window.__writes.length = 0;
     window.__mockEmit('home://changed', null);
     await frames();
-    const waiting = window.__writes.length === 0;
+    const early = [...window.__writes];
     const added = { moved: y() - was, grew: list.offsetHeight - tall };
     const filled = [...document.querySelectorAll('#list .row')].at(-1).getBoundingClientRect().bottom >= document.querySelector('main').getBoundingClientRect().bottom;
+    stop();
+    // Until the list has written, however long that takes on a slow Mac, and then for a second write.
+    for (const end = performance.now() + 15000; performance.now() < end && !window.__writes.length; ) await wait(20);
     await wait(500);
     const settled = { moved: y() - was, writes: window.__writes.length };
-    return { waiting, added, filled, settled };
+    return { early, added, filled, settled };
   });
-  expect(waiting, 'height was still waiting when the dictation came').toBe(true);
+  expect(early, 'written while the scroll went on: height was still waiting when the dictation came').toEqual([]);
   expect(added).toEqual({ moved: 61, grew: 61 });
   expect(filled).toBe(true);
   expect(settled).toEqual({ moved: 61, writes: 1 });
@@ -2858,7 +2874,7 @@ test('settings', async ({ page }) => {
   // The sidebar's words, checked as text: a short change in light grey on dark slips under the
   // screenshot's tolerance (PR 266, where settings-dark.png passed still showing "Providers").
   await expect(page.locator('.settings nav')).toHaveText(
-    /Setup check\s*Everyday\s*General\s*Shortcuts\s*AI models\s*Speech to text\s*Language model\s*Setup\s*Connectors\s*Privacy\s*Diagnostics\s*About/i,
+    /Setup check\s*Everyday\s*General\s*Shortcuts\s*AI models\s*Speech to text\s*Language model\s*Setup\s*Connectors\s*Knowledge\s*Privacy\s*Diagnostics\s*About/i,
   );
   await expect(page).toHaveScreenshot('settings.png');
   expect(await layoutProblems(page, '.settings')).toEqual([]);
@@ -4631,6 +4647,758 @@ test('home-commands', async ({ page }) => {
   expect(await page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'command_trace').map((c) => c.args.id))).toEqual([4]);
 });
 
+// Spec 12, `learned.md`: an invented knowledge base, whose answers follow the clicks.
+const mockKnowledge = (page, more = {}) => page.addInitScript((more) => {
+  const at = (day, time) => new Date(`2026-11-${day}T${time}:00+01:00`).getTime();
+  const seen = (fact, words, page = null, extra = {}) => ({ fact, words, page, ends: null, against: null, ...extra });
+  const chat = (day) => ({ kind: 'chat', title: 'Chat', day: `2026-11-${day}` });
+  const waits = (fact, words, said, asks, extra = {}) => ({ page: null, said, source: chat(27), asks, private: false, of_you: false, ...extra, seen: seen(fact, words, extra.page ? 'p1' : null, extra.seen) });
+  const learned = (fact, words, page, when, extra = {}) => ({ seen: seen(fact, words, 'p1'), at_ms: when, page, state: 'current', private: false, stays_out: false, said: words.toLowerCase(), source: chat(27), chat: null, names: [], replaced: null, ...extra });
+  const state = {
+    closed: null, more: false, unread: 0, missing: [], not_gone: [], learns: true,
+    pages: [{ id: 'alex1', name: 'Alex Example' }, { id: 'alex2', name: 'Alex Sample' }, { id: 'acme', name: 'Acme' }],
+    waiting: [
+      waits('w1', 'Kim Sample signs the offer', 'is it Kim Sample who signs the offer on Friday', { what: 'who_is', name: 'Kim Sample', kinds: ['person', 'company', 'project'] }),
+      waits('w2', 'Alex reviews the contract before it is signed', 'Alex has to review the contract first', { what: 'whose', title: 'Which Alex?', pages: [{ id: 'alex1', name: 'Alex Example, Acme' }, { id: 'alex2', name: 'Alex Sample, Beta Studio' }] }),
+      waits('w3', 'Sam Example is off until the 12th for an operation', 'Sam is off until the 12th for an operation', { what: 'private' }, { page: 'Sam Example', private: true, source: chat(26) }),
+      waits('w4', 'Beta Studio\'s offer goes out on Friday', 'since the Beta offer goes out on Friday', { what: 'shown' }, { page: 'Beta Studio', seen: { ends: 'The offer goes out on Thursday' } }),
+      waits('w5', 'Sends the report on Mondays', 'now that Alex sends the report on Mondays', { what: 'shown' }, { page: 'Alex Example' }),
+      waits('w6', 'Works from Lisbon', 'since Alex works from Lisbon', { what: 'shown' }, { page: 'Alex Example' }),
+      waits('w7', 'Runs the pilot', 'now that Alex runs the pilot', { what: 'shown' }, { page: 'Alex Example' }),
+    ],
+    disagree: [[
+      { seen: seen('d1', 'Pays in 30 days', 'acme'), page: 'Acme', said: null, dates: '2026-11-03', told: true, source: null },
+      { seen: seen('d2', 'Pays in 60 days', 'acme'), page: 'Acme', said: 'now that Acme pays in 60 days', dates: '2026-11-26', told: false, source: chat(26) },
+    ]],
+    learned: [
+      learned('l1', 'Prefers calls to mail', 'Alex Example', at(27, '08:10'), { source: null, said: 'remember that Alex prefers calls to mail' }),
+      learned('l2', 'The launch moves to 20 January', 'Website redesign', at(27, '07:32'), {
+        said: 'the launch of the redesign moves to 20 January, so when do we invite people?', chat: 42, replaced: 'The launch is on 12 January',
+        names: [{ said: 'the redesign', page: { id: 'web', name: 'Website redesign' }, why: 'the only project that fits' }, { said: 'Alex', page: null, why: null }],
+      }),
+      learned('l3', 'The launch is on 12 January', 'Website redesign', at(26, '17:05'), { state: 'replaced' }),
+      learned('l4', 'Is on leave until March', 'Sam Example', at(26, '16:20'), { source: null, private: true }),
+      learned('l5', 'Leads sales at Acme', 'Sam Example', at(26, '09:41'), { state: 'wrong' }),
+    ],
+    ...more,
+  };
+  window.__knowledge = state;
+  const before = {};
+  let undo = 0;
+  const did = (what, undoIt = false) => ({ what, undo: undoIt ? undo : null, left: [] });
+  const keep = () => (before[++undo] = JSON.stringify([state.waiting, state.disagree, state.learned]));
+  const next = (cmd) => (window.__knowledgeSays || {})[cmd];
+  window.__mockOverrides = {
+    home_sections: ['Home', 'Chat', 'History', 'Commands', 'Dictionary', 'Insights', 'Calendar', 'Knowledge'].map((title, n) => ({ id: title.toLowerCase(), title, page: 'home.html', shortcut: `⌘${n + 1}` })),
+    knowledge_waiting: () => state.waiting.length,
+    knowledge_view: ({ query, limit }) => {
+      const has = (...words) => words.join(' ').toLowerCase().includes(query.toLowerCase());
+      const list = state.learned.filter((f) => has(f.seen.words, f.page, f.said));
+      return structuredClone({ ...state, waiting: state.waiting.filter((w) => has(w.seen.words, w.page, w.said)), disagree: query ? [] : state.disagree, learned: list.slice(0, limit), more: list.length > limit });
+    },
+    knowledge_answer: ({ seen: s, answer }) => {
+      const says = next('knowledge_answer');
+      if (says) return says;
+      keep();
+      state.waiting = state.waiting.filter((w) => w.seen.fact !== s.fact);
+      return did('done', answer.say !== 'keep');
+    },
+    knowledge_keep_all: ({ seen: list }) => {
+      state.waiting = state.waiting.filter((w) => !list.some((s) => s.fact === w.seen.fact));
+      return list.length;
+    },
+    knowledge_act: ({ seen: s, act }) => {
+      const says = next('knowledge_act');
+      if (says) return says;
+      keep();
+      const fact = state.learned.find((f) => f.seen.fact === s.fact);
+      if (act.act === 'undo') {
+        state.learned = state.learned.filter((f) => f !== fact && f.seen.words !== fact.replaced);
+        return did('done');
+      }
+      if (act.act === 'wrong') fact.state = 'wrong';
+      if (act.act === 'not_private') Object.assign(fact, { private: false, stays_out: true });
+      if (act.act === 'link') fact.names = fact.names.map((n) => (n.said === act.said ? { said: n.said, page: act.to ? { id: act.to, name: 'Alex Sample' } : null, why: null } : n));
+      return did('done', act.act !== 'link');
+    },
+    knowledge_choose: () => { keep(); state.disagree = []; return did('done', true); },
+    knowledge_take_back: ({ undo: n }) => {
+      const says = next('knowledge_take_back');
+      if (says) return says;
+      [state.waiting, state.disagree, state.learned] = JSON.parse(before[n]);
+      return did('done');
+    },
+    knowledge_left: null,
+    knowledge_reveal: null,
+    knowledge_forget_card: () => structuredClone(window.__forget.card),
+    // What the next yes says, or, with `wait`, once the test lets it.
+    knowledge_forget: async () => {
+      if (window.__forget.wait) await new Promise((go) => (window.__forget.go = go));
+      const says = window.__forget.says;
+      if (says.says === 'forgotten' || says.says === 'still') state.learned = state.learned.filter((f) => f.seen.fact !== 'l2');
+      return structuredClone(says);
+    },
+    knowledge_forget_close: null,
+  };
+}, more);
+const asked = (page, cmd) => page.evaluate((cmd) => window.__mockInvokes.filter((c) => c.cmd === cmd).map((c) => c.args), cmd);
+
+// Settings, Knowledge, whose answers follow the changes as `knowledge_settings_set` gives them.
+const mockKnowledgeSettings = (page, more = {}) => page.addInitScript((more) => {
+  const model = (model) => ({ provider: 'anthropic', provider_name: 'Anthropic', model });
+  const state = { folder: 'HyperMe, in your home folder', made: true, models: [model('claude-haiku-5-5'), model('claude-sonnet-5-6'), model('claude-sonnet-5-5')], model: null, month_usd: null, spent_usd: 0, chat: 'no_model', stopped: null, ...more };
+  window.__learning = state;
+  window.__mockOverrides = {
+    ...window.__mockOverrides,
+    knowledge_settings: () => {
+      if (window.__learningUnread) throw 'disk I/O error';
+      return structuredClone(state);
+    },
+    knowledge_settings_set: ({ set }) => {
+      if (window.__learningRefuses) throw window.__learningRefuses;
+      if (set.set === 'model') Object.assign(state, { model: model(set.model), chat: state.month_usd ? 'off' : 'no_limit' });
+      if (set.set === 'month') Object.assign(state, { month_usd: set.usd, chat: set.usd === null ? 'no_limit' : state.chat === 'on' ? 'on' : state.model ? 'off' : 'no_model' });
+      if (set.set === 'chat_on') state.chat = 'on';
+      if (set.set === 'chat_off') state.chat = 'off';
+    },
+  };
+}, more);
+const openKnowledgeSettings = async (page) => {
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('knowledge'));
+  await expect(page.locator('#knowledge')).toBeVisible();
+  await expect(page.locator('#knowledge .row').first()).toContainText('Folder');
+};
+
+// AC-81 (R-115, R-116): what is missing is said, the words he says yes to show before the switch is on,
+// and only Chat has one.
+test('knowledge-settings', async ({ page }) => {
+  await mockKnowledgeSettings(page);
+  await openKnowledgeSettings(page);
+  const at = page.locator('#knowledge');
+  const chat = at.getByRole('checkbox', { name: 'Learn from Chat' });
+  const model = at.getByRole('combobox', { name: 'Learning model' });
+  const limit = at.getByRole('textbox', { name: 'Monthly limit in dollars' });
+  const sent = async () => (await asked(page, 'knowledge_settings_set')).map((a) => a.set);
+  await expect(page.locator('.settings nav')).toHaveText(/Connectors\s*Knowledge\s*Privacy/i);
+  await expect(at).toContainText('Choose a model and a limit first.');
+  await expect(chat).toBeDisabled();
+  await expect(page).toHaveScreenshot('settings-knowledge.png');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+  // The rows that are not yet have no control, and a click on them asks for nothing.
+  const notYet = at.locator('.not-yet');
+  await expect(notYet).toHaveCount(3);
+  await expect(notYet).toHaveText([/^Meetings.*Not yet$/s, /^Mail.*Not yet$/s, /^To-dos.*Not yet$/s]);
+  await expect(notYet.locator('input, button, select, a')).toHaveCount(0);
+  for (const row of await notYet.all()) await row.click();
+  expect(await sent()).toEqual([]);
+  await model.selectOption({ label: 'Anthropic claude-sonnet-5-6' });
+  await expect(chat).toBeDisabled();
+  // No limit is no number: it is not saved, and the field goes back.
+  await limit.fill('three');
+  await limit.blur();
+  await expect(page.locator('#error')).toHaveText('Write the limit in dollars, such as 3.');
+  await expect(limit).toHaveValue('');
+  await limit.fill('3,5');
+  await limit.blur();
+  await expect(limit).toHaveValue('$3.50');
+  await expect(page.locator('#error')).toHaveText('');
+  await expect(at).toContainText('$0.00 spent in November.');
+  // All is there: the words show, and the switch is still off.
+  const words = 'When a chat names somebody or something Hyper knows, all your questions in it go to Anthropic, private matters too, with what Hyper knows about them and about you, except what is marked private. Only chats that begin from now on. What comes of it waits for your yes.';
+  await expect(at.locator('.row', { has: page.getByRole('checkbox') })).toContainText(words);
+  await expect(chat).toBeEnabled();
+  await expect(chat).not.toBeChecked();
+  await expect(page).toHaveScreenshot('settings-knowledge-ready.png');
+  await chat.check();
+  await expect(chat).toBeChecked();
+  await expect(page).toHaveScreenshot('settings-knowledge-on.png');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+  // Another model turns it off; so does an emptied limit.
+  await model.selectOption({ label: 'Anthropic claude-haiku-5-5' });
+  await expect(chat).not.toBeChecked();
+  await chat.check();
+  await limit.fill('');
+  await limit.blur();
+  await expect(chat).not.toBeChecked();
+  await expect(chat).toBeDisabled();
+  expect(await sent()).toEqual([
+    { set: 'model', provider: 'anthropic', model: 'claude-sonnet-5-6' },
+    { set: 'month', usd: 3.5 },
+    { set: 'chat_on', provider: 'anthropic', model: 'claude-sonnet-5-6' },
+    { set: 'model', provider: 'anthropic', model: 'claude-haiku-5-5' },
+    { set: 'chat_on', provider: 'anthropic', model: 'claude-haiku-5-5' },
+    { set: 'month', usd: null },
+  ]);
+});
+
+// A yes that was refused leaves the switch off on the screen too.
+test('knowledge-settings-change-refused', async ({ page }) => {
+  const model = { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-sonnet-5-6' };
+  await mockKnowledgeSettings(page, { model, month_usd: 3, chat: 'off' });
+  await openKnowledgeSettings(page);
+  await page.evaluate(() => (window.__learningRefuses = 'the model changed meanwhile'));
+  const chat = page.getByRole('checkbox', { name: 'Learn from Chat' });
+  await chat.click();
+  await expect(page.locator('#error')).toContainText('changed meanwhile');
+  await expect(chat).not.toBeChecked();
+});
+
+// A change that was written and then could not be read: the page does not say that learning is off.
+test('knowledge-settings-unread', async ({ page }) => {
+  const model = { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-sonnet-5-6' };
+  await mockKnowledgeSettings(page, { model, month_usd: 3, spent_usd: null, chat: 'off' });
+  await openKnowledgeSettings(page);
+  const at = page.locator('#knowledge');
+  const chat = page.getByRole('checkbox', { name: 'Learn from Chat' });
+  await expect(at).toContainText('What was spent could not be read.');
+  await page.evaluate(() => (window.__learningUnread = true));
+  await chat.click();
+  await expect(at).toContainText('Hyper could not read whether this is on.');
+  await expect(chat).toHaveCount(0);
+  await expect(page.locator('#error')).toContainText('disk I/O error');
+  await page.evaluate(() => { window.__learningUnread = false; window.openSettings('privacy'); });
+  await page.evaluate(() => window.openSettings('knowledge'));
+  await expect(chat).toBeChecked();
+  await expect(page.locator('#error')).toHaveText('');
+});
+
+// AC-85: a change keeps the keyboard where it is, and an answer that comes while he types leaves his words.
+test('knowledge-settings-keyboard', async ({ page }) => {
+  const model = { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-sonnet-5-6' };
+  await mockKnowledgeSettings(page, { model, month_usd: 3, chat: 'off' });
+  await openKnowledgeSettings(page);
+  const chat = page.getByRole('checkbox', { name: 'Learn from Chat' });
+  const limit = page.getByRole('textbox', { name: 'Monthly limit in dollars' });
+  await expect(chat).toBeEnabled();
+  await chat.focus();
+  await page.keyboard.press('Space');
+  await expect(page.locator('#knowledge')).toContainText('$0.00 spent');
+  await expect.poll(async () => (await asked(page, 'knowledge_settings')).length).toBeGreaterThan(1);
+  await expect(chat).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(chat).not.toBeChecked();
+  await limit.focus();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('4');
+  await page.evaluate(() => { window.__learning.spent_usd = 0.25; const b = document.querySelector('#knowledge input[type=checkbox]'); b.checked = true; b.dispatchEvent(new Event('change', { bubbles: true })); });
+  await expect(page.locator('#knowledge')).toContainText('$0.25 spent');
+  await expect(limit).toHaveValue('4');
+  await page.keyboard.press('Enter');
+  await expect(limit).toHaveValue('$4.00');
+});
+
+// AC-82 (R-117) and what is missing: each reason has its line.
+for (const [why, more, says] of [
+  ['month', { chat: 'on', stopped: 'month' }, 'Too little is left of this month’s limit for another read. Learning starts again on 1 December, or with a higher limit.'],
+  ['too-low', { chat: 'on', stopped: 'too_low' }, 'The limit is less than one read may cost, so Hyper learns nothing. Choose a higher one.'],
+  ['day', { chat: 'on', stopped: 'day' }, 'Today’s reads are used up. Learning starts again tomorrow.'],
+  ['refused', { chat: 'on', stopped: 'refused' }, 'Anthropic refused the key last time, or its own limit was reached.'],
+  ['no-key', { chat: 'on', stopped: 'no_key' }, 'Anthropic has no key, so Hyper learns nothing.'],
+  ['no-chats', { chat: 'no_chats' }, 'Your chats are not kept, so there is nothing to learn from.'],
+  ['model-gone', { chat: 'model_gone', models: [{ provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-haiku-5-5' }] }, 'The model above cannot be used any more. Choose another first.'],
+  ['no-provider', { chat: 'model_gone', models: [] }, 'None of your providers can do it yet. Add a key in Language model first.'],
+]) {
+  test(`knowledge-settings-${why}`, async ({ page }) => {
+    const model = { provider: 'anthropic', provider_name: 'Anthropic', model: 'claude-sonnet-5-6' };
+    await mockKnowledgeSettings(page, { model, month_usd: 3, spent_usd: 2.98, ...more });
+    await openKnowledgeSettings(page);
+    await expect(page.locator('#knowledge')).toContainText(says);
+    const chat = page.getByRole('checkbox', { name: 'Learn from Chat' });
+    await expect(chat).toBeChecked({ checked: more.chat === 'on' });
+    await expect(chat).toBeEnabled({ enabled: more.chat === 'on' });
+    if (more.stopped) await expect(page.locator('#knowledge .warn')).toHaveCSS('color', await page.evaluate(() => { const e = document.body.appendChild(document.createElement('i')); e.style.color = 'var(--color-orange-text)'; const c = getComputedStyle(e).color; e.remove(); return c; }));
+    if (why === 'month' || why === 'model-gone') await expect(page).toHaveScreenshot(`settings-knowledge-${why}.png`);
+    expect(await layoutProblems(page, '.settings')).toEqual([]);
+  });
+}
+
+// R-114, R-115: the empty page says that learning is off and leads to its settings; Privacy says what goes.
+test('knowledge-empty-leads-to-settings', async ({ page }) => {
+  await mockKnowledge(page, { waiting: [], disagree: [], learned: [], learns: false });
+  await mockKnowledgeSettings(page);
+  await open(page, 'home.html#knowledge');
+  await expect(page.locator('#page-knowledge, main').first()).toContainText('Hyper can also learn from what you ask in Chat. It is off.');
+  await expect(page).toHaveScreenshot('home-knowledge-empty-off.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.getByRole('link', { name: 'Open Settings' }).click();
+  await expect(page.locator('#knowledge.on')).toBeVisible();
+  await page.evaluate(() => window.openSettings('privacy'));
+  await expect(page.locator('#privacy')).toContainText('all your questions in it go to the provider you chose there, private matters too');
+  await page.locator('#privacy .row', { hasText: 'Learning from Chat' }).scrollIntoViewIfNeeded();
+  await expect(page).toHaveScreenshot('settings-knowledge-privacy.png');
+});
+
+// R-122, L-3: Home's line and its dot, which go when nothing waits.
+test('knowledge-home-line', async ({ page }) => {
+  await mockKnowledge(page);
+  await open(page, 'home.html#home');
+  await expect(page.locator('#facts-line')).toHaveText('7 facts wait for you · Review');
+  await expect(page.locator('#sections [data-id="home"] .dot')).toBeVisible();
+  await expect(page).toHaveScreenshot('home-knowledge-line.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.evaluate(() => { window.__knowledge.waiting = []; window.__mockEmit('home://refresh', 'knowledge'); });
+  await expect(page.locator('#facts-line')).toHaveCount(0);
+  await expect(page.locator('#sections [data-id="home"] .dot')).toHaveCount(0);
+});
+
+// AC-74, AC-75, AC-86, AC-85 (R-106 to R-109, R-118, R-119).
+test('knowledge', async ({ page }) => {
+  await mockKnowledge(page);
+  await open(page, 'home.html#knowledge');
+  const rows = page.locator('#knowledge-waiting > [data-key]');
+  const row = (key) => page.locator(`#knowledge-waiting > [data-key="${key}"]`);
+  const button = (at, name) => at.getByRole('button', { name, exact: true });
+  await expect(rows).toHaveCount(3);
+  await expect(page.getByRole('button', { name: /^Keep all/ })).toHaveCount(0);
+  await expect(page).toHaveScreenshot('home-knowledge.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await button(page, 'Show all 8').click();
+  await expect(rows).toHaveCount(8);
+  await page.setViewportSize({ width: 1200, height: 1500 });
+  await expect(page).toHaveScreenshot('home-knowledge-all.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  // Each asks its own question, with the exact words.
+  await expect(row('w1')).toContainText('Who is Kim Sample?');
+  await expect(row('w1')).toContainText('Chat, today · is it Kim Sample who signs the offer on Friday');
+  await expect(row('w3')).toContainText('For Sam Example · Chat, yesterday');
+  await expect(row('w3')).toContainText('Private: not used in drafts or summaries.');
+  await expect(row('w4')).toContainText('Replaces: The offer goes out on Thursday');
+  await expect(row('d1 d2')).toContainText('These two about Acme do not agree. Which is right?');
+  await expect(row('d1 d2')).toContainText('You told Hyper, 3 November');
+  await expect(row('d1 d2')).toContainText('Chat, yesterday · now that Acme pays in 60 days');
+  // Keep all takes neither a private one nor one that ends another.
+  await button(page, 'Keep all 3').click();
+  expect((await asked(page, 'knowledge_keep_all'))[0].seen.map((s) => s.fact)).toEqual(['w5', 'w6', 'w7']);
+  await expect(page.locator('.head')).toContainText('Kept 3');
+  // The yes carries what it ends.
+  await button(row('w4'), 'Keep').click();
+  await expect(row('w4')).toHaveCount(0);
+  await button(row('w1'), 'A company').click();
+  await expect(row('w1')).toContainText('Kept, on a new page of Kim Sample');
+  await button(row('w2'), 'Someone else…').click();
+  await expect(page.getByRole('textbox', { name: 'Whose page' })).toBeFocused();
+  await page.keyboard.type('alex');
+  await expect(row('w2').locator('.pick').getByRole('button', { name: 'Alex Sample' })).toBeVisible();
+  await expect(page).toHaveScreenshot('home-knowledge-someone-else.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.keyboard.type(' s');
+  await button(row('w2'), 'Alex Sample').click();
+  await expect(row('w2')).toContainText('Kept, on the page of Alex Sample');
+  await button(row('w3'), 'Keep as private').click();
+  await expect(row('w3')).toHaveCount(0);
+  const answers = await asked(page, 'knowledge_answer');
+  expect(answers.map((a) => a.answer)).toEqual([{ say: 'keep' }, { say: 'is', kind: 'company' }, { say: 'of', page: 'alex2' }, { say: 'keep' }]);
+  expect(answers[0].seen).toEqual({ fact: 'w4', words: 'Beta Studio\'s offer goes out on Friday', page: 'p1', ends: 'The offer goes out on Thursday', against: null });
+});
+
+// AC-87, AC-76, AC-78 (R-108, R-111, R-120): the row stays where it was, with Undo, until the page is left.
+test('knowledge-wrong-click', async ({ page }) => {
+  await mockKnowledge(page);
+  await open(page, 'home.html#knowledge', { width: 900, height: 1200 });
+  const rows = page.locator('#knowledge-waiting > [data-key]');
+  const keys = () => rows.evaluateAll((all) => all.map((r) => r.dataset.key));
+  await page.getByRole('button', { name: 'Show all 8' }).click();
+  const before = await keys();
+  await rows.nth(1).getByRole('button', { name: 'Discard' }).click();
+  await expect(rows.nth(1)).toContainText('Discarded');
+  await expect(rows.nth(1)).toBeFocused();
+  await expect(rows.nth(1).getByRole('button')).toHaveText(['Undo']);
+  await rows.nth(0).getByRole('button', { name: 'Discard' }).click();
+  await expect(rows.nth(0)).toContainText('Discarded');
+  expect(await keys()).toEqual(before);
+  await expect(page).toHaveScreenshot('home-knowledge-undo.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await rows.nth(0).getByRole('button', { name: 'Undo' }).click();
+  await expect(rows.nth(0)).toContainText('Who is Kim Sample?');
+  // Choosing one of two sends that one as right, with the other's words.
+  await rows.nth(7).getByRole('button', { name: 'This is right: Pays in 60 days' }).click();
+  await expect(rows.nth(7)).toContainText('“Pays in 60 days” is right');
+  const [choice] = await asked(page, 'knowledge_choose');
+  expect([choice.right.fact, choice.other.fact, choice.both]).toEqual(['d2', 'd1', false]);
+  // An Undo that did not work says so, and can be pressed again.
+  for (const [did, words] of [
+    [{ what: 'done', undo: null, left: ['Acme'] }, 'Not taken back everywhere. It may still stand on: Acme'],
+    [{ what: 'no_history', undo: null, left: [] }, 'History cannot be read, so it was not taken back'],
+  ]) {
+    await page.evaluate((did) => (window.__knowledgeSays = { knowledge_take_back: did }), did);
+    await rows.nth(7).getByRole('button', { name: 'Undo' }).click();
+    await expect(rows.nth(7).getByRole('status')).toContainText(words);
+    await expect(rows.nth(7).getByRole('button', { name: 'Undo' })).toBeEnabled();
+  }
+  // Its chat was deleted before the Undo.
+  await page.evaluate(() => (window.__knowledgeSays = { knowledge_take_back: { what: 'chat_gone', undo: null, left: [] } }));
+  await rows.nth(7).getByRole('button', { name: 'Undo' }).click();
+  await expect(rows.nth(7)).toContainText('Its chat was deleted');
+  await expect(rows.nth(7).getByRole('button')).toHaveCount(0);
+  // What was not done says why, and the row still asks.
+  for (const [what, words] of [['changed', 'It changed meanwhile'], ['no_history', 'History cannot be read, so nothing was kept'], ['owes_nothing', 'A project cannot owe something. Choose a person or a company.']]) {
+    await page.evaluate((what) => (window.__knowledgeSays = { knowledge_answer: { what, undo: null, left: [] } }), what);
+    await rows.nth(3).getByRole('button', { name: 'Keep', exact: true }).click();
+    await expect(rows.nth(3).getByRole('status')).toHaveText(words);
+    await expect(rows.nth(3).getByRole('button', { name: 'Keep', exact: true })).toBeVisible();
+  }
+  // Leaving drops all that is held.
+  await page.evaluate(() => (location.hash = '#history'));
+  await expect.poll(async () => (await asked(page, 'knowledge_left')).length).toBe(1);
+});
+
+// AC-77, AC-89, AC-85 (R-109, R-110): the opened fact, by keyboard.
+test('knowledge-fact', async ({ page }) => {
+  await mockKnowledge(page);
+  await open(page, 'home.html#knowledge');
+  const row = (key) => page.locator(`.press[data-key="${key}"]`);
+  await expect(row('l3').getByRole('button')).toHaveCount(0);
+  await expect(row('l3')).toContainText('Replaced');
+  await expect(row('l5')).toContainText('Wrong');
+  await row('l2').focus();
+  await page.keyboard.press('Enter');
+  const sheet = page.locator('#knowledge-fact');
+  await expect(sheet).toContainText('Takes it back. “The launch is on 12 January” is current again.');
+  await expect(sheet).toContainText('These words are not learned again about Website redesign. “The launch is on 12 January” does not come back; Undo does that.');
+  await expect(sheet).toContainText('You, in Chat, today');
+  await expect(sheet.getByRole('link', { name: 'Open the chat' })).toHaveAttribute('href', '#chat/42');
+  await expect(page).toHaveScreenshot('home-knowledge-fact.png');
+  expect(await layoutProblems(page, '.sheet')).toEqual([]);
+  expect(await edgeProblems(page)).toEqual([]);
+  // Undo pressed with the keyboard on a row does not open it.
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await row('l2').focus();
+  await page.keyboard.press('Enter');
+  await sheet.getByRole('button', { name: 'Not this one' }).click();
+  await expect(sheet.getByRole('button', { name: 'Say who' })).toHaveCount(2);
+  await sheet.getByRole('button', { name: 'Say who' }).last().click();
+  await expect(sheet.getByRole('textbox', { name: 'Whose page' })).toBeFocused();
+  await page.keyboard.type('Sample');
+  await sheet.getByRole('button', { name: 'Alex Sample' }).click();
+  await expect(sheet).toContainText('Alex → Alex Sample');
+  expect((await asked(page, 'knowledge_act')).map((a) => a.act)).toEqual([
+    { act: 'link', said: 'the redesign', was: 'web', to: null },
+    { act: 'link', said: 'Alex', was: null, to: 'alex2' },
+  ]);
+  await sheet.getByRole('button', { name: 'Wrong' }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(row('l2')).toContainText('Crossed out');
+  await expect(page).toHaveScreenshot('home-knowledge-wrong.png');
+  await row('l2').getByRole('button', { name: 'Undo' }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(row('l2')).not.toContainText('Crossed out');
+  // The private mark is taken off only here, and the page says when the words stay out all the same.
+  await row('l4').click();
+  await expect(sheet).toContainText('Not used in drafts or summaries.');
+  await expect(page).toHaveScreenshot('home-knowledge-private.png');
+  await sheet.getByRole('button', { name: 'Not private' }).click();
+  await expect(sheet).toContainText('Not marked private, but its words are about something private');
+  await expect(sheet.getByRole('status')).toContainText('No longer private');
+  await page.keyboard.press('Escape');
+  // The keyboard's Undo on a row takes it back and opens nothing.
+  await row('l1').getByRole('button', { name: 'Undo' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(row('l1')).toHaveCount(0);
+  await expect(sheet).toHaveCount(0);
+});
+
+// R-111: a click that did not work, or not everywhere, is always said, whichever row it was on.
+test('knowledge-says-where', async ({ page }) => {
+  await mockKnowledge(page);
+  await open(page, 'home.html#knowledge', { width: 900, height: 600 });
+  const rows = page.locator('#knowledge-waiting .row.top');
+  const learned = (key) => page.locator(`.press[data-key="${key}"]`);
+  const says = (what) => page.evaluate((what) => (window.__knowledgeSays = what), what);
+  // Kept, and on its page: both rows of the fact are on screen.
+  await page.evaluate(() => {
+    const [w] = window.__knowledge.waiting.filter((w) => w.seen.fact === 'w2');
+    window.__knowledge.learned.unshift({ ...window.__knowledge.learned[0], seen: { ...w.seen, page: 'alex1' }, names: [] });
+  });
+  await rows.nth(1).getByRole('button', { name: 'Alex Example, Acme' }).click();
+  await expect(rows.nth(1)).toContainText('Kept, on the page of Alex Example');
+  await expect(learned('w2')).toBeVisible();
+  // Undo there, after its line was edited: said on that row, and it stays.
+  await says({ knowledge_act: { what: 'changed', undo: null, left: [] } });
+  await learned('w2').getByRole('button', { name: 'Undo' }).click();
+  await expect(learned('w2').getByRole('status')).toHaveText('It changed meanwhile');
+  // Taken back, but for a page that cannot be read: its row is gone, so the page says it.
+  await page.evaluate(() => {
+    window.__mockOverrides.knowledge_act = ({ seen }) => {
+      window.__knowledge.learned = window.__knowledge.learned.filter((f) => f.seen.fact !== seen.fact);
+      return { what: 'done', undo: null, left: ['Acme'] };
+    };
+  });
+  await learned('l1').getByRole('button', { name: 'Undo' }).click();
+  await expect(learned('l1')).toHaveCount(0);
+  await expect(page.locator('#page-knowledge > [role="status"]')).toHaveText('Taken back. It may still stand on: Acme');
+  // "Which Alex?" answered, then a Keep that did nothing: the answer can still be taken back.
+  const kept = page.locator('[data-key="w3"]');
+  await says({ knowledge_answer: { what: 'asks_more', undo: 7, left: [] } });
+  await kept.getByRole('button', { name: 'Keep as private' }).click();
+  await expect(kept.getByRole('button', { name: 'Undo' })).toBeVisible();
+  await says({ knowledge_answer: { what: 'no_history', undo: null, left: [] } });
+  await kept.getByRole('button', { name: 'Keep as private' }).click();
+  await expect(kept.getByRole('status')).toContainText('History cannot be read, so nothing was kept');
+  await expect(kept.getByRole('button', { name: 'Undo' })).toBeVisible();
+});
+
+// R-111, R-120: during a search too, for a fact far down the list, and for one that reaches its page late.
+test('knowledge-says-in-a-search', async ({ page }) => {
+  await mockKnowledge(page);
+  await page.addInitScript(() => {
+    const { learned } = window.__knowledge;
+    const last = learned.at(-1);
+    for (let n = 0; n < 60; n++) learned.push({ ...last, state: 'current', at_ms: last.at_ms - (n + 1) * 60000, seen: { ...last.seen, fact: `old${n}`, words: `Old fact ${n}` } });
+  });
+  await open(page, 'home.html#knowledge', { width: 900, height: 600 });
+  const learned = (key) => page.locator(`.press[data-key="${key}"]`);
+  const waits = (key) => page.locator(`#knowledge-waiting [data-key="${key}"]`);
+  const top = page.locator('#page-knowledge > [role="status"]');
+  const search = page.getByRole('searchbox', { name: 'Search knowledge' });
+  const says = (what) => page.evaluate((what) => (window.__knowledgeSays = what), what);
+
+  // Crossed out far down, then a search made and cleared: its Undo is still there.
+  await page.getByRole('button', { name: 'Show more' }).click();
+  await learned('old55').click();
+  await page.locator('#knowledge-fact').getByRole('button', { name: 'Wrong' }).click();
+  await expect(learned('old55')).toContainText('Crossed out');
+  await search.fill('calls to mail');
+  await expect(learned('l1')).toBeVisible();
+  await expect(learned('l2')).toHaveCount(0);
+  await search.fill('');
+  await expect(learned('l2')).toBeVisible();
+  await expect(top).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show more' }).click();
+  await expect(learned('old55').getByRole('status').getByRole('button', { name: 'Undo' })).toBeVisible();
+
+  // Kept, not on its page yet: when it gets there its Undo stays, and one that fails says so.
+  await says({ knowledge_answer: { what: 'not_yet', undo: 9, left: [] } });
+  await waits('w2').getByRole('button', { name: 'Alex Example, Acme' }).click();
+  await expect(waits('w2')).toContainText('Kept, not on its page yet');
+  await page.evaluate(() => {
+    const state = window.__knowledge;
+    const w = state.waiting.find((w) => w.seen.fact === 'w2');
+    state.waiting = state.waiting.filter((x) => x !== w);
+    state.learned.unshift({ ...state.learned[0], seen: { ...w.seen, page: 'alex1' }, names: [] });
+  });
+  await search.fill('contract');
+  await expect(learned('w2')).toBeVisible();
+  await search.fill('');
+  await expect(learned('l1')).toBeVisible();
+  await says({ knowledge_take_back: { what: 'done', undo: null, left: ['Acme'] } });
+  await waits('w2').getByRole('button', { name: 'Undo' }).click();
+  await expect(waits('w2')).toContainText('Not taken back everywhere. It may still stand on: Acme');
+
+  // In a search: a waiting row that goes away with a no says it, and so does a learned one.
+  await page.evaluate(() => {
+    window.__knowledgeSays = {};
+    window.__mockOverrides.knowledge_answer = ({ seen }) => {
+      window.__knowledge.waiting = window.__knowledge.waiting.filter((w) => w.seen.fact !== seen.fact);
+      return { what: 'wrong', undo: null, left: [] };
+    };
+    window.__mockOverrides.knowledge_act = ({ seen }) => {
+      window.__knowledge.learned = window.__knowledge.learned.filter((f) => f.seen.fact !== seen.fact);
+      return { what: 'done', undo: null, left: ['Acme'] };
+    };
+  });
+  await search.fill('sam');
+  await expect(learned('l1')).toHaveCount(0);
+  await waits('w3').getByRole('button', { name: 'Keep as private' }).click();
+  await expect(waits('w3')).toContainText('You called this wrong before, so it was not kept');
+  await learned('l4').getByRole('button', { name: 'Undo' }).click();
+  await expect(top).toHaveText('Taken back. It may still stand on: Acme');
+});
+
+// Spec 12, `forget.md`, section 7: AC-91, AC-93, AC-94 and AC-98 on the page.
+const forgetCard = (number, more = {}) => {
+  const part = (what, day = null, ...words) => ({ what, day, words });
+  return {
+    says: 'card',
+    card: {
+      number, again: false, words: 'The launch moves to 20 January', page: 'Website redesign',
+      goes: [part('On the page of Website redesign', null, 'The launch moves to 20 January'), part('How you told it', '2026-11-27', 'remember that the launch moves to 20 January')],
+      choices: [
+        { part: part('The whole question and its answer', '2026-11-18', '… the launch of the redesign moves to 20 January, so when do we …'), place: 'Chat', all: 'the launch of the redesign moves to 20 January, so when do we invite people?\n\nTwo weeks before.' },
+        { part: part('The whole dictation, 5 min, with its sound', '2026-11-26', 'The launch moves to 20 January.'), place: null, all: 'Good morning.\nThe launch moves to 20 January.\nThe rest is as planned.' },
+        { part: part('To-do', '2026-11-27', 'Tell Sam that the launch moves to 20 January'), place: null, all: null },
+      ],
+      stays: [part('What it replaced, in History', null, 'The launch is on 12 January')],
+      notes: ['Not looked for: the same thing said in other words.', 'Nothing is deleted from your meetings.'],
+      out_of_reach: ['What was already sent, mails you wrote, backups.', 'Threads of your deep tasks that Claude Code kept.'],
+      ...more,
+    },
+  };
+};
+test('knowledge-forget', async ({ page }) => {
+  await mockKnowledge(page);
+  await page.addInitScript((card) => (window.__forget = { card, says: { says: 'forgotten' } }), forgetCard(3));
+  await open(page, 'home.html#knowledge');
+  const row = page.locator('.press[data-key="l2"]');
+  const sheet = page.locator('#forget');
+  const press = (name) => sheet.getByRole('button', { name, exact: true });
+  const set = (what) => page.evaluate((what) => Object.assign(window.__forget, what), what);
+  const yeses = async () => (await asked(page, 'knowledge_forget')).map(({ number, ticked }) => [number, ticked]);
+  await row.click();
+  await page.locator('#knowledge-fact').getByRole('button', { name: 'Forget…' }).click();
+
+  // AC-91: all of it is named, nothing is ticked, and Cancel has the keyboard.
+  await expect(sheet).toContainText('The whole question and its answer · Chat, 18 November');
+  await expect(sheet).toContainText('The whole dictation, 5 min, with its sound · yesterday');
+  await expect(sheet).toContainText('Threads of your deep tasks that Claude Code kept.');
+  await expect(sheet.getByRole('checkbox', { checked: true })).toHaveCount(0);
+  await expect(press('Choose all')).toHaveCount(0);
+  await expect(press('Cancel')).toBeFocused();
+  await expect(page).toHaveScreenshot('home-forget.png');
+  // The rest scrolls under the buttons, so each is looked at by itself.
+  expect(await layoutProblems(page, '#forget > :not(.foot), #forget > :not(.foot)')).toEqual([]);
+  expect(await layoutProblems(page, '#forget > .foot')).toEqual([]);
+  // At its end the buttons cover nothing.
+  const scrolled = (end) => page.locator('.sheet:has(#forget)').evaluate((s, end) => { s.scrollTop = end ? s.scrollHeight : 0; return s.scrollTop; }, end);
+  expect(await scrolled(true)).toBeGreaterThan(0);
+  expect(await layoutProblems(page, '.sheet:has(#forget)')).toEqual([]);
+  await scrolled(false);
+  await sheet.getByRole('button', { name: 'Show all: The whole question and its answer' }).click();
+  await expect(sheet).toContainText('Two weeks before.');
+
+  // AC-94: Return does not say yes, Esc cancels and leaves the opened fact.
+  await press('Forget').focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(page.locator('#knowledge-fact')).toBeVisible();
+  expect(await yeses()).toEqual([]);
+  expect(await asked(page, 'knowledge_forget_close')).toHaveLength(1);
+
+  // AC-93: something changed. The new card has no tick, and a second click does nothing to it.
+  await page.locator('#knowledge-fact').getByRole('button', { name: 'Forget…' }).click();
+  await set({ says: forgetCard(4, { again: true }) });
+  await sheet.getByRole('checkbox').first().check();
+  // The clock held, so Forget's second off passes only when the test says.
+  await page.clock.pauseAt(new Date('2026-11-27T09:30:30+01:00'));
+  await press('Forget').dblclick();
+  await expect(sheet.getByRole('alert')).toHaveText('Something changed. Look again');
+  await expect(sheet.getByRole('checkbox', { checked: true })).toHaveCount(0);
+  await page.clock.runFor(999);
+  await expect(press('Forget')).toBeDisabled();
+  expect(await yeses()).toEqual([[3, [0]]]);
+  await page.clock.runFor(1);
+  await expect(press('Forget')).toBeEnabled();
+  await page.clock.resume();
+
+  // AC-94: while it works, neither Esc nor a click outside closes it.
+  await set({ wait: true, says: { says: 'still', parts: [{ what: '1 to-do', day: '2026-11-27', words: [] }], short: false } });
+  await sheet.getByRole('checkbox').nth(0).check();
+  await sheet.getByRole('checkbox').nth(1).check();
+  await press('Forget').click();
+  await expect(sheet).toHaveAttribute('aria-busy', 'true');
+  await page.keyboard.press('Escape');
+  await page.mouse.click(5, 300);
+  await expect(press('Cancel')).toBeDisabled();
+  await page.evaluate(() => window.__forget.go());
+
+  // AC-98: one was left, so it does not say "Forgotten" alone.
+  await expect(sheet.getByRole('status')).toHaveText('Forgotten from your knowledge');
+  await expect(sheet.getByRole('listitem')).toHaveText(['1 to-do, today']);
+  expect((await yeses())[1]).toEqual([4, [0, 1]]);
+  await expect(page).toHaveScreenshot('home-forget-still.png');
+  await press('Done').click();
+  await expect(sheet).toHaveCount(0);
+  await expect(page.locator('#knowledge-fact')).toHaveCount(0);
+  await expect(row).toHaveCount(0);
+});
+
+// R-127, R-128, R-129: each other end, and the page's own line while a page still has the fact.
+test('knowledge-forget-not-all', async ({ page }) => {
+  await mockKnowledge(page, { not_gone: [{ fact: 'l2', page: 'Acme', again: true }, { fact: 'gone', page: 'Beta Studio', again: false }] });
+  await page.addInitScript((card) => (window.__forget = { card }), forgetCard(1, { choices: Array(4).fill(forgetCard(1).card.choices[2]) }));
+  await open(page, 'home.html#knowledge', { width: 720, height: 480 });
+  const lines = page.locator('#page-knowledge > [role="alert"]');
+  await expect(lines).toHaveText([/Not all was forgotten: the page of Acme still has it\s*Look again/, /Not all was forgotten: the page of Beta Studio still has it\s*Show in Finder/]);
+  await expect(page).toHaveScreenshot('home-forget-line.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  const sheet = page.locator('#forget');
+  const press = (name) => sheet.getByRole('button', { name, exact: true });
+  const ends = async (says) => {
+    await page.evaluate((says) => (window.__forget.says = says), says);
+    await press('Forget').click();
+  };
+  await lines.first().getByRole('button', { name: 'Look again' }).click();
+  await press('Choose all').click();
+  await expect(sheet.getByRole('checkbox', { checked: true })).toHaveCount(4);
+  // However long the card is, its buttons are in sight.
+  await expect(press('Forget')).toBeInViewport();
+  await expect(page).toHaveScreenshot('home-forget-small.png');
+  await ends({ says: 'not_all', pages: [{ what: 'The page of Acme', day: null, words: ['The launch moves to 20 January'] }], again: true, still: [] });
+  await expect(sheet.getByRole('alert')).toHaveText('Not all was forgotten');
+  await expect(sheet).toContainText('The page of Acme');
+  await expect(sheet).not.toContainText('Forgotten');
+  // AC-93: the card made again is read from its top, however far down the yes was given.
+  await press('Look again').click();
+  await sheet.getByText('HyperMe cannot reach').scrollIntoViewIfNeeded();
+  await expect(sheet.getByText('Forget this?')).not.toBeInViewport();
+  await ends(forgetCard(2, { again: true }));
+  await expect(sheet.getByRole('alert')).toBeInViewport({ ratio: 1 });
+  await expect(press('Forget')).toBeEnabled();
+  await expect(page).toHaveScreenshot('home-forget-again.png');
+  await ends({ says: 'halfway', why: "Not finished: old copies of what was deleted are still in HyperMe's own files. Look again to finish", gone: [], left: [], learned: true });
+  await expect(page).toHaveScreenshot('home-forget-copies.png');
+  await press('Look again').click();
+  await ends({ says: 'halfway', why: 'Not finished: something could not be deleted, so the fact is still there', gone: [{ what: '1 chat', day: '2026-11-18', words: [] }], left: [{ what: '1 dictation with its sound', day: null, words: [] }, { what: '1 to-do', day: null, words: [] }], learned: true });
+  await expect(sheet).toContainText('something could not be deleted');
+  await expect(sheet.getByRole('listitem')).toHaveText(['1 chat, 18 November', '1 dictation with its sound', '1 to-do']);
+  await expect(sheet).toContainText('The fact is still in your knowledge.');
+  await expect(page).toHaveScreenshot('home-forget-halfway.png');
+  await press('Look again').click();
+  await ends({ says: 'no', why: 'Not forgotten: Acme cannot be read', by_hand: true });
+  await expect(sheet.getByRole('alert')).toHaveText('Not forgotten: Acme cannot be read');
+  await expect(page).toHaveScreenshot('home-forget-no.png');
+  await press('Show in Finder').click();
+  expect(await asked(page, 'knowledge_reveal')).toHaveLength(1);
+});
+
+// The smallest Home, with long words; and an error is said in the open fact, not behind it.
+test('knowledge-small', async ({ page }) => {
+  await mockKnowledge(page);
+  await page.addInitScript(() => {
+    const [first] = window.__knowledge.learned;
+    first.page = 'Ayuntamiento de Villanueva del Ejemplo y alrededores';
+    first.seen.words = 'Prefiere que las reuniones de seguimiento sean por la tarde, después de comer, y nunca los viernes si se puede evitar';
+    first.names = [{ said: 'Ayuntamiento de Villanueva', page: { id: 'v', name: first.page }, why: 'the only company that fits' }];
+    window.__knowledge.waiting = [];
+    window.__knowledge.disagree = [];
+  });
+  await open(page, 'home.html#knowledge', { width: 720, height: 480 });
+  await expect(page).toHaveScreenshot('home-knowledge-small.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.locator('.press[data-key="l1"]').click();
+  const sheet = page.locator('#knowledge-fact');
+  await page.evaluate(() => (window.__mockOverrides.knowledge_act = () => { throw 'Your knowledge folder cannot be read'; }));
+  await sheet.getByRole('button', { name: 'Not this one' }).click();
+  await expect(sheet.getByRole('alert')).toHaveText('Your knowledge folder cannot be read');
+  await expect(page).toHaveScreenshot('home-knowledge-small-fact.png');
+  expect(await layoutProblems(page, '.sheet')).toEqual([]);
+  expect(await edgeProblems(page)).toEqual([]);
+});
+
+// AC-80, R-113, R-114, R-106.
+test('knowledge-says-what-it-cannot', async ({ page }) => {
+  await mockKnowledge(page, { waiting: [], disagree: [], learned: [] });
+  await open(page, 'home.html#knowledge');
+  await expect(page.locator('.empty')).toContainText('Say “Hyper, remember that Alex prefers calls” and it shows here.');
+  await expect(page.locator('#page-knowledge h2')).toHaveCount(0);
+  await expect(page).toHaveScreenshot('home-knowledge-empty.png');
+  await page.getByRole('searchbox').fill('oranges');
+  await expect(page.locator('.empty')).toHaveText('Nothing Hyper knows has those words.');
+  await page.getByRole('searchbox').fill('');
+  await page.evaluate(() => { Object.assign(window.__knowledge, { unread: 2, missing: ['Acme'] }); window.__mockEmit('home://refresh', 'knowledge'); });
+  await expect(page.locator('#page-knowledge')).toContainText('2 pages or facts cannot be read');
+  await expect(page.locator('#page-knowledge')).toContainText('The page of Acme is not in the folder; its facts are not used');
+  await page.evaluate(() => { window.__knowledge.closed = 'This folder was not made by HyperMe'; window.__mockEmit('home://refresh', 'knowledge'); });
+  await expect(page.locator('#knowledge-closed')).toContainText('This folder was not made by HyperMe');
+  await expect(page.locator('.empty')).toHaveCount(0);
+  await expect(page).toHaveScreenshot('home-knowledge-closed.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.getByRole('button', { name: 'Show in Finder' }).click();
+  expect(await asked(page, 'knowledge_reveal')).toHaveLength(1);
+});
+
 // Card keys (owner, 29 November 2026, "Keys until you type"): while the card holds its keys its
 // buttons show them; once the user types, or when keys cannot be held, it says to click.
 test('pill-card-keys', async ({ page }) => {
@@ -4818,6 +5586,35 @@ test('pill-time-line', async ({ page }) => {
 
   await page.evaluate((c) => window.__mockEmit('card', c), command({ serial: 4, step: 'confirm', main: 'Create' }));
   await expect(line).toHaveCount(0);
+});
+
+// Spec 12, AC-103 (R-136): what "remember" saved says which it is, a to-do or a fact, and 1 makes it
+// the other; what a fact may replace comes after, and Undo is there in both.
+test('pill-remember-cards', async ({ page }) => {
+  // pill.rs `Card::size`: the padding, the title, the lines, the choices and the keys.
+  const card = async (serial, title, lines, options, note = null) => {
+    await open(page, 'pill.html', { width: 360, height: 40 + 24 + 20 * (lines.length + (note ? 1 : 0)) + 32 * options.length + 42 });
+    await page.evaluate((c) => window.__mockEmit('card', c), { kind: 'command', serial, step: 'done', title, lines, options, main: 'Undo', second: null, attention: null, similar: [], note });
+    await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+    await expect(page.locator('#card h1')).toHaveText(title);
+    await expect(page.locator('#card .keys button', { hasText: 'Undo' })).toHaveText('Undo\u2318Z');
+    expect(await layoutProblems(page)).toEqual([]);
+  };
+  const picked = () => page.evaluate(() => window.__mockInvokes.filter((c) => c.cmd === 'card_command_pick').map((c) => c.args));
+
+  await card(3, 'To-do', ['El viernes entregamos el informe', 'Reminder Fri 1 Jan, 09:00'], ['Remember it instead']);
+  await expect(page).toHaveScreenshot('pill-remember-to-do.png');
+  await page.locator('#card button', { hasText: 'Remember it instead' }).click();
+  expect(await picked()).toEqual([{ serial: 3, n: 1 }]);
+
+  await card(4, 'Remembered', ['prefers a call', 'On: Alex Example'], ['Make it a to-do', 'Replaces: likes email']);
+  await expect(page).toHaveScreenshot('pill-remember-fact.png');
+  await page.locator('#card button', { hasText: 'Make it a to-do' }).click();
+  expect(await picked()).toEqual([{ serial: 4, n: 1 }]);
+
+  // A fact made a to-do, with a page in the folder that nobody could read.
+  await card(5, 'To-do', ['El viernes entregamos el informe', 'Reminder Fri 1 Jan, 09:00'], ['Remember it instead'], 'The fact may still be on: Kim');
+  await expect(page).toHaveScreenshot('pill-remember-to-do-left.png');
 });
 
 // #539 AC-1, AC-3, AC-6 (spec 27, R-15 and R-23 as amended 5 December 2026): a command's done

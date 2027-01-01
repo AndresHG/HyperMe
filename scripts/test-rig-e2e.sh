@@ -328,6 +328,46 @@ if command -v sqlite3 > /dev/null; then
   fi
 fi
 
+# Spec 12 AC-57: the two learning checks, on what the stand-in received and what waits.
+if command -v sqlite3 > /dev/null; then
+  learning() { # test, what /rig/said answers, the facts that wait -> its line
+    (
+      setup "learning-$1" > /dev/null
+      data_dir="$work/data" reply="Thanks." heard=$2
+      rm -f "$data_dir/knowledge.sqlite3"
+      sqlite3 "$data_dir/knowledge.sqlite3" "CREATE TABLE fact (change TEXT, body TEXT); $3"
+      learn_question() { :; }
+      launch() { :; }
+      stop() { :; }
+      clear_pill() { :; }
+      keep_keychain() { :; }
+      rig_get() { echo "$heard"; }
+      "$1" > /dev/null 2>&1
+      grep -Eo '^(not )?ok' "$tap"
+    )
+  }
+  asks() { jq -cn --arg s "$1" '{"1": {"rig-learning": ["save_facts " + $s], "rig-chat": ["Thanks."]}}'; }
+  one="INSERT INTO fact VALUES (NULL, 'leads the design team');"
+  verdicts=$(
+    learning learning_is_off '{"1":{"rig-chat":["runs the night shift"]}}' ""
+    learning learning_is_off "$(asks "runs the night shift")" ""
+    learning learning_is_off "" ""
+    learning learn_from_a_question "$(asks "leads the design team")" "$one"
+    learning learn_from_a_question '{"1":{}}' "$one"
+    learning learn_from_a_question "$(asks "leads the design team")" ""
+    learning learn_from_a_question "$(asks "leads the design team")" "INSERT INTO fact VALUES ('c1', 'leads the design team');"
+    learning learn_from_a_question "$(asks "leads the design team Thanks.")" "$one"
+    learning learn_from_a_question "$(asks "leads the design team, runs the night shift")" "$one"
+  )
+  if [ "$(tr '\n' ',' <<< "$verdicts")" = "ok,not ok,not ok,ok,not ok,not ok,not ok,not ok,not ok," ]; then
+    pass "AC-57: learning's checks tell a request too many, an answer sent and a fact that does not wait"
+  else
+    fail "AC-57: learning's checks tell a request too many, an answer sent and a fact that does not wait ($(tr '\n' ',' <<< "$verdicts"))"
+  fi
+else
+  fail "AC-57: learning's checks (no sqlite3)"
+fi
+
 if command -v sqlite3 > /dev/null; then
   verdicts=$(
     setup store > /dev/null
@@ -1779,8 +1819,8 @@ else
   pass "1496 AC-1: a half that does not exist lists no test"
 fi
 # A test with no start of its own runs in the start before it, so it goes where that start goes.
-got=$(halves_of "home_opens_once first_loose the_first_dictation_pastes_while_the_app_is_busy second_loose panel_holds_cards third_loose deep_draft_off_shows_nothing fourth_loose" 'first_loose | second_loose | third_loose | fourth_loose) echo "" ;;' | command paste -sd '|' -)
-if [ "$got" = "home_opens_once first_loose|the_first_dictation_pastes_while_the_app_is_busy second_loose|panel_holds_cards third_loose|deep_draft_off_shows_nothing fourth_loose" ]; then
+got=$(halves_of "home_opens_once first_loose meeting_needs_a_yes second_loose panel_holds_cards third_loose deep_draft_off_shows_nothing fourth_loose" 'first_loose | second_loose | third_loose | fourth_loose) echo "" ;;' | command paste -sd '|' -)
+if [ "$got" = "home_opens_once first_loose|meeting_needs_a_yes second_loose|panel_holds_cards third_loose|deep_draft_off_shows_nothing fourth_loose" ]; then
   pass "1496 AC-2: a test with no start of its own stays with the start before it"
 else
   fail "1496 AC-2: a test with no start of its own stays with the start before it (got: $got)"

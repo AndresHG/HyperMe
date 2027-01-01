@@ -209,7 +209,9 @@ impl Threads for AppHandle {
         crate::runtime::with_history(self, |h| h.turns(thread)).map(|t| earlier_of(t, except))
     }
     fn answered(&self, turn: i64, text: &str, model: &str) -> Result<(), String> {
-        crate::runtime::with_history_mut(self, |h| h.answered(turn, text, Some(model)))
+        crate::runtime::with_history_mut(self, |h| h.answered(turn, text, Some(model)))?;
+        crate::learn_questions::answered();
+        Ok(())
     }
     fn failed(&self, turn: i64, message: &str) -> Result<(), String> {
         crate::runtime::with_history_mut(self, |h| h.turn_failed(turn, message))
@@ -851,6 +853,12 @@ fn close_unfinished<P: AnswerPanel + ?Sized>(panel: &P, mine: crate::pill::CardA
     panel.close_when(&mut |now| {
         crate::pill::own_unfinished_answer(now.card(), now.generation(), mine)
     });
+}
+
+/// Closes the card on screen when one of its texts `has` what was forgotten (spec 12 R-130), checked
+/// under the lock that closes it. An answer still coming into it stops.
+pub(crate) fn close_saying<P: AnswerPanel + ?Sized>(panel: &P, has: &dyn Fn(&str) -> bool) {
+    panel.close_when(&mut |now| now.card().is_some_and(|card| card.says(has)));
 }
 
 /// Runs `send` only while `mine` holds the slot, under the slot's lock (#707): an answer another
@@ -2315,6 +2323,35 @@ mod tests {
         }
     }
 
+    /// Spec 12 AC-97: a card that holds what was forgotten closes, whichever of its texts has it, so its
+    /// Retry sends nothing; another card stays.
+    #[test]
+    fn a_card_with_what_was_forgotten_closes() {
+        use crate::pill::{AnswerState, answer_card, edited_card};
+        let slot = Mutex::new(super::Slot::default());
+        let panel = FakePanel::new(&slot);
+        let has = |text: &str| text.contains("runs the support team");
+        let words = "Ana Ruiz runs the support team";
+        let failed = AnswerState::Failed("No connection".to_owned());
+        let cards = [
+            (answer_card(4, words, failed), false),
+            (
+                answer_card(4, "Who is Ana?", AnswerState::Done(words.to_owned())),
+                false,
+            ),
+            (edited_card(words), false),
+            (
+                answer_card(4, "Who is Ana?", AnswerState::Done("Ana Ruiz".to_owned())),
+                true,
+            ),
+        ];
+        for (card, stays) in cards {
+            panel.now.lock().unwrap().1 = Some(card.clone());
+            super::close_saying(&panel, &has);
+            assert_eq!(panel.shows(), stays.then_some(card));
+        }
+    }
+
     impl<'a> FakePanel<'a> {
         fn new(slot: &'a Mutex<super::Slot>) -> Self {
             FakePanel {
@@ -2977,6 +3014,7 @@ pub fn chat_delete(app: AppHandle, thread: i64) -> Result<(), String> {
     cancel_answer();
     crate::runtime::with_history_mut(&app, |h| h.delete_thread(thread))?;
     crate::mail_summary::prune(&app);
+    crate::learn_questions::deleted(&app);
     Ok(())
 }
 
@@ -2987,5 +3025,6 @@ pub fn chat_clear(app: AppHandle) -> Result<(), String> {
     cancel_answer();
     crate::runtime::with_history_mut(&app, |h| h.clear_chats())?;
     crate::mail_summary::prune(&app);
+    crate::learn_questions::deleted(&app);
     Ok(())
 }

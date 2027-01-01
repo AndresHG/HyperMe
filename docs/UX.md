@@ -25,8 +25,12 @@ patterns are borrowed from the best Mac apps, not from any single app.
    then it is confirmed by click ("Click to confirm"), so a stray ↵ mid-typing never fires a
    card. A card that appears within half a second of a key-down starts released. In a card's own
    first half second an ↵ (with ⌘ or ⇧ too) goes to the app you are in and the card then takes a
-   click; Esc and Undo are the card's from the start (owner, 31 December 2026). Without Input
-   Monitoring, and with no key of yours heard yet, HyperMe cannot tell that you are typing, so its
+   click; Esc and Undo are the card's from the start (owner, 31 December 2026). In that
+   half second a number the card offers goes to the app too (coordinator, 1 January 2027), except in
+   choices you opened yourself with Later. Only a card that is new to you has that half second: one your own
+   key or click draws again (another project on a deep task's start card, or an alert after Back, unless its ↵ changed meanwhile) takes ↵ and its
+   numbers at once. *Known limitation:* a number typed later, while the card
+   still holds its keys, is the card's, and so is an ↵ right after it on a deep task's start card. Without Input Monitoring, and with no key of yours heard yet, HyperMe cannot tell that you are typing, so its
    cards take clicks only. A key already
    held when it appears does not count; nothing is taken while secure input is on, and a card lets
    go when you click into a password field or switch to another app, and while an input method
@@ -319,7 +323,7 @@ actions.
   2 (Style in Settings), the Waiting and Today blocks in Phase 4, Meetings in Phase 5.
   Nothing empty waits for a later phase.
 - The sidebar holds these sections, in this order, and no others (owner, 29 November 2026,
-  replacing "five at most"). ⌘1 to ⌘7 open them by position among the sections shown (spec 98,
+  replacing "five at most"). ⌘1 to ⌘9 open them by position among the sections shown (spec 98,
   R-5); the numbers below are with every section present:
   1. **Home** ⌘1
   2. **Chat** ⌘2 (0.2)
@@ -328,6 +332,8 @@ actions.
   5. **Dictionary** ⌘5
   6. **Insights** ⌘6 (0.2)
   7. **Calendar** ⌘7 (0.3, #232)
+  8. **Meetings** ⌘8 (0.4, #1293), only on a Mac that can have them
+  9. **Knowledge** ⌘9 (0.5, #12; owner, 28 December 2026)
 
   The 0.2 preview switch that hid Chat, Commands and Insights was removed on 4 December 2026.
   Another

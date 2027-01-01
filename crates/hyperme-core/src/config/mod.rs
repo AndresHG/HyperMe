@@ -38,6 +38,7 @@ mod commands_model;
 mod deep_projects;
 mod edit;
 pub mod known;
+mod learning;
 mod length;
 mod models;
 mod providers;
@@ -47,6 +48,7 @@ mod validate;
 pub use commands_model::*;
 pub use deep_projects::*;
 pub use edit::*;
+pub use learning::*;
 pub use length::{raise_max_length, with_old_max_length};
 pub use models::{Migration, migrate_models};
 pub use providers::*;
@@ -95,6 +97,9 @@ pub struct Config {
     /// derived from `[commands]` and `[answers]`, as the migration writes it (R-33c).
     #[serde(default)]
     pub models: BTreeMap<String, TaskModel>,
+    /// Learning by itself (specs/12-knowledge-base, R-82). Optional, and off without it.
+    #[serde(default)]
+    pub learning: Learning,
     /// The provider catalogue: the built-in one with the user's entries over it (R-1, R-5).
     #[serde(default)]
     pub providers: BTreeMap<String, ProviderEntry>,
@@ -172,6 +177,7 @@ fn documented_keys() -> &'static known::Known {
             ]
             .map(str::to_owned),
         );
+        learning::add_known(&mut known);
         known
     })
 }

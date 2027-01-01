@@ -677,6 +677,7 @@ pub fn said(target: &Target) -> Said {
         retry_of: None,
         account: Some(target.account.clone()),
         again: None,
+        alive: crate::voice_commands::Alive::default(),
     }
 }
 
@@ -735,6 +736,7 @@ pub(crate) fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> Com
         chosen: None,
         more: None,
         write: None,
+        by_hand: false,
     }
 }
 

@@ -1037,6 +1037,10 @@ pub struct CommandView {
     /// armed, so a closed write's result never shows.
     #[serde(skip)]
     pub write: Option<std::num::NonZeroU64>,
+    /// The card that was there, drawn again by the user's own key or click on it, and nothing new to
+    /// read: it takes ↵ and its numbers at once ([`Card::by_hand`]).
+    #[serde(skip)]
+    pub by_hand: bool,
 }
 
 #[cfg(target_os = "macos")]
@@ -2206,6 +2210,17 @@ pub struct AlertUp {
     pub ahead: Option<String>,
     /// Since when the choices of Later are open (R-24).
     pub choosing: Option<std::time::Instant>,
+    /// The user closed those choices with Back or Esc: the alert they come back to is not new to them
+    /// ([`Card::by_hand`]).
+    pub by_hand: bool,
+    /// What it is about, or what ↵ does, changed behind the open choices, which do not show it.
+    pub changed: bool,
+}
+
+/// Whether the card on screen, `on`, offers the same choices as `view`, drawn in its place.
+#[cfg(target_os = "macos")]
+pub fn same_choices(on: Option<&Card>, view: &CommandView) -> bool {
+    matches!(on, Some(Card::Command(on)) if !on.options.is_empty() && on.options == view.options)
 }
 
 /// Whether the "Transcribe?" of a call may take the place of this alert (spec 1293 R-47): one of a
@@ -2224,6 +2239,24 @@ pub const CHOOSING_FOR: std::time::Duration = std::time::Duration::from_secs(15)
 pub const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(500);
 
 impl AlertUp {
+    /// Later, or Back on its choices: `open` since `now`.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn choose(&mut self, open: bool, now: std::time::Instant) {
+        self.choosing = open.then_some(now);
+        self.by_hand = !open;
+        self.changed &= !open;
+    }
+
+    /// `want`, drawn as `new` in the place of this alert's card `on`, is the one the user went back to
+    /// only if it is about the same moments and ↵ does the same as when they opened the choices.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn goes_on_as(&self, want: &mut AlertUp, on: &AlertView, new: &AlertView) {
+        let same = self.keys == want.keys && (&on.action, &on.link) == (&new.action, &new.link);
+        let changed = self.changed || !same;
+        want.changed = changed && !new.choices().is_empty();
+        want.by_hand = self.by_hand && !changed;
+    }
+
     /// The to-dos a press of Later is about: those it shows now and, for a click, only those the
     /// card that was clicked `named` (R-7).
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -2428,6 +2461,18 @@ pub fn closing_pill_skipped(question_card_up: bool, status: &Status) -> bool {
 pub const ANSWER_LINGER_MS: u64 = 30_000;
 
 impl Card {
+    /// The user's own key or click on the card brought what it shows, and it is not new to them: the
+    /// choices of an alert's Later (spec 1291 R-24), the alert again after Back (`up`), and the start
+    /// card of a deep task with another project chosen (spec 507 R-4a). Its keys are its own at once.
+    #[cfg(target_os = "macos")]
+    pub fn by_hand(&self, up: Option<&AlertUp>) -> bool {
+        match self {
+            Card::Alert(alert) => !alert.choices().is_empty() || up.is_some_and(|up| up.by_hand),
+            Card::Command(view) => view.by_hand,
+            _ => false,
+        }
+    }
+
     /// The keys the card takes while it holds them (card keys, docs/UX.md rule 2): ↵ for the
     /// main action and Esc to close; the answer card also ⌘↵ to paste and ⌘O to open Chat
     /// (spec 271, R-3). macOS only, like the platform crate it names. A draft panel state holds
@@ -2475,7 +2520,10 @@ impl Card {
             },
             Card::Command(view) => {
                 let mut keys = match view.step {
-                    CommandStep::Done => vec![CardKey::CmdZ],
+                    // Spec 12 R-13: a done card may also offer what the new fact replaces.
+                    CommandStep::Done => std::iter::once(CardKey::CmdZ)
+                        .chain((1..=view.options.len().min(9) as u8).map(CardKey::Digit))
+                        .collect(),
                     CommandStep::Undone => vec![CardKey::Return],
                     // Spec 381 R-17: a draft with nobody in To takes no ↵.
                     CommandStep::Confirm if view.draft.as_ref().is_some_and(|d| !d.ready) => {
@@ -2516,6 +2564,21 @@ impl Card {
     #[cfg(target_os = "macos")]
     pub fn sheet_frame(&self) -> bool {
         matches!(self, Card::Command(view) if view.sheet_frame)
+    }
+
+    /// Whether one of the card's texts `has` something: all that the page gets of it, so that no
+    /// field is left out.
+    #[cfg(target_os = "macos")]
+    pub fn says(&self, has: &dyn Fn(&str) -> bool) -> bool {
+        fn any(json: &serde_json::Value, has: &dyn Fn(&str) -> bool) -> bool {
+            match json {
+                serde_json::Value::String(text) => has(text),
+                serde_json::Value::Array(some) => some.iter().any(|one| any(one, has)),
+                serde_json::Value::Object(some) => some.values().any(|one| any(one, has)),
+                _ => false,
+            }
+        }
+        serde_json::to_value(self).is_ok_and(|card| any(&card, has))
     }
 
     /// Whether the card holds an edit's text ([`edited_card`]).
@@ -2601,9 +2664,10 @@ impl Card {
                 }
                 (_, CardKey::CmdReturn) if view.second.is_some() => Some(CardAnswer::CommandSecond),
                 (_, CardKey::ShiftReturn) if view.third.is_some() => Some(CardAnswer::CommandThird),
-                (CommandStep::Choose | CommandStep::Confirm, CardKey::Digit(n))
-                    if (1..=view.options.len()).contains(&usize::from(n)) =>
-                {
+                (
+                    CommandStep::Choose | CommandStep::Confirm | CommandStep::Done,
+                    CardKey::Digit(n),
+                ) if (1..=view.options.len()).contains(&usize::from(n)) => {
                     Some(CardAnswer::Pick(n))
                 }
                 _ => None,
@@ -4174,6 +4238,7 @@ mod level_tests {
                 chosen: None,
                 more: None,
                 write: None,
+                by_hand: false,
             })
         };
         let done = card(CommandStep::Done, &[], None);
@@ -4676,6 +4741,7 @@ mod draft_card_tests {
             chosen: None,
             more: None,
             write: None,
+            by_hand: false,
         })
     }
 
@@ -5861,6 +5927,50 @@ mod own_card_tests {
         assert_eq!(closed.answer(CardKey::Digit(2), 0), None);
 
         let open = card(&[7], &[0, 2]);
+        // The user opened them: a number right after ⌘K is the card's.
+        assert!(open.by_hand(None) && !closed.by_hand(None));
+        // So is ↵ after Back or Esc; not after the 15 s or a click elsewhere, nor when it would do
+        // something else: a meeting that joined behind the choices was never shown (R-9).
+        let up = super::AlertUp {
+            keys: vec!["task:7".into()],
+            todos: vec![7],
+            ..Default::default()
+        };
+        let (shut, wide) = (alert(&[7], &[]), alert(&[7], &[0, 2]));
+        let joins = |view: &super::AlertView| super::AlertView {
+            action: "Join".into(),
+            ..view.clone()
+        };
+        let goes_on =
+            |up: &super::AlertUp, keys: &[&str], on: &super::AlertView, new: &super::AlertView| {
+                let mut want = super::AlertUp {
+                    keys: keys.iter().map(|key| key.to_string()).collect(),
+                    ..up.clone()
+                };
+                up.goes_on_as(&mut want, on, new);
+                want
+            };
+        let pressed = |up: &super::AlertUp, open| {
+            let mut up = up.clone();
+            up.choose(open, std::time::Instant::now());
+            up
+        };
+        let same = ["task:7"];
+        let opened = goes_on(&pressed(&up, true), &same, &shut, &wide);
+        assert!(!goes_on(&opened, &same, &wide, &shut).by_hand, "by itself");
+        let back = goes_on(&pressed(&opened, false), &same, &wide, &shut);
+        assert!(back.by_hand && closed.by_hand(Some(&back)));
+        let both = ["task:7", "meeting:1"];
+        let joined = goes_on(&opened, &both, &wide, &joins(&wide));
+        let back = goes_on(
+            &pressed(&joined, false),
+            &both,
+            &joins(&wide),
+            &joins(&shut),
+        );
+        assert!(!back.by_hand, "behind the choices");
+        let back = goes_on(&pressed(&opened, false), &both, &wide, &joins(&shut));
+        assert!(!back.by_hand, "as they closed");
         assert_eq!(
             open.keys(0),
             [

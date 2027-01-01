@@ -24,6 +24,7 @@
     open = $bindable(false),
     label,
     size = 'large',
+    busy = false,
     onclose,
     children,
   }: {
@@ -33,11 +34,15 @@
      *  item's details, as tall as its content; `alert` for a short question with its buttons.
      *  `medium` and `alert` keep their content off the sheet's edges themselves. */
     size?: 'large' | 'medium' | 'alert';
+    /** Something is being done that cannot be left half way: neither Esc nor a click on the dimmed page
+     *  closes it. */
+    busy?: boolean;
     onclose?: () => void;
     children: Snippet;
   } = $props();
 
   function close() {
+    if (busy) return;
     open = false;
     onclose?.();
   }

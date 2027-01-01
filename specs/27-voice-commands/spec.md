@@ -117,6 +117,12 @@ EARS form. "The app" is HyperMe on macOS.
   asks a question. (c) "this Friday" and "este viernes" are the coming Friday, today when today
   is Friday; "Friday", "next Friday", "el próximo viernes" and "el viernes que viene" are the
   next Friday after today; 12am is midnight.
+  *Refined 29 December 2026 by the coordinator, for the owner to see:* the model may give only a part of
+  the words for a day ("Friday" for "last Friday", "at 13:00" for "on 3 January at 13:00"). When the rest
+  of what was said shows the model's day, that day is saved with the time the app read, and the card says
+  "Hyper worked out this day. Check it." With no sign of it the app's reading stands, and so it does when
+  the call has more than one task or more than one time. A reminder takes the model's day only for what
+  stands beside its own weekday ("el viernes 8" given as "el viernes").
   *Amended 5 December 2026, following spec 92's approved Day start:* "today", "tomorrow", a
   weekday and "in N days" count from the day the task list is on, not the clock's date: before
   the Day start (04:00 by default) that is the day before, so "tomorrow" said at 00:25 is the

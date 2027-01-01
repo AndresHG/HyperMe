@@ -77,6 +77,7 @@ fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> CommandView {
         chosen: None,
         more: None,
         write: None,
+        by_hand: false,
     }
 }
 
@@ -741,6 +742,7 @@ mod tests {
             retry_of: None,
             account: None,
             again: None,
+            alive: crate::voice_commands::Alive::default(),
         }
     }
 

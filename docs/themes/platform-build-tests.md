@@ -603,6 +603,9 @@ up, about 3 minutes, not measured yet) went to part 1, the shortest of the first
 On a green run of 29 December 2026 the four jobs took 28, 35, 30 and 14 minutes. So `meetdisk` (spec 1293,
 AC-36: a lost side and a full disk, about 3 minutes, not measured yet) is in part 4 and not beside `meetings`. Its
 sound goes to a disk image of 1.2 GB that `rig-e2e.sh` makes for that start and takes away at the next one and on every exit.
+On a green run of 1 January 2027 (run 53058400777) the four jobs took 31, 34, 30 and 17 minutes, near the 35 at which a
+part is balanced again. So `hidden` (4.7 min) and `chat` (3.0) moved from part 2 to part 4, and `knowledge` (spec 12, not
+measured yet) is in part 4 and not in part 3.
 
 What read the whole run is read in each part: its Google record, its Keychain count, its packets and
 the tools the app started. The first part's check is `the_first_half_saw_nothing_forbidden`, the

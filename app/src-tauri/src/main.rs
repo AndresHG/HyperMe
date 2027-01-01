@@ -35,6 +35,8 @@ mod diagnostics;
 mod dictionary;
 #[cfg(target_os = "macos")]
 mod events;
+#[cfg(target_os = "macos")]
+mod forget_card;
 // Pure and tested everywhere; only the macOS app uses them until Linux and Windows follow.
 #[cfg(any(target_os = "macos", test))]
 mod geometry;
@@ -48,6 +50,10 @@ mod icon;
 mod insights;
 #[cfg(any(target_os = "macos", test))]
 mod install;
+#[cfg(target_os = "macos")]
+mod knowledge_page;
+#[cfg(target_os = "macos")]
+mod learn_questions;
 #[cfg(any(target_os = "macos", test))]
 mod lifecycle;
 #[cfg(any(target_os = "macos", test))]
@@ -56,6 +62,8 @@ mod onboarding;
 mod permission_notice;
 #[cfg(any(target_os = "macos", test))]
 mod pill;
+#[cfg(target_os = "macos")]
+mod remember_card;
 #[cfg(target_os = "macos")]
 mod report;
 #[cfg(all(target_os = "macos", feature = "rig"))]
@@ -405,6 +413,8 @@ fn main() {
                 meetings::sign::install(app.handle(), meetings::on());
                 meetings::init(app.handle(), meetings::on());
             }
+            #[cfg(target_os = "macos")]
+            learn_questions::start(app.handle());
             // Spec 391, slice 5: what waits at start shows on Hyper as a still mark.
             #[cfg(target_os = "macos")]
             waiting_mark::refresh(app.handle());
@@ -1635,6 +1645,11 @@ mod tests {
         assert!(runtime.contains("hold_card_keys_if(app, |shared| !shared.busy)"));
         // Every card takes its keys in the one place that asks whether typing can be heard at all.
         assert_eq!(runtime.matches(".hold_keys(").count(), 1);
+        // A card that the user's own key drew again takes its keys at once.
+        assert!(runtime.contains("is_some_and(|card| card.by_hand(alert_up(&shared)))"));
+        assert!(runtime.contains("keys_of,\n            |_| by_hand,\n"));
+        assert!(runtime.contains("view.by_hand &= !undo && pill::same_choices("));
+        assert!(runtime.contains("up.goes_on_as(&mut want, on, new);"));
         assert!(runtime.contains("card_keys::typing_now() || crate::global_keys::deaf()"));
         assert!(!runtime.contains("resign_key_window"));
         // Issue 1266: every holder is counted as a claim before and after it is stored, in the one

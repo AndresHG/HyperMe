@@ -36,7 +36,7 @@ impl Home {
             text,
             &self.at(path),
             &self.at("home"),
-            &self.at("home/data"),
+            &[&self.at("home/data"), &self.at("home/HyperMe")],
         )
     }
 }
@@ -111,9 +111,40 @@ fn a_folder_that_must_not_be_read_is_refused() {
         DEFAULT_CONFIG,
         &home.at("home/work"),
         &home.at("home"),
-        &home.at("home/work/sample"),
+        &[&home.at("home/work/sample")],
     );
     assert!(matches!(holds_ours, Err(FolderRefused::Ours)));
+}
+
+/// Spec 12, AC-22 (R-54, #1357): the knowledge folder is no project, nor is one inside it, one that holds
+/// it, or a link to it; when it is itself a link, neither is what it leads to. Before it is there,
+/// nothing else changes.
+#[cfg(unix)]
+#[test]
+fn the_knowledge_folder_is_refused() {
+    let home = Home::new("knowledge");
+    home.add(DEFAULT_CONFIG, "home/work").unwrap();
+    std::fs::create_dir_all(home.at("home/HyperMe/people")).unwrap();
+    std::os::unix::fs::symlink(home.at("home/HyperMe"), home.at("home/work/notes")).unwrap();
+    let refused = |path: &str| {
+        let why = home.add(DEFAULT_CONFIG, path).unwrap_err();
+        assert!(matches!(why, FolderRefused::Ours), "{path}: {why}");
+    };
+    for path in [
+        "home/HyperMe",
+        "home/HyperMe/people",
+        "home/work/../HyperMe",
+        "home/work/notes",
+    ] {
+        refused(path);
+    }
+    home.add(DEFAULT_CONFIG, "home/work").unwrap();
+
+    std::fs::rename(home.at("home/HyperMe"), home.at("home/other/synced")).unwrap();
+    std::os::unix::fs::symlink(home.at("home/other/synced"), home.at("home/HyperMe")).unwrap();
+    refused("home/other/synced");
+    refused("home/other");
+    home.add(DEFAULT_CONFIG, "home/work").unwrap();
 }
 
 /// AC-12b: a folder that was fine when it was added is judged by what stands there now, and the path
@@ -122,7 +153,8 @@ fn a_folder_that_must_not_be_read_is_refused() {
 #[test]
 fn a_folder_is_judged_by_what_is_there_now() {
     let home = Home::new("now");
-    let judged = |path: &str| deep_folder(&home.at(path), &home.at("home"), &home.at("home/data"));
+    let judged =
+        |path: &str| deep_folder(&home.at(path), &home.at("home"), &[&home.at("home/data")]);
     assert_eq!(
         judged("home/work/sample").unwrap(),
         home.at("home/work/sample")
@@ -164,7 +196,7 @@ fn the_second_path_of_the_home_folder_is_refused() {
             DEFAULT_CONFIG,
             &second(path),
             &home.at("home"),
-            &home.at("home/data"),
+            &[&home.at("home/data")],
         );
         assert!(added.is_err(), "{path}");
     }

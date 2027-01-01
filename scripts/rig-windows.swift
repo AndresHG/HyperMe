@@ -229,18 +229,20 @@ func bounds(_ ids: [CGWindowID]) -> [CGWindowID: CGRect] {
 }
 
 /// Hyper's window number and that of the app's window named `name`, from the full list; nil for one
-/// not on screen.
-func find(_ pid: Int, _ name: String) -> (hyper: CGWindowID?, panel: CGWindowID?) {
-    let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+/// not on screen. With `hidden`, the named window also when it is made and not on screen.
+func find(_ pid: Int, _ name: String, hidden: Bool = false) -> (hyper: CGWindowID?, panel: CGWindowID?) {
+    let which: CGWindowListOption = hidden ? .optionAll : .optionOnScreenOnly
+    let all = CGWindowListCopyWindowInfo(which, kCGNullWindowID) as? [[String: Any]] ?? []
     var hyper: CGWindowID?, panel: CGWindowID?
     for w in all where (w[kCGWindowOwnerPID as String] as? Int) == pid {
         guard let n = w[kCGWindowNumber as String] as? Int,
               let b = w[kCGWindowBounds as String] as? [String: Any],
               let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { continue }
         let layer = w[kCGWindowLayer as String] as? Int ?? 0
+        let shows = (w[kCGWindowIsOnscreen as String] as? Bool) == true
         if (w[kCGWindowName as String] as? String) == name {
-            panel = CGWindowID(n)
-        } else if layer > 0, r.width == r.height, r.width >= 64, r.width <= 128 {
+            if shows || panel == nil { panel = CGWindowID(n) }
+        } else if shows, layer > 0, r.width == r.height, r.width >= 64, r.width <= 128 {
             hyper = CGWindowID(n)
         }
     }
@@ -300,9 +302,11 @@ func frames(pid: Int, seconds: Double, out: String, name: String) {
     let start = DispatchTime.now().uptimeNanoseconds
     put("# clock \(Int64(Date().timeIntervalSince1970 * 1000))")
     let cpuStart = cpuMs()
-    var ids = find(pid, name)
+    var ids = find(pid, name, hidden: true)
+    var missing = true
     // The full list is slow (tens of ms on the runner): a missing window is looked for at most
-    // every 100 ms, so it does not stall the samples while the panel is not open.
+    // every 100 ms, so it does not stall the samples while the panel is not open. Its number is kept
+    // meanwhile: the same window back on screen is seen at the next sample.
     let lookEvery: UInt64 = 100_000_000
     var looked = start
     var samples = 0
@@ -311,18 +315,18 @@ func frames(pid: Int, seconds: Double, out: String, name: String) {
         waitUntil(next, now: { DispatchTime.now().uptimeNanoseconds }, sleep: { ns in
             _ = mach_wait_until(mach_absolute_time() + ns * UInt64(timebase.denom) / UInt64(timebase.numer))
         })
-        if ids.hyper == nil || ids.panel == nil,
+        if missing,
            DispatchTime.now().uptimeNanoseconds - looked >= lookEvery {
-            ids = find(pid, name)
+            let found = find(pid, name)
+            ids = (found.hyper ?? ids.hyper, found.panel ?? ids.panel)
             looked = DispatchTime.now().uptimeNanoseconds
         }
         let known = [ids.hyper, ids.panel].compactMap { $0 }
         let b = bounds(known)
         let hyper = ids.hyper.flatMap { b[$0] }
         let panel = ids.panel.flatMap { b[$0] }
-        // A window gone (closed, or made again) is looked for afresh next time.
-        if hyper == nil { ids.hyper = nil }
-        if panel == nil { ids.panel = nil }
+        // A window gone may come back as another one: it is looked for again.
+        missing = hyper == nil || panel == nil
         let t = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
         put(String(format: "%.1f", t) + "\t" + cells(hyper) + "\t" + cells(panel))
         samples += 1

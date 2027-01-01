@@ -187,6 +187,15 @@ impl Dictations {
         };
     }
 
+    /// The dictations whose text `has` what was forgotten go, before the next read (spec 12 R-130).
+    pub fn forget(&mut self, has: &dyn Fn(&str) -> bool) {
+        let before = self.items.len();
+        self.items.retain(|d| !d.text.as_deref().is_some_and(has));
+        if self.items.len() < before {
+            self.selected = None;
+        }
+    }
+
     /// A new opening of the panel: nothing selected, no line; the last read's rows and the
     /// retries running stay until this opening's read.
     pub fn opened(&mut self) {

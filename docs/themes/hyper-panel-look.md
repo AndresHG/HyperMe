@@ -66,7 +66,8 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
   and animation runs over `--duration` or `--duration-fast` with `--easing`, so Reduce motion
   stops it; no layout property (`left`, `width`, `height`, margins) is animated; a size that must
   change without a transform changes at once. Colour and shadow fades are allowed, on the same
-  tokens. Two named exceptions: the walkthrough's microphone level bars grow by `height`, on the
+  tokens. The black pill's capsule and the two bars that are Hyper's eyes change size as it opens
+  (#1435), for the same reason as the first of these. Two named exceptions on the pages: the walkthrough's microphone level bars grow by `height`, on the
   tokens, because a scaled bar flattens its round ends and one drawn in parts shows seams while it
   moves (review of #1195; 24 small bars on a screen shown once); and a looping indicator (the busy
   dot) has no token for its period and stops under Reduce motion. The native quick panel has two
@@ -152,7 +153,7 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
   ([#587](https://github.com/AndresHG/hyperme/issues/587)).
 - The look of Hyper's dictation pill is the owner's pick and holds the first listening frame
   step ([#573](https://github.com/AndresHG/hyperme/issues/573)).
-  He chose to try the old black pill in Hyper's place (#1364, 24 December 2026); not built yet:
+  He chose to try the old black pill in Hyper's place (#1364, 24 December 2026); it is built, see below:
   [draft spec](../../specs/1364-black-pill/spec.md), [note](../research/2026-12-24-black-dictation-pill.md), [prototype](../ux/hyper-black-pill.html).
 - On the [owner's feedback list](README.md#the-owners-feedback-list), started on 17 December 2026; an item gets its issue when its turn comes: tags
   for the kind of to-do, row buttons that move on hover, a stale "Show while idle" sentence,
@@ -165,7 +166,9 @@ rules came out of specs 391 and 577 and the look reviews, and are not in it yet
 - The black dictation pill (spec 1364, a try the owner asked for on 24 December 2026) draws a
   dictation while it records, in a window of its own over Hyper: `dictationLook` in `PillLook.swift`
   is `.black`, and `.glass` goes back to Hyper's own pill. Its width and place are
-  `geometry::dictation_pill`. It comes and goes with a plain fade until he picks a motion. The app
+  `geometry::dictation_pill`. It comes and goes as «El visor», his choice of 27 December 2026
+  (#1435): Hyper's visor grows into it and his eyes become two of its bars, in 180 ms
+  (`PillVisor.swift`); with Reduce motion, a 120 ms fade. The app
   says the look once at start ("dictation look: black"), and the live checks assert that look
   (`live::black_pill_*`, `live::bubble_countdown`), so going back changes none of them.
 - A Dictionary tab in the quick panel is only an idea (owner, 17 December 2026; spec 1049,

@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use hyperme_core::config::{
-    Config, DEFAULT_CONFIG, ModelEntry, Protocol, ReasoningWire, Role, Task, choose_task_model,
-    cleanup_wire, migrate_models,
+    Config, DEFAULT_CONFIG, Protocol, ReasoningWire, Role, Task, choose_task_model, cleanup_wire,
+    migrate_models,
 };
 
 /// The default file as it was before spec 560: models under `[commands]` and `[answers]`.
@@ -721,12 +721,10 @@ fn ac30_cleanup_words_keep_their_meaning_on_each_protocol() {
             ReasoningWire::Omit
         );
     }
-    let always_thinks = ModelEntry {
-        reasoning: vec!["low".to_owned(), "high".to_owned()],
-        ..ModelEntry::named("claude-opus-5-5")
-    };
+    // Sonnet 5.6 cannot stop thinking.
+    let always_thinks = listed("anthropic", "claude-sonnet-5-6");
     assert_eq!(
-        cleanup_wire(Protocol::AnthropicMessages, Some(&always_thinks), "off"),
+        cleanup_wire(Protocol::AnthropicMessages, always_thinks, "off"),
         ReasoningWire::Omit
     );
 }
