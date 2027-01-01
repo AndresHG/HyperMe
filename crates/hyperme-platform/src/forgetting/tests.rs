@@ -124,6 +124,18 @@ fn page(id: &str, name: &str, rest: &str) -> String {
     format!("---\nid: {id}\ntype: person\n---\n# {name}\n\n{rest}")
 }
 
+/// The log of `changes`, each of them done, as this Mac wrote it.
+fn logs(home: &Home, changes: impl IntoIterator<Item = Value>) {
+    let mut log = String::new();
+    for mut change in changes {
+        change["at"] = json!("2026-03-03T10:00:00Z");
+        let done = json!({ "done": change["id"], "left": [] });
+        writeln!(log, "{}\n{done}", json!({ "change": change })).unwrap();
+    }
+    home.write(LOG_FILE, log);
+    home.write(".hyperme/writer", "this-mac");
+}
+
 const SIGNS: &str = "signs the [[Acme]] offer";
 
 /// A folder with all of [`FACTS`].
@@ -214,14 +226,7 @@ fn hard() -> Home {
         ], "parts": [{ "page": "ana", "path": ANA, "part": "lastline", "from": line(SIGNS, "twopages00"), "to": format!("{}\n", line(SIGNS, "twopages00")) }],
             "gone_pages": [{ "path": "people/Old.md", "text": old }] }),
     ];
-    let mut log = String::new();
-    for mut change in changes {
-        change["at"] = json!("2026-03-03T10:00:00Z");
-        let done = json!({ "done": change["id"], "left": [] });
-        writeln!(log, "{}\n{done}", json!({ "change": change })).unwrap();
-    }
-    home.write(LOG_FILE, log);
-    home.write(".hyperme/writer", "this-mac");
+    logs(&home, changes);
 
     let lines = |all: &[(&str, &str)]| -> String {
         all.iter()
@@ -610,4 +615,68 @@ fn a_changing_folder_at_the_yes() {
             other.map(|o| o.0)
         );
     }
+}
+
+/// R-18, R-151: what waits is said after the yes as the card said it, and a page only if it still has the words.
+#[test]
+fn what_waits_is_said_as_the_card_said_it() {
+    let home = hard();
+    let plan = look(&mut home.folder(), &mut home.waits(), "twopages00", NOW).unwrap();
+    let read = |stay: &Stay| stay.place == WAITING && stay.words != UNREAD;
+    assert!(plan.stays.iter().any(read));
+    assert!(plan.stays.iter().any(|stay| stay.place == "Bea Lin"));
+    home.write(BEA, page("bea", "Bea Lin", "Nothing of it.\n"));
+    let left = left_by(&home.folder(), &plan);
+    assert!(left.has.iter().any(|stay| stay.place == WAITING));
+    assert!(!left.has.iter().any(|stay| stay.place == "Bea Lin"));
+}
+
+/// R-18, R-127: a page that left the folder since is said only if the fact was on it.
+#[test]
+fn a_page_that_left_is_said_if_the_fact_was_on_it() {
+    let cases = [
+        ("copyaway00", ANA, vec!["Ana Ruiz"]),
+        ("gone000000", BEA, vec![]),
+    ];
+    for (fact, path, away) in cases {
+        let home = hard();
+        let plan = look(&mut home.folder(), &mut home.waits(), fact, NOW).unwrap();
+        std::fs::remove_file(home.0.join("kb").join(path)).unwrap();
+        assert_eq!(left_by(&home.folder(), &plan).away, away, "{fact}");
+    }
+}
+
+/// AC-8b: the same words of another one, taken back before, are not forgotten with the fact, though a copy
+/// of it is on that one's page.
+#[test]
+fn a_copy_on_a_page_does_not_make_its_facts_the_same_ones() {
+    let tea = "likes green tea";
+    let before = |id: &str, path: &str| {
+        let home = Home::new();
+        let none = Value::Null;
+        let mine = on("now", tea, "mine000000");
+        let copy = on("others", "[[Ana Ruiz]] likes green tea", "mine000000");
+        let theirs = on("now", tea, "theirs0000");
+        logs(
+            &home,
+            [
+                json!({ "id": "c0", "edits": [edit(id, path, "theirs0000", none.clone(), theirs.clone())],
+                    "details": [{ "fact": "theirs0000", "said": "Acme likes it green" }] }),
+                json!({ "id": "u0", "undoes": "c0", "edits": [edit(id, path, "theirs0000", theirs, none.clone())] }),
+                json!({ "id": "c1", "edits": [
+                    edit("ana", ANA, "mine000000", none.clone(), mine),
+                    edit("acme", ACME, "mine000000", none.clone(), copy),
+                ] }),
+            ],
+        );
+        let now = format!("## Now\n\n{}\n", line(tea, "mine000000"));
+        home.write(ANA, page("ana", "Ana Ruiz", &now));
+        let copy = line("[[Ana Ruiz]] likes green tea", "mine000000");
+        let others = format!("## Now\n\n### From other pages\n\n{copy}\n");
+        home.write(ACME, page("acme", "Acme", &others));
+        let plan = look(&mut home.folder(), &mut home.waits(), "mine000000", NOW).unwrap();
+        plan.forgot.before
+    };
+    assert_eq!(before("acme", ACME), Vec::<String>::new());
+    assert_eq!(before("ana", ANA), ["theirs0000"]);
 }
