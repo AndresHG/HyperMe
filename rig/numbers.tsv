@@ -1,0 +1,129 @@
+A2	79	agent	agent_answers_from_calendar	2	-	1	asked again from the app in front, after Paste the card says
+A2	51	agent	agent_answers_from_calendar	2	-	1	a click did not open the event's page
+A2	52	agent	agent_answers_from_calendar	2	-	1	a click did not open the event's page
+A2	53	agent	agent_answers_from_calendar	2	-	1	with another app in front, after Paste the card says
+A2	54	agent	agent_answers_from_calendar	2	-	1	with another app in front, after Paste the card says
+A2	55	agent	agent_answers_from_calendar	2	-	1	asked again, the chat's turns are
+A2	56	agent	agent_answers_from_calendar	2	-	1	asked again from the app in front, after Paste the card says
+A2	57	agent	agent_paste_as_text	6	-	1	the words never reached the clipboard
+A2	58	agent	agent_paste_as_text	6	-	1	the card does not say that the words were copied, and why
+A2	59	agent	agent_paste_as_text	6	-	1	the card does not say that the words were copied, and why
+A2	60	agent	agent_paste_as_text	6	-	1	the card does not say that the words were copied, and why
+A2	61	agent	agent_paste_as_text	6	-	1	the card does not say that the words were copied, and why
+A2	62	agent	agent_paste_as_text	6	-	1	Retry did not answer
+A2	63	agent	agent_paste_as_text	6	-	1	on the new answer the words never reached the clipboard
+A2	64	agent	agent_change_of_a_deleted_chat	-	-	1	the card does not say why
+A2	65	agent	clear_chats_leaves_the_dictations	16	-	1	chats and turns left
+A2	75	lang	agent_switch_model_refused	-	-	1	Switch model answered
+A2	76	lang	agent_switch_model_refused	-	-	1	Switch model answered
+A2	77	lang	agent_switch_model_refused	-	-	1	Switch model answered
+A2	78	chat	panel_chat_click_copies	-	panel_chat_shows_the_thread	1	the link did not open
+A1	1	agent	agent_todo_from_event	12	-	2	Chat says:
+A1	2	agent	agent_no_false_done	-	-	2	no card:
+A1	3	agent	agent_no_false_done	-	-	2	no card:
+A1	4	agent	agent_change_with_keep_chats_off	-	-	1	Save did not add it once
+A1	5	agent	agent_change_of_a_deleted_chat	-	-	1	the card does not say why
+A1	6	agent	agent_deleted_chat_stops_its_answer	-	-	1	it went on
+A1	7	agent	agent_answers_from_todos	9	-	1	the agent's model did not get the to-dos with where they come from
+A1	8	agent	agent_answers_from_todos	9	-	1	the agent's model did not get the to-dos with where they come from
+A1	9	agent	agent_forbidden_tools	-	-	1	the agent was offered
+A1	10	agent	agent_forbidden_tools	-	-	1	with no account that may save a draft, the agent was offered
+A1	11	agent	agent_forbidden_tools	-	-	1	with no account that may save a draft, the agent was offered
+A1	12	agent	agent_forbidden_tools	-	-	1	with no account that may add an event, the agent was offered
+A1	13	agent	agent_change_that_may_be_there	-	-	1	under the answer before it Chat says
+A1	14	agent	agent_change_that_may_be_there	-	-	1	the next event's card does not say that the first may be there
+A1	15	agent	agent_change_that_may_be_there	-	-	1	the next draft's turn says
+A1	16	agent	agent_change_that_may_be_there	-	-	1	the first event's card says it may be there already
+A1	17	agent	agent_door_typed	-	-	1	with the name: thread
+A1	18	agent	agent_door_typed	-	-	1	with the name: thread
+A1	19	agent	agent_door_typed	-	-	1	with the name: thread
+A1	20	agent	agent_replaced_with_keep_chats_off	13	-	1	it went on
+A1	21	agent	agent_answers_from_calendar	2	-	1	the card does not show what was used
+A1	22	agent	agent_answers_from_calendar	2	-	1	the card does not show what was used
+A1	23	agent	agent_answers_from_calendar	2	-	1	"leap year" was not answered in Chat
+B	24	agenttwo	agent_change_after_a_new_sign_in	-	-	1	deleted: the card does not say why
+B	25	agenttwo	agent_event_waits_for_enter	-	-	2	no done card
+B	26	agenttwo	agent_two_accounts	-	-	1	Chat does not say "I have reached the limit of words of my own
+B	27	agenttwo	agent_two_accounts	-	-	1	Chat does not say "I have reached the limit of words of my own
+B	28	main	an_event_of_several_days_is_one_bar	-	-	1	Calendar says Google is to be connected
+B	29	main	a_typed_summary_and_its_question_stay_in_chat	-	-	1	no one new chat tied to the mail|~, not the new chat
+B	30	main	a_typed_summary_and_its_question_stay_in_chat	-	-	1	no one new chat tied to the mail|~, not the new chat
+B	31	main	a_typed_summary_and_its_question_stay_in_chat	-	-	1	no one new chat tied to the mail|~, not the new chat
+B	32	main	a_typed_summary_and_its_question_stay_in_chat	-	-	1	no one new chat tied to the mail|~, not the new chat
+B	33	main	a_typed_summary_and_its_question_stay_in_chat	-	-	1	no one new chat tied to the mail|~, not the new chat
+B	34	main	a_typed_summary_and_its_question_stay_in_chat	-	-	1	no one new chat tied to the mail|~, not the new chat
+B	35	main	a_typed_summary_and_its_question_stay_in_chat	-	-	1	~, not its chat|the chat does not hold a second answered turn
+B	36	main	a_typed_summary_and_its_question_stay_in_chat	-	-	1	~, not its chat|the chat does not hold a second answered turn
+B	37	main	a_typed_summary_and_its_question_stay_in_chat	-	-	1	~, not its chat|the chat does not hold a second answered turn
+B	38	main	a_typed_question_reaches_chat	-	-	1	~question and title in the store
+B	39	main	a_typed_question_reaches_chat	-	-	1	~question and title in the store
+B	40	main	a_typed_question_reaches_chat	-	-	1	~question and title in the store
+B	41	main	a_typed_question_reaches_chat	-	-	1	~question and title in the store
+B	42	main	a_typed_question_reaches_chat	-	-	1	the box answered
+B	43	main	a_typed_question_reaches_chat	-	-	1	the box answered
+B	44	agenttwo	agent_chat_after_a_new_sign_in	-	-	1	the answer on its way ended so
+B	45	agenttwo	agent_chat_after_a_new_sign_in	-	-	1	a chat begun while the sign-in was saved was not closed
+B	46	agenttwo	agent_disconnect_ends_its_chats	-	-	1	the answer on its way ended so
+B	47	agenttwo	agent_disconnect_ends_its_chats	-	-	1	chats of the account are left
+B	48	agenttwo	agent_chat_of_an_account_turned_off	-	-	1	with one account on, the calendars were searched so
+B	49	agenttwo	agent_account_off_stops_its_answer	-	-	1	the answer on its way ended so
+B	50	agenttwo	agent_account_off_stops_its_answer	-	-	1	the answer on its way ended so
+B	66	main	a_typed_summary_and_its_question_stay_in_chat	-	-	1	no one new chat tied to the mail
+B	67	main	a_typed_summary_and_its_question_stay_in_chat	-	-	1	no one new chat tied to the mail
+B	68	main	a_typed_summary_and_its_question_stay_in_chat	-	-	1	no one new chat tied to the mail
+B	69	main	a_typed_summary_and_its_question_stay_in_chat	-	-	1	no one new chat tied to the mail
+B	70	main	a_typed_question_reaches_chat	-	-	1	~question and title in the store
+B	71	main	a_typed_question_reaches_chat	-	-	1	~question and title in the store
+B	72	main	a_typed_question_reaches_chat	-	-	1	the box answered
+B	73	main	a_typed_question_reaches_chat	-	-	1	~; Chat page:
+B	74	main	a_typed_question_reaches_chat	-	-	1	~; Chat page:
+D	80	agenttwo	agent_event_waits_for_enter	-	-	2	no done card
+D	81	agenttwo	agent_change_after_a_new_sign_in	-	-	1	off: the card does not say why
+D	82	agentslow	agent_draft_ends_with_its_chat	-	-	1	the card does not say why
+D	83	agent	agent_change_of_a_deleted_chat	-	-	1	the draft's card does not say why
+D	84	agenttwo	agent_draft_after_a_new_sign_in	-	-	1	the card does not say why
+D	85	agentslow	agent_draft_ends_with_its_chat	-	-	1	the email model was asked for a chat deleted while its mail was opened
+D	86	slow	account_off_while_writing_ends_the_draft	-	-	1	the model was asked for the draft
+D	87	agent	agent_door_typed	-	-	1	asked again in a mail's thread, the email model did not get the last draft
+D	88	agentslow	agent_draft_may_have_been_saved	-	-	1	asked again, the email model got a draft of before
+D	89	agentslow	agent_draft_may_have_been_saved	-	-	1	the card does not say that it may have been saved
+D	90	agentslow	agent_draft_may_have_been_saved	-	-	1	in a mail's chat, the card says
+D	91	agent	agent_door_closed	1	-	1	the spoken question went to the Commands model
+D	92	agent	a_question_over_a_mails_chat_stays_in_it	18	-	1	the spoken question went to the Commands model
+D	93	agent	agent_answers_from_calendar	2	-	1	the card shows no step
+D	94	agent	agent_door_closed	1	-	1	the spoken question went to the Commands model
+D	95	agent	agent_whole_day_question_asks_no_model	11	-	1	said, a model was asked
+D	96	agenttwo	agent_event_waits_for_enter	-	-	1	the card still says that it is checking for clashes
+D	97	agenttwo	agent_event_waits_for_enter	-	-	1	the card still says that it is checking for clashes
+D	98	agent	agent_change_that_may_be_there	-	-	1	the card does not say that it may be there
+D	99	agentslow	agent_event_is_in_the_calendar_at_once	-	-	1	the event is not in the Mac's calendar
+D	100	agentslow	agent_draft_of_an_account_gone	-	-	1	mail: the card does not say "Nothing was saved: 
+D	101	agentslow	agent_draft_of_an_account_gone	-	-	1	agent: the card does not say "This account changed since you asked
+D	102	panel	panel_mail_summarise	-	panel_tabs_show_the_seed	1	the stand-in model got no request with the thread's words for the summary
+D	103	agent	agent_door_typed	-	-	1	the mail's chat does not say that the draft was dropped
+D	104	main	a_typed_summary_and_its_question_stay_in_chat	-	-	1	~, not its chat|the chat does not hold a second answered turn
+D	105	main	a_typed_summary_and_its_question_stay_in_chat	-	-	1	~, not its chat|the chat does not hold a second answered turn
+D	106	main	a_typed_summary_and_its_question_stay_in_chat	-	-	1	~, not its chat|the chat does not hold a second answered turn
+F	107	websheet	a_ticket_waits_for_its_account	-	-	1	GitHub was asked to create the issue with its account off
+F	108	websheet	a_ticket_waits_for_its_account	-	-	1	Retry brought no card for the ticket
+F	109	agent	agent_todo_from_event	12	-	1	Save did not add it once
+F	110	agent	agent_change_of_a_deleted_chat	-	-	1	the card does not say why
+F	111	agent	agent_change_of_a_deleted_chat	-	-	1	the card does not say why
+F	112	agent	agent_answers_from_calendar	2	-	1	the card shows no step
+F	113	agent	agent_answers_from_calendar	2	-	1	the card shows no step
+F	114	agent	a_question_over_a_mails_chat_stays_in_it	18	-	1	the spoken question went to the Commands model
+F	115	agent	agent_door_closed	1	-	1	the spoken question went to the Commands model
+F	116	selected	the_selected_text_goes_only_when_the_words_refer_to_it	-	-	1	the card names a switch that is off
+F	117	agent	agent_needs_model	21	-	1	the card does not name the setting
+F	118	agent	agent_answers_from_calendar	2	-	1	the card shows no step
+F	119	agent	agent_whole_day_question_asks_no_model	11	-	1	said, a model was asked
+F	120	agent	agent_todo_from_event	12	-	2	no card:
+F	121	agent	agent_todo_from_event	12	-	1	the card offers Paste as text
+F	122	main	the_commands_page_undoes_a_first_due_time	-	-	1	Undo on the Commands page did not end the command as undone
+F	123	agent	agent_todo_from_event	12	-	2	Chat says:
+F	124	agenttwo	agent_event_waits_for_enter	-	-	1	the card still says that it is checking for clashes
+F	125	agenttwo	agent_event_waits_for_enter	-	-	1	the card still says that it is checking for clashes
+F	126	main	undo_late_on_the_card	-	-	1	the command did not end as undone
+F	127	selected	the_selected_text_goes_only_when_the_words_refer_to_it	-	-	1	'Include the selected text' did not send the selected text
+F	128	agent	agent_card_waits_for_a_dictation	14	-	1	the Commands page has no row "Task · 
+F	129	agent	agent_card_waits_for_a_dictation	14	-	1	the Commands page has no row "Task · 

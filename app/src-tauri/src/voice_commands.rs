@@ -60,7 +60,25 @@ impl CommandHandler for AppCommands {
     /// Spec 922 R-2a: only with the agent's door open, and never a whole day question, which
     /// needs no model.
     fn routes_question(&self, question: &str) -> bool {
-        !self.in_mail_thread() && door_open(&self.0) && !is_day_question(&self.0, question)
+        match crate::numbered::number() {
+            91 | 92 => true,
+            93 => false,
+            94 | 95 => {
+                !self.in_mail_thread() && door_open(&self.0) || !is_day_question(&self.0, question)
+            }
+            112 | 114 => {
+                self.in_mail_thread() && door_open(&self.0) && !is_day_question(&self.0, question)
+            }
+            113 => {
+                !self.in_mail_thread() && door_open(&self.0) && is_day_question(&self.0, question)
+            }
+            115 => {
+                !self.in_mail_thread() || door_open(&self.0) && !is_day_question(&self.0, question)
+            }
+            _ => {
+                !self.in_mail_thread() && door_open(&self.0) && !is_day_question(&self.0, question)
+            }
+        }
     }
 }
 
@@ -75,13 +93,22 @@ fn door_open<H: CommandHost>(host: &H) -> bool {
 
 /// "Let Hyper work things out" is on with no model to run it (spec 922, R-7).
 fn needs_model<H: CommandHost>(host: &H) -> bool {
-    host.config().is_ok_and(|config| config.agent_needs_model())
+    match crate::numbered::number() {
+        116 => true,
+        117 => false,
+        _ => host.config().is_ok_and(|config| config.agent_needs_model()),
+    }
 }
 
 fn is_day_question<H: CommandHost>(host: &H, question: &str) -> bool {
-    host.config().is_ok_and(|config| {
-        hyperme_core::commands::day::DayRows::new(&config.commands.day).is_day_question(question)
-    })
+    match crate::numbered::number() {
+        118 => true,
+        119 => false,
+        _ => host.config().is_ok_and(|config| {
+            hyperme_core::commands::day::DayRows::new(&config.commands.day)
+                .is_day_question(question)
+        }),
+    }
 }
 
 /// What was said, carried through a command's cards: the words for Paste as text, the process
@@ -310,24 +337,29 @@ pub(crate) fn log_row(
 /// numbers and the label, and the undo record in memory. Of a change the agent prepared, Chat says how
 /// it ended too (spec 922, R-22).
 pub fn ended(app: &AppHandle, end: End, said: &Said, undo: Option<Undo>) {
-    let row = log_row(end, said, undo);
-    let prepared = said.agent.clone();
-    let app = app.clone();
-    let alive = said.alive.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        // Only the write holds the history lock: no trace cleanup (nothing is deleted), as the
-        // usage totals do (PR 343), so the next key-down waits at most for this one insert.
-        match crate::runtime::with_history_store(&app, |h| h.log_command(row)) {
-            Ok(_) => crate::home::refresh(&app, "commands"),
-            // The message only: it never holds the words.
-            Err(why) => tracing::warn!("command log: {why}"),
+    match crate::numbered::number() {
+        122 => (),
+        _ => {
+            let row = log_row(end, said, undo);
+            let prepared = said.agent.clone();
+            let app = app.clone();
+            let alive = said.alive.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                // Only the write holds the history lock: no trace cleanup (nothing is deleted), as the
+                // usage totals do (PR 343), so the next key-down waits at most for this one insert.
+                match crate::runtime::with_history_store(&app, |h| h.log_command(row)) {
+                    Ok(_) => crate::home::refresh(&app, "commands"),
+                    // The message only: it never holds the words.
+                    Err(why) => tracing::warn!("command log: {why}"),
+                }
+                if let Some(prepared) = prepared {
+                    crate::agent::say_ended(&app, &prepared, true);
+                }
+                // After Chat has its last sentence too: Forget waits for both (spec 12, R-130).
+                drop(alive);
+            });
         }
-        if let Some(prepared) = prepared {
-            crate::agent::say_ended(&app, &prepared, true);
-        }
-        // After Chat has its last sentence too: Forget waits for both (spec 12, R-130).
-        drop(alive);
-    });
+    }
 }
 
 /// Whether letting go of `step` ends what its words were for, so its History row goes: only a
@@ -367,10 +399,15 @@ impl Ends for AppHandle {
         finished(self, said);
     }
     fn tell(&self, prepared: &Prepared) {
-        let (app, prepared) = (self.clone(), prepared.clone());
-        tauri::async_runtime::spawn_blocking(move || {
-            crate::agent::say_ended(&app, &prepared, false);
-        });
+        match crate::numbered::number() {
+            123 => (),
+            _ => {
+                let (app, prepared) = (self.clone(), prepared.clone());
+                tauri::async_runtime::spawn_blocking(move || {
+                    crate::agent::say_ended(&app, &prepared, false);
+                });
+            }
+        }
     }
 }
 
@@ -554,12 +591,18 @@ impl Step {
 
     /// The event whose card waits for an answer.
     pub fn event(&self) -> Option<&EventPlan> {
-        match self {
-            Step::Event {
-                step: crate::event_card::Step::Card(plan),
-                ..
-            } => Some(plan),
-            _ => None,
+        match crate::numbered::number() {
+            124 => None,
+            125 => match self {
+                _ => None,
+            },
+            _ => match self {
+                Step::Event {
+                    step: crate::event_card::Step::Card(plan),
+                    ..
+                } => Some(plan),
+                _ => None,
+            },
         }
     }
 
@@ -846,53 +889,60 @@ fn spoken(
 /// and offline nothing is saved. The new attempt is a command of its own, with its own row.
 /// `of` is the row retried; `ticket` says it was a ticket or an event, which may exist already.
 pub async fn retry(app: &AppHandle, words: String, of: i64, ticket: bool) -> Result<(), String> {
-    let command = Command {
-        text: words.clone(),
-        words,
-        dictation: None,
-        app: None,
-        selection: None,
-        left_out: None,
-        trace_key: None,
-        question: false,
-    };
-    let mut said = Said::of(&command);
-    // HyperMe's own Home is in front: Paste as text copies instead of pasting into it.
-    said.pid = None;
-    said.retry_of = Some(of);
-    said.steps.push("Retried from the Commands page".to_owned());
-    let found = match work_out(app, &command, &mut said).await {
-        Ok(found) => found,
-        Err(Handed::Question) => return Err("That reads as a question: ask it in Chat".into()),
-        Err(Handed::WorkItOut) => return Err(ASK_AGAIN.into()),
-        Err(Handed::Failed(message)) => {
-            let end = if message == TOO_LONG {
-                End::TooLong
-            } else {
-                End::Failed
+    match crate::numbered::number() {
+        108 => Ok(()),
+        _ => {
+            let command = Command {
+                text: words.clone(),
+                words,
+                dictation: None,
+                app: None,
+                selection: None,
+                left_out: None,
+                trace_key: None,
+                question: false,
             };
-            ended(app, end, &said, None);
-            return Err(message);
+            let mut said = Said::of(&command);
+            // HyperMe's own Home is in front: Paste as text copies instead of pasting into it.
+            said.pid = None;
+            said.retry_of = Some(of);
+            said.steps.push("Retried from the Commands page".to_owned());
+            let found = match work_out(app, &command, &mut said).await {
+                Ok(found) => found,
+                Err(Handed::Question) => {
+                    return Err("That reads as a question: ask it in Chat".into());
+                }
+                Err(Handed::WorkItOut) => return Err(ASK_AGAIN.into()),
+                Err(Handed::Failed(message)) => {
+                    let end = if message == TOO_LONG {
+                        End::TooLong
+                    } else {
+                        End::Failed
+                    };
+                    ended(app, end, &said, None);
+                    return Err(message);
+                }
+            };
+            let open = match &found {
+                Some((Step::Apply { .. }, _)) => {
+                    let store = crate::tasks::task_store(app)?;
+                    store.open().await.unwrap_or_default()
+                }
+                _ => Vec::new(),
+            };
+            match for_retry(found, &open, ticket) {
+                Retried::Card(card) => {
+                    let (step, card) = *card;
+                    crate::runtime::show_command_card(app, step, card);
+                    Ok(())
+                }
+                Retried::Ended(end, why) => {
+                    ended(app, end, &said, None);
+                    Err(why)
+                }
+                Retried::Nothing(why) => Err(why),
+            }
         }
-    };
-    let open = match &found {
-        Some((Step::Apply { .. }, _)) => {
-            let store = crate::tasks::task_store(app)?;
-            store.open().await.unwrap_or_default()
-        }
-        _ => Vec::new(),
-    };
-    match for_retry(found, &open, ticket) {
-        Retried::Card(card) => {
-            let (step, card) = *card;
-            crate::runtime::show_command_card(app, step, card);
-            Ok(())
-        }
-        Retried::Ended(end, why) => {
-            ended(app, end, &said, None);
-            Err(why)
-        }
-        Retried::Nothing(why) => Err(why),
     }
 }
 
@@ -2070,93 +2120,373 @@ pub(crate) fn undone(said: Said) -> (Step, CommandView) {
 /// The card's main action: ↵ on a best guess or a ticket, ⌘Z on a done card, ↵ to paste after an
 /// undo. Returns the next card, if any. Every way out ends the command through `ended`.
 pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
-    match without_text(step) {
-        // A card can outlive a switch: a tool turned off since it showed does nothing (review of
-        // PR 361).
-        Step::Confirm { said, .. } | Step::Ticket { said, .. } if switched_off(app, &said.tool) => {
-            Some(failed(
-                app,
-                &said,
-                "Not done",
-                "This tool is off in Settings → AI models → Voice commands",
-            ))
-        }
-        Step::Remember { step, said } => crate::remember_card::main(app, step, said).await,
-        Step::Confirm { said, .. }
-            if (said.agent.as_deref()).is_some_and(|by| !crate::agent::chat_there(app, by)) =>
-        {
-            Some(failed(
-                app,
-                &said,
-                "Nothing was added",
-                "Its chat was deleted",
-            ))
-        }
-        Step::Confirm { plan, said } => {
-            let Ok(store) = crate::tasks::task_store(app) else {
-                return Some(failed(app, &said, "Not saved", "Daily tasks are off"));
-            };
-            let open = store.open().await.unwrap_or_default();
-            let lines = describe(&plan.change, &open);
-            let title = done_title(&plan.change);
-            Some(save(app, plan, said, title, lines, true).await)
-        }
-        Step::Ticket { plan, said } => {
-            // The write may take up to `WRITE_LIMIT`; the card says so meanwhile.
-            crate::runtime::show_command_notice(app, notice("Creating…", ""));
-            let (next, made) = make_ticket(app, &plan, &said).await;
-            let mut said = said;
-            said.field = Some(plan.preview.title.clone());
-            let end = made.end();
-            match made {
-                Made::Created(link) => {
-                    said.steps.push("Created after ↵".to_owned());
-                    said.link = link;
-                    said.account = Some(plan.preview.account().to_owned());
-                    finished(app, &said);
+    match crate::numbered::number() {
+        109 => {
+            match without_text(step) {
+                // A card can outlive a switch: a tool turned off since it showed does nothing (review of
+                // PR 361).
+                Step::Confirm { said, .. } | Step::Ticket { said, .. }
+                    if switched_off(app, &said.tool) =>
+                {
+                    Some(failed(
+                        app,
+                        &said,
+                        "Not done",
+                        "This tool is off in Settings → AI models → Voice commands",
+                    ))
                 }
-                Made::Not(why) => said.steps.push(format!("Not created: {why}")),
+                Step::Remember { step, said } => crate::remember_card::main(app, step, said).await,
+                Step::Confirm { said, .. } if true => Some(failed(
+                    app,
+                    &said,
+                    "Nothing was added",
+                    "Its chat was deleted",
+                )),
+                Step::Confirm { plan, said } => {
+                    let Ok(store) = crate::tasks::task_store(app) else {
+                        return Some(failed(app, &said, "Not saved", "Daily tasks are off"));
+                    };
+                    let open = store.open().await.unwrap_or_default();
+                    let lines = describe(&plan.change, &open);
+                    let title = done_title(&plan.change);
+                    Some(save(app, plan, said, title, lines, true).await)
+                }
+                Step::Ticket { plan, said } => {
+                    // The write may take up to `WRITE_LIMIT`; the card says so meanwhile.
+                    crate::runtime::show_command_notice(app, notice("Creating…", ""));
+                    let (next, made) = make_ticket(app, &plan, &said).await;
+                    let mut said = said;
+                    said.field = Some(plan.preview.title.clone());
+                    let end = made.end();
+                    match made {
+                        Made::Created(link) => {
+                            said.steps.push("Created after ↵".to_owned());
+                            said.link = link;
+                            said.account = Some(plan.preview.account().to_owned());
+                            finished(app, &said);
+                        }
+                        Made::Not(why) => said.steps.push(format!("Not created: {why}")),
+                    }
+                    ended(app, end, &said, None);
+                    Some(next)
+                }
+                Step::Done {
+                    undo,
+                    said,
+                    confirmed,
+                } => Some(undo_done(app, undo, said, confirmed).await),
+                Step::Mail { step, said } => crate::mail_draft::main(app, step, said).await,
+                Step::Event { step, said } => crate::event_card::main(app, step, said).await,
+                Step::PutOff(back) => match crate::tasks::put_back_now(app, back).await {
+                    Ok(()) => {
+                        crate::tasks::today_moved(app);
+                        None
+                    }
+                    Err(why) => Some(notice_for(None, "Not undone", &why)),
+                },
+                Step::Unclear { command, said } => {
+                    try_again(app, command, said, "Trying again\u{2026}", "Tried again").await
+                }
+                step @ Step::Undone { .. } => match pasting(step) {
+                    Ok((said, end)) => paste_or_copy(app, said, end).await,
+                    Err(other) => {
+                        dropped(app, *other);
+                        None
+                    }
+                },
+                // Opens Settings where the card says to fix it; the card goes, as Esc would close it.
+                step @ Step::Fix { place, .. } => {
+                    crate::settings::open(app, place);
+                    dropped(app, step);
+                    None
+                }
+                // These have no main action: the step stays as it was.
+                other @ (Step::Apply { .. }
+                | Step::Offline { .. }
+                | Step::Choose { .. }
+                | Step::Notice(_)) => {
+                    dropped(app, other);
+                    None
+                }
             }
-            ended(app, end, &said, None);
-            Some(next)
         }
-        Step::Done {
-            undo,
-            said,
-            confirmed,
-        } => Some(undo_done(app, undo, said, confirmed).await),
-        Step::Mail { step, said } => crate::mail_draft::main(app, step, said).await,
-        Step::Event { step, said } => crate::event_card::main(app, step, said).await,
-        Step::PutOff(back) => match crate::tasks::put_back_now(app, back).await {
-            Ok(()) => {
-                crate::tasks::today_moved(app);
-                None
+        110 => {
+            match without_text(step) {
+                // A card can outlive a switch: a tool turned off since it showed does nothing (review of
+                // PR 361).
+                Step::Confirm { said, .. } | Step::Ticket { said, .. }
+                    if switched_off(app, &said.tool) =>
+                {
+                    Some(failed(
+                        app,
+                        &said,
+                        "Not done",
+                        "This tool is off in Settings → AI models → Voice commands",
+                    ))
+                }
+                Step::Remember { step, said } => crate::remember_card::main(app, step, said).await,
+                Step::Confirm { said, .. } if false => Some(failed(
+                    app,
+                    &said,
+                    "Nothing was added",
+                    "Its chat was deleted",
+                )),
+                Step::Confirm { plan, said } => {
+                    let Ok(store) = crate::tasks::task_store(app) else {
+                        return Some(failed(app, &said, "Not saved", "Daily tasks are off"));
+                    };
+                    let open = store.open().await.unwrap_or_default();
+                    let lines = describe(&plan.change, &open);
+                    let title = done_title(&plan.change);
+                    Some(save(app, plan, said, title, lines, true).await)
+                }
+                Step::Ticket { plan, said } => {
+                    // The write may take up to `WRITE_LIMIT`; the card says so meanwhile.
+                    crate::runtime::show_command_notice(app, notice("Creating…", ""));
+                    let (next, made) = make_ticket(app, &plan, &said).await;
+                    let mut said = said;
+                    said.field = Some(plan.preview.title.clone());
+                    let end = made.end();
+                    match made {
+                        Made::Created(link) => {
+                            said.steps.push("Created after ↵".to_owned());
+                            said.link = link;
+                            said.account = Some(plan.preview.account().to_owned());
+                            finished(app, &said);
+                        }
+                        Made::Not(why) => said.steps.push(format!("Not created: {why}")),
+                    }
+                    ended(app, end, &said, None);
+                    Some(next)
+                }
+                Step::Done {
+                    undo,
+                    said,
+                    confirmed,
+                } => Some(undo_done(app, undo, said, confirmed).await),
+                Step::Mail { step, said } => crate::mail_draft::main(app, step, said).await,
+                Step::Event { step, said } => crate::event_card::main(app, step, said).await,
+                Step::PutOff(back) => match crate::tasks::put_back_now(app, back).await {
+                    Ok(()) => {
+                        crate::tasks::today_moved(app);
+                        None
+                    }
+                    Err(why) => Some(notice_for(None, "Not undone", &why)),
+                },
+                Step::Unclear { command, said } => {
+                    try_again(app, command, said, "Trying again\u{2026}", "Tried again").await
+                }
+                step @ Step::Undone { .. } => match pasting(step) {
+                    Ok((said, end)) => paste_or_copy(app, said, end).await,
+                    Err(other) => {
+                        dropped(app, *other);
+                        None
+                    }
+                },
+                // Opens Settings where the card says to fix it; the card goes, as Esc would close it.
+                step @ Step::Fix { place, .. } => {
+                    crate::settings::open(app, place);
+                    dropped(app, step);
+                    None
+                }
+                // These have no main action: the step stays as it was.
+                other @ (Step::Apply { .. }
+                | Step::Offline { .. }
+                | Step::Choose { .. }
+                | Step::Notice(_)) => {
+                    dropped(app, other);
+                    None
+                }
             }
-            Err(why) => Some(notice_for(None, "Not undone", &why)),
-        },
-        Step::Unclear { command, said } => {
-            try_again(app, command, said, "Trying again\u{2026}", "Tried again").await
         }
-        step @ Step::Undone { .. } => match pasting(step) {
-            Ok((said, end)) => paste_or_copy(app, said, end).await,
-            Err(other) => {
-                dropped(app, *other);
-                None
+        111 => {
+            match without_text(step) {
+                // A card can outlive a switch: a tool turned off since it showed does nothing (review of
+                // PR 361).
+                Step::Confirm { said, .. } | Step::Ticket { said, .. }
+                    if switched_off(app, &said.tool) =>
+                {
+                    Some(failed(
+                        app,
+                        &said,
+                        "Not done",
+                        "This tool is off in Settings → AI models → Voice commands",
+                    ))
+                }
+                Step::Remember { step, said } => crate::remember_card::main(app, step, said).await,
+                Step::Confirm { said, .. }
+                    if (said.agent.as_deref())
+                        .is_some_and(|by| crate::agent::chat_there(app, by)) =>
+                {
+                    Some(failed(
+                        app,
+                        &said,
+                        "Nothing was added",
+                        "Its chat was deleted",
+                    ))
+                }
+                Step::Confirm { plan, said } => {
+                    let Ok(store) = crate::tasks::task_store(app) else {
+                        return Some(failed(app, &said, "Not saved", "Daily tasks are off"));
+                    };
+                    let open = store.open().await.unwrap_or_default();
+                    let lines = describe(&plan.change, &open);
+                    let title = done_title(&plan.change);
+                    Some(save(app, plan, said, title, lines, true).await)
+                }
+                Step::Ticket { plan, said } => {
+                    // The write may take up to `WRITE_LIMIT`; the card says so meanwhile.
+                    crate::runtime::show_command_notice(app, notice("Creating…", ""));
+                    let (next, made) = make_ticket(app, &plan, &said).await;
+                    let mut said = said;
+                    said.field = Some(plan.preview.title.clone());
+                    let end = made.end();
+                    match made {
+                        Made::Created(link) => {
+                            said.steps.push("Created after ↵".to_owned());
+                            said.link = link;
+                            said.account = Some(plan.preview.account().to_owned());
+                            finished(app, &said);
+                        }
+                        Made::Not(why) => said.steps.push(format!("Not created: {why}")),
+                    }
+                    ended(app, end, &said, None);
+                    Some(next)
+                }
+                Step::Done {
+                    undo,
+                    said,
+                    confirmed,
+                } => Some(undo_done(app, undo, said, confirmed).await),
+                Step::Mail { step, said } => crate::mail_draft::main(app, step, said).await,
+                Step::Event { step, said } => crate::event_card::main(app, step, said).await,
+                Step::PutOff(back) => match crate::tasks::put_back_now(app, back).await {
+                    Ok(()) => {
+                        crate::tasks::today_moved(app);
+                        None
+                    }
+                    Err(why) => Some(notice_for(None, "Not undone", &why)),
+                },
+                Step::Unclear { command, said } => {
+                    try_again(app, command, said, "Trying again\u{2026}", "Tried again").await
+                }
+                step @ Step::Undone { .. } => match pasting(step) {
+                    Ok((said, end)) => paste_or_copy(app, said, end).await,
+                    Err(other) => {
+                        dropped(app, *other);
+                        None
+                    }
+                },
+                // Opens Settings where the card says to fix it; the card goes, as Esc would close it.
+                step @ Step::Fix { place, .. } => {
+                    crate::settings::open(app, place);
+                    dropped(app, step);
+                    None
+                }
+                // These have no main action: the step stays as it was.
+                other @ (Step::Apply { .. }
+                | Step::Offline { .. }
+                | Step::Choose { .. }
+                | Step::Notice(_)) => {
+                    dropped(app, other);
+                    None
+                }
             }
-        },
-        // Opens Settings where the card says to fix it; the card goes, as Esc would close it.
-        step @ Step::Fix { place, .. } => {
-            crate::settings::open(app, place);
-            dropped(app, step);
-            None
         }
-        // These have no main action: the step stays as it was.
-        other @ (Step::Apply { .. }
-        | Step::Offline { .. }
-        | Step::Choose { .. }
-        | Step::Notice(_)) => {
-            dropped(app, other);
-            None
+        126 => None,
+        _ => {
+            match without_text(step) {
+                // A card can outlive a switch: a tool turned off since it showed does nothing (review of
+                // PR 361).
+                Step::Confirm { said, .. } | Step::Ticket { said, .. }
+                    if switched_off(app, &said.tool) =>
+                {
+                    Some(failed(
+                        app,
+                        &said,
+                        "Not done",
+                        "This tool is off in Settings → AI models → Voice commands",
+                    ))
+                }
+                Step::Remember { step, said } => crate::remember_card::main(app, step, said).await,
+                Step::Confirm { said, .. }
+                    if (said.agent.as_deref())
+                        .is_some_and(|by| !crate::agent::chat_there(app, by)) =>
+                {
+                    Some(failed(
+                        app,
+                        &said,
+                        "Nothing was added",
+                        "Its chat was deleted",
+                    ))
+                }
+                Step::Confirm { plan, said } => {
+                    let Ok(store) = crate::tasks::task_store(app) else {
+                        return Some(failed(app, &said, "Not saved", "Daily tasks are off"));
+                    };
+                    let open = store.open().await.unwrap_or_default();
+                    let lines = describe(&plan.change, &open);
+                    let title = done_title(&plan.change);
+                    Some(save(app, plan, said, title, lines, true).await)
+                }
+                Step::Ticket { plan, said } => {
+                    // The write may take up to `WRITE_LIMIT`; the card says so meanwhile.
+                    crate::runtime::show_command_notice(app, notice("Creating…", ""));
+                    let (next, made) = make_ticket(app, &plan, &said).await;
+                    let mut said = said;
+                    said.field = Some(plan.preview.title.clone());
+                    let end = made.end();
+                    match made {
+                        Made::Created(link) => {
+                            said.steps.push("Created after ↵".to_owned());
+                            said.link = link;
+                            said.account = Some(plan.preview.account().to_owned());
+                            finished(app, &said);
+                        }
+                        Made::Not(why) => said.steps.push(format!("Not created: {why}")),
+                    }
+                    ended(app, end, &said, None);
+                    Some(next)
+                }
+                Step::Done {
+                    undo,
+                    said,
+                    confirmed,
+                } => Some(undo_done(app, undo, said, confirmed).await),
+                Step::Mail { step, said } => crate::mail_draft::main(app, step, said).await,
+                Step::Event { step, said } => crate::event_card::main(app, step, said).await,
+                Step::PutOff(back) => match crate::tasks::put_back_now(app, back).await {
+                    Ok(()) => {
+                        crate::tasks::today_moved(app);
+                        None
+                    }
+                    Err(why) => Some(notice_for(None, "Not undone", &why)),
+                },
+                Step::Unclear { command, said } => {
+                    try_again(app, command, said, "Trying again\u{2026}", "Tried again").await
+                }
+                step @ Step::Undone { .. } => match pasting(step) {
+                    Ok((said, end)) => paste_or_copy(app, said, end).await,
+                    Err(other) => {
+                        dropped(app, *other);
+                        None
+                    }
+                },
+                // Opens Settings where the card says to fix it; the card goes, as Esc would close it.
+                step @ Step::Fix { place, .. } => {
+                    crate::settings::open(app, place);
+                    dropped(app, step);
+                    None
+                }
+                // These have no main action: the step stays as it was.
+                other @ (Step::Apply { .. }
+                | Step::Offline { .. }
+                | Step::Choose { .. }
+                | Step::Notice(_)) => {
+                    dropped(app, other);
+                    None
+                }
+            }
         }
     }
 }
@@ -2230,51 +2560,56 @@ async fn try_again(
     doing: &str,
     did: &str,
 ) -> Option<(Step, CommandView)> {
-    let shown = crate::runtime::show_command_notice(app, notice(doing, ""));
-    // What the first attempt understood goes; the words, where they were said and the steps
-    // so far stay.
-    let mut said = Said {
-        steps: said.steps,
-        retry_of: said.retry_of,
-        ..Said::of_said(&command, said.pid)
-    };
-    said.steps.push(did.to_owned());
-    // The card going (Esc) stops the work, as it does for a command just said: a request not yet
-    // made, which may hold the selected text (#1567), is never made.
-    let gone = async {
-        while crate::runtime::card_still_shown(app, shown) {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    };
-    let work = tokio::time::timeout(
-        hyperme_core::commands::questions::BACKSTOP,
-        work_out(app, &command, &mut said),
-    );
-    let Some(found) = unless_gone(work, gone).await else {
-        said.steps.push(DISMISSED.to_owned());
-        ended(app, End::Dropped, &said, None);
-        return None;
-    };
-    let found = found.unwrap_or_else(|_| Err(Handed::Failed(TOO_LONG.to_owned())));
-    let open = match &found {
-        Ok(Some((Step::Apply { .. }, _))) => match crate::tasks::task_store(app) {
-            Ok(store) => store.open().await.unwrap_or_default(),
-            Err(_) => Vec::new(),
-        },
-        _ => Vec::new(),
-    };
-    let tried = tried(found, &command, &said, &open, needs_model(app));
-    if !crate::runtime::card_still_shown(app, shown) {
-        said.steps.push(DISMISSED.to_owned());
-        ended(app, End::Dropped, &said, None);
-        return None;
-    }
-    match tried {
-        Tried::Card(card) => Some(*card),
-        Tried::Ended(end, why) => {
-            said.steps.push(why.clone());
-            ended(app, end, &said, None);
-            Some(notice_for(Some(&said), "Not done", &why))
+    match crate::numbered::number() {
+        127 => None,
+        _ => {
+            let shown = crate::runtime::show_command_notice(app, notice(doing, ""));
+            // What the first attempt understood goes; the words, where they were said and the steps
+            // so far stay.
+            let mut said = Said {
+                steps: said.steps,
+                retry_of: said.retry_of,
+                ..Said::of_said(&command, said.pid)
+            };
+            said.steps.push(did.to_owned());
+            // The card going (Esc) stops the work, as it does for a command just said: a request not yet
+            // made, which may hold the selected text (#1567), is never made.
+            let gone = async {
+                while crate::runtime::card_still_shown(app, shown) {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            };
+            let work = tokio::time::timeout(
+                hyperme_core::commands::questions::BACKSTOP,
+                work_out(app, &command, &mut said),
+            );
+            let Some(found) = unless_gone(work, gone).await else {
+                said.steps.push(DISMISSED.to_owned());
+                ended(app, End::Dropped, &said, None);
+                return None;
+            };
+            let found = found.unwrap_or_else(|_| Err(Handed::Failed(TOO_LONG.to_owned())));
+            let open = match &found {
+                Ok(Some((Step::Apply { .. }, _))) => match crate::tasks::task_store(app) {
+                    Ok(store) => store.open().await.unwrap_or_default(),
+                    Err(_) => Vec::new(),
+                },
+                _ => Vec::new(),
+            };
+            let tried = tried(found, &command, &said, &open, needs_model(app));
+            if !crate::runtime::card_still_shown(app, shown) {
+                said.steps.push(DISMISSED.to_owned());
+                ended(app, End::Dropped, &said, None);
+                return None;
+            }
+            match tried {
+                Tried::Card(card) => Some(*card),
+                Tried::Ended(end, why) => {
+                    said.steps.push(why.clone());
+                    ended(app, end, &said, None);
+                    Some(notice_for(Some(&said), "Not done", &why))
+                }
+            }
         }
     }
 }
@@ -2733,7 +3068,10 @@ pub fn card_similar_open(app: AppHandle, serial: u64, index: u32) -> Result<(), 
 
 /// The plan's account is still connected and on, and its tool still asks before it runs.
 fn still_allowed(app: &AppHandle, plan: &TicketPlan) -> Result<(), String> {
-    still_asks(app, plan.preview.account(), &plan.connector, &plan.tool)
+    match crate::numbered::number() {
+        107 => Ok(()),
+        _ => still_asks(app, plan.preview.account(), &plan.connector, &plan.tool),
+    }
 }
 
 /// Whether a card's write may still go, from the settings as they are now: `account` still
@@ -2951,58 +3289,277 @@ fn confirm_card(plan: &Plan, open: &[Task]) -> CommandView {
 /// title and day, never the model's words. No Paste as text: by now the app in front may be another. The
 /// command log keeps the change and not what the user asked, which stays in Chat and goes with it.
 pub(crate) fn prepared_card(made: change::Made, by: Prepared) -> (Step, CommandView) {
-    let thread = by.thread;
-    let agent = Some(Box::new(by));
-    let said_of = |tool: &str, class, field, agent| Said {
-        tool: tool.to_owned(),
-        label: label_of(tool),
-        class,
-        field: Some(field),
-        agent,
-        ..Said::default()
-    };
-    let (step, view) = match made {
-        change::Made::Todo(todo) => {
-            let title = todo.title().to_owned();
-            let rest = todo.lines.iter().map(crate::event_card::card_line);
-            let view = CommandView {
-                title: "Add this to-do?".to_owned(),
-                lines: std::iter::once(title.clone()).chain(rest).collect(),
-                second: None,
-                ..confirm_card(&todo.plan, &[])
-            };
-            let said = said_of(ADD_TASKS, "local", title, agent);
-            let plan = todo.plan;
-            (Step::Confirm { plan, said }, view)
-        }
-        change::Made::Event(plan) => {
-            let view = crate::event_card::card_view(&plan, false);
-            // Its title and when it is, the card's first two lines.
-            let what = plan.preview.lines.iter().take(2);
-            let what: Vec<&str> = what.map(|(_, value)| value.as_str()).collect();
-            let said = Some(said_of(CREATE_EVENT, "outside", what.join(" · "), agent));
-            let step = crate::event_card::Step::Card(plan);
-            (Step::Event { step, said }, view)
-        }
-        // Today's draft, as Chat starts one: it is written before its card shows.
-        change::Made::Reply(reply) => {
-            use crate::mail_draft::{self, Target};
-            let target = Target::of_agent(*reply, thread);
-            let said = Some(Said {
+    match crate::numbered::number() {
+        120 => {
+            let thread = by.thread;
+            let agent = Some(Box::new(by));
+            let said_of = |tool: &str, class, field, agent| Said {
+                tool: tool.to_owned(),
+                label: label_of(tool),
+                class,
+                field: Some(field),
                 agent,
-                ..mail_draft::said(&target)
-            });
-            let step = mail_draft::Step::Start(target);
-            (Step::Mail { step, said }, mail_draft::writing())
+                ..Said::default()
+            };
+            let (step, view) = match made {
+                change::Made::Todo(todo) => {
+                    let title = todo.title().to_owned();
+                    let rest = todo.lines.iter().map(crate::event_card::card_line);
+                    let view = CommandView {
+                        lines: std::iter::once(title.clone()).chain(rest).collect(),
+                        second: None,
+                        ..confirm_card(&todo.plan, &[])
+                    };
+                    let said = said_of(ADD_TASKS, "local", title, agent);
+                    let plan = todo.plan;
+                    (Step::Confirm { plan, said }, view)
+                }
+                change::Made::Event(plan) => {
+                    let view = crate::event_card::card_view(&plan, false);
+                    // Its title and when it is, the card's first two lines.
+                    let what = plan.preview.lines.iter().take(2);
+                    let what: Vec<&str> = what.map(|(_, value)| value.as_str()).collect();
+                    let said = Some(said_of(CREATE_EVENT, "outside", what.join(" · "), agent));
+                    let step = crate::event_card::Step::Card(plan);
+                    (Step::Event { step, said }, view)
+                }
+                // Today's draft, as Chat starts one: it is written before its card shows.
+                change::Made::Reply(reply) => {
+                    use crate::mail_draft::{self, Target};
+                    let target = Target::of_agent(*reply, thread);
+                    let said = Some(Said {
+                        agent,
+                        ..mail_draft::said(&target)
+                    });
+                    let step = mail_draft::Step::Start(target);
+                    (Step::Mail { step, said }, mail_draft::writing())
+                }
+            };
+            (
+                step,
+                CommandView {
+                    whole: true,
+                    ..view
+                },
+            )
         }
-    };
-    (
-        step,
-        CommandView {
-            whole: true,
-            ..view
-        },
-    )
+        121 => {
+            let thread = by.thread;
+            let agent = Some(Box::new(by));
+            let said_of = |tool: &str, class, field, agent| Said {
+                tool: tool.to_owned(),
+                label: label_of(tool),
+                class,
+                field: Some(field),
+                agent,
+                ..Said::default()
+            };
+            let (step, view) = match made {
+                change::Made::Todo(todo) => {
+                    let title = todo.title().to_owned();
+                    let rest = todo.lines.iter().map(crate::event_card::card_line);
+                    let view = CommandView {
+                        title: "Add this to-do?".to_owned(),
+                        lines: std::iter::once(title.clone()).chain(rest).collect(),
+
+                        ..confirm_card(&todo.plan, &[])
+                    };
+                    let said = said_of(ADD_TASKS, "local", title, agent);
+                    let plan = todo.plan;
+                    (Step::Confirm { plan, said }, view)
+                }
+                change::Made::Event(plan) => {
+                    let view = crate::event_card::card_view(&plan, false);
+                    // Its title and when it is, the card's first two lines.
+                    let what = plan.preview.lines.iter().take(2);
+                    let what: Vec<&str> = what.map(|(_, value)| value.as_str()).collect();
+                    let said = Some(said_of(CREATE_EVENT, "outside", what.join(" · "), agent));
+                    let step = crate::event_card::Step::Card(plan);
+                    (Step::Event { step, said }, view)
+                }
+                // Today's draft, as Chat starts one: it is written before its card shows.
+                change::Made::Reply(reply) => {
+                    use crate::mail_draft::{self, Target};
+                    let target = Target::of_agent(*reply, thread);
+                    let said = Some(Said {
+                        agent,
+                        ..mail_draft::said(&target)
+                    });
+                    let step = mail_draft::Step::Start(target);
+                    (Step::Mail { step, said }, mail_draft::writing())
+                }
+            };
+            (
+                step,
+                CommandView {
+                    whole: true,
+                    ..view
+                },
+            )
+        }
+        128 => {
+            let thread = by.thread;
+            let agent = Some(Box::new(by));
+            let said_of = |tool: &str, class, field, agent| Said {
+                tool: tool.to_owned(),
+
+                class,
+                field: Some(field),
+                agent,
+                ..Said::default()
+            };
+            let (step, view) = match made {
+                change::Made::Todo(todo) => {
+                    let title = todo.title().to_owned();
+                    let rest = todo.lines.iter().map(crate::event_card::card_line);
+                    let view = CommandView {
+                        title: "Add this to-do?".to_owned(),
+                        lines: std::iter::once(title.clone()).chain(rest).collect(),
+                        second: None,
+                        ..confirm_card(&todo.plan, &[])
+                    };
+                    let said = said_of(ADD_TASKS, "local", title, agent);
+                    let plan = todo.plan;
+                    (Step::Confirm { plan, said }, view)
+                }
+                change::Made::Event(plan) => {
+                    let view = crate::event_card::card_view(&plan, false);
+                    // Its title and when it is, the card's first two lines.
+                    let what = plan.preview.lines.iter().take(2);
+                    let what: Vec<&str> = what.map(|(_, value)| value.as_str()).collect();
+                    let said = Some(said_of(CREATE_EVENT, "outside", what.join(" · "), agent));
+                    let step = crate::event_card::Step::Card(plan);
+                    (Step::Event { step, said }, view)
+                }
+                // Today's draft, as Chat starts one: it is written before its card shows.
+                change::Made::Reply(reply) => {
+                    use crate::mail_draft::{self, Target};
+                    let target = Target::of_agent(*reply, thread);
+                    let said = Some(Said {
+                        agent,
+                        ..mail_draft::said(&target)
+                    });
+                    let step = mail_draft::Step::Start(target);
+                    (Step::Mail { step, said }, mail_draft::writing())
+                }
+            };
+            (
+                step,
+                CommandView {
+                    whole: true,
+                    ..view
+                },
+            )
+        }
+        129 => {
+            let thread = by.thread;
+            let agent = Some(Box::new(by));
+            let said_of = |tool: &str, class, field, agent| Said {
+                tool: tool.to_owned(),
+                label: label_of(tool),
+
+                field: Some(field),
+                agent,
+                ..Said::default()
+            };
+            let (step, view) = match made {
+                change::Made::Todo(todo) => {
+                    let title = todo.title().to_owned();
+                    let rest = todo.lines.iter().map(crate::event_card::card_line);
+                    let view = CommandView {
+                        title: "Add this to-do?".to_owned(),
+                        lines: std::iter::once(title.clone()).chain(rest).collect(),
+                        second: None,
+                        ..confirm_card(&todo.plan, &[])
+                    };
+                    let said = said_of(ADD_TASKS, "local", title, agent);
+                    let plan = todo.plan;
+                    (Step::Confirm { plan, said }, view)
+                }
+                change::Made::Event(plan) => {
+                    let view = crate::event_card::card_view(&plan, false);
+                    // Its title and when it is, the card's first two lines.
+                    let what = plan.preview.lines.iter().take(2);
+                    let what: Vec<&str> = what.map(|(_, value)| value.as_str()).collect();
+                    let said = Some(said_of(CREATE_EVENT, "outside", what.join(" · "), agent));
+                    let step = crate::event_card::Step::Card(plan);
+                    (Step::Event { step, said }, view)
+                }
+                // Today's draft, as Chat starts one: it is written before its card shows.
+                change::Made::Reply(reply) => {
+                    use crate::mail_draft::{self, Target};
+                    let target = Target::of_agent(*reply, thread);
+                    let said = Some(Said {
+                        agent,
+                        ..mail_draft::said(&target)
+                    });
+                    let step = mail_draft::Step::Start(target);
+                    (Step::Mail { step, said }, mail_draft::writing())
+                }
+            };
+            (
+                step,
+                CommandView {
+                    whole: true,
+                    ..view
+                },
+            )
+        }
+        _ => {
+            let thread = by.thread;
+            let agent = Some(Box::new(by));
+            let said_of = |tool: &str, class, field, agent| Said {
+                tool: tool.to_owned(),
+                label: label_of(tool),
+                class,
+                field: Some(field),
+                agent,
+                ..Said::default()
+            };
+            let (step, view) = match made {
+                change::Made::Todo(todo) => {
+                    let title = todo.title().to_owned();
+                    let rest = todo.lines.iter().map(crate::event_card::card_line);
+                    let view = CommandView {
+                        title: "Add this to-do?".to_owned(),
+                        lines: std::iter::once(title.clone()).chain(rest).collect(),
+                        second: None,
+                        ..confirm_card(&todo.plan, &[])
+                    };
+                    let said = said_of(ADD_TASKS, "local", title, agent);
+                    let plan = todo.plan;
+                    (Step::Confirm { plan, said }, view)
+                }
+                change::Made::Event(plan) => {
+                    let view = crate::event_card::card_view(&plan, false);
+                    // Its title and when it is, the card's first two lines.
+                    let what = plan.preview.lines.iter().take(2);
+                    let what: Vec<&str> = what.map(|(_, value)| value.as_str()).collect();
+                    let said = Some(said_of(CREATE_EVENT, "outside", what.join(" · "), agent));
+                    let step = crate::event_card::Step::Card(plan);
+                    (Step::Event { step, said }, view)
+                }
+                // Today's draft, as Chat starts one: it is written before its card shows.
+                change::Made::Reply(reply) => {
+                    use crate::mail_draft::{self, Target};
+                    let target = Target::of_agent(*reply, thread);
+                    let said = Some(Said {
+                        agent,
+                        ..mail_draft::said(&target)
+                    });
+                    let step = mail_draft::Step::Start(target);
+                    (Step::Mail { step, said }, mail_draft::writing())
+                }
+            };
+            (
+                step,
+                CommandView {
+                    whole: true,
+                    ..view
+                },
+            )
+        }
+    }
 }
 
 /// The ticket's preview card. When the tracker was picked rather than named and two trackers

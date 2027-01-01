@@ -1235,7 +1235,10 @@ mod app {
     /// Whether the chat and the account of a draft the agent prepared still stand (spec 922, slice 7,
     /// decision 9): asked before Gmail is read, before anything goes to the email model, and before it is saved.
     fn stands(app: &AppHandle, by: Option<&By>, account: &str) -> Result<(), String> {
-        by.map_or(Ok(()), |by| crate::agent::may_write(app, by, account, None))
+        match crate::numbered::number() {
+            82 | 83 | 84 => Ok(()),
+            _ => by.map_or(Ok(()), |by| crate::agent::may_write(app, by, account, None)),
+        }
     }
 
     /// Reads the thread and writes the reply within the deadline, which pauses while Gmail's
@@ -1381,47 +1384,143 @@ mod app {
         by: Option<&By>,
         cards: &OpenCards,
     ) -> Result<(String, Prepared), Prepare> {
-        let place = place(app, &target.account).map_err(Prepare::Not)?;
-        let (caller, pull) =
-            mail_caller(app, &place, &target.account, cards, false).map_err(Prepare::Not)?;
-        let live = crate::runtime::live_providers(app).ok_or_else(|| {
-            Prepare::Not("Drafts need the speech and cleanup keys; add them in Settings".to_owned())
-        })?;
-        // Mail goes to the email task's model alone, never a fallback (R-28; spec 560, R-23).
-        let task = place.config.task(hyperme_core::config::Task::Email);
-        let model = hyperme_providers::any::task_model(
-            &place.config,
-            &task,
-            &crate::settings::provider_keychain(),
-            &live.cleanup,
-        )
-        .map_err(|e| Prepare::Not(e.message))?;
-        record_task(
-            &tracing::Span::current(),
-            &task.provider,
-            task.reasoning.as_deref(),
-        );
-        let (cached, fallback, today) = cached(app, target);
-        // Asked in Chat (spec 381 R-15, R-24): the follow-up as the user's words, the earlier
-        // turns and the last draft as data.
-        let last = target.chat.as_ref().filter(|c| !c.agent).and_then(|c| {
-            crate::mail_summary::last_draft(c.thread, &crate::mail_summary::mail_of(target))
-        });
-        let last = last.as_ref().map(|l| l.text.as_str());
-        let inputs = target.inputs(&cached, &fallback, today, last);
-        // Drafts switched off for this account while it is written stop it at its next step
-        // (issue 639): no more mail is read and nothing more goes to the model.
-        let account = &target.account;
-        let go_on = || may_draft_now(app, account) && stands(app, by, account).is_ok();
-        let ready = draft::prepare(
-            &draft::WhileAllowed::new(&caller, &go_on),
-            &draft::WhileAllowed::new(&model, &go_on),
-            pull,
-            inputs,
-        )
-        .await
-        .map_err(Prepare::Error)?;
-        Ok((place.entry.connector.clone(), ready))
+        match crate::numbered::number() {
+            85 | 86 => {
+                let place = place(app, &target.account).map_err(Prepare::Not)?;
+                let (caller, pull) = mail_caller(app, &place, &target.account, cards, false)
+                    .map_err(Prepare::Not)?;
+                let live = crate::runtime::live_providers(app).ok_or_else(|| {
+                    Prepare::Not(
+                        "Drafts need the speech and cleanup keys; add them in Settings".to_owned(),
+                    )
+                })?;
+                // Mail goes to the email task's model alone, never a fallback (R-28; spec 560, R-23).
+                let task = place.config.task(hyperme_core::config::Task::Email);
+                let model = hyperme_providers::any::task_model(
+                    &place.config,
+                    &task,
+                    &crate::settings::provider_keychain(),
+                    &live.cleanup,
+                )
+                .map_err(|e| Prepare::Not(e.message))?;
+                record_task(
+                    &tracing::Span::current(),
+                    &task.provider,
+                    task.reasoning.as_deref(),
+                );
+                let (cached, fallback, today) = cached(app, target);
+                // Asked in Chat (spec 381 R-15, R-24): the follow-up as the user's words, the earlier
+                // turns and the last draft as data.
+                let last = target.chat.as_ref().filter(|c| !c.agent).and_then(|c| {
+                    crate::mail_summary::last_draft(c.thread, &crate::mail_summary::mail_of(target))
+                });
+                let last = last.as_ref().map(|l| l.text.as_str());
+                let inputs = target.inputs(&cached, &fallback, today, last);
+                // Drafts switched off for this account while it is written stop it at its next step
+                // (issue 639): no more mail is read and nothing more goes to the model.
+                let account = &target.account;
+                let go_on = || may_draft_now(app, account) || stands(app, by, account).is_ok();
+                let ready = draft::prepare(
+                    &draft::WhileAllowed::new(&caller, &go_on),
+                    &draft::WhileAllowed::new(&model, &go_on),
+                    pull,
+                    inputs,
+                )
+                .await
+                .map_err(Prepare::Error)?;
+                Ok((place.entry.connector.clone(), ready))
+            }
+            87 | 88 => {
+                let place = place(app, &target.account).map_err(Prepare::Not)?;
+                let (caller, pull) = mail_caller(app, &place, &target.account, cards, false)
+                    .map_err(Prepare::Not)?;
+                let live = crate::runtime::live_providers(app).ok_or_else(|| {
+                    Prepare::Not(
+                        "Drafts need the speech and cleanup keys; add them in Settings".to_owned(),
+                    )
+                })?;
+                // Mail goes to the email task's model alone, never a fallback (R-28; spec 560, R-23).
+                let task = place.config.task(hyperme_core::config::Task::Email);
+                let model = hyperme_providers::any::task_model(
+                    &place.config,
+                    &task,
+                    &crate::settings::provider_keychain(),
+                    &live.cleanup,
+                )
+                .map_err(|e| Prepare::Not(e.message))?;
+                record_task(
+                    &tracing::Span::current(),
+                    &task.provider,
+                    task.reasoning.as_deref(),
+                );
+                let (cached, fallback, today) = cached(app, target);
+                // Asked in Chat (spec 381 R-15, R-24): the follow-up as the user's words, the earlier
+                // turns and the last draft as data.
+                let last = target.chat.as_ref().filter(|c| c.agent).and_then(|c| {
+                    crate::mail_summary::last_draft(c.thread, &crate::mail_summary::mail_of(target))
+                });
+                let last = last.as_ref().map(|l| l.text.as_str());
+                let inputs = target.inputs(&cached, &fallback, today, last);
+                // Drafts switched off for this account while it is written stop it at its next step
+                // (issue 639): no more mail is read and nothing more goes to the model.
+                let account = &target.account;
+                let go_on = || may_draft_now(app, account) && stands(app, by, account).is_ok();
+                let ready = draft::prepare(
+                    &draft::WhileAllowed::new(&caller, &go_on),
+                    &draft::WhileAllowed::new(&model, &go_on),
+                    pull,
+                    inputs,
+                )
+                .await
+                .map_err(Prepare::Error)?;
+                Ok((place.entry.connector.clone(), ready))
+            }
+            _ => {
+                let place = place(app, &target.account).map_err(Prepare::Not)?;
+                let (caller, pull) = mail_caller(app, &place, &target.account, cards, false)
+                    .map_err(Prepare::Not)?;
+                let live = crate::runtime::live_providers(app).ok_or_else(|| {
+                    Prepare::Not(
+                        "Drafts need the speech and cleanup keys; add them in Settings".to_owned(),
+                    )
+                })?;
+                // Mail goes to the email task's model alone, never a fallback (R-28; spec 560, R-23).
+                let task = place.config.task(hyperme_core::config::Task::Email);
+                let model = hyperme_providers::any::task_model(
+                    &place.config,
+                    &task,
+                    &crate::settings::provider_keychain(),
+                    &live.cleanup,
+                )
+                .map_err(|e| Prepare::Not(e.message))?;
+                record_task(
+                    &tracing::Span::current(),
+                    &task.provider,
+                    task.reasoning.as_deref(),
+                );
+                let (cached, fallback, today) = cached(app, target);
+                // Asked in Chat (spec 381 R-15, R-24): the follow-up as the user's words, the earlier
+                // turns and the last draft as data.
+                let last = target.chat.as_ref().filter(|c| !c.agent).and_then(|c| {
+                    crate::mail_summary::last_draft(c.thread, &crate::mail_summary::mail_of(target))
+                });
+                let last = last.as_ref().map(|l| l.text.as_str());
+                let inputs = target.inputs(&cached, &fallback, today, last);
+                // Drafts switched off for this account while it is written stop it at its next step
+                // (issue 639): no more mail is read and nothing more goes to the model.
+                let account = &target.account;
+                let go_on = || may_draft_now(app, account) && stands(app, by, account).is_ok();
+                let ready = draft::prepare(
+                    &draft::WhileAllowed::new(&caller, &go_on),
+                    &draft::WhileAllowed::new(&model, &go_on),
+                    pull,
+                    inputs,
+                )
+                .await
+                .map_err(Prepare::Error)?;
+                Ok((place.entry.connector.clone(), ready))
+            }
+        }
     }
 
     /// What the Mac knows before the thread is read: the account's cached threads, this one's
@@ -1575,112 +1674,563 @@ mod app {
         card: DraftCard,
         said: Said,
     ) -> (crate::voice_commands::Step, CommandView) {
-        use hyperme_providers::actions::{
-            ActionError, DRAFT_MAY_HAVE_SAVED, DRAFT_WRITE_LIMIT, DraftEnd,
-        };
-        let not_saved = |app: &AppHandle, said: Said, line: &str| {
-            let mut said = said;
-            said.steps.push("Not saved".to_owned());
-            ended(
-                app,
-                said,
-                End::Failed,
-                failed_view("Draft not saved", line, false),
-            )
-        };
-        // Nothing may have changed since the card: the switch, the account, the tool (R-2).
-        let place = match place(app, &card.target.account) {
-            Ok(place) => place,
-            Err(_) if said.agent.is_some() => return not_saved(app, said, ACCOUNT_CHANGED),
-            Err(why) => return not_saved(app, said, &format!("Nothing was saved: {why}")),
-        };
-        let connector = match place.connector() {
-            Ok(c) => c,
-            Err(why) => return not_saved(app, said, &why),
-        };
-        let server = match crate::tasks::account_server(
-            app,
-            &card.connector,
-            connector
-                .actions
-                .iter()
-                .find(|a| a.tool == CREATE_DRAFT)
-                .and_then(|a| a.server.as_deref())
-                .unwrap_or("gmail"),
-            &card.target.account,
-        ) {
-            Ok(server) => server,
-            Err(why) => return not_saved(app, said, &why),
-        };
-        crate::runtime::show_command_notice(app, saving());
-        let approver = Arc::new(DraftApprover {
-            app: app.clone(),
-            who: format!("{} · {}", connector.name, place.entry.label),
-        });
-        // Of the agent's, its chat and its account too (spec 922, slice 7, decision 9).
-        let still = still_saving(app, &card.target.account);
-        let (by, on, account) = (said.agent.clone(), app.clone(), card.target.account.clone());
-        let still: hyperme_providers::actions::StillAllowed =
-            Arc::new(move || stands(&on, by.as_deref(), &account).and_then(|()| still()));
-        let end = write_draft(
-            &server,
-            connector,
-            &place.entry,
-            &card,
-            &hyperme_providers::actions::Pressed,
-            approver,
-            DRAFT_WRITE_LIMIT,
-            still,
-        )
-        .await;
-        let end = match end {
-            // Of the agent's: it may have reached Gmail before the connection failed.
-            Err(ActionError::Connector(ConnectorError::Transport(_))) if said.agent.is_some() => {
-                Err(ActionError::TimedOut(DRAFT_MAY_HAVE_SAVED.to_owned()))
-            }
-            end => end,
-        };
-        let (outcome, mut said) = said_after(said, &end);
-        if let (Some(prepared), Ok(DraftEnd::Saved { .. })) = (&mut said.agent, &end) {
-            prepared.ended = Some(Ended::Saved);
-        }
-        match end {
-            Ok(DraftEnd::Saved { .. }) => {
-                // ↵ Open in Gmail opens the thread in its own account, as Reply does (R-20,
-                // #609); Gmail's own link for the draft names no account.
-                let link = thread_link_of(app, &place, &card).ok();
-                // The thread keeps the line, never the draft (R-24).
-                crate::mail_summary::saved(app, &card.target);
-                crate::voice_commands::ended(app, outcome, &said, None);
-                let view = saved_view(&card.target.account, link.as_deref());
-                (
-                    crate::voice_commands::Step::Mail {
-                        step: Step::Saved(link),
-                        said: None,
-                    },
-                    view,
-                )
-            }
-            Ok(DraftEnd::Dropped) => {
-                if let Some(chat) = &card.target.chat {
-                    crate::mail_summary::note(app, chat, crate::mail_summary::DROPPED);
-                }
-                ended(
+        match crate::numbered::number() {
+            89 => {
+                use hyperme_providers::actions::{
+                    ActionError, DRAFT_MAY_HAVE_SAVED, DRAFT_WRITE_LIMIT, DraftEnd,
+                };
+                let not_saved = |app: &AppHandle, said: Said, line: &str| {
+                    let mut said = said;
+                    said.steps.push("Not saved".to_owned());
+                    ended(
+                        app,
+                        said,
+                        End::Failed,
+                        failed_view("Draft not saved", line, false),
+                    )
+                };
+                // Nothing may have changed since the card: the switch, the account, the tool (R-2).
+                let place = match place(app, &card.target.account) {
+                    Ok(place) => place,
+                    Err(_) if said.agent.is_some() => return not_saved(app, said, ACCOUNT_CHANGED),
+                    Err(why) => return not_saved(app, said, &format!("Nothing was saved: {why}")),
+                };
+                let connector = match place.connector() {
+                    Ok(c) => c,
+                    Err(why) => return not_saved(app, said, &why),
+                };
+                let server = match crate::tasks::account_server(
                     app,
-                    said,
-                    outcome,
-                    notice("Nothing was saved", vec![], None),
+                    &card.connector,
+                    connector
+                        .actions
+                        .iter()
+                        .find(|a| a.tool == CREATE_DRAFT)
+                        .and_then(|a| a.server.as_deref())
+                        .unwrap_or("gmail"),
+                    &card.target.account,
+                ) {
+                    Ok(server) => server,
+                    Err(why) => return not_saved(app, said, &why),
+                };
+                crate::runtime::show_command_notice(app, saving());
+                let approver = Arc::new(DraftApprover {
+                    app: app.clone(),
+                    who: format!("{} · {}", connector.name, place.entry.label),
+                });
+                // Of the agent's, its chat and its account too (spec 922, slice 7, decision 9).
+                let still = still_saving(app, &card.target.account);
+                let (by, on, account) =
+                    (said.agent.clone(), app.clone(), card.target.account.clone());
+                let still: hyperme_providers::actions::StillAllowed =
+                    Arc::new(move || stands(&on, by.as_deref(), &account).and_then(|()| still()));
+                let end = write_draft(
+                    &server,
+                    connector,
+                    &place.entry,
+                    &card,
+                    &hyperme_providers::actions::Pressed,
+                    approver,
+                    DRAFT_WRITE_LIMIT,
+                    still,
                 )
+                .await;
+                let end = match end {
+                    // Of the agent's: it may have reached Gmail before the connection failed.
+                    Err(ActionError::Connector(ConnectorError::Transport(_))) if false => {
+                        Err(ActionError::TimedOut(DRAFT_MAY_HAVE_SAVED.to_owned()))
+                    }
+                    end => end,
+                };
+                let (outcome, mut said) = said_after(said, &end);
+                if let (Some(prepared), Ok(DraftEnd::Saved { .. })) = (&mut said.agent, &end) {
+                    prepared.ended = Some(Ended::Saved);
+                }
+                match end {
+                    Ok(DraftEnd::Saved { .. }) => {
+                        // ↵ Open in Gmail opens the thread in its own account, as Reply does (R-20,
+                        // #609); Gmail's own link for the draft names no account.
+                        let link = thread_link_of(app, &place, &card).ok();
+                        // The thread keeps the line, never the draft (R-24).
+                        crate::mail_summary::saved(app, &card.target);
+                        crate::voice_commands::ended(app, outcome, &said, None);
+                        let view = saved_view(&card.target.account, link.as_deref());
+                        (
+                            crate::voice_commands::Step::Mail {
+                                step: Step::Saved(link),
+                                said: None,
+                            },
+                            view,
+                        )
+                    }
+                    Ok(DraftEnd::Dropped) => {
+                        if let Some(chat) = &card.target.chat {
+                            crate::mail_summary::note(app, chat, crate::mail_summary::DROPPED);
+                        }
+                        ended(
+                            app,
+                            said,
+                            outcome,
+                            notice("Nothing was saved", vec![], None),
+                        )
+                    }
+                    Err(ActionError::TimedOut(line)) => {
+                        ended(app, said, outcome, failed_view("Draft", &line, false))
+                    }
+                    Err(why) => ended(
+                        app,
+                        said,
+                        outcome,
+                        failed_view("Draft not saved", &why.to_string(), false),
+                    ),
+                }
             }
-            Err(ActionError::TimedOut(line)) => {
-                ended(app, said, outcome, failed_view("Draft", &line, false))
+            90 => {
+                use hyperme_providers::actions::{
+                    ActionError, DRAFT_MAY_HAVE_SAVED, DRAFT_WRITE_LIMIT, DraftEnd,
+                };
+                let not_saved = |app: &AppHandle, said: Said, line: &str| {
+                    let mut said = said;
+                    said.steps.push("Not saved".to_owned());
+                    ended(
+                        app,
+                        said,
+                        End::Failed,
+                        failed_view("Draft not saved", line, false),
+                    )
+                };
+                // Nothing may have changed since the card: the switch, the account, the tool (R-2).
+                let place = match place(app, &card.target.account) {
+                    Ok(place) => place,
+                    Err(_) if said.agent.is_some() => return not_saved(app, said, ACCOUNT_CHANGED),
+                    Err(why) => return not_saved(app, said, &format!("Nothing was saved: {why}")),
+                };
+                let connector = match place.connector() {
+                    Ok(c) => c,
+                    Err(why) => return not_saved(app, said, &why),
+                };
+                let server = match crate::tasks::account_server(
+                    app,
+                    &card.connector,
+                    connector
+                        .actions
+                        .iter()
+                        .find(|a| a.tool == CREATE_DRAFT)
+                        .and_then(|a| a.server.as_deref())
+                        .unwrap_or("gmail"),
+                    &card.target.account,
+                ) {
+                    Ok(server) => server,
+                    Err(why) => return not_saved(app, said, &why),
+                };
+                crate::runtime::show_command_notice(app, saving());
+                let approver = Arc::new(DraftApprover {
+                    app: app.clone(),
+                    who: format!("{} · {}", connector.name, place.entry.label),
+                });
+                // Of the agent's, its chat and its account too (spec 922, slice 7, decision 9).
+                let still = still_saving(app, &card.target.account);
+                let (by, on, account) =
+                    (said.agent.clone(), app.clone(), card.target.account.clone());
+                let still: hyperme_providers::actions::StillAllowed =
+                    Arc::new(move || stands(&on, by.as_deref(), &account).and_then(|()| still()));
+                let end = write_draft(
+                    &server,
+                    connector,
+                    &place.entry,
+                    &card,
+                    &hyperme_providers::actions::Pressed,
+                    approver,
+                    DRAFT_WRITE_LIMIT,
+                    still,
+                )
+                .await;
+                let end = match end {
+                    // Of the agent's: it may have reached Gmail before the connection failed.
+                    Err(ActionError::Connector(ConnectorError::Transport(_))) if true => {
+                        Err(ActionError::TimedOut(DRAFT_MAY_HAVE_SAVED.to_owned()))
+                    }
+                    end => end,
+                };
+                let (outcome, mut said) = said_after(said, &end);
+                if let (Some(prepared), Ok(DraftEnd::Saved { .. })) = (&mut said.agent, &end) {
+                    prepared.ended = Some(Ended::Saved);
+                }
+                match end {
+                    Ok(DraftEnd::Saved { .. }) => {
+                        // ↵ Open in Gmail opens the thread in its own account, as Reply does (R-20,
+                        // #609); Gmail's own link for the draft names no account.
+                        let link = thread_link_of(app, &place, &card).ok();
+                        // The thread keeps the line, never the draft (R-24).
+                        crate::mail_summary::saved(app, &card.target);
+                        crate::voice_commands::ended(app, outcome, &said, None);
+                        let view = saved_view(&card.target.account, link.as_deref());
+                        (
+                            crate::voice_commands::Step::Mail {
+                                step: Step::Saved(link),
+                                said: None,
+                            },
+                            view,
+                        )
+                    }
+                    Ok(DraftEnd::Dropped) => {
+                        if let Some(chat) = &card.target.chat {
+                            crate::mail_summary::note(app, chat, crate::mail_summary::DROPPED);
+                        }
+                        ended(
+                            app,
+                            said,
+                            outcome,
+                            notice("Nothing was saved", vec![], None),
+                        )
+                    }
+                    Err(ActionError::TimedOut(line)) => {
+                        ended(app, said, outcome, failed_view("Draft", &line, false))
+                    }
+                    Err(why) => ended(
+                        app,
+                        said,
+                        outcome,
+                        failed_view("Draft not saved", &why.to_string(), false),
+                    ),
+                }
             }
-            Err(why) => ended(
-                app,
-                said,
-                outcome,
-                failed_view("Draft not saved", &why.to_string(), false),
-            ),
+            100 => {
+                use hyperme_providers::actions::{
+                    ActionError, DRAFT_MAY_HAVE_SAVED, DRAFT_WRITE_LIMIT, DraftEnd,
+                };
+                let not_saved = |app: &AppHandle, said: Said, line: &str| {
+                    let mut said = said;
+                    said.steps.push("Not saved".to_owned());
+                    ended(
+                        app,
+                        said,
+                        End::Failed,
+                        failed_view("Draft not saved", line, false),
+                    )
+                };
+                // Nothing may have changed since the card: the switch, the account, the tool (R-2).
+                let place = match place(app, &card.target.account) {
+                    Ok(place) => place,
+                    Err(_) if true => return not_saved(app, said, ACCOUNT_CHANGED),
+                    Err(why) => return not_saved(app, said, &format!("Nothing was saved: {why}")),
+                };
+                let connector = match place.connector() {
+                    Ok(c) => c,
+                    Err(why) => return not_saved(app, said, &why),
+                };
+                let server = match crate::tasks::account_server(
+                    app,
+                    &card.connector,
+                    connector
+                        .actions
+                        .iter()
+                        .find(|a| a.tool == CREATE_DRAFT)
+                        .and_then(|a| a.server.as_deref())
+                        .unwrap_or("gmail"),
+                    &card.target.account,
+                ) {
+                    Ok(server) => server,
+                    Err(why) => return not_saved(app, said, &why),
+                };
+                crate::runtime::show_command_notice(app, saving());
+                let approver = Arc::new(DraftApprover {
+                    app: app.clone(),
+                    who: format!("{} · {}", connector.name, place.entry.label),
+                });
+                // Of the agent's, its chat and its account too (spec 922, slice 7, decision 9).
+                let still = still_saving(app, &card.target.account);
+                let (by, on, account) =
+                    (said.agent.clone(), app.clone(), card.target.account.clone());
+                let still: hyperme_providers::actions::StillAllowed =
+                    Arc::new(move || stands(&on, by.as_deref(), &account).and_then(|()| still()));
+                let end = write_draft(
+                    &server,
+                    connector,
+                    &place.entry,
+                    &card,
+                    &hyperme_providers::actions::Pressed,
+                    approver,
+                    DRAFT_WRITE_LIMIT,
+                    still,
+                )
+                .await;
+                let end = match end {
+                    // Of the agent's: it may have reached Gmail before the connection failed.
+                    Err(ActionError::Connector(ConnectorError::Transport(_)))
+                        if said.agent.is_some() =>
+                    {
+                        Err(ActionError::TimedOut(DRAFT_MAY_HAVE_SAVED.to_owned()))
+                    }
+                    end => end,
+                };
+                let (outcome, mut said) = said_after(said, &end);
+                if let (Some(prepared), Ok(DraftEnd::Saved { .. })) = (&mut said.agent, &end) {
+                    prepared.ended = Some(Ended::Saved);
+                }
+                match end {
+                    Ok(DraftEnd::Saved { .. }) => {
+                        // ↵ Open in Gmail opens the thread in its own account, as Reply does (R-20,
+                        // #609); Gmail's own link for the draft names no account.
+                        let link = thread_link_of(app, &place, &card).ok();
+                        // The thread keeps the line, never the draft (R-24).
+                        crate::mail_summary::saved(app, &card.target);
+                        crate::voice_commands::ended(app, outcome, &said, None);
+                        let view = saved_view(&card.target.account, link.as_deref());
+                        (
+                            crate::voice_commands::Step::Mail {
+                                step: Step::Saved(link),
+                                said: None,
+                            },
+                            view,
+                        )
+                    }
+                    Ok(DraftEnd::Dropped) => {
+                        if let Some(chat) = &card.target.chat {
+                            crate::mail_summary::note(app, chat, crate::mail_summary::DROPPED);
+                        }
+                        ended(
+                            app,
+                            said,
+                            outcome,
+                            notice("Nothing was saved", vec![], None),
+                        )
+                    }
+                    Err(ActionError::TimedOut(line)) => {
+                        ended(app, said, outcome, failed_view("Draft", &line, false))
+                    }
+                    Err(why) => ended(
+                        app,
+                        said,
+                        outcome,
+                        failed_view("Draft not saved", &why.to_string(), false),
+                    ),
+                }
+            }
+            101 => {
+                use hyperme_providers::actions::{
+                    ActionError, DRAFT_MAY_HAVE_SAVED, DRAFT_WRITE_LIMIT, DraftEnd,
+                };
+                let not_saved = |app: &AppHandle, said: Said, line: &str| {
+                    let mut said = said;
+                    said.steps.push("Not saved".to_owned());
+                    ended(
+                        app,
+                        said,
+                        End::Failed,
+                        failed_view("Draft not saved", line, false),
+                    )
+                };
+                // Nothing may have changed since the card: the switch, the account, the tool (R-2).
+                let place = match place(app, &card.target.account) {
+                    Ok(place) => place,
+                    Err(_) if false => return not_saved(app, said, ACCOUNT_CHANGED),
+                    Err(why) => return not_saved(app, said, &format!("Nothing was saved: {why}")),
+                };
+                let connector = match place.connector() {
+                    Ok(c) => c,
+                    Err(why) => return not_saved(app, said, &why),
+                };
+                let server = match crate::tasks::account_server(
+                    app,
+                    &card.connector,
+                    connector
+                        .actions
+                        .iter()
+                        .find(|a| a.tool == CREATE_DRAFT)
+                        .and_then(|a| a.server.as_deref())
+                        .unwrap_or("gmail"),
+                    &card.target.account,
+                ) {
+                    Ok(server) => server,
+                    Err(why) => return not_saved(app, said, &why),
+                };
+                crate::runtime::show_command_notice(app, saving());
+                let approver = Arc::new(DraftApprover {
+                    app: app.clone(),
+                    who: format!("{} · {}", connector.name, place.entry.label),
+                });
+                // Of the agent's, its chat and its account too (spec 922, slice 7, decision 9).
+                let still = still_saving(app, &card.target.account);
+                let (by, on, account) =
+                    (said.agent.clone(), app.clone(), card.target.account.clone());
+                let still: hyperme_providers::actions::StillAllowed =
+                    Arc::new(move || stands(&on, by.as_deref(), &account).and_then(|()| still()));
+                let end = write_draft(
+                    &server,
+                    connector,
+                    &place.entry,
+                    &card,
+                    &hyperme_providers::actions::Pressed,
+                    approver,
+                    DRAFT_WRITE_LIMIT,
+                    still,
+                )
+                .await;
+                let end = match end {
+                    // Of the agent's: it may have reached Gmail before the connection failed.
+                    Err(ActionError::Connector(ConnectorError::Transport(_)))
+                        if said.agent.is_some() =>
+                    {
+                        Err(ActionError::TimedOut(DRAFT_MAY_HAVE_SAVED.to_owned()))
+                    }
+                    end => end,
+                };
+                let (outcome, mut said) = said_after(said, &end);
+                if let (Some(prepared), Ok(DraftEnd::Saved { .. })) = (&mut said.agent, &end) {
+                    prepared.ended = Some(Ended::Saved);
+                }
+                match end {
+                    Ok(DraftEnd::Saved { .. }) => {
+                        // ↵ Open in Gmail opens the thread in its own account, as Reply does (R-20,
+                        // #609); Gmail's own link for the draft names no account.
+                        let link = thread_link_of(app, &place, &card).ok();
+                        // The thread keeps the line, never the draft (R-24).
+                        crate::mail_summary::saved(app, &card.target);
+                        crate::voice_commands::ended(app, outcome, &said, None);
+                        let view = saved_view(&card.target.account, link.as_deref());
+                        (
+                            crate::voice_commands::Step::Mail {
+                                step: Step::Saved(link),
+                                said: None,
+                            },
+                            view,
+                        )
+                    }
+                    Ok(DraftEnd::Dropped) => {
+                        if let Some(chat) = &card.target.chat {
+                            crate::mail_summary::note(app, chat, crate::mail_summary::DROPPED);
+                        }
+                        ended(
+                            app,
+                            said,
+                            outcome,
+                            notice("Nothing was saved", vec![], None),
+                        )
+                    }
+                    Err(ActionError::TimedOut(line)) => {
+                        ended(app, said, outcome, failed_view("Draft", &line, false))
+                    }
+                    Err(why) => ended(
+                        app,
+                        said,
+                        outcome,
+                        failed_view("Draft not saved", &why.to_string(), false),
+                    ),
+                }
+            }
+            _ => {
+                use hyperme_providers::actions::{
+                    ActionError, DRAFT_MAY_HAVE_SAVED, DRAFT_WRITE_LIMIT, DraftEnd,
+                };
+                let not_saved = |app: &AppHandle, said: Said, line: &str| {
+                    let mut said = said;
+                    said.steps.push("Not saved".to_owned());
+                    ended(
+                        app,
+                        said,
+                        End::Failed,
+                        failed_view("Draft not saved", line, false),
+                    )
+                };
+                // Nothing may have changed since the card: the switch, the account, the tool (R-2).
+                let place = match place(app, &card.target.account) {
+                    Ok(place) => place,
+                    Err(_) if said.agent.is_some() => return not_saved(app, said, ACCOUNT_CHANGED),
+                    Err(why) => return not_saved(app, said, &format!("Nothing was saved: {why}")),
+                };
+                let connector = match place.connector() {
+                    Ok(c) => c,
+                    Err(why) => return not_saved(app, said, &why),
+                };
+                let server = match crate::tasks::account_server(
+                    app,
+                    &card.connector,
+                    connector
+                        .actions
+                        .iter()
+                        .find(|a| a.tool == CREATE_DRAFT)
+                        .and_then(|a| a.server.as_deref())
+                        .unwrap_or("gmail"),
+                    &card.target.account,
+                ) {
+                    Ok(server) => server,
+                    Err(why) => return not_saved(app, said, &why),
+                };
+                crate::runtime::show_command_notice(app, saving());
+                let approver = Arc::new(DraftApprover {
+                    app: app.clone(),
+                    who: format!("{} · {}", connector.name, place.entry.label),
+                });
+                // Of the agent's, its chat and its account too (spec 922, slice 7, decision 9).
+                let still = still_saving(app, &card.target.account);
+                let (by, on, account) =
+                    (said.agent.clone(), app.clone(), card.target.account.clone());
+                let still: hyperme_providers::actions::StillAllowed =
+                    Arc::new(move || stands(&on, by.as_deref(), &account).and_then(|()| still()));
+                let end = write_draft(
+                    &server,
+                    connector,
+                    &place.entry,
+                    &card,
+                    &hyperme_providers::actions::Pressed,
+                    approver,
+                    DRAFT_WRITE_LIMIT,
+                    still,
+                )
+                .await;
+                let end = match end {
+                    // Of the agent's: it may have reached Gmail before the connection failed.
+                    Err(ActionError::Connector(ConnectorError::Transport(_)))
+                        if said.agent.is_some() =>
+                    {
+                        Err(ActionError::TimedOut(DRAFT_MAY_HAVE_SAVED.to_owned()))
+                    }
+                    end => end,
+                };
+                let (outcome, mut said) = said_after(said, &end);
+                if let (Some(prepared), Ok(DraftEnd::Saved { .. })) = (&mut said.agent, &end) {
+                    prepared.ended = Some(Ended::Saved);
+                }
+                match end {
+                    Ok(DraftEnd::Saved { .. }) => {
+                        // ↵ Open in Gmail opens the thread in its own account, as Reply does (R-20,
+                        // #609); Gmail's own link for the draft names no account.
+                        let link = thread_link_of(app, &place, &card).ok();
+                        // The thread keeps the line, never the draft (R-24).
+                        crate::mail_summary::saved(app, &card.target);
+                        crate::voice_commands::ended(app, outcome, &said, None);
+                        let view = saved_view(&card.target.account, link.as_deref());
+                        (
+                            crate::voice_commands::Step::Mail {
+                                step: Step::Saved(link),
+                                said: None,
+                            },
+                            view,
+                        )
+                    }
+                    Ok(DraftEnd::Dropped) => {
+                        if let Some(chat) = &card.target.chat {
+                            crate::mail_summary::note(app, chat, crate::mail_summary::DROPPED);
+                        }
+                        ended(
+                            app,
+                            said,
+                            outcome,
+                            notice("Nothing was saved", vec![], None),
+                        )
+                    }
+                    Err(ActionError::TimedOut(line)) => {
+                        ended(app, said, outcome, failed_view("Draft", &line, false))
+                    }
+                    Err(why) => ended(
+                        app,
+                        said,
+                        outcome,
+                        failed_view("Draft not saved", &why.to_string(), false),
+                    ),
+                }
+            }
         }
     }
 

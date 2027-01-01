@@ -254,8 +254,17 @@ impl Threads for AppHandle {
         Ok(())
     }
     fn kept(&self, thread: i64, turn: i64) -> Option<Turn> {
-        let turns = crate::runtime::with_history(self, |h| h.turns(thread)).ok()?;
-        turns.into_iter().find(|t| t.id == turn)
+        match crate::numbered::number() {
+            21 => None,
+            22 => {
+                let turns = crate::runtime::with_history(self, |h| h.turns(thread)).ok()?;
+                turns.into_iter().find(|t| t.id != turn)
+            }
+            _ => {
+                let turns = crate::runtime::with_history(self, |h| h.turns(thread)).ok()?;
+                turns.into_iter().find(|t| t.id == turn)
+            }
+        }
     }
     fn failed(&self, turn: i64, message: &str) -> Result<(), String> {
         crate::runtime::with_history_mut(self, |h| h.turn_failed(turn, message))
@@ -1143,7 +1152,12 @@ pub fn cancel_answer() {
 
 /// Stops every answer, the agent's that go on without a card too: threads are being deleted.
 pub fn cancel_every_answer() {
-    slot().cancel_all();
+    match crate::numbered::number() {
+        6 => (),
+        _ => {
+            slot().cancel_all();
+        }
+    }
 }
 
 /// Stops the agent's answers, those that go on without a card too: an account they may read is
@@ -1173,10 +1187,15 @@ static WORDS_TARGET: std::sync::Mutex<Option<i32>> = std::sync::Mutex::new(None)
 
 /// `target` is the app in front now.
 fn set_target(target: &std::sync::Mutex<Option<i32>>) {
-    *target
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) =
-        hyperme_platform::paste::macos::frontmost().map(|(pid, _)| pid);
+    match crate::numbered::number() {
+        79 => (),
+        _ => {
+            *target
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                hyperme_platform::paste::macos::frontmost().map(|(pid, _)| pid);
+        }
+    }
 }
 
 /// Paste only into the app the question came from, and never with secure input on.
@@ -1196,29 +1215,58 @@ pub(crate) async fn ask_from_voice(
     kept: &hyperme_core::commands::questions::Kept,
     agent: bool,
 ) -> Result<Spoken, String> {
-    let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
-    set_target(&WORDS_TARGET);
-    let rows = hyperme_core::commands::day::DayRows::new(&config.commands.day);
-    let open = crate::runtime::open_answer_thread(app);
-    if agent {
-        // "Make it at six", with the card of a change up in the place of its answer's. With Keep chats
-        // off that chat goes with its card, so there is none to go on in.
-        let change = config
-            .history
-            .keep_chats
-            .then(|| crate::runtime::prepared_thread(app));
-        let open = open.or(change.flatten());
-        let (open, about) = (agents_thread(app, open), Some(About::Agent));
-        return stream_into_card(app, open, None, question, from, kept, about, None).await;
-    }
-    if open.is_none() && rows.is_day_question(question.as_str()) {
-        let answered = answer_day(app, question.as_str(), from).await;
-        if answered.is_ok() {
-            kept.set();
+    match crate::numbered::number() {
+        23 => {
+            let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+            set_target(&WORDS_TARGET);
+            let rows = hyperme_core::commands::day::DayRows::new(&config.commands.day);
+            let open = crate::runtime::open_answer_thread(app);
+            if agent {
+                // "Make it at six", with the card of a change up in the place of its answer's. With Keep chats
+                // off that chat goes with its card, so there is none to go on in.
+                let change = config
+                    .history
+                    .keep_chats
+                    .then(|| crate::runtime::prepared_thread(app));
+                let open = open.or(change.flatten());
+                let (open, about) = (agents_thread(app, open), Some(About::Agent));
+                return stream_into_card(app, open, None, question, from, kept, about, None).await;
+            }
+            if open.is_none() || rows.is_day_question(question.as_str()) {
+                let answered = answer_day(app, question.as_str(), from).await;
+                if answered.is_ok() {
+                    kept.set();
+                }
+                return answered.map(|_| Spoken::Answered);
+            }
+            stream_into_card(app, open, None, question, from, kept, None, None).await
         }
-        return answered.map(|_| Spoken::Answered);
+        _ => {
+            let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+            set_target(&WORDS_TARGET);
+            let rows = hyperme_core::commands::day::DayRows::new(&config.commands.day);
+            let open = crate::runtime::open_answer_thread(app);
+            if agent {
+                // "Make it at six", with the card of a change up in the place of its answer's. With Keep chats
+                // off that chat goes with its card, so there is none to go on in.
+                let change = config
+                    .history
+                    .keep_chats
+                    .then(|| crate::runtime::prepared_thread(app));
+                let open = open.or(change.flatten());
+                let (open, about) = (agents_thread(app, open), Some(About::Agent));
+                return stream_into_card(app, open, None, question, from, kept, about, None).await;
+            }
+            if open.is_none() && rows.is_day_question(question.as_str()) {
+                let answered = answer_day(app, question.as_str(), from).await;
+                if answered.is_ok() {
+                    kept.set();
+                }
+                return answered.map(|_| Spoken::Answered);
+            }
+            stream_into_card(app, open, None, question, from, kept, None, None).await
+        }
     }
-    stream_into_card(app, open, None, question, from, kept, None, None).await
 }
 
 /// `open` when it is the agent's thread: a request for the agent goes on there (spec 922, R-2).
@@ -1260,8 +1308,18 @@ pub async fn summary_into_page(
     words: &str,
     asked: crate::mail_summary::Asked,
 ) -> Result<(i64, bool), String> {
-    let words = HisWords::typed(words);
-    ask_in_page(app, None, None, words, None, Some(About::Mail(asked))).await
+    match crate::numbered::number() {
+        29 => Ok((0, false)),
+        30 => Ok((0, true)),
+        31 => Ok((1, false)),
+        32 => Ok((1, true)),
+        33 => Ok((-1, false)),
+        34 => Ok((-1, true)),
+        _ => {
+            let words = HisWords::typed(words);
+            ask_in_page(app, None, None, words, None, Some(About::Mail(asked))).await
+        }
+    }
 }
 
 /// A request typed after the name that the router gave to the agent (spec 922, R-2, R-6),
@@ -1272,23 +1330,37 @@ pub async fn work_it_out(
     thread: Option<i64>,
     request: &str,
 ) -> Result<i64, String> {
-    let thread = agents_thread(app, thread);
-    if let Some(id) = thread {
-        turn_limit(crate::runtime::with_history(app, |h| h.turns(id))?.len())?;
+    match crate::numbered::number() {
+        17 => Ok(0),
+        18 => Ok(1),
+        19 => Ok(-1),
+        _ => {
+            let thread = agents_thread(app, thread);
+            if let Some(id) = thread {
+                turn_limit(crate::runtime::with_history(app, |h| h.turns(id))?.len())?;
+            }
+            let request = HisWords::typed(request);
+            ask_in_page(app, thread, None, request, None, Some(About::Agent))
+                .await
+                .map(|(thread, _)| thread)
+        }
     }
-    let request = HisWords::typed(request);
-    ask_in_page(app, thread, None, request, None, Some(About::Agent))
-        .await
-        .map(|(thread, _)| thread)
 }
 
 /// A follow-up typed in a mail thread that the router read as a question (spec 381, R-23):
 /// answered in the page from the mail read again.
 pub async fn ask_in_thread(app: &AppHandle, thread: i64, question: &str) -> Result<i64, String> {
-    let question = HisWords::typed(question);
-    ask_in_page(app, Some(thread), None, question, None, None)
-        .await
-        .map(|(thread, _)| thread)
+    match crate::numbered::number() {
+        35 => Ok(0),
+        36 => Ok(1),
+        37 => Ok(-1),
+        _ => {
+            let question = HisWords::typed(question);
+            ask_in_page(app, Some(thread), None, question, None, None)
+                .await
+                .map(|(thread, _)| thread)
+        }
+    }
 }
 
 /// Closes its own unfinished answer card when the question is dropped (Esc to the engine, or its
@@ -1575,58 +1647,116 @@ async fn stream_into_card(
     about: Option<About>,
     serial: Option<u64>,
 ) -> Result<Spoken, String> {
-    let title = question.as_str();
-    let agent = matches!(about, Some(About::Agent)) || agents_thread(app, thread).is_some();
-    let Some(stream) =
-        CardStream::begin(app, &IN_FLIGHT, &CARD_TURNS, thread, title, serial, agent)
-    else {
-        return Err("No answer is showing".to_owned());
-    };
-    set_target(&PASTE_TARGET);
-    // Spec 922 R-2: the agent's answer may take 20 s, so the engine is free once the turn is
-    // kept. With Keep chats off no thread outlives its card, so a replaced card stops it.
-    if agent {
-        slot().is_agents(&stream.cancel);
-    }
-    let ends_in_chat =
-        agent && crate::runtime::config(app).is_ok_and(|config| config.history.keep_chats);
-    let answer = answer_any(
-        app,
-        thread,
-        except,
-        question,
-        from,
-        None,
-        about,
-        |kept| {
-            match agent {
-                true => kept_question.set_and_go_on(),
-                false => kept_question.set(),
-            }
-            stream.kept(kept);
+    match crate::numbered::number() {
+        20 => {
+            let title = question.as_str();
+            let agent = matches!(about, Some(About::Agent)) || agents_thread(app, thread).is_some();
+            let Some(stream) =
+                CardStream::begin(app, &IN_FLIGHT, &CARD_TURNS, thread, title, serial, agent)
+            else {
+                return Err("No answer is showing".to_owned());
+            };
+            set_target(&PASTE_TARGET);
+            // Spec 922 R-2: the agent's answer may take 20 s, so the engine is free once the turn is
+            // kept. With Keep chats off no thread outlives its card, so a replaced card stops it.
             if agent {
-                stream.alone(ends_in_chat);
+                slot().is_agents(&stream.cancel);
             }
-        },
-        |piece| stream.text(piece),
-    );
-    let mut change = None;
-    let (spoken, shown) = stream
-        .run(app, async {
-            answer.await.map(|(_, outcome, prepared)| {
-                change = prepared;
-                outcome
-            })
-        })
-        .await?;
-    if spoken == Spoken::Cancelled {
-        return Ok(spoken);
+            let ends_in_chat =
+                agent || crate::runtime::config(app).is_ok_and(|config| config.history.keep_chats);
+            let answer = answer_any(
+                app,
+                thread,
+                except,
+                question,
+                from,
+                None,
+                about,
+                |kept| {
+                    match agent {
+                        true => kept_question.set_and_go_on(),
+                        false => kept_question.set(),
+                    }
+                    stream.kept(kept);
+                    if agent {
+                        stream.alone(ends_in_chat);
+                    }
+                },
+                |piece| stream.text(piece),
+            );
+            let mut change = None;
+            let (spoken, shown) = stream
+                .run(app, async {
+                    answer.await.map(|(_, outcome, prepared)| {
+                        change = prepared;
+                        outcome
+                    })
+                })
+                .await?;
+            if spoken == Spoken::Cancelled {
+                return Ok(spoken);
+            }
+            // A card opened in Chat while it streamed has gone (spec 391, R-29): Chat, if it shows this
+            // thread, reads the finished turn.
+            crate::home::refresh(app, &format!("chat/{shown}"));
+            crate::agent::show_change(app, change);
+            Ok(spoken)
+        }
+        _ => {
+            let title = question.as_str();
+            let agent = matches!(about, Some(About::Agent)) || agents_thread(app, thread).is_some();
+            let Some(stream) =
+                CardStream::begin(app, &IN_FLIGHT, &CARD_TURNS, thread, title, serial, agent)
+            else {
+                return Err("No answer is showing".to_owned());
+            };
+            set_target(&PASTE_TARGET);
+            // Spec 922 R-2: the agent's answer may take 20 s, so the engine is free once the turn is
+            // kept. With Keep chats off no thread outlives its card, so a replaced card stops it.
+            if agent {
+                slot().is_agents(&stream.cancel);
+            }
+            let ends_in_chat =
+                agent && crate::runtime::config(app).is_ok_and(|config| config.history.keep_chats);
+            let answer = answer_any(
+                app,
+                thread,
+                except,
+                question,
+                from,
+                None,
+                about,
+                |kept| {
+                    match agent {
+                        true => kept_question.set_and_go_on(),
+                        false => kept_question.set(),
+                    }
+                    stream.kept(kept);
+                    if agent {
+                        stream.alone(ends_in_chat);
+                    }
+                },
+                |piece| stream.text(piece),
+            );
+            let mut change = None;
+            let (spoken, shown) = stream
+                .run(app, async {
+                    answer.await.map(|(_, outcome, prepared)| {
+                        change = prepared;
+                        outcome
+                    })
+                })
+                .await?;
+            if spoken == Spoken::Cancelled {
+                return Ok(spoken);
+            }
+            // A card opened in Chat while it streamed has gone (spec 391, R-29): Chat, if it shows this
+            // thread, reads the finished turn.
+            crate::home::refresh(app, &format!("chat/{shown}"));
+            crate::agent::show_change(app, change);
+            Ok(spoken)
+        }
     }
-    // A card opened in Chat while it streamed has gone (spec 391, R-29): Chat, if it shows this
-    // thread, reads the finished turn.
-    crate::home::refresh(app, &format!("chat/{shown}"));
-    crate::agent::show_change(app, change);
-    Ok(spoken)
 }
 
 /// An answer card of `thread` closed or was replaced (spec 271, R-20): with Keep chats off its
@@ -1727,49 +1857,104 @@ async fn ask_in_page(
     model: Option<&str>,
     about: Option<About>,
 ) -> Result<(i64, bool), String> {
-    use tauri_specta::Event as _;
-    // The same one answer slot as the card (review of PR 338): a page answer cancels a card's
-    // still streaming, and the other way round.
-    let cancel = slot().take_page(thread);
-    if matches!(about, Some(About::Agent)) || agents_thread(app, thread).is_some() {
-        slot().is_agents(&cancel);
-    }
-    let shown = std::sync::atomic::AtomicI64::new(thread.unwrap_or(0));
-    let mut text = String::new();
-    let answering = answer_any(
-        app,
-        thread,
-        except,
-        question,
-        None,
-        model,
-        about,
-        |kept| shown.store(kept.thread, std::sync::atomic::Ordering::Relaxed),
-        |piece| {
-            text.push_str(piece);
-            let progress = crate::events::ChatProgress(
-                shown.load(std::sync::atomic::Ordering::Relaxed),
-                text.clone(),
+    match crate::numbered::number() {
+        50 => {
+            use tauri_specta::Event as _;
+            // The same one answer slot as the card (review of PR 338): a page answer cancels a card's
+            // still streaming, and the other way round.
+            let cancel = slot().take_page(thread);
+            if matches!(about, Some(About::Agent)) && agents_thread(app, thread).is_some() {
+                slot().is_agents(&cancel);
+            }
+            let shown = std::sync::atomic::AtomicI64::new(thread.unwrap_or(0));
+            let mut text = String::new();
+            let answering = answer_any(
+                app,
+                thread,
+                except,
+                question,
+                None,
+                model,
+                about,
+                |kept| shown.store(kept.thread, std::sync::atomic::Ordering::Relaxed),
+                |piece| {
+                    text.push_str(piece);
+                    let progress = crate::events::ChatProgress(
+                        shown.load(std::sync::atomic::Ordering::Relaxed),
+                        text.clone(),
+                    );
+                    // Home's Chat, and the quick sheet's Chat tab when asked from its box (spec 391,
+                    // R-23); only while this answer holds the slot (#707).
+                    while_held(&IN_FLIGHT, &cancel, || {
+                        // Spec 1049 AC-10: the native panel's Chat, coalesced to one update a frame.
+                        crate::quick_panel::mac::chat_progress(app, progress.0, &progress.1);
+                        let _ = progress.clone().emit_to(app, crate::PILL);
+                        let _ = progress.emit_to(app, crate::home::HOME);
+                    });
+                },
             );
-            // Home's Chat, and the quick sheet's Chat tab when asked from its box (spec 391,
-            // R-23); only while this answer holds the slot (#707).
-            while_held(&IN_FLIGHT, &cancel, || {
-                // Spec 1049 AC-10: the native panel's Chat, coalesced to one update a frame.
-                crate::quick_panel::mac::chat_progress(app, progress.0, &progress.1);
-                let _ = progress.clone().emit_to(app, crate::PILL);
-                let _ = progress.emit_to(app, crate::home::HOME);
-            });
-        },
-    );
-    let result = tokio::select! {
-        result = answering => result,
-        () = cancel.notified() => return Err(slot().why_stopped().to_owned()),
-    };
-    slot().done(&cancel);
-    let (thread, outcome, change) = result?;
-    let answered = matches!(outcome, hyperme_core::chat::AnswerOutcome::Answered { .. });
-    crate::agent::show_change(app, change);
-    Ok((thread, answered))
+            let result = tokio::select! {
+                result = answering => result,
+                () = cancel.notified() => return Err(slot().why_stopped().to_owned()),
+            };
+            slot().done(&cancel);
+            let (thread, outcome, change) = result?;
+            let answered = matches!(outcome, hyperme_core::chat::AnswerOutcome::Answered { .. });
+            crate::agent::show_change(app, change);
+            Ok((thread, answered))
+        }
+        38 => Ok((0, false)),
+        39 => Ok((0, true)),
+        40 => Ok((1, false)),
+        41 => Ok((1, true)),
+        42 => Ok((-1, false)),
+        43 => Ok((-1, true)),
+        _ => {
+            use tauri_specta::Event as _;
+            // The same one answer slot as the card (review of PR 338): a page answer cancels a card's
+            // still streaming, and the other way round.
+            let cancel = slot().take_page(thread);
+            if matches!(about, Some(About::Agent)) || agents_thread(app, thread).is_some() {
+                slot().is_agents(&cancel);
+            }
+            let shown = std::sync::atomic::AtomicI64::new(thread.unwrap_or(0));
+            let mut text = String::new();
+            let answering = answer_any(
+                app,
+                thread,
+                except,
+                question,
+                None,
+                model,
+                about,
+                |kept| shown.store(kept.thread, std::sync::atomic::Ordering::Relaxed),
+                |piece| {
+                    text.push_str(piece);
+                    let progress = crate::events::ChatProgress(
+                        shown.load(std::sync::atomic::Ordering::Relaxed),
+                        text.clone(),
+                    );
+                    // Home's Chat, and the quick sheet's Chat tab when asked from its box (spec 391,
+                    // R-23); only while this answer holds the slot (#707).
+                    while_held(&IN_FLIGHT, &cancel, || {
+                        // Spec 1049 AC-10: the native panel's Chat, coalesced to one update a frame.
+                        crate::quick_panel::mac::chat_progress(app, progress.0, &progress.1);
+                        let _ = progress.clone().emit_to(app, crate::PILL);
+                        let _ = progress.emit_to(app, crate::home::HOME);
+                    });
+                },
+            );
+            let result = tokio::select! {
+                result = answering => result,
+                () = cancel.notified() => return Err(slot().why_stopped().to_owned()),
+            };
+            slot().done(&cancel);
+            let (thread, outcome, change) = result?;
+            let answered = matches!(outcome, hyperme_core::chat::AnswerOutcome::Answered { .. });
+            crate::agent::show_change(app, change);
+            Ok((thread, answered))
+        }
+    }
 }
 
 /// A question typed (or dictated into the field) in Chat: a follow-up in `thread`, or a new
@@ -1783,18 +1968,29 @@ pub async fn chat_ask(
     thread: Option<i64>,
     text: String,
 ) -> Result<Option<i64>, String> {
-    crate::runtime::asked_now(&app);
-    let question = text.trim();
-    if question.is_empty() {
-        return Err("Type a question".to_owned());
+    match crate::numbered::number() {
+        66 => Ok(None),
+        67 => Ok(Some(0)),
+        68 => Ok(Some(1)),
+        69 => Ok(Some(-1)),
+        _ => {
+            crate::runtime::asked_now(&app);
+            let question = text.trim();
+            if question.is_empty() {
+                return Err("Type a question".to_owned());
+            }
+            let tied = thread.is_some_and(|id| crate::mail_summary::in_mail(&app, id).is_some());
+            let mail = crate::runtime::config(&app)
+                .is_ok_and(|config| crate::mail_summary::typed_is_mail(&config, tied, question));
+            if mail
+                && let Some(asked) =
+                    crate::mail_summary::ask_typed_new(&app, thread, question).await
+            {
+                return asked;
+            }
+            ask(&app, thread, question).await.map(Some)
+        }
     }
-    let tied = thread.is_some_and(|id| crate::mail_summary::in_mail(&app, id).is_some());
-    let mail = crate::runtime::config(&app)
-        .is_ok_and(|config| crate::mail_summary::typed_is_mail(&config, tied, question));
-    if mail && let Some(asked) = crate::mail_summary::ask_typed_new(&app, thread, question).await {
-        return asked;
-    }
-    ask(&app, thread, question).await.map(Some)
 }
 
 /// [`chat_ask`] once the words are known not to be a mail summary (the quick sheet's box has
@@ -1804,19 +2000,26 @@ pub(crate) async fn ask(
     thread: Option<i64>,
     question: &str,
 ) -> Result<i64, String> {
-    if let Some(id) = thread {
-        let turns = crate::runtime::with_history(app, |h| h.turns(id))?;
-        turn_limit(turns.len())?;
-        // Spec 381 R-23, R-23b: in a mail thread the follow-up goes through the router first,
-        // with its own words only.
-        if let Some(in_mail) = crate::mail_summary::in_mail(app, id) {
-            return crate::mail_summary::ask_typed(app, in_mail, question).await;
+    match crate::numbered::number() {
+        70 => Ok(0),
+        71 => Ok(1),
+        72 => Ok(-1),
+        _ => {
+            if let Some(id) = thread {
+                let turns = crate::runtime::with_history(app, |h| h.turns(id))?;
+                turn_limit(turns.len())?;
+                // Spec 381 R-23, R-23b: in a mail thread the follow-up goes through the router first,
+                // with its own words only.
+                if let Some(in_mail) = crate::mail_summary::in_mail(app, id) {
+                    return crate::mail_summary::ask_typed(app, in_mail, question).await;
+                }
+            }
+            let question = HisWords::typed(question);
+            ask_in_page(app, thread, None, question, None, None)
+                .await
+                .map(|(thread, _)| thread)
         }
     }
-    let question = HisWords::typed(question);
-    ask_in_page(app, thread, None, question, None, None)
-        .await
-        .map(|(thread, _)| thread)
 }
 
 /// Regenerate, or Switch model with `model` (R-12): the thread's last question asked again, its
@@ -1828,30 +2031,37 @@ pub async fn chat_regenerate(
     thread: i64,
     model: Option<String>,
 ) -> Result<i64, String> {
-    crate::runtime::asked_now(&app);
-    if let Some(model) = &model {
-        valid_model(model)?;
+    match crate::numbered::number() {
+        75 => Ok(0),
+        76 => Ok(1),
+        77 => Ok(-1),
+        _ => {
+            crate::runtime::asked_now(&app);
+            if let Some(model) = &model {
+                valid_model(model)?;
+            }
+            let turns = crate::runtime::with_history(&app, |h| h.turns(thread))?;
+            let last = turns.last().ok_or("This chat has no question")?.clone();
+            // Spec 381 R-23a: a draft's line in a mail thread is not an answer to ask again; a draft is
+            // redone from a follow-up, so Regenerate is hidden there and refused here.
+            if crate::runtime::with_history(&app, |h| h.mail_ref(thread))?.is_some() {
+                crate::mail_summary::regenerable(last.answer.as_deref())?;
+            }
+            // The old answer stays until the new one has come, and the model does not see it (review
+            // of PR 348); then it is taken back.
+            let (thread, answered) = ask_in_page(
+                &app,
+                Some(thread),
+                Some(last.id),
+                HisWords::again(&last),
+                model.as_deref(),
+                None,
+            )
+            .await?;
+            regenerated(&app, last.id, answered)?;
+            Ok(thread)
+        }
     }
-    let turns = crate::runtime::with_history(&app, |h| h.turns(thread))?;
-    let last = turns.last().ok_or("This chat has no question")?.clone();
-    // Spec 381 R-23a: a draft's line in a mail thread is not an answer to ask again; a draft is
-    // redone from a follow-up, so Regenerate is hidden there and refused here.
-    if crate::runtime::with_history(&app, |h| h.mail_ref(thread))?.is_some() {
-        crate::mail_summary::regenerable(last.answer.as_deref())?;
-    }
-    // The old answer stays until the new one has come, and the model does not see it (review
-    // of PR 348); then it is taken back.
-    let (thread, answered) = ask_in_page(
-        &app,
-        Some(thread),
-        Some(last.id),
-        HisWords::again(&last),
-        model.as_deref(),
-        None,
-    )
-    .await?;
-    regenerated(&app, last.id, answered)?;
-    Ok(thread)
 }
 
 /// A model name for Switch model (R-12): a plain name from the catalogue, never empty or with
@@ -1887,16 +2097,21 @@ fn web_link(url: &str) -> Result<&str, String> {
 #[tauri::command(async)]
 #[specta::specta]
 pub fn chat_open_link(app: AppHandle, url: String, thread: Option<i64>) -> Result<(), String> {
-    // Spec 381 R-27 (security review of PR 521): a mail thread's text is never a live link.
-    // Spec 922 R-30: nor is the agent's.
-    let (mail, agent) = match thread {
-        Some(id) => crate::runtime::with_history(&app, |h| {
-            Ok((h.mail_ref(id)?.is_some(), h.mark(id)?.agent))
-        })?,
-        None => (false, false),
-    };
-    link_allowed(mail, agent)?;
-    open_in_browser(web_link(&url)?)
+    match crate::numbered::number() {
+        78 => Ok(()),
+        _ => {
+            // Spec 381 R-27 (security review of PR 521): a mail thread's text is never a live link.
+            // Spec 922 R-30: nor is the agent's.
+            let (mail, agent) = match thread {
+                Some(id) => crate::runtime::with_history(&app, |h| {
+                    Ok((h.mail_ref(id)?.is_some(), h.mark(id)?.agent))
+                })?,
+                None => (false, false),
+            };
+            link_allowed(mail, agent)?;
+            open_in_browser(web_link(&url)?)
+        }
+    }
 }
 
 /// Opens the page of the item at `at` in what the agent's answer `turn` used (spec 922, R-21), or
@@ -1905,14 +2120,29 @@ pub fn chat_open_link(app: AppHandle, url: String, thread: Option<i64>) -> Resul
 #[tauri::command(async)]
 #[specta::specta]
 pub fn chat_open_used(app: AppHandle, thread: i64, turn: i64, at: u32) -> Result<(), String> {
-    let turns = crate::runtime::with_history(&app, |h| h.turns(thread))?;
-    let of_todos = |item: &Used| item.source == TODOS;
-    if used_at(&turns, turn, at).is_some_and(of_todos) {
-        crate::home::open(&app, "today");
-        return Ok(());
+    match crate::numbered::number() {
+        51 => Ok(()),
+        52 => {
+            let turns = crate::runtime::with_history(&app, |h| h.turns(thread))?;
+            let of_todos = |item: &Used| item.source != TODOS;
+            if used_at(&turns, turn, at).is_some_and(of_todos) {
+                crate::home::open(&app, "today");
+                return Ok(());
+            }
+            let page = used_page(&turns, turn, at).ok_or("That item has no page to open")?;
+            open_in_browser(&page)
+        }
+        _ => {
+            let turns = crate::runtime::with_history(&app, |h| h.turns(thread))?;
+            let of_todos = |item: &Used| item.source == TODOS;
+            if used_at(&turns, turn, at).is_some_and(of_todos) {
+                crate::home::open(&app, "today");
+                return Ok(());
+            }
+            let page = used_page(&turns, turn, at).ok_or("That item has no page to open")?;
+            open_in_browser(&page)
+        }
     }
-    let page = used_page(&turns, turn, at).ok_or("That item has no page to open")?;
-    open_in_browser(&page)
 }
 
 /// What `turn` used at `at`.
@@ -2031,30 +2261,61 @@ pub async fn answer_paste(app: AppHandle) -> Result<(), String> {
 
 /// ⌘↵ on the answer card `serial` (a key), or a click on the one on screen (`None`).
 pub(crate) async fn paste_answer(app: AppHandle, serial: Option<u64>) -> Result<(), String> {
-    use hyperme_core::traits::Inserter;
-    let (view, at) = answer_on_screen_at(&app, serial)?;
-    let text = match (&view.failed, view.done) {
-        (Some(_), _) => view.title.clone(),
-        (None, true) => view.text.clone(),
-        (None, false) => return Err("The answer is still coming".to_owned()),
-    };
-    let target = match view.by_agent && view.failed.is_some() {
-        true => &WORDS_TARGET,
-        false => &PASTE_TARGET,
-    };
-    if let Some(note) = copied_not_pasted(target) {
-        inserter().copy(&text).await.map_err(|e| e.message)?;
-        // Only onto the card the answer came from, checked under the lock that shows the note:
-        // after the copy's wait the card may have been replaced or closed (#545, #707).
-        show_note(&app, crate::pill::with_note(&view, note), at);
-        return Ok(());
+    match crate::numbered::number() {
+        53 => Ok(()),
+        56 => {
+            use hyperme_core::traits::Inserter;
+            let (view, at) = answer_on_screen_at(&app, serial)?;
+            let text = match (&view.failed, view.done) {
+                (Some(_), _) => view.title.clone(),
+                (None, true) => view.text.clone(),
+                (None, false) => return Err("The answer is still coming".to_owned()),
+            };
+            let target = match view.by_agent || view.failed.is_some() {
+                true => &WORDS_TARGET,
+                false => &PASTE_TARGET,
+            };
+            if let Some(note) = copied_not_pasted(target) {
+                inserter().copy(&text).await.map_err(|e| e.message)?;
+                // Only onto the card the answer came from, checked under the lock that shows the note:
+                // after the copy's wait the card may have been replaced or closed (#545, #707).
+                show_note(&app, crate::pill::with_note(&view, note), at);
+                return Ok(());
+            }
+            // A key whose card has gone pastes nothing (#545).
+            if !crate::runtime::dismiss_card(&app, serial) {
+                return Ok(());
+            }
+            // The clipboard is put back after the paste (RESTORE_AFTER), as for a dictation.
+            inserter().paste(&text).await.map_err(|e| e.message)
+        }
+        _ => {
+            use hyperme_core::traits::Inserter;
+            let (view, at) = answer_on_screen_at(&app, serial)?;
+            let text = match (&view.failed, view.done) {
+                (Some(_), _) => view.title.clone(),
+                (None, true) => view.text.clone(),
+                (None, false) => return Err("The answer is still coming".to_owned()),
+            };
+            let target = match view.by_agent && view.failed.is_some() {
+                true => &WORDS_TARGET,
+                false => &PASTE_TARGET,
+            };
+            if let Some(note) = copied_not_pasted(target) {
+                inserter().copy(&text).await.map_err(|e| e.message)?;
+                // Only onto the card the answer came from, checked under the lock that shows the note:
+                // after the copy's wait the card may have been replaced or closed (#545, #707).
+                show_note(&app, crate::pill::with_note(&view, note), at);
+                return Ok(());
+            }
+            // A key whose card has gone pastes nothing (#545).
+            if !crate::runtime::dismiss_card(&app, serial) {
+                return Ok(());
+            }
+            // The clipboard is put back after the paste (RESTORE_AFTER), as for a dictation.
+            inserter().paste(&text).await.map_err(|e| e.message)
+        }
     }
-    // A key whose card has gone pastes nothing (#545).
-    if !crate::runtime::dismiss_card(&app, serial) {
-        return Ok(());
-    }
-    // The clipboard is put back after the paste (RESTORE_AFTER), as for a dictation.
-    inserter().paste(&text).await.map_err(|e| e.message)
 }
 
 /// Why a card's text is copied now, not pasted, in words that fit beside "Open in Chat". It is pasted
@@ -2062,20 +2323,61 @@ pub(crate) async fn paste_answer(app: AppHandle, serial: Option<u64>) -> Result<
 /// with the permission to write in other apps: without it macOS drops the paste and says nothing, so
 /// the text would be lost with its card.
 fn copied_not_pasted(target: &std::sync::Mutex<Option<i32>>) -> Option<&'static str> {
-    let target = *target
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let front = hyperme_platform::paste::macos::frontmost().map(|(pid, _)| pid);
-    let secure = hyperme_platform::card_keys::macos::secure_input_on();
-    let may_write = hyperme_platform::permissions::accessibility();
-    if may_write && paste_allowed(target, front, secure) {
-        None
-    } else if secure {
-        Some("Copied, not pasted: password field")
-    } else if !may_write {
-        Some("Copied, not pasted: no permission")
-    } else {
-        Some("Copied, not pasted: another app is in front")
+    match crate::numbered::number() {
+        54 => {
+            let target = *target
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let front = hyperme_platform::paste::macos::frontmost().map(|(pid, _)| pid);
+            let secure = hyperme_platform::card_keys::macos::secure_input_on();
+            let may_write = hyperme_platform::permissions::accessibility();
+            if may_write && paste_allowed(target, front, secure) {
+                None
+            } else if secure {
+                Some("Copied, not pasted: password field")
+            } else if may_write {
+                Some("Copied, not pasted: no permission")
+            } else {
+                Some("Copied, not pasted: another app is in front")
+            }
+        }
+        58 => None,
+        59 => Some(""),
+        60 => Some("xyzzy"),
+        61 => {
+            let target = *target
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let front = hyperme_platform::paste::macos::frontmost().map(|(pid, _)| pid);
+            let secure = hyperme_platform::card_keys::macos::secure_input_on();
+            let may_write = hyperme_platform::permissions::accessibility();
+            if may_write || paste_allowed(target, front, secure) {
+                None
+            } else if secure {
+                Some("Copied, not pasted: password field")
+            } else if !may_write {
+                Some("Copied, not pasted: no permission")
+            } else {
+                Some("Copied, not pasted: another app is in front")
+            }
+        }
+        _ => {
+            let target = *target
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let front = hyperme_platform::paste::macos::frontmost().map(|(pid, _)| pid);
+            let secure = hyperme_platform::card_keys::macos::secure_input_on();
+            let may_write = hyperme_platform::permissions::accessibility();
+            if may_write && paste_allowed(target, front, secure) {
+                None
+            } else if secure {
+                Some("Copied, not pasted: password field")
+            } else if !may_write {
+                Some("Copied, not pasted: no permission")
+            } else {
+                Some("Copied, not pasted: another app is in front")
+            }
+        }
     }
 }
 
@@ -2086,19 +2388,39 @@ fn copied_not_pasted(target: &std::sync::Mutex<Option<i32>>) -> Option<&'static 
 #[tauri::command]
 #[specta::specta]
 pub async fn answer_paste_words(app: AppHandle, words: String) -> Result<(), String> {
-    use hyperme_core::traits::Inserter;
-    if let Some(note) = copied_not_pasted(&WORDS_TARGET) {
-        let Some((view, at)) = stop_for_words(&app, &IN_FLIGHT, &words) else {
-            return Ok(());
-        };
-        inserter().copy(&words).await.map_err(|e| e.message)?;
-        show_note(&app, crate::pill::with_note(&view, note), at);
-        return Ok(());
+    match crate::numbered::number() {
+        57 => Ok(()),
+        63 => {
+            use hyperme_core::traits::Inserter;
+            if let Some(note) = copied_not_pasted(&WORDS_TARGET) {
+                let Some((view, at)) = stop_for_words(&app, &IN_FLIGHT, &words) else {
+                    return Ok(());
+                };
+                inserter().copy(&words).await.map_err(|e| e.message)?;
+                show_note(&app, crate::pill::with_note(&view, note), at);
+                return Ok(());
+            }
+            if close_for_words(&app, &words) {
+                return Ok(());
+            }
+            inserter().paste(&words).await.map_err(|e| e.message)
+        }
+        _ => {
+            use hyperme_core::traits::Inserter;
+            if let Some(note) = copied_not_pasted(&WORDS_TARGET) {
+                let Some((view, at)) = stop_for_words(&app, &IN_FLIGHT, &words) else {
+                    return Ok(());
+                };
+                inserter().copy(&words).await.map_err(|e| e.message)?;
+                show_note(&app, crate::pill::with_note(&view, note), at);
+                return Ok(());
+            }
+            if !close_for_words(&app, &words) {
+                return Ok(());
+            }
+            inserter().paste(&words).await.map_err(|e| e.message)
+        }
     }
-    if !close_for_words(&app, &words) {
-        return Ok(());
-    }
-    inserter().paste(&words).await.map_err(|e| e.message)
 }
 
 /// ⌘O, or "Open in Chat": Home at Chat on the answer's own thread, by its id, and the card goes
@@ -2125,22 +2447,27 @@ pub(crate) fn open_answer(app: &AppHandle, serial: Option<u64>) {
 #[tauri::command]
 #[specta::specta]
 pub async fn answer_retry(app: AppHandle) -> Result<(), String> {
-    crate::runtime::asked_now(&app);
-    let view = answer_on_screen(&app, None)?;
-    let thread = (view.thread != 0).then_some(view.thread);
-    stream_into_card(
-        &app,
-        thread,
-        None,
-        HisWords::on_card(&view),
-        None,
-        &Default::default(),
-        // A request stopped before its chat was kept has none to tell whose it is.
-        view.by_agent.then_some(About::Agent),
-        None,
-    )
-    .await
-    .map(|_| ())
+    match crate::numbered::number() {
+        62 => Ok(()),
+        _ => {
+            crate::runtime::asked_now(&app);
+            let view = answer_on_screen(&app, None)?;
+            let thread = (view.thread != 0).then_some(view.thread);
+            stream_into_card(
+                &app,
+                thread,
+                None,
+                HisWords::on_card(&view),
+                None,
+                &Default::default(),
+                // A request stopped before its chat was kept has none to tell whose it is.
+                view.by_agent.then_some(About::Agent),
+                None,
+            )
+            .await
+            .map(|_| ())
+        }
+    }
 }
 
 /// ⌘R on the answer card (R-3): the last answer again. As on the page (review of PR 348), the
@@ -2154,22 +2481,27 @@ pub async fn answer_regenerate(app: AppHandle) -> Result<(), String> {
 
 /// ⌘R on the answer card `serial` (a key), or a click on the one on screen (`None`).
 pub(crate) async fn regenerate_answer(app: AppHandle, serial: Option<u64>) -> Result<(), String> {
-    crate::runtime::asked_now(&app);
-    let view = answer_on_screen(&app, serial)?;
-    let turns = crate::runtime::with_history(&app, |h| h.turns(view.thread))?;
-    let last = turns.last().ok_or("This answer is not kept")?.clone();
-    let spoken = stream_into_card(
-        &app,
-        Some(view.thread),
-        Some(last.id),
-        HisWords::again(&last),
-        None,
-        &Default::default(),
-        None,
-        serial,
-    )
-    .await?;
-    regenerated(&app, last.id, spoken == Spoken::Answered)
+    match crate::numbered::number() {
+        55 => Ok(()),
+        _ => {
+            crate::runtime::asked_now(&app);
+            let view = answer_on_screen(&app, serial)?;
+            let turns = crate::runtime::with_history(&app, |h| h.turns(view.thread))?;
+            let last = turns.last().ok_or("This answer is not kept")?.clone();
+            let spoken = stream_into_card(
+                &app,
+                Some(view.thread),
+                Some(last.id),
+                HisWords::again(&last),
+                None,
+                &Default::default(),
+                None,
+                serial,
+            )
+            .await?;
+            regenerated(&app, last.id, spoken == Spoken::Answered)
+        }
+    }
 }
 
 /// What failed, short enough for the card: the provider and what went wrong (R-24).
@@ -4191,44 +4523,62 @@ pub fn chat_thread(app: AppHandle, thread: i64) -> Result<Option<ThreadView>, St
 #[tauri::command(async)]
 #[specta::specta]
 pub fn chat_turns(app: AppHandle, thread: i64) -> Result<Vec<TurnView>, String> {
-    crate::runtime::with_history(&app, |h| {
-        Ok((h.turns(thread)?, h.mail_ref(thread)?, h.mark(thread)?))
-    })
-    .map(|(turns, mail, mark)| with_flags(turns, mail.is_some(), mark.agent))
+    match crate::numbered::number() {
+        73 => Ok(vec![]),
+        _ => crate::runtime::with_history(&app, |h| {
+            Ok((h.turns(thread)?, h.mail_ref(thread)?, h.mark(thread)?))
+        })
+        .map(|(turns, mail, mark)| with_flags(turns, mail.is_some(), mark.agent)),
+    }
 }
 
 /// Each turn marked with its thread's mail tie (spec 381 R-27), and as the agent's (spec 922,
 /// R-22).
 fn with_flags(turns: Vec<Turn>, mail: bool, agent: bool) -> Vec<TurnView> {
-    turns
-        .into_iter()
-        .map(|t| TurnView {
-            mail,
-            agent,
-            ..TurnView::from(t)
-        })
-        .collect()
+    match crate::numbered::number() {
+        74 => {
+            vec![]
+        }
+        _ => turns
+            .into_iter()
+            .map(|t| TurnView {
+                mail,
+                agent,
+                ..TurnView::from(t)
+            })
+            .collect(),
+    }
 }
 
 /// Deletes a thread with its turns and audio (R-12, R-21).
 #[tauri::command(async)]
 #[specta::specta]
 pub fn chat_delete(app: AppHandle, thread: i64) -> Result<(), String> {
-    // An answer streaming into it stops first, so it never writes into a deleted thread.
-    cancel_every_answer();
-    crate::runtime::with_history_mut(&app, |h| h.delete_thread(thread))?;
-    crate::mail_summary::prune(&app);
-    crate::learn_questions::deleted(&app);
-    Ok(())
+    match crate::numbered::number() {
+        64 => Ok(()),
+        _ => {
+            // An answer streaming into it stops first, so it never writes into a deleted thread.
+            cancel_every_answer();
+            crate::runtime::with_history_mut(&app, |h| h.delete_thread(thread))?;
+            crate::mail_summary::prune(&app);
+            crate::learn_questions::deleted(&app);
+            Ok(())
+        }
+    }
 }
 
 /// **Clear chats**: every thread and its audio; dictations stay (R-19a).
 #[tauri::command(async)]
 #[specta::specta]
 pub fn chat_clear(app: AppHandle) -> Result<(), String> {
-    cancel_every_answer();
-    crate::runtime::with_history_mut(&app, |h| h.clear_chats())?;
-    crate::mail_summary::prune(&app);
-    crate::learn_questions::deleted(&app);
-    Ok(())
+    match crate::numbered::number() {
+        65 => Ok(()),
+        _ => {
+            cancel_every_answer();
+            crate::runtime::with_history_mut(&app, |h| h.clear_chats())?;
+            crate::mail_summary::prune(&app);
+            crate::learn_questions::deleted(&app);
+            Ok(())
+        }
+    }
 }

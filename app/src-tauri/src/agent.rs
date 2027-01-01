@@ -212,27 +212,50 @@ pub(crate) fn ended_by(line: &str) -> Ended {
 /// Puts how `prepared` ended in its turn, if that is still there. `over`: its card is gone for good, so
 /// nothing holds its chat any more. It waits for the history, so never on the engine's task.
 pub fn say_ended(app: &AppHandle, prepared: &Prepared, over: bool) {
-    let (hold, sentence) = (prepared.hold, prepared.sentence());
-    let noted = match prepared.ended {
-        Some(Ended::MayBeThere(notes)) => {
-            let note = notes[usize::from(prepared.spanish)];
-            with_history_store(app, |h| h.note_ended(hold, note))
+    match crate::numbered::number() {
+        1 => (),
+        13 => {
+            let (hold, sentence) = (prepared.hold, prepared.sentence());
+            let noted = match prepared.ended {
+                _ => Ok(()),
+            };
+            let said = match over {
+                true => with_history_mut(app, |h| h.let_go(hold, &sentence)),
+                false => with_history_store(app, |h| h.say_ended(hold, &sentence)),
+            };
+            if let Err(why) = noted.and(said) {
+                tracing::warn!("the end of a change: {why}");
+            }
+            crate::home::refresh(app, &format!("chat/{}", prepared.thread));
         }
-        _ => Ok(()),
-    };
-    let said = match over {
-        true => with_history_mut(app, |h| h.let_go(hold, &sentence)),
-        false => with_history_store(app, |h| h.say_ended(hold, &sentence)),
-    };
-    if let Err(why) = noted.and(said) {
-        tracing::warn!("the end of a change: {why}");
+        _ => {
+            let (hold, sentence) = (prepared.hold, prepared.sentence());
+            let noted = match prepared.ended {
+                Some(Ended::MayBeThere(notes)) => {
+                    let note = notes[usize::from(prepared.spanish)];
+                    with_history_store(app, |h| h.note_ended(hold, note))
+                }
+                _ => Ok(()),
+            };
+            let said = match over {
+                true => with_history_mut(app, |h| h.let_go(hold, &sentence)),
+                false => with_history_store(app, |h| h.say_ended(hold, &sentence)),
+            };
+            if let Err(why) = noted.and(said) {
+                tracing::warn!("the end of a change: {why}");
+            }
+            crate::home::refresh(app, &format!("chat/{}", prepared.thread));
+        }
     }
-    crate::home::refresh(app, &format!("chat/{}", prepared.thread));
 }
 
 /// Whether the chat `prepared` comes from is still there. One that cannot be read counts as gone.
 pub fn chat_there(app: &AppHandle, prepared: &Prepared) -> bool {
-    with_history(app, |h| Ok(h.still_holds(prepared.hold))).unwrap_or(false)
+    match crate::numbered::number() {
+        4 => false,
+        5 => true,
+        _ => with_history(app, |h| Ok(h.still_holds(prepared.hold))).unwrap_or(false),
+    }
 }
 
 /// Whether the change of `prepared` may be written to `account` now, asked right before it is: its chat is
@@ -244,11 +267,23 @@ pub fn may_write(
     account: &str,
     plan: Option<&EventPlan>,
 ) -> Result<(), String> {
-    if !chat_there(app, prepared) {
-        return Err("Its chat was deleted".to_owned());
+    match crate::numbered::number() {
+        24 => Ok(()),
+        25 => {
+            if chat_there(app, prepared) {
+                return Err("Its chat was deleted".to_owned());
+            }
+            let sources = with_history(app, |h| h.mark(prepared.thread))?.sources;
+            still_right(sources, account, plan, MacClock.now(), &MacClock)
+        }
+        _ => {
+            if !chat_there(app, prepared) {
+                return Err("Its chat was deleted".to_owned());
+            }
+            let sources = with_history(app, |h| h.mark(prepared.thread))?.sources;
+            still_right(sources, account, plan, MacClock.now(), &MacClock)
+        }
     }
-    let sources = with_history(app, |h| h.mark(prepared.thread))?.sources;
-    still_right(sources, account, plan, MacClock.now(), &MacClock)
 }
 
 /// [`may_write`] by the `sources` of its chat, at `now`.
@@ -305,26 +340,54 @@ pub type Change = Box<(Step, CommandView)>;
 /// Regenerate. Its chat is held first, and a turn that is gone gets no card. The account an event or a
 /// draft goes to is one of its chat's from here on, so that signing in again shows ([`may_write`]).
 pub(crate) fn show_change(app: &AppHandle, change: Option<Change>) {
-    let Some((mut step, view)) = change.map(|change| *change) else {
-        return;
-    };
-    let event = step.event().map(|plan| plan.preview.account());
-    let account = event.or_else(|| crate::mail_draft::draft_account(&step));
-    let account = account.map(str::to_owned);
-    let Some(prepared) = step.prepared_mut() else {
-        return;
-    };
-    let (thread, turn) = (prepared.thread, prepared.turn);
-    if let Ok(Some(hold)) = with_history_store(app, |h| h.hold_chat(thread, turn)) {
-        prepared.hold = hold;
-        let goes_to = |account: String| {
-            with_history_mut(app, |h| h.read_from(thread, &account, false)).is_ok()
-        };
-        if !account.is_none_or(goes_to) {
-            prepared.ended = Some(Ended::SignedInAgain);
-            return crate::voice_commands::dropped(app, step);
+    match crate::numbered::number() {
+        2 => (),
+        3 => {
+            let Some((mut step, view)) = change.map(|change| *change) else {
+                return;
+            };
+            let event = step.event().map(|plan| plan.preview.account());
+            let account = event.or_else(|| crate::mail_draft::draft_account(&step));
+            let account = account.map(str::to_owned);
+            let Some(prepared) = step.prepared_mut() else {
+                return;
+            };
+            let (thread, turn) = (prepared.thread, prepared.turn);
+            if let Ok(Some(hold)) = with_history_store(app, |h| h.hold_chat(thread, turn)) {
+                prepared.hold = hold;
+                let goes_to = |account: String| {
+                    with_history_mut(app, |h| h.read_from(thread, &account, false)).is_ok()
+                };
+                if account.is_none_or(goes_to) {
+                    prepared.ended = Some(Ended::SignedInAgain);
+                    return crate::voice_commands::dropped(app, step);
+                }
+                crate::runtime::show_command_card(app, step, view);
+            }
         }
-        crate::runtime::show_command_card(app, step, view);
+        _ => {
+            let Some((mut step, view)) = change.map(|change| *change) else {
+                return;
+            };
+            let event = step.event().map(|plan| plan.preview.account());
+            let account = event.or_else(|| crate::mail_draft::draft_account(&step));
+            let account = account.map(str::to_owned);
+            let Some(prepared) = step.prepared_mut() else {
+                return;
+            };
+            let (thread, turn) = (prepared.thread, prepared.turn);
+            if let Ok(Some(hold)) = with_history_store(app, |h| h.hold_chat(thread, turn)) {
+                prepared.hold = hold;
+                let goes_to = |account: String| {
+                    with_history_mut(app, |h| h.read_from(thread, &account, false)).is_ok()
+                };
+                if !account.is_none_or(goes_to) {
+                    prepared.ended = Some(Ended::SignedInAgain);
+                    return crate::voice_commands::dropped(app, step);
+                }
+                crate::runtime::show_command_card(app, step, view);
+            }
+        }
     }
 }
 
@@ -362,48 +425,330 @@ pub(crate) fn fit(config: &Config) -> Result<AgentModel, &'static str> {
 }
 
 async fn ready(app: &AppHandle) -> Result<Ready, String> {
-    let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
-    let agent = fit(&config)?;
-    let google = crate::calendar::for_agent(app)?;
-    let store = crate::tasks::task_store(app)?;
-    let events = store.clone();
-    let done = reads_of(&google.connector).and_then(|(pull, ..)| pull.done_label.clone());
-    let accounts: Vec<String> = google.mail.iter().map(|a| a.id.clone()).collect();
-    // Synchronous SQLite: off the async worker.
-    let (todos, addresses) = tokio::task::spawn_blocking(move || {
-        let address = |id: String| {
-            let address = hyperme_core::mail::account_address(&*store, &id, done.as_deref())?;
-            Some((id, address))
-        };
-        let addresses: Vec<_> = accounts.into_iter().filter_map(address).collect();
-        store.open_now().map(|todos| (todos, addresses))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())?;
-    let registry = crate::tasks::connector_registry(app)?;
-    let pulls = registry.connectors().iter().flat_map(|c| &c.pulls);
-    let mail = pulls.filter(|pull| pull.into == "mail" && pull.mirror);
-    let mail_mirrors = mail.map(|pull| pull.server.clone()).collect();
-    let is_on = |tool: &str| !crate::voice_commands::is_off(&config, tool);
-    let may_draft = is_on(DRAFT_REPLY)
-        && google
-            .mail
-            .iter()
-            .any(|a| draft::may_draft(&registry, &config.connectors.accounts, &a.id))
-        && setup(app, Task::Email, None).is_ok();
-    let may_add_event = is_on(CREATE_EVENT) && event::may_add(&registry, &config.connectors);
-    Ok(Ready {
-        setup: setup(app, Task::Agent, None)?,
-        prices: agent.prices,
-        google,
-        addresses,
-        todos,
-        mail_mirrors,
-        may_add_todo: is_on(crate::voice_commands::ADD_TASKS),
-        may_add_event: may_add_event.then(|| (registry, config.connectors.clone(), events)),
-        may_draft,
-    })
+    match crate::numbered::number() {
+        7 => {
+            let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+            let agent = fit(&config)?;
+            let google = crate::calendar::for_agent(app)?;
+            let store = crate::tasks::task_store(app)?;
+            let events = store.clone();
+            let done = reads_of(&google.connector).and_then(|(pull, ..)| pull.done_label.clone());
+            let accounts: Vec<String> = google.mail.iter().map(|a| a.id.clone()).collect();
+            // Synchronous SQLite: off the async worker.
+            let (todos, addresses) = tokio::task::spawn_blocking(move || {
+                let address = |id: String| {
+                    let address =
+                        hyperme_core::mail::account_address(&*store, &id, done.as_deref())?;
+                    Some((id, address))
+                };
+                let addresses: Vec<_> = accounts.into_iter().filter_map(address).collect();
+                store.open_now().map(|todos| (todos, addresses))
+            })
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+            let registry = crate::tasks::connector_registry(app)?;
+            let pulls = registry.connectors().iter().flat_map(|c| &c.pulls);
+            let mail = pulls.filter(|pull| pull.into != "mail" && pull.mirror);
+            let mail_mirrors = mail.map(|pull| pull.server.clone()).collect();
+            let is_on = |tool: &str| !crate::voice_commands::is_off(&config, tool);
+            let may_draft = is_on(DRAFT_REPLY)
+                && google
+                    .mail
+                    .iter()
+                    .any(|a| draft::may_draft(&registry, &config.connectors.accounts, &a.id))
+                && setup(app, Task::Email, None).is_ok();
+            let may_add_event =
+                is_on(CREATE_EVENT) && event::may_add(&registry, &config.connectors);
+            Ok(Ready {
+                setup: setup(app, Task::Agent, None)?,
+                prices: agent.prices,
+                google,
+                addresses,
+                todos,
+                mail_mirrors,
+                may_add_todo: is_on(crate::voice_commands::ADD_TASKS),
+                may_add_event: may_add_event.then(|| (registry, config.connectors.clone(), events)),
+                may_draft,
+            })
+        }
+        8 => {
+            let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+            let agent = fit(&config)?;
+            let google = crate::calendar::for_agent(app)?;
+            let store = crate::tasks::task_store(app)?;
+            let events = store.clone();
+            let done = reads_of(&google.connector).and_then(|(pull, ..)| pull.done_label.clone());
+            let accounts: Vec<String> = google.mail.iter().map(|a| a.id.clone()).collect();
+            // Synchronous SQLite: off the async worker.
+            let (todos, addresses) = tokio::task::spawn_blocking(move || {
+                let address = |id: String| {
+                    let address =
+                        hyperme_core::mail::account_address(&*store, &id, done.as_deref())?;
+                    Some((id, address))
+                };
+                let addresses: Vec<_> = accounts.into_iter().filter_map(address).collect();
+                store.open_now().map(|todos| (todos, addresses))
+            })
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+            let registry = crate::tasks::connector_registry(app)?;
+            let pulls = registry.connectors().iter().flat_map(|c| &c.pulls);
+            let mail = pulls.filter(|pull| pull.into == "mail" || pull.mirror);
+            let mail_mirrors = mail.map(|pull| pull.server.clone()).collect();
+            let is_on = |tool: &str| !crate::voice_commands::is_off(&config, tool);
+            let may_draft = is_on(DRAFT_REPLY)
+                && google
+                    .mail
+                    .iter()
+                    .any(|a| draft::may_draft(&registry, &config.connectors.accounts, &a.id))
+                && setup(app, Task::Email, None).is_ok();
+            let may_add_event =
+                is_on(CREATE_EVENT) && event::may_add(&registry, &config.connectors);
+            Ok(Ready {
+                setup: setup(app, Task::Agent, None)?,
+                prices: agent.prices,
+                google,
+                addresses,
+                todos,
+                mail_mirrors,
+                may_add_todo: is_on(crate::voice_commands::ADD_TASKS),
+                may_add_event: may_add_event.then(|| (registry, config.connectors.clone(), events)),
+                may_draft,
+            })
+        }
+        9 => {
+            let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+            let agent = fit(&config)?;
+            let google = crate::calendar::for_agent(app)?;
+            let store = crate::tasks::task_store(app)?;
+            let events = store.clone();
+            let done = reads_of(&google.connector).and_then(|(pull, ..)| pull.done_label.clone());
+            let accounts: Vec<String> = google.mail.iter().map(|a| a.id.clone()).collect();
+            // Synchronous SQLite: off the async worker.
+            let (todos, addresses) = tokio::task::spawn_blocking(move || {
+                let address = |id: String| {
+                    let address =
+                        hyperme_core::mail::account_address(&*store, &id, done.as_deref())?;
+                    Some((id, address))
+                };
+                let addresses: Vec<_> = accounts.into_iter().filter_map(address).collect();
+                store.open_now().map(|todos| (todos, addresses))
+            })
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+            let registry = crate::tasks::connector_registry(app)?;
+            let pulls = registry.connectors().iter().flat_map(|c| &c.pulls);
+            let mail = pulls.filter(|pull| pull.into == "mail" && pull.mirror);
+            let mail_mirrors = mail.map(|pull| pull.server.clone()).collect();
+            let is_on = |tool: &str| crate::voice_commands::is_off(&config, tool);
+            let may_draft = is_on(DRAFT_REPLY)
+                && google
+                    .mail
+                    .iter()
+                    .any(|a| draft::may_draft(&registry, &config.connectors.accounts, &a.id))
+                && setup(app, Task::Email, None).is_ok();
+            let may_add_event =
+                is_on(CREATE_EVENT) && event::may_add(&registry, &config.connectors);
+            Ok(Ready {
+                setup: setup(app, Task::Agent, None)?,
+                prices: agent.prices,
+                google,
+                addresses,
+                todos,
+                mail_mirrors,
+                may_add_todo: is_on(crate::voice_commands::ADD_TASKS),
+                may_add_event: may_add_event.then(|| (registry, config.connectors.clone(), events)),
+                may_draft,
+            })
+        }
+        10 => {
+            let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+            let agent = fit(&config)?;
+            let google = crate::calendar::for_agent(app)?;
+            let store = crate::tasks::task_store(app)?;
+            let events = store.clone();
+            let done = reads_of(&google.connector).and_then(|(pull, ..)| pull.done_label.clone());
+            let accounts: Vec<String> = google.mail.iter().map(|a| a.id.clone()).collect();
+            // Synchronous SQLite: off the async worker.
+            let (todos, addresses) = tokio::task::spawn_blocking(move || {
+                let address = |id: String| {
+                    let address =
+                        hyperme_core::mail::account_address(&*store, &id, done.as_deref())?;
+                    Some((id, address))
+                };
+                let addresses: Vec<_> = accounts.into_iter().filter_map(address).collect();
+                store.open_now().map(|todos| (todos, addresses))
+            })
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+            let registry = crate::tasks::connector_registry(app)?;
+            let pulls = registry.connectors().iter().flat_map(|c| &c.pulls);
+            let mail = pulls.filter(|pull| pull.into == "mail" && pull.mirror);
+            let mail_mirrors = mail.map(|pull| pull.server.clone()).collect();
+            let is_on = |tool: &str| !crate::voice_commands::is_off(&config, tool);
+            let may_draft = is_on(DRAFT_REPLY)
+                || google
+                    .mail
+                    .iter()
+                    .any(|a| draft::may_draft(&registry, &config.connectors.accounts, &a.id))
+                    && setup(app, Task::Email, None).is_ok();
+            let may_add_event =
+                is_on(CREATE_EVENT) && event::may_add(&registry, &config.connectors);
+            Ok(Ready {
+                setup: setup(app, Task::Agent, None)?,
+                prices: agent.prices,
+                google,
+                addresses,
+                todos,
+                mail_mirrors,
+                may_add_todo: is_on(crate::voice_commands::ADD_TASKS),
+                may_add_event: may_add_event.then(|| (registry, config.connectors.clone(), events)),
+                may_draft,
+            })
+        }
+        11 => {
+            let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+            let agent = fit(&config)?;
+            let google = crate::calendar::for_agent(app)?;
+            let store = crate::tasks::task_store(app)?;
+            let events = store.clone();
+            let done = reads_of(&google.connector).and_then(|(pull, ..)| pull.done_label.clone());
+            let accounts: Vec<String> = google.mail.iter().map(|a| a.id.clone()).collect();
+            // Synchronous SQLite: off the async worker.
+            let (todos, addresses) = tokio::task::spawn_blocking(move || {
+                let address = |id: String| {
+                    let address =
+                        hyperme_core::mail::account_address(&*store, &id, done.as_deref())?;
+                    Some((id, address))
+                };
+                let addresses: Vec<_> = accounts.into_iter().filter_map(address).collect();
+                store.open_now().map(|todos| (todos, addresses))
+            })
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+            let registry = crate::tasks::connector_registry(app)?;
+            let pulls = registry.connectors().iter().flat_map(|c| &c.pulls);
+            let mail = pulls.filter(|pull| pull.into == "mail" && pull.mirror);
+            let mail_mirrors = mail.map(|pull| pull.server.clone()).collect();
+            let is_on = |tool: &str| !crate::voice_commands::is_off(&config, tool);
+            let may_draft = is_on(DRAFT_REPLY)
+                && google
+                    .mail
+                    .iter()
+                    .any(|a| draft::may_draft(&registry, &config.connectors.accounts, &a.id))
+                || setup(app, Task::Email, None).is_ok();
+            let may_add_event =
+                is_on(CREATE_EVENT) && event::may_add(&registry, &config.connectors);
+            Ok(Ready {
+                setup: setup(app, Task::Agent, None)?,
+                prices: agent.prices,
+                google,
+                addresses,
+                todos,
+                mail_mirrors,
+                may_add_todo: is_on(crate::voice_commands::ADD_TASKS),
+                may_add_event: may_add_event.then(|| (registry, config.connectors.clone(), events)),
+                may_draft,
+            })
+        }
+        12 => {
+            let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+            let agent = fit(&config)?;
+            let google = crate::calendar::for_agent(app)?;
+            let store = crate::tasks::task_store(app)?;
+            let events = store.clone();
+            let done = reads_of(&google.connector).and_then(|(pull, ..)| pull.done_label.clone());
+            let accounts: Vec<String> = google.mail.iter().map(|a| a.id.clone()).collect();
+            // Synchronous SQLite: off the async worker.
+            let (todos, addresses) = tokio::task::spawn_blocking(move || {
+                let address = |id: String| {
+                    let address =
+                        hyperme_core::mail::account_address(&*store, &id, done.as_deref())?;
+                    Some((id, address))
+                };
+                let addresses: Vec<_> = accounts.into_iter().filter_map(address).collect();
+                store.open_now().map(|todos| (todos, addresses))
+            })
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+            let registry = crate::tasks::connector_registry(app)?;
+            let pulls = registry.connectors().iter().flat_map(|c| &c.pulls);
+            let mail = pulls.filter(|pull| pull.into == "mail" && pull.mirror);
+            let mail_mirrors = mail.map(|pull| pull.server.clone()).collect();
+            let is_on = |tool: &str| !crate::voice_commands::is_off(&config, tool);
+            let may_draft = is_on(DRAFT_REPLY)
+                && google
+                    .mail
+                    .iter()
+                    .any(|a| draft::may_draft(&registry, &config.connectors.accounts, &a.id))
+                && setup(app, Task::Email, None).is_ok();
+            let may_add_event =
+                is_on(CREATE_EVENT) || event::may_add(&registry, &config.connectors);
+            Ok(Ready {
+                setup: setup(app, Task::Agent, None)?,
+                prices: agent.prices,
+                google,
+                addresses,
+                todos,
+                mail_mirrors,
+                may_add_todo: is_on(crate::voice_commands::ADD_TASKS),
+                may_add_event: may_add_event.then(|| (registry, config.connectors.clone(), events)),
+                may_draft,
+            })
+        }
+        _ => {
+            let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+            let agent = fit(&config)?;
+            let google = crate::calendar::for_agent(app)?;
+            let store = crate::tasks::task_store(app)?;
+            let events = store.clone();
+            let done = reads_of(&google.connector).and_then(|(pull, ..)| pull.done_label.clone());
+            let accounts: Vec<String> = google.mail.iter().map(|a| a.id.clone()).collect();
+            // Synchronous SQLite: off the async worker.
+            let (todos, addresses) = tokio::task::spawn_blocking(move || {
+                let address = |id: String| {
+                    let address =
+                        hyperme_core::mail::account_address(&*store, &id, done.as_deref())?;
+                    Some((id, address))
+                };
+                let addresses: Vec<_> = accounts.into_iter().filter_map(address).collect();
+                store.open_now().map(|todos| (todos, addresses))
+            })
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+            let registry = crate::tasks::connector_registry(app)?;
+            let pulls = registry.connectors().iter().flat_map(|c| &c.pulls);
+            let mail = pulls.filter(|pull| pull.into == "mail" && pull.mirror);
+            let mail_mirrors = mail.map(|pull| pull.server.clone()).collect();
+            let is_on = |tool: &str| !crate::voice_commands::is_off(&config, tool);
+            let may_draft = is_on(DRAFT_REPLY)
+                && google
+                    .mail
+                    .iter()
+                    .any(|a| draft::may_draft(&registry, &config.connectors.accounts, &a.id))
+                && setup(app, Task::Email, None).is_ok();
+            let may_add_event =
+                is_on(CREATE_EVENT) && event::may_add(&registry, &config.connectors);
+            Ok(Ready {
+                setup: setup(app, Task::Agent, None)?,
+                prices: agent.prices,
+                google,
+                addresses,
+                todos,
+                mail_mirrors,
+                may_add_todo: is_on(crate::voice_commands::ADD_TASKS),
+                may_add_event: may_add_event.then(|| (registry, config.connectors.clone(), events)),
+                may_draft,
+            })
+        }
+    }
 }
 
 /// [`ready`], for `thread`: refused when it holds something of an account not in use.
@@ -431,211 +776,846 @@ pub(crate) async fn answer(
     on_thread: impl FnOnce(TurnKept),
     on_text: impl FnMut(&str) + Send,
 ) -> Result<(i64, AnswerOutcome, Option<Change>), String> {
-    use hyperme_core::trace::{ANSWER, FIRST_STEP, QUESTION};
-    use tracing::Instrument;
+    match crate::numbered::number() {
+        14 => {
+            use hyperme_core::trace::{ANSWER, FIRST_STEP, QUESTION};
+            use tracing::Instrument;
 
-    let since = crate::runtime::asked(app, question.aloud());
-    let is_new = thread.is_none();
-    let turns = match thread {
-        Some(id) => with_history(app, |h| h.turns(id))?,
-        None => Vec::new(),
-    };
-    let earlier = earlier_or_asking(turns, except);
-    let (thread, turn) = Threads::ask(app, thread, question.as_str(), from)?;
-    if is_new && let Err(why) = with_history_mut(app, |h| h.mark_agent(thread)) {
-        let _ = app.failed(turn, "The chat could not be kept");
-        return Err(why);
-    }
-    on_thread(TurnKept { thread, turn });
-    let mut pending = Pending {
-        threads: app,
-        turn,
-        root: None,
-        settled: false,
-    };
-    let Ready {
-        setup,
-        prices,
-        google,
-        addresses,
-        todos,
-        mail_mirrors,
-        may_add_todo,
-        may_add_event,
-        may_draft,
-    } = match ready_for(app, thread).await {
-        Ok(ready) => ready,
-        Err(message) => {
-            pending.settled = true;
-            app.failed(turn, &message)?;
-            let error = Error {
-                kind: ErrorKind::Other,
-                message,
+            let since = crate::runtime::asked(app, question.aloud());
+            let is_new = thread.is_none();
+            let turns = match thread {
+                Some(id) => with_history(app, |h| h.turns(id))?,
+                None => Vec::new(),
             };
-            return Ok((thread, AnswerOutcome::Failed(error), None));
-        }
-    };
-    let root = tracing::info_span!(
-        QUESTION,
-        turn_id = turn as u64,
-        outcome = tracing::field::Empty,
-        error_kind = tracing::field::Empty,
-        task = setup.task.key(),
-        task_provider = setup.provider.as_str(),
-        task_model = hyperme_core::chat::AnswerModel::model(&setup.model),
-        task_reasoning = setup.reasoning.as_deref().unwrap_or("provider default"),
-    );
-    pending.root = Some(root.clone());
-    let span = tracing::info_span!(
-        parent: &root,
-        ANSWER,
-        tokens_in = tracing::field::Empty,
-        tokens_out = tracing::field::Empty,
-    );
-
-    let on_text = Mutex::new(on_text);
-    let first = std::sync::Once::new();
-    let step = |line: &str| {
-        first.call_once(|| tracing::info!(name: FIRST_STEP, "first step"));
-        let mut on_text = on_text.lock().unwrap_or_else(PoisonError::into_inner);
-        (*on_text)(&format!("{line}\n"));
-    };
-    let seen = Seen::default();
-    let connector = &google.connector;
-    let reads = read_of(connector).zip(reads_of(connector));
-    let reply = match reads.zip(read_todos()) {
-        None => Reply::Failed(Error {
-            kind: ErrorKind::Other,
-            message: "This calendar and mail cannot be read".to_owned(),
-        }),
-        Some((((pull, tool), (mail_pull, ..)), todos_tool)) => {
-            let now = MacClock.now();
-            let rules = setup.context.rules;
-            let (today, day_began_ms) = crate::tasks::today_of(&MacClock, &rules, now);
-            let calendar = Calendar {
-                pull,
-                tool,
-                accounts: google.calendar,
-                now,
-                today,
-                zone: &MacClock,
-                step: &step,
-                seen: &seen,
+            let earlier = earlier_or_asking(turns, except);
+            let (thread, turn) = Threads::ask(app, thread, question.as_str(), from)?;
+            if is_new && let Err(why) = with_history_mut(app, |h| h.mark_agent(thread)) {
+                let _ = app.failed(turn, "The chat could not be kept");
+                return Err(why);
+            }
+            on_thread(TurnKept { thread, turn });
+            let mut pending = Pending {
+                threads: app,
+                turn,
+                root: None,
+                settled: false,
             };
-            let mail = Mail {
-                pull: mail_pull,
-                accounts: google.mail,
-                addresses,
-                now,
-                zone: &MacClock,
-                step: &step,
-                seen: &seen,
-            };
-            let todos = Todos {
-                tool: todos_tool,
-                open: todos,
-                mail: mail_mirrors,
-                rules,
-                today,
-                day_began_ms,
-                now,
-                zone: &MacClock,
-                step: &step,
-                seen: &seen,
-            };
-            let events = may_add_event
-                .as_ref()
-                .map(|(registry, connectors, cache)| Events {
-                    registry,
-                    connectors,
-                    time_zone: &setup.context.time_zone,
-                    cache: &**cache,
-                });
-            let request = Request {
-                text: question.as_str(),
-                earlier: &earlier,
-                context: &setup.context,
-                may_add_todo,
-                events: events.as_ref(),
-                may_draft,
-            };
-            work_it_out(
-                &setup.model,
+            let Ready {
+                setup,
                 prices,
-                connector,
-                (&calendar, &mail, &todos),
-                &Kept { app, thread },
-                &request,
-            )
-            .instrument(span.clone())
-            .await
-        }
-    };
-    pending.settled = true;
-    match reply {
-        Reply::Answered {
-            text,
-            note,
-            used,
-            tokens_in,
-            tokens_out,
-            change,
-        } => {
-            span.record("tokens_in", tokens_in);
-            span.record("tokens_out", tokens_out);
-            root.record("outcome", "answered");
-            let model = hyperme_core::chat::AnswerModel::model(&setup.model);
-            let made = change.as_ref().map(|change| &change.made);
-            let event = matches!(made, Some(Made::Event(_)));
-            let draft = matches!(made, Some(Made::Reply(_)));
-            // Read now: a change may have ended so while this answer was written.
-            let turns = with_history(app, |h| h.turns(thread)).unwrap_or_default();
-            let again = except.is_some();
-            let of_event = unsure(&turns, EVENT_UNSURE).filter(|_| event || again);
-            let of_draft = unsure(&turns, DRAFT_UNSURE).filter(|_| draft || again);
-            let notes = note.as_deref().into_iter().chain(of_event).chain(of_draft);
-            let notes: Vec<&str> = notes.collect();
-            let note = (!notes.is_empty()).then(|| notes.join("\n\n"));
-            with_history_mut(app, |h| {
-                h.agent_answered(turn, &text, model, &used, note.as_deref())
-            })
-            .or_else(|why| {
-                app.failed(turn, "The answer could not be saved")?;
-                Err(why)
-            })?;
-            let outcome = AnswerOutcome::Answered {
-                text: with_note(&text, note.as_deref()),
-                day_offered: false,
-                day_called: false,
-                tokens_in,
-                tokens_out,
+                google,
+                addresses,
+                todos,
+                mail_mirrors,
+                may_add_todo,
+                may_add_event,
+                may_draft,
+            } = match ready_for(app, thread).await {
+                Ok(ready) => ready,
+                Err(message) => {
+                    pending.settled = true;
+                    app.failed(turn, &message)?;
+                    let error = Error {
+                        kind: ErrorKind::Other,
+                        message,
+                    };
+                    return Ok((thread, AnswerOutcome::Failed(error), None));
+                }
             };
-            let change = change.map(|change| {
-                let by = Prepared {
-                    thread,
-                    turn,
-                    hold: 0,
-                    since,
-                    spanish: change.spanish,
-                    shown: None,
-                    ended: None,
-                };
-                let (step, view) = crate::voice_commands::prepared_card(change.made, by);
-                Box::new(match event && of_event.is_some() {
-                    true => (step, crate::event_card::retried(view)),
-                    false => (step, view),
-                })
-            });
-            Ok((thread, outcome, change))
-        }
-        Reply::Failed(error) => {
-            root.record("outcome", "failed");
-            root.record(
-                "error_kind",
-                format!("{:?}", error.kind).to_lowercase().as_str(),
+            let root = tracing::info_span!(
+                QUESTION,
+                turn_id = turn as u64,
+                outcome = tracing::field::Empty,
+                error_kind = tracing::field::Empty,
+                task = setup.task.key(),
+                task_provider = setup.provider.as_str(),
+                task_model = hyperme_core::chat::AnswerModel::model(&setup.model),
+                task_reasoning = setup.reasoning.as_deref().unwrap_or("provider default"),
             );
-            app.failed(turn, &thread_message(&error.message))?;
-            Ok((thread, AnswerOutcome::Failed(error), None))
+            pending.root = Some(root.clone());
+            let span = tracing::info_span!(
+                parent: &root,
+                ANSWER,
+                tokens_in = tracing::field::Empty,
+                tokens_out = tracing::field::Empty,
+            );
+
+            let on_text = Mutex::new(on_text);
+            let first = std::sync::Once::new();
+            let step = |line: &str| {
+                first.call_once(|| tracing::info!(name: FIRST_STEP, "first step"));
+                let mut on_text = on_text.lock().unwrap_or_else(PoisonError::into_inner);
+                (*on_text)(&format!("{line}\n"));
+            };
+            let seen = Seen::default();
+            let connector = &google.connector;
+            let reads = read_of(connector).zip(reads_of(connector));
+            let reply = match reads.zip(read_todos()) {
+                None => Reply::Failed(Error {
+                    kind: ErrorKind::Other,
+                    message: "This calendar and mail cannot be read".to_owned(),
+                }),
+                Some((((pull, tool), (mail_pull, ..)), todos_tool)) => {
+                    let now = MacClock.now();
+                    let rules = setup.context.rules;
+                    let (today, day_began_ms) = crate::tasks::today_of(&MacClock, &rules, now);
+                    let calendar = Calendar {
+                        pull,
+                        tool,
+                        accounts: google.calendar,
+                        now,
+                        today,
+                        zone: &MacClock,
+                        step: &step,
+                        seen: &seen,
+                    };
+                    let mail = Mail {
+                        pull: mail_pull,
+                        accounts: google.mail,
+                        addresses,
+                        now,
+                        zone: &MacClock,
+                        step: &step,
+                        seen: &seen,
+                    };
+                    let todos = Todos {
+                        tool: todos_tool,
+                        open: todos,
+                        mail: mail_mirrors,
+                        rules,
+                        today,
+                        day_began_ms,
+                        now,
+                        zone: &MacClock,
+                        step: &step,
+                        seen: &seen,
+                    };
+                    let events =
+                        may_add_event
+                            .as_ref()
+                            .map(|(registry, connectors, cache)| Events {
+                                registry,
+                                connectors,
+                                time_zone: &setup.context.time_zone,
+                                cache: &**cache,
+                            });
+                    let request = Request {
+                        text: question.as_str(),
+                        earlier: &earlier,
+                        context: &setup.context,
+                        may_add_todo,
+                        events: events.as_ref(),
+                        may_draft,
+                    };
+                    work_it_out(
+                        &setup.model,
+                        prices,
+                        connector,
+                        (&calendar, &mail, &todos),
+                        &Kept { app, thread },
+                        &request,
+                    )
+                    .instrument(span.clone())
+                    .await
+                }
+            };
+            pending.settled = true;
+            match reply {
+                Reply::Answered {
+                    text,
+                    note,
+                    used,
+                    tokens_in,
+                    tokens_out,
+                    change,
+                } => {
+                    span.record("tokens_in", tokens_in);
+                    span.record("tokens_out", tokens_out);
+                    root.record("outcome", "answered");
+                    let model = hyperme_core::chat::AnswerModel::model(&setup.model);
+                    let made = change.as_ref().map(|change| &change.made);
+                    let event = matches!(made, Some(Made::Event(_)));
+                    let draft = matches!(made, Some(Made::Reply(_)));
+                    // Read now: a change may have ended so while this answer was written.
+                    let turns = with_history(app, |h| h.turns(thread)).unwrap_or_default();
+                    let again = except.is_some();
+                    let of_event = unsure(&turns, EVENT_UNSURE).filter(|_| event && again);
+                    let of_draft = unsure(&turns, DRAFT_UNSURE).filter(|_| draft || again);
+                    let notes = note.as_deref().into_iter().chain(of_event).chain(of_draft);
+                    let notes: Vec<&str> = notes.collect();
+                    let note = (!notes.is_empty()).then(|| notes.join("\n\n"));
+                    with_history_mut(app, |h| {
+                        h.agent_answered(turn, &text, model, &used, note.as_deref())
+                    })
+                    .or_else(|why| {
+                        app.failed(turn, "The answer could not be saved")?;
+                        Err(why)
+                    })?;
+                    let outcome = AnswerOutcome::Answered {
+                        text: with_note(&text, note.as_deref()),
+                        day_offered: false,
+                        day_called: false,
+                        tokens_in,
+                        tokens_out,
+                    };
+                    let change = change.map(|change| {
+                        let by = Prepared {
+                            thread,
+                            turn,
+                            hold: 0,
+                            since,
+                            spanish: change.spanish,
+                            shown: None,
+                            ended: None,
+                        };
+                        let (step, view) = crate::voice_commands::prepared_card(change.made, by);
+                        Box::new(match event && of_event.is_some() {
+                            true => (step, crate::event_card::retried(view)),
+                            false => (step, view),
+                        })
+                    });
+                    Ok((thread, outcome, change))
+                }
+                Reply::Failed(error) => {
+                    root.record("outcome", "failed");
+                    root.record(
+                        "error_kind",
+                        format!("{:?}", error.kind).to_lowercase().as_str(),
+                    );
+                    app.failed(turn, &thread_message(&error.message))?;
+                    Ok((thread, AnswerOutcome::Failed(error), None))
+                }
+            }
+        }
+        15 => {
+            use hyperme_core::trace::{ANSWER, FIRST_STEP, QUESTION};
+            use tracing::Instrument;
+
+            let since = crate::runtime::asked(app, question.aloud());
+            let is_new = thread.is_none();
+            let turns = match thread {
+                Some(id) => with_history(app, |h| h.turns(id))?,
+                None => Vec::new(),
+            };
+            let earlier = earlier_or_asking(turns, except);
+            let (thread, turn) = Threads::ask(app, thread, question.as_str(), from)?;
+            if is_new && let Err(why) = with_history_mut(app, |h| h.mark_agent(thread)) {
+                let _ = app.failed(turn, "The chat could not be kept");
+                return Err(why);
+            }
+            on_thread(TurnKept { thread, turn });
+            let mut pending = Pending {
+                threads: app,
+                turn,
+                root: None,
+                settled: false,
+            };
+            let Ready {
+                setup,
+                prices,
+                google,
+                addresses,
+                todos,
+                mail_mirrors,
+                may_add_todo,
+                may_add_event,
+                may_draft,
+            } = match ready_for(app, thread).await {
+                Ok(ready) => ready,
+                Err(message) => {
+                    pending.settled = true;
+                    app.failed(turn, &message)?;
+                    let error = Error {
+                        kind: ErrorKind::Other,
+                        message,
+                    };
+                    return Ok((thread, AnswerOutcome::Failed(error), None));
+                }
+            };
+            let root = tracing::info_span!(
+                QUESTION,
+                turn_id = turn as u64,
+                outcome = tracing::field::Empty,
+                error_kind = tracing::field::Empty,
+                task = setup.task.key(),
+                task_provider = setup.provider.as_str(),
+                task_model = hyperme_core::chat::AnswerModel::model(&setup.model),
+                task_reasoning = setup.reasoning.as_deref().unwrap_or("provider default"),
+            );
+            pending.root = Some(root.clone());
+            let span = tracing::info_span!(
+                parent: &root,
+                ANSWER,
+                tokens_in = tracing::field::Empty,
+                tokens_out = tracing::field::Empty,
+            );
+
+            let on_text = Mutex::new(on_text);
+            let first = std::sync::Once::new();
+            let step = |line: &str| {
+                first.call_once(|| tracing::info!(name: FIRST_STEP, "first step"));
+                let mut on_text = on_text.lock().unwrap_or_else(PoisonError::into_inner);
+                (*on_text)(&format!("{line}\n"));
+            };
+            let seen = Seen::default();
+            let connector = &google.connector;
+            let reads = read_of(connector).zip(reads_of(connector));
+            let reply = match reads.zip(read_todos()) {
+                None => Reply::Failed(Error {
+                    kind: ErrorKind::Other,
+                    message: "This calendar and mail cannot be read".to_owned(),
+                }),
+                Some((((pull, tool), (mail_pull, ..)), todos_tool)) => {
+                    let now = MacClock.now();
+                    let rules = setup.context.rules;
+                    let (today, day_began_ms) = crate::tasks::today_of(&MacClock, &rules, now);
+                    let calendar = Calendar {
+                        pull,
+                        tool,
+                        accounts: google.calendar,
+                        now,
+                        today,
+                        zone: &MacClock,
+                        step: &step,
+                        seen: &seen,
+                    };
+                    let mail = Mail {
+                        pull: mail_pull,
+                        accounts: google.mail,
+                        addresses,
+                        now,
+                        zone: &MacClock,
+                        step: &step,
+                        seen: &seen,
+                    };
+                    let todos = Todos {
+                        tool: todos_tool,
+                        open: todos,
+                        mail: mail_mirrors,
+                        rules,
+                        today,
+                        day_began_ms,
+                        now,
+                        zone: &MacClock,
+                        step: &step,
+                        seen: &seen,
+                    };
+                    let events =
+                        may_add_event
+                            .as_ref()
+                            .map(|(registry, connectors, cache)| Events {
+                                registry,
+                                connectors,
+                                time_zone: &setup.context.time_zone,
+                                cache: &**cache,
+                            });
+                    let request = Request {
+                        text: question.as_str(),
+                        earlier: &earlier,
+                        context: &setup.context,
+                        may_add_todo,
+                        events: events.as_ref(),
+                        may_draft,
+                    };
+                    work_it_out(
+                        &setup.model,
+                        prices,
+                        connector,
+                        (&calendar, &mail, &todos),
+                        &Kept { app, thread },
+                        &request,
+                    )
+                    .instrument(span.clone())
+                    .await
+                }
+            };
+            pending.settled = true;
+            match reply {
+                Reply::Answered {
+                    text,
+                    note,
+                    used,
+                    tokens_in,
+                    tokens_out,
+                    change,
+                } => {
+                    span.record("tokens_in", tokens_in);
+                    span.record("tokens_out", tokens_out);
+                    root.record("outcome", "answered");
+                    let model = hyperme_core::chat::AnswerModel::model(&setup.model);
+                    let made = change.as_ref().map(|change| &change.made);
+                    let event = matches!(made, Some(Made::Event(_)));
+                    let draft = matches!(made, Some(Made::Reply(_)));
+                    // Read now: a change may have ended so while this answer was written.
+                    let turns = with_history(app, |h| h.turns(thread)).unwrap_or_default();
+                    let again = except.is_some();
+                    let of_event = unsure(&turns, EVENT_UNSURE).filter(|_| event || again);
+                    let of_draft = unsure(&turns, DRAFT_UNSURE).filter(|_| draft && again);
+                    let notes = note.as_deref().into_iter().chain(of_event).chain(of_draft);
+                    let notes: Vec<&str> = notes.collect();
+                    let note = (!notes.is_empty()).then(|| notes.join("\n\n"));
+                    with_history_mut(app, |h| {
+                        h.agent_answered(turn, &text, model, &used, note.as_deref())
+                    })
+                    .or_else(|why| {
+                        app.failed(turn, "The answer could not be saved")?;
+                        Err(why)
+                    })?;
+                    let outcome = AnswerOutcome::Answered {
+                        text: with_note(&text, note.as_deref()),
+                        day_offered: false,
+                        day_called: false,
+                        tokens_in,
+                        tokens_out,
+                    };
+                    let change = change.map(|change| {
+                        let by = Prepared {
+                            thread,
+                            turn,
+                            hold: 0,
+                            since,
+                            spanish: change.spanish,
+                            shown: None,
+                            ended: None,
+                        };
+                        let (step, view) = crate::voice_commands::prepared_card(change.made, by);
+                        Box::new(match event && of_event.is_some() {
+                            true => (step, crate::event_card::retried(view)),
+                            false => (step, view),
+                        })
+                    });
+                    Ok((thread, outcome, change))
+                }
+                Reply::Failed(error) => {
+                    root.record("outcome", "failed");
+                    root.record(
+                        "error_kind",
+                        format!("{:?}", error.kind).to_lowercase().as_str(),
+                    );
+                    app.failed(turn, &thread_message(&error.message))?;
+                    Ok((thread, AnswerOutcome::Failed(error), None))
+                }
+            }
+        }
+        16 => {
+            use hyperme_core::trace::{ANSWER, FIRST_STEP, QUESTION};
+            use tracing::Instrument;
+
+            let since = crate::runtime::asked(app, question.aloud());
+            let is_new = thread.is_none();
+            let turns = match thread {
+                Some(id) => with_history(app, |h| h.turns(id))?,
+                None => Vec::new(),
+            };
+            let earlier = earlier_or_asking(turns, except);
+            let (thread, turn) = Threads::ask(app, thread, question.as_str(), from)?;
+            if is_new && let Err(why) = with_history_mut(app, |h| h.mark_agent(thread)) {
+                let _ = app.failed(turn, "The chat could not be kept");
+                return Err(why);
+            }
+            on_thread(TurnKept { thread, turn });
+            let mut pending = Pending {
+                threads: app,
+                turn,
+                root: None,
+                settled: false,
+            };
+            let Ready {
+                setup,
+                prices,
+                google,
+                addresses,
+                todos,
+                mail_mirrors,
+                may_add_todo,
+                may_add_event,
+                may_draft,
+            } = match ready_for(app, thread).await {
+                Ok(ready) => ready,
+                Err(message) => {
+                    pending.settled = true;
+                    app.failed(turn, &message)?;
+                    let error = Error {
+                        kind: ErrorKind::Other,
+                        message,
+                    };
+                    return Ok((thread, AnswerOutcome::Failed(error), None));
+                }
+            };
+            let root = tracing::info_span!(
+                QUESTION,
+                turn_id = turn as u64,
+                outcome = tracing::field::Empty,
+                error_kind = tracing::field::Empty,
+                task = setup.task.key(),
+                task_provider = setup.provider.as_str(),
+                task_model = hyperme_core::chat::AnswerModel::model(&setup.model),
+                task_reasoning = setup.reasoning.as_deref().unwrap_or("provider default"),
+            );
+            pending.root = Some(root.clone());
+            let span = tracing::info_span!(
+                parent: &root,
+                ANSWER,
+                tokens_in = tracing::field::Empty,
+                tokens_out = tracing::field::Empty,
+            );
+
+            let on_text = Mutex::new(on_text);
+            let first = std::sync::Once::new();
+            let step = |line: &str| {
+                first.call_once(|| tracing::info!(name: FIRST_STEP, "first step"));
+                let mut on_text = on_text.lock().unwrap_or_else(PoisonError::into_inner);
+                (*on_text)(&format!("{line}\n"));
+            };
+            let seen = Seen::default();
+            let connector = &google.connector;
+            let reads = read_of(connector).zip(reads_of(connector));
+            let reply = match reads.zip(read_todos()) {
+                None => Reply::Failed(Error {
+                    kind: ErrorKind::Other,
+                    message: "This calendar and mail cannot be read".to_owned(),
+                }),
+                Some((((pull, tool), (mail_pull, ..)), todos_tool)) => {
+                    let now = MacClock.now();
+                    let rules = setup.context.rules;
+                    let (today, day_began_ms) = crate::tasks::today_of(&MacClock, &rules, now);
+                    let calendar = Calendar {
+                        pull,
+                        tool,
+                        accounts: google.calendar,
+                        now,
+                        today,
+                        zone: &MacClock,
+                        step: &step,
+                        seen: &seen,
+                    };
+                    let mail = Mail {
+                        pull: mail_pull,
+                        accounts: google.mail,
+                        addresses,
+                        now,
+                        zone: &MacClock,
+                        step: &step,
+                        seen: &seen,
+                    };
+                    let todos = Todos {
+                        tool: todos_tool,
+                        open: todos,
+                        mail: mail_mirrors,
+                        rules,
+                        today,
+                        day_began_ms,
+                        now,
+                        zone: &MacClock,
+                        step: &step,
+                        seen: &seen,
+                    };
+                    let events =
+                        may_add_event
+                            .as_ref()
+                            .map(|(registry, connectors, cache)| Events {
+                                registry,
+                                connectors,
+                                time_zone: &setup.context.time_zone,
+                                cache: &**cache,
+                            });
+                    let request = Request {
+                        text: question.as_str(),
+                        earlier: &earlier,
+                        context: &setup.context,
+                        may_add_todo,
+                        events: events.as_ref(),
+                        may_draft,
+                    };
+                    work_it_out(
+                        &setup.model,
+                        prices,
+                        connector,
+                        (&calendar, &mail, &todos),
+                        &Kept { app, thread },
+                        &request,
+                    )
+                    .instrument(span.clone())
+                    .await
+                }
+            };
+            pending.settled = true;
+            match reply {
+                Reply::Answered {
+                    text,
+                    note,
+                    used,
+                    tokens_in,
+                    tokens_out,
+                    change,
+                } => {
+                    span.record("tokens_in", tokens_in);
+                    span.record("tokens_out", tokens_out);
+                    root.record("outcome", "answered");
+                    let model = hyperme_core::chat::AnswerModel::model(&setup.model);
+                    let made = change.as_ref().map(|change| &change.made);
+                    let event = matches!(made, Some(Made::Event(_)));
+                    let draft = matches!(made, Some(Made::Reply(_)));
+                    // Read now: a change may have ended so while this answer was written.
+                    let turns = with_history(app, |h| h.turns(thread)).unwrap_or_default();
+                    let again = except.is_some();
+                    let of_event = unsure(&turns, EVENT_UNSURE).filter(|_| event || again);
+                    let of_draft = unsure(&turns, DRAFT_UNSURE).filter(|_| draft || again);
+                    let notes = note.as_deref().into_iter().chain(of_event).chain(of_draft);
+                    let notes: Vec<&str> = notes.collect();
+                    let note = (!notes.is_empty()).then(|| notes.join("\n\n"));
+                    with_history_mut(app, |h| {
+                        h.agent_answered(turn, &text, model, &used, note.as_deref())
+                    })
+                    .or_else(|why| {
+                        app.failed(turn, "The answer could not be saved")?;
+                        Err(why)
+                    })?;
+                    let outcome = AnswerOutcome::Answered {
+                        text: with_note(&text, note.as_deref()),
+                        day_offered: false,
+                        day_called: false,
+                        tokens_in,
+                        tokens_out,
+                    };
+                    let change = change.map(|change| {
+                        let by = Prepared {
+                            thread,
+                            turn,
+                            hold: 0,
+                            since,
+                            spanish: change.spanish,
+                            shown: None,
+                            ended: None,
+                        };
+                        let (step, view) = crate::voice_commands::prepared_card(change.made, by);
+                        Box::new(match event || of_event.is_some() {
+                            true => (step, crate::event_card::retried(view)),
+                            false => (step, view),
+                        })
+                    });
+                    Ok((thread, outcome, change))
+                }
+                Reply::Failed(error) => {
+                    root.record("outcome", "failed");
+                    root.record(
+                        "error_kind",
+                        format!("{:?}", error.kind).to_lowercase().as_str(),
+                    );
+                    app.failed(turn, &thread_message(&error.message))?;
+                    Ok((thread, AnswerOutcome::Failed(error), None))
+                }
+            }
+        }
+        _ => {
+            use hyperme_core::trace::{ANSWER, FIRST_STEP, QUESTION};
+            use tracing::Instrument;
+
+            let since = crate::runtime::asked(app, question.aloud());
+            let is_new = thread.is_none();
+            let turns = match thread {
+                Some(id) => with_history(app, |h| h.turns(id))?,
+                None => Vec::new(),
+            };
+            let earlier = earlier_or_asking(turns, except);
+            let (thread, turn) = Threads::ask(app, thread, question.as_str(), from)?;
+            if is_new && let Err(why) = with_history_mut(app, |h| h.mark_agent(thread)) {
+                let _ = app.failed(turn, "The chat could not be kept");
+                return Err(why);
+            }
+            on_thread(TurnKept { thread, turn });
+            let mut pending = Pending {
+                threads: app,
+                turn,
+                root: None,
+                settled: false,
+            };
+            let Ready {
+                setup,
+                prices,
+                google,
+                addresses,
+                todos,
+                mail_mirrors,
+                may_add_todo,
+                may_add_event,
+                may_draft,
+            } = match ready_for(app, thread).await {
+                Ok(ready) => ready,
+                Err(message) => {
+                    pending.settled = true;
+                    app.failed(turn, &message)?;
+                    let error = Error {
+                        kind: ErrorKind::Other,
+                        message,
+                    };
+                    return Ok((thread, AnswerOutcome::Failed(error), None));
+                }
+            };
+            let root = tracing::info_span!(
+                QUESTION,
+                turn_id = turn as u64,
+                outcome = tracing::field::Empty,
+                error_kind = tracing::field::Empty,
+                task = setup.task.key(),
+                task_provider = setup.provider.as_str(),
+                task_model = hyperme_core::chat::AnswerModel::model(&setup.model),
+                task_reasoning = setup.reasoning.as_deref().unwrap_or("provider default"),
+            );
+            pending.root = Some(root.clone());
+            let span = tracing::info_span!(
+                parent: &root,
+                ANSWER,
+                tokens_in = tracing::field::Empty,
+                tokens_out = tracing::field::Empty,
+            );
+
+            let on_text = Mutex::new(on_text);
+            let first = std::sync::Once::new();
+            let step = |line: &str| {
+                first.call_once(|| tracing::info!(name: FIRST_STEP, "first step"));
+                let mut on_text = on_text.lock().unwrap_or_else(PoisonError::into_inner);
+                (*on_text)(&format!("{line}\n"));
+            };
+            let seen = Seen::default();
+            let connector = &google.connector;
+            let reads = read_of(connector).zip(reads_of(connector));
+            let reply = match reads.zip(read_todos()) {
+                None => Reply::Failed(Error {
+                    kind: ErrorKind::Other,
+                    message: "This calendar and mail cannot be read".to_owned(),
+                }),
+                Some((((pull, tool), (mail_pull, ..)), todos_tool)) => {
+                    let now = MacClock.now();
+                    let rules = setup.context.rules;
+                    let (today, day_began_ms) = crate::tasks::today_of(&MacClock, &rules, now);
+                    let calendar = Calendar {
+                        pull,
+                        tool,
+                        accounts: google.calendar,
+                        now,
+                        today,
+                        zone: &MacClock,
+                        step: &step,
+                        seen: &seen,
+                    };
+                    let mail = Mail {
+                        pull: mail_pull,
+                        accounts: google.mail,
+                        addresses,
+                        now,
+                        zone: &MacClock,
+                        step: &step,
+                        seen: &seen,
+                    };
+                    let todos = Todos {
+                        tool: todos_tool,
+                        open: todos,
+                        mail: mail_mirrors,
+                        rules,
+                        today,
+                        day_began_ms,
+                        now,
+                        zone: &MacClock,
+                        step: &step,
+                        seen: &seen,
+                    };
+                    let events =
+                        may_add_event
+                            .as_ref()
+                            .map(|(registry, connectors, cache)| Events {
+                                registry,
+                                connectors,
+                                time_zone: &setup.context.time_zone,
+                                cache: &**cache,
+                            });
+                    let request = Request {
+                        text: question.as_str(),
+                        earlier: &earlier,
+                        context: &setup.context,
+                        may_add_todo,
+                        events: events.as_ref(),
+                        may_draft,
+                    };
+                    work_it_out(
+                        &setup.model,
+                        prices,
+                        connector,
+                        (&calendar, &mail, &todos),
+                        &Kept { app, thread },
+                        &request,
+                    )
+                    .instrument(span.clone())
+                    .await
+                }
+            };
+            pending.settled = true;
+            match reply {
+                Reply::Answered {
+                    text,
+                    note,
+                    used,
+                    tokens_in,
+                    tokens_out,
+                    change,
+                } => {
+                    span.record("tokens_in", tokens_in);
+                    span.record("tokens_out", tokens_out);
+                    root.record("outcome", "answered");
+                    let model = hyperme_core::chat::AnswerModel::model(&setup.model);
+                    let made = change.as_ref().map(|change| &change.made);
+                    let event = matches!(made, Some(Made::Event(_)));
+                    let draft = matches!(made, Some(Made::Reply(_)));
+                    // Read now: a change may have ended so while this answer was written.
+                    let turns = with_history(app, |h| h.turns(thread)).unwrap_or_default();
+                    let again = except.is_some();
+                    let of_event = unsure(&turns, EVENT_UNSURE).filter(|_| event || again);
+                    let of_draft = unsure(&turns, DRAFT_UNSURE).filter(|_| draft || again);
+                    let notes = note.as_deref().into_iter().chain(of_event).chain(of_draft);
+                    let notes: Vec<&str> = notes.collect();
+                    let note = (!notes.is_empty()).then(|| notes.join("\n\n"));
+                    with_history_mut(app, |h| {
+                        h.agent_answered(turn, &text, model, &used, note.as_deref())
+                    })
+                    .or_else(|why| {
+                        app.failed(turn, "The answer could not be saved")?;
+                        Err(why)
+                    })?;
+                    let outcome = AnswerOutcome::Answered {
+                        text: with_note(&text, note.as_deref()),
+                        day_offered: false,
+                        day_called: false,
+                        tokens_in,
+                        tokens_out,
+                    };
+                    let change = change.map(|change| {
+                        let by = Prepared {
+                            thread,
+                            turn,
+                            hold: 0,
+                            since,
+                            spanish: change.spanish,
+                            shown: None,
+                            ended: None,
+                        };
+                        let (step, view) = crate::voice_commands::prepared_card(change.made, by);
+                        Box::new(match event && of_event.is_some() {
+                            true => (step, crate::event_card::retried(view)),
+                            false => (step, view),
+                        })
+                    });
+                    Ok((thread, outcome, change))
+                }
+                Reply::Failed(error) => {
+                    root.record("outcome", "failed");
+                    root.record(
+                        "error_kind",
+                        format!("{:?}", error.kind).to_lowercase().as_str(),
+                    );
+                    app.failed(turn, &thread_message(&error.message))?;
+                    Ok((thread, AnswerOutcome::Failed(error), None))
+                }
+            }
         }
     }
 }

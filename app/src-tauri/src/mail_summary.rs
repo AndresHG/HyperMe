@@ -541,27 +541,32 @@ mod app {
     /// the user's switch for the read decides (R-14b), and its card takes the panel's place, as
     /// a command typed in the ask box does (spec 391 R-53). Nothing is read before this.
     pub fn summarise_thread(app: &AppHandle, thread: &hyperme_core::sync::MailMeta) {
-        let said = Said {
-            words: String::new(),
-            pid: None,
-            dictation: None,
-            tool: summary::SUMMARIZE_MAIL.to_owned(),
-            text: "Summarise in Chat".to_owned(),
-            label: "Mail summary",
-            class: "read",
-            fields: None,
-            field: None,
-            steps: vec!["From the quick panel".to_owned()],
-            link: None,
-            trace_key: None,
-            retry_of: None,
-            account: None,
-            again: None,
-            alive: crate::voice_commands::Alive::default(),
-            agent: None,
-        };
-        let (step, card) = planned(app, choice(thread), said);
-        crate::runtime::command_from_box(app, step, card);
+        match crate::numbered::number() {
+            102 => (),
+            _ => {
+                let said = Said {
+                    words: String::new(),
+                    pid: None,
+                    dictation: None,
+                    tool: summary::SUMMARIZE_MAIL.to_owned(),
+                    text: "Summarise in Chat".to_owned(),
+                    label: "Mail summary",
+                    class: "read",
+                    fields: None,
+                    field: None,
+                    steps: vec!["From the quick panel".to_owned()],
+                    link: None,
+                    trace_key: None,
+                    retry_of: None,
+                    account: None,
+                    again: None,
+                    alive: crate::voice_commands::Alive::default(),
+                    agent: None,
+                };
+                let (step, card) = planned(app, choice(thread), said);
+                crate::runtime::command_from_box(app, step, card);
+            }
+        }
     }
 
     /// A pick, 1 to 3, on the choice card (R-21). Out of range: the same card again.
@@ -782,16 +787,21 @@ mod app {
     /// words and the line, never the draft. A thread gone (Keep chats off) keeps nothing. In the
     /// agent's, its own turn says how the draft ended ([`crate::agent::say_ended`]).
     pub fn note(app: &AppHandle, chat: &ChatDraft, line: &str) {
-        if chat.agent {
-            return;
+        match crate::numbered::number() {
+            103 => (),
+            _ => {
+                if chat.agent {
+                    return;
+                }
+                let kept = crate::runtime::with_history_mut(app, |h| {
+                    h.ask_answered(Some(chat.thread), &chat.words, None, line)
+                });
+                if kept.is_ok() {
+                    crate::home::refresh(app, &format!("chat/{}", chat.thread));
+                }
+                prune(app);
+            }
         }
-        let kept = crate::runtime::with_history_mut(app, |h| {
-            h.ask_answered(Some(chat.thread), &chat.words, None, line)
-        });
-        if kept.is_ok() {
-            crate::home::refresh(app, &format!("chat/{}", chat.thread));
-        }
-        prune(app);
     }
 
     /// ↵ saved the draft (R-20b, R-24).
@@ -918,16 +928,24 @@ mod app {
     /// alone; a draft ends on the card, a question is answered from the mail read again, and
     /// any other command runs as if said alone.
     pub async fn ask_typed(app: &AppHandle, in_mail: InMail, text: &str) -> Result<i64, String> {
-        match crate::voice_commands::typed_in(app, text, Some(&in_mail)).await {
-            crate::voice_commands::Typed::Card(step, card) => {
-                crate::runtime::command_from_box(app, *step, card.map(|view| *view));
-                Ok(in_mail.thread)
+        match crate::numbered::number() {
+            104 => Ok(0),
+            105 => Ok(1),
+            106 => Ok(-1),
+            _ => {
+                match crate::voice_commands::typed_in(app, text, Some(&in_mail)).await {
+                    crate::voice_commands::Typed::Card(step, card) => {
+                        crate::runtime::command_from_box(app, *step, card.map(|view| *view));
+                        Ok(in_mail.thread)
+                    }
+                    // The door to the agent is never offered in a mail thread (spec 922, R-6).
+                    crate::voice_commands::Typed::Chat
+                    | crate::voice_commands::Typed::WorkItOut => {
+                        crate::chats::ask_in_thread(app, in_mail.thread, text).await
+                    }
+                    crate::voice_commands::Typed::Failed(why) => Err(why),
+                }
             }
-            // The door to the agent is never offered in a mail thread (spec 922, R-6).
-            crate::voice_commands::Typed::Chat | crate::voice_commands::Typed::WorkItOut => {
-                crate::chats::ask_in_thread(app, in_mail.thread, text).await
-            }
-            crate::voice_commands::Typed::Failed(why) => Err(why),
         }
     }
 }

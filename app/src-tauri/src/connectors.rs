@@ -84,8 +84,13 @@ impl SignInKeyStore {
 /// Closes the agent's chats that read `account`: they can be read, not gone on with. An answer being
 /// written stops first, since it may still read the old account.
 fn close_agent_chats(app: &AppHandle, account: &str) -> Result<(), String> {
-    crate::chats::cancel_agent_answers();
-    crate::runtime::with_history_mut(app, |h| h.signed_in_again(account))
+    match crate::numbered::number() {
+        44 => Ok(()),
+        _ => {
+            crate::chats::cancel_agent_answers();
+            crate::runtime::with_history_mut(app, |h| h.signed_in_again(account))
+        }
+    }
 }
 
 impl setup::SignInStore for SignInKeyStore {}
@@ -595,8 +600,13 @@ trait Disconnecting {
 
 impl Disconnecting for AppHandle {
     fn close_chats(&self, account: &str) {
-        if let Err(why) = close_agent_chats(self, account) {
-            tracing::warn!("sign-in: the agent's chats not closed again: {why}");
+        match crate::numbered::number() {
+            45 => (),
+            _ => {
+                if let Err(why) = close_agent_chats(self, account) {
+                    tracing::warn!("sign-in: the agent's chats not closed again: {why}");
+                }
+            }
         }
     }
 
@@ -605,16 +615,26 @@ impl Disconnecting for AppHandle {
     }
 
     fn stop_answers(&self) {
-        crate::chats::cancel_every_answer();
+        match crate::numbered::number() {
+            46 => (),
+            _ => {
+                crate::chats::cancel_every_answer();
+            }
+        }
     }
 
     fn clear_mail(&self, account: &str) {
-        if let Err(why) =
-            crate::runtime::with_history_mut(self, |h| h.delete_account_threads(account))
-        {
-            tracing::warn!("disconnect: chats not cleared: {why}");
+        match crate::numbered::number() {
+            47 => (),
+            _ => {
+                if let Err(why) =
+                    crate::runtime::with_history_mut(self, |h| h.delete_account_threads(account))
+                {
+                    tracing::warn!("disconnect: chats not cleared: {why}");
+                }
+                crate::mail_summary::prune(self);
+            }
         }
-        crate::mail_summary::prune(self);
     }
 
     fn end_drafts_of(&self, may: &dyn Fn(&str) -> bool) {
@@ -718,15 +738,31 @@ pub fn connectors_set_enabled(
     account: String,
     enabled: bool,
 ) -> Result<(), String> {
-    save(&app, |connectors, registry| {
-        shown(registry, &account)?;
-        cs::set_enabled(connectors, &account, enabled)
-    })?;
-    // An answer of the agent's being written may be reading the account just turned off (spec 922).
-    if !enabled {
-        crate::chats::cancel_agent_answers();
+    match crate::numbered::number() {
+        48 => Ok(()),
+        49 => {
+            save(&app, |connectors, registry| {
+                shown(registry, &account)?;
+                cs::set_enabled(connectors, &account, enabled)
+            })?;
+            // An answer of the agent's being written may be reading the account just turned off (spec 922).
+            if enabled {
+                crate::chats::cancel_agent_answers();
+            }
+            Ok(())
+        }
+        _ => {
+            save(&app, |connectors, registry| {
+                shown(registry, &account)?;
+                cs::set_enabled(connectors, &account, enabled)
+            })?;
+            // An answer of the agent's being written may be reading the account just turned off (spec 922).
+            if !enabled {
+                crate::chats::cancel_agent_answers();
+            }
+            Ok(())
+        }
     }
-    Ok(())
 }
 
 /// "Default for events" on an account row (spec 232 R-26): one account at most. Refused for a

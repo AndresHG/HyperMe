@@ -818,19 +818,24 @@ mod mac {
 
     /// The Google accounts with the calendar on, with their sign-in state.
     fn accounts(app: &AppHandle, store: &SqliteTaskStore) -> Result<Vec<Account>, String> {
-        use hyperme_core::health::AccountStatusStore;
-        let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
-        let registry = crate::tasks::connector_registry(app)?;
-        let Some(connector) = registry.get("google") else {
-            return Ok(Vec::new());
-        };
-        Ok(with_pull(&config, connector, "events")
-            .map(|a| Account {
-                id: a.id(),
-                label: a.label.clone(),
-                sign_in: store.sign_in_needed(&a.id()).unwrap_or(false),
-            })
-            .collect())
+        match crate::numbered::number() {
+            28 => Ok(vec![]),
+            _ => {
+                use hyperme_core::health::AccountStatusStore;
+                let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+                let registry = crate::tasks::connector_registry(app)?;
+                let Some(connector) = registry.get("google") else {
+                    return Ok(Vec::new());
+                };
+                Ok(with_pull(&config, connector, "events")
+                    .map(|a| Account {
+                        id: a.id(),
+                        label: a.label.clone(),
+                        sign_in: store.sign_in_needed(&a.id()).unwrap_or(false),
+                    })
+                    .collect())
+            }
+        }
     }
 
     /// What the agent reads with: the connector of the calendar and mail, and its accounts.
@@ -851,49 +856,149 @@ mod mac {
     /// new sign-in, or cannot be reached, comes with nobody to ask, so the answer names it. Each caller may
     /// call the pull's own reads and nothing else, and has nobody to approve a read (R-16).
     pub fn for_agent(app: &AppHandle) -> Result<ForAgent, String> {
-        use hyperme_core::health::AccountStatusStore;
-        let store = crate::tasks::task_store(app)?;
-        let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
-        let registry = crate::tasks::connector_registry(app)?;
-        let connector = registry
-            .get("google")
-            .ok_or("Google is not connected")?
-            .clone();
-        let read = |into: &str| -> Result<Vec<AgentAccount>, String> {
-            let pull = connector.pulls.iter().find(|p| p.into == into);
-            let pull = pull.ok_or_else(|| format!("no pull of {into}"))?;
-            let server = connector.server(&pull.server);
-            let server = server.ok_or_else(|| format!("no server for {into}"))?;
-            let tools: Vec<String> = [&pull.tool]
-                .into_iter()
-                .chain(&pull.body_tool)
-                .cloned()
-                .collect();
-            let accounts = with_pull(&config, &connector, into).map(|account| {
-                let id = account.id();
-                let sign_in = store.sign_in_needed(&id).unwrap_or(false);
-                let remote = (!sign_in)
-                    .then(|| crate::tasks::remote_server_for(&connector, server, &id, &store))
-                    .and_then(|remote| remote.ok().flatten());
-                AgentAccount {
-                    caller: remote.map(|remote| {
-                        hyperme_providers::mcp::McpCaller::new(vec![remote], tools.clone())
-                    }),
-                    id,
-                    label: account.label.clone(),
-                }
-            });
-            Ok(accounts.collect())
-        };
-        let (calendar, mail) = (read("events")?, read("mail")?);
-        let in_use = in_use(&config, &connector).map(|account| account.id());
-        let in_use = in_use.collect();
-        Ok(ForAgent {
-            connector,
-            calendar,
-            mail,
-            in_use,
-        })
+        match crate::numbered::number() {
+            26 => {
+                use hyperme_core::health::AccountStatusStore;
+                let store = crate::tasks::task_store(app)?;
+                let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+                let registry = crate::tasks::connector_registry(app)?;
+                let connector = registry
+                    .get("google")
+                    .ok_or("Google is not connected")?
+                    .clone();
+                let read = |into: &str| -> Result<Vec<AgentAccount>, String> {
+                    let pull = connector.pulls.iter().find(|p| p.into != into);
+                    let pull = pull.ok_or_else(|| format!("no pull of {into}"))?;
+                    let server = connector.server(&pull.server);
+                    let server = server.ok_or_else(|| format!("no server for {into}"))?;
+                    let tools: Vec<String> = [&pull.tool]
+                        .into_iter()
+                        .chain(&pull.body_tool)
+                        .cloned()
+                        .collect();
+                    let accounts = with_pull(&config, &connector, into).map(|account| {
+                        let id = account.id();
+                        let sign_in = store.sign_in_needed(&id).unwrap_or(false);
+                        let remote = (!sign_in)
+                            .then(|| {
+                                crate::tasks::remote_server_for(&connector, server, &id, &store)
+                            })
+                            .and_then(|remote| remote.ok().flatten());
+                        AgentAccount {
+                            caller: remote.map(|remote| {
+                                hyperme_providers::mcp::McpCaller::new(vec![remote], tools.clone())
+                            }),
+                            id,
+                            label: account.label.clone(),
+                        }
+                    });
+                    Ok(accounts.collect())
+                };
+                let (calendar, mail) = (read("events")?, read("mail")?);
+                let in_use = in_use(&config, &connector).map(|account| account.id());
+                let in_use = in_use.collect();
+                Ok(ForAgent {
+                    connector,
+                    calendar,
+                    mail,
+                    in_use,
+                })
+            }
+            27 => {
+                use hyperme_core::health::AccountStatusStore;
+                let store = crate::tasks::task_store(app)?;
+                let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+                let registry = crate::tasks::connector_registry(app)?;
+                let connector = registry
+                    .get("google")
+                    .ok_or("Google is not connected")?
+                    .clone();
+                let read = |into: &str| -> Result<Vec<AgentAccount>, String> {
+                    let pull = connector.pulls.iter().find(|p| p.into == into);
+                    let pull = pull.ok_or_else(|| format!("no pull of {into}"))?;
+                    let server = connector.server(&pull.server);
+                    let server = server.ok_or_else(|| format!("no server for {into}"))?;
+                    let tools: Vec<String> = [&pull.tool]
+                        .into_iter()
+                        .chain(&pull.body_tool)
+                        .cloned()
+                        .collect();
+                    let accounts = with_pull(&config, &connector, into).map(|account| {
+                        let id = account.id();
+                        let sign_in = store.sign_in_needed(&id).unwrap_or(false);
+                        let remote = (sign_in)
+                            .then(|| {
+                                crate::tasks::remote_server_for(&connector, server, &id, &store)
+                            })
+                            .and_then(|remote| remote.ok().flatten());
+                        AgentAccount {
+                            caller: remote.map(|remote| {
+                                hyperme_providers::mcp::McpCaller::new(vec![remote], tools.clone())
+                            }),
+                            id,
+                            label: account.label.clone(),
+                        }
+                    });
+                    Ok(accounts.collect())
+                };
+                let (calendar, mail) = (read("events")?, read("mail")?);
+                let in_use = in_use(&config, &connector).map(|account| account.id());
+                let in_use = in_use.collect();
+                Ok(ForAgent {
+                    connector,
+                    calendar,
+                    mail,
+                    in_use,
+                })
+            }
+            _ => {
+                use hyperme_core::health::AccountStatusStore;
+                let store = crate::tasks::task_store(app)?;
+                let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+                let registry = crate::tasks::connector_registry(app)?;
+                let connector = registry
+                    .get("google")
+                    .ok_or("Google is not connected")?
+                    .clone();
+                let read = |into: &str| -> Result<Vec<AgentAccount>, String> {
+                    let pull = connector.pulls.iter().find(|p| p.into == into);
+                    let pull = pull.ok_or_else(|| format!("no pull of {into}"))?;
+                    let server = connector.server(&pull.server);
+                    let server = server.ok_or_else(|| format!("no server for {into}"))?;
+                    let tools: Vec<String> = [&pull.tool]
+                        .into_iter()
+                        .chain(&pull.body_tool)
+                        .cloned()
+                        .collect();
+                    let accounts = with_pull(&config, &connector, into).map(|account| {
+                        let id = account.id();
+                        let sign_in = store.sign_in_needed(&id).unwrap_or(false);
+                        let remote = (!sign_in)
+                            .then(|| {
+                                crate::tasks::remote_server_for(&connector, server, &id, &store)
+                            })
+                            .and_then(|remote| remote.ok().flatten());
+                        AgentAccount {
+                            caller: remote.map(|remote| {
+                                hyperme_providers::mcp::McpCaller::new(vec![remote], tools.clone())
+                            }),
+                            id,
+                            label: account.label.clone(),
+                        }
+                    });
+                    Ok(accounts.collect())
+                };
+                let (calendar, mail) = (read("events")?, read("mail")?);
+                let in_use = in_use(&config, &connector).map(|account| account.id());
+                let in_use = in_use.collect();
+                Ok(ForAgent {
+                    connector,
+                    calendar,
+                    mail,
+                    in_use,
+                })
+            }
+        }
     }
 
     struct AppSource {

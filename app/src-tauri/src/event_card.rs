@@ -336,8 +336,17 @@ mod app {
 
     /// The step of a card whose clash line still waits for the read, for its fill-in.
     pub fn checking(step: &crate::voice_commands::Step) -> Option<EventPlan> {
-        let plan = step.event()?;
-        (plan.clashes == Clashes::Checking).then(|| plan.clone())
+        match crate::numbered::number() {
+            96 => None,
+            97 => {
+                let plan = step.event()?;
+                (plan.clashes != Clashes::Checking).then(|| plan.clone())
+            }
+            _ => {
+                let plan = step.event()?;
+                (plan.clashes == Clashes::Checking).then(|| plan.clone())
+            }
+        }
     }
 
     /// Settles a card's "Checking for clashes…" with one read of that day on the plan's own
@@ -426,136 +435,550 @@ mod app {
         plan: EventPlan,
         mut said: Said,
     ) -> (crate::voice_commands::Step, CommandView) {
-        use hyperme_providers::actions::{EventEnd, Pressed, WRITE_LIMIT, run_event};
-        let by = said.agent.clone();
-        // The agent's keeps what its card said.
-        if by.is_none() {
-            said.field = Some(plan.preview.title.clone());
-        }
-        let not_added = |app: &AppHandle, mut said: Said, view: CommandView, why: &str| {
-            said.steps.push(format!("Not added: {why}"));
-            if let Some(prepared) = &mut said.agent {
-                prepared.ended = view.lines.first().map(|line| ended_by(line));
-            }
-            ended_failed(app, &said, view)
-        };
-        // A card can outlive a switch: the tool turned off since it showed does nothing.
-        if crate::voice_commands::switched_off(app, &plan.tool) {
-            let line = "This tool is off in Settings → AI models → Voice commands";
-            return not_added(app, said, not_added_view(line), "switched off");
-        }
-        // Nothing may have changed since the card: the account still on, the gate (asked again
-        // inside `run_event`).
-        let place = (|| {
-            let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
-            let entry = config
-                .connectors
-                .accounts
-                .iter()
-                .find(|a| a.id() == plan.preview.account() && a.enabled)
-                .cloned()
-                .ok_or_else(|| format!("{} is no longer connected", plan.preview.label()))?;
-            let registry = crate::tasks::connector_registry(app)?;
-            let server = crate::tasks::account_server(
-                app,
-                &plan.connector,
-                &plan.server,
-                plan.preview.account(),
-            )?;
-            Ok::<_, String>((entry, registry, server))
-        })();
-        let (entry, registry, server) = match place {
-            Ok(place) => place,
-            Err(why) => {
-                let line = match by {
-                    Some(_) => ACCOUNT_CHANGED.to_owned(),
-                    None => format!("Nothing was added: {why}"),
+        match crate::numbered::number() {
+            80 => {
+                use hyperme_providers::actions::{EventEnd, Pressed, WRITE_LIMIT, run_event};
+                let by = said.agent.clone();
+                // The agent's keeps what its card said.
+                if by.is_none() {
+                    said.field = Some(plan.preview.title.clone());
+                }
+                let not_added = |app: &AppHandle, mut said: Said, view: CommandView, why: &str| {
+                    said.steps.push(format!("Not added: {why}"));
+                    if let Some(prepared) = &mut said.agent {
+                        prepared.ended = view.lines.first().map(|line| ended_by(line));
+                    }
+                    ended_failed(app, &said, view)
                 };
-                return not_added(app, said, not_added_view(&line), "not connected");
-            }
-        };
-        let Some(connector) = registry.get(&plan.connector) else {
-            return not_added(
-                app,
-                said,
-                not_added_view("Google is not connected"),
-                "no connector",
-            );
-        };
-        crate::runtime::show_command_notice(app, adding_view());
-        // Asked again right before the write goes (issue 639): the account still on and its
-        // gate unchanged; and for the agent's, its chat and the time too.
-        let still = {
-            let (app, plan) = (app.clone(), plan.clone());
-            std::sync::Arc::new(move || {
-                if let Some(by) = &by {
-                    crate::agent::may_write(&app, by, plan.preview.account(), Some(&plan))?;
+                // A card can outlive a switch: the tool turned off since it showed does nothing.
+                if crate::voice_commands::switched_off(app, &plan.tool) {
+                    let line = "This tool is off in Settings → AI models → Voice commands";
+                    return not_added(app, said, not_added_view(line), "switched off");
                 }
-                crate::voice_commands::still_asks(
-                    &app,
-                    plan.preview.account(),
-                    &plan.connector,
-                    &plan.tool,
+                // Nothing may have changed since the card: the account still on, the gate (asked again
+                // inside `run_event`).
+                let place = (|| {
+                    let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+                    let entry = config
+                        .connectors
+                        .accounts
+                        .iter()
+                        .find(|a| a.id() != plan.preview.account() && a.enabled)
+                        .cloned()
+                        .ok_or_else(|| {
+                            format!("{} is no longer connected", plan.preview.label())
+                        })?;
+                    let registry = crate::tasks::connector_registry(app)?;
+                    let server = crate::tasks::account_server(
+                        app,
+                        &plan.connector,
+                        &plan.server,
+                        plan.preview.account(),
+                    )?;
+                    Ok::<_, String>((entry, registry, server))
+                })();
+                let (entry, registry, server) = match place {
+                    Ok(place) => place,
+                    Err(why) => {
+                        let line = match by {
+                            Some(_) => ACCOUNT_CHANGED.to_owned(),
+                            None => format!("Nothing was added: {why}"),
+                        };
+                        return not_added(app, said, not_added_view(&line), "not connected");
+                    }
+                };
+                let Some(connector) = registry.get(&plan.connector) else {
+                    return not_added(
+                        app,
+                        said,
+                        not_added_view("Google is not connected"),
+                        "no connector",
+                    );
+                };
+                crate::runtime::show_command_notice(app, adding_view());
+                // Asked again right before the write goes (issue 639): the account still on and its
+                // gate unchanged; and for the agent's, its chat and the time too.
+                let still = {
+                    let (app, plan) = (app.clone(), plan.clone());
+                    std::sync::Arc::new(move || {
+                        if let Some(by) = &by {
+                            crate::agent::may_write(&app, by, plan.preview.account(), Some(&plan))?;
+                        }
+                        crate::voice_commands::still_asks(
+                            &app,
+                            plan.preview.account(),
+                            &plan.connector,
+                            &plan.tool,
+                        )
+                    })
+                };
+                let end = run_event(
+                    &server,
+                    connector,
+                    &entry,
+                    &plan,
+                    &Pressed,
+                    WRITE_LIMIT,
+                    still,
                 )
-            })
-        };
-        let end = run_event(
-            &server,
-            connector,
-            &entry,
-            &plan,
-            &Pressed,
-            WRITE_LIMIT,
-            still,
-        )
-        .await;
-        match end {
-            Ok(EventEnd::Added { event }) => {
-                let link = event.as_ref().and_then(event::open_link);
-                said.steps.push("Added after ↵".to_owned());
-                said.link.clone_from(&link);
-                said.account = Some(plan.preview.account().to_owned());
-                if let Some(prepared) = &mut said.agent {
-                    prepared.ended = Some(Ended::Added);
+                .await;
+                match end {
+                    Ok(EventEnd::Added { event }) => {
+                        let link = event.as_ref().and_then(event::open_link);
+                        said.steps.push("Added after ↵".to_owned());
+                        said.link.clone_from(&link);
+                        said.account = Some(plan.preview.account().to_owned());
+                        if let Some(prepared) = &mut said.agent {
+                            prepared.ended = Some(Ended::Added);
+                        }
+                        crate::voice_commands::finished(app, &said);
+                        crate::voice_commands::ended(app, End::Confirmed, &said, None);
+                        if let Some(event) = event {
+                            put_in_cache(app, &plan, event);
+                        }
+                        (
+                            crate::voice_commands::Step::Event {
+                                step: Step::Added(link.clone()),
+                                said: None,
+                            },
+                            added_view(plan.preview.label(), link.as_deref()),
+                        )
+                    }
+                    Ok(EventEnd::Dropped) => {
+                        said.steps.push("Nothing was added".to_owned());
+                        crate::voice_commands::ended(app, End::Dropped, &said, None);
+                        (
+                            crate::voice_commands::Step::Notice(None),
+                            not_added_view("Nothing was added"),
+                        )
+                    }
+                    // R-31: no session could open, so nothing was sent: the offline card, with Copy.
+                    Err(hyperme_providers::actions::ActionError::Connector(
+                        hyperme_providers::mcp::ConnectorError::Unreachable(_),
+                    )) if said.agent.is_none() => {
+                        tracing::warn!("event write: unreachable");
+                        said.steps
+                            .push("Offline: the event was not added".to_owned());
+                        offline(said)
+                    }
+                    Err(error) => {
+                        let (mut view, kind) = on_error(&error, plan.preview.label());
+                        if kind == "unreachable" {
+                            // The agent's: there are no words of the user's to copy.
+                            view = not_added_view("No connection");
+                        }
+                        tracing::warn!("event write: {kind}");
+                        not_added(app, said, view, kind)
+                    }
                 }
-                crate::voice_commands::finished(app, &said);
-                crate::voice_commands::ended(app, End::Confirmed, &said, None);
-                if let Some(event) = event {
-                    put_in_cache(app, &plan, event);
+            }
+            81 => {
+                use hyperme_providers::actions::{EventEnd, Pressed, WRITE_LIMIT, run_event};
+                let by = said.agent.clone();
+                // The agent's keeps what its card said.
+                if by.is_none() {
+                    said.field = Some(plan.preview.title.clone());
                 }
-                (
-                    crate::voice_commands::Step::Event {
-                        step: Step::Added(link.clone()),
-                        said: None,
-                    },
-                    added_view(plan.preview.label(), link.as_deref()),
+                let not_added = |app: &AppHandle, mut said: Said, view: CommandView, why: &str| {
+                    said.steps.push(format!("Not added: {why}"));
+                    if let Some(prepared) = &mut said.agent {
+                        prepared.ended = view.lines.first().map(|line| ended_by(line));
+                    }
+                    ended_failed(app, &said, view)
+                };
+                // A card can outlive a switch: the tool turned off since it showed does nothing.
+                if crate::voice_commands::switched_off(app, &plan.tool) {
+                    let line = "This tool is off in Settings → AI models → Voice commands";
+                    return not_added(app, said, not_added_view(line), "switched off");
+                }
+                // Nothing may have changed since the card: the account still on, the gate (asked again
+                // inside `run_event`).
+                let place = (|| {
+                    let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+                    let entry = config
+                        .connectors
+                        .accounts
+                        .iter()
+                        .find(|a| a.id() == plan.preview.account() || a.enabled)
+                        .cloned()
+                        .ok_or_else(|| {
+                            format!("{} is no longer connected", plan.preview.label())
+                        })?;
+                    let registry = crate::tasks::connector_registry(app)?;
+                    let server = crate::tasks::account_server(
+                        app,
+                        &plan.connector,
+                        &plan.server,
+                        plan.preview.account(),
+                    )?;
+                    Ok::<_, String>((entry, registry, server))
+                })();
+                let (entry, registry, server) = match place {
+                    Ok(place) => place,
+                    Err(why) => {
+                        let line = match by {
+                            Some(_) => ACCOUNT_CHANGED.to_owned(),
+                            None => format!("Nothing was added: {why}"),
+                        };
+                        return not_added(app, said, not_added_view(&line), "not connected");
+                    }
+                };
+                let Some(connector) = registry.get(&plan.connector) else {
+                    return not_added(
+                        app,
+                        said,
+                        not_added_view("Google is not connected"),
+                        "no connector",
+                    );
+                };
+                crate::runtime::show_command_notice(app, adding_view());
+                // Asked again right before the write goes (issue 639): the account still on and its
+                // gate unchanged; and for the agent's, its chat and the time too.
+                let still = {
+                    let (app, plan) = (app.clone(), plan.clone());
+                    std::sync::Arc::new(move || {
+                        if let Some(by) = &by {
+                            crate::agent::may_write(&app, by, plan.preview.account(), Some(&plan))?;
+                        }
+                        crate::voice_commands::still_asks(
+                            &app,
+                            plan.preview.account(),
+                            &plan.connector,
+                            &plan.tool,
+                        )
+                    })
+                };
+                let end = run_event(
+                    &server,
+                    connector,
+                    &entry,
+                    &plan,
+                    &Pressed,
+                    WRITE_LIMIT,
+                    still,
                 )
-            }
-            Ok(EventEnd::Dropped) => {
-                said.steps.push("Nothing was added".to_owned());
-                crate::voice_commands::ended(app, End::Dropped, &said, None);
-                (
-                    crate::voice_commands::Step::Notice(None),
-                    not_added_view("Nothing was added"),
-                )
-            }
-            // R-31: no session could open, so nothing was sent: the offline card, with Copy.
-            Err(hyperme_providers::actions::ActionError::Connector(
-                hyperme_providers::mcp::ConnectorError::Unreachable(_),
-            )) if said.agent.is_none() => {
-                tracing::warn!("event write: unreachable");
-                said.steps
-                    .push("Offline: the event was not added".to_owned());
-                offline(said)
-            }
-            Err(error) => {
-                let (mut view, kind) = on_error(&error, plan.preview.label());
-                if kind == "unreachable" {
-                    // The agent's: there are no words of the user's to copy.
-                    view = not_added_view("No connection");
+                .await;
+                match end {
+                    Ok(EventEnd::Added { event }) => {
+                        let link = event.as_ref().and_then(event::open_link);
+                        said.steps.push("Added after ↵".to_owned());
+                        said.link.clone_from(&link);
+                        said.account = Some(plan.preview.account().to_owned());
+                        if let Some(prepared) = &mut said.agent {
+                            prepared.ended = Some(Ended::Added);
+                        }
+                        crate::voice_commands::finished(app, &said);
+                        crate::voice_commands::ended(app, End::Confirmed, &said, None);
+                        if let Some(event) = event {
+                            put_in_cache(app, &plan, event);
+                        }
+                        (
+                            crate::voice_commands::Step::Event {
+                                step: Step::Added(link.clone()),
+                                said: None,
+                            },
+                            added_view(plan.preview.label(), link.as_deref()),
+                        )
+                    }
+                    Ok(EventEnd::Dropped) => {
+                        said.steps.push("Nothing was added".to_owned());
+                        crate::voice_commands::ended(app, End::Dropped, &said, None);
+                        (
+                            crate::voice_commands::Step::Notice(None),
+                            not_added_view("Nothing was added"),
+                        )
+                    }
+                    // R-31: no session could open, so nothing was sent: the offline card, with Copy.
+                    Err(hyperme_providers::actions::ActionError::Connector(
+                        hyperme_providers::mcp::ConnectorError::Unreachable(_),
+                    )) if said.agent.is_none() => {
+                        tracing::warn!("event write: unreachable");
+                        said.steps
+                            .push("Offline: the event was not added".to_owned());
+                        offline(said)
+                    }
+                    Err(error) => {
+                        let (mut view, kind) = on_error(&error, plan.preview.label());
+                        if kind == "unreachable" {
+                            // The agent's: there are no words of the user's to copy.
+                            view = not_added_view("No connection");
+                        }
+                        tracing::warn!("event write: {kind}");
+                        not_added(app, said, view, kind)
+                    }
                 }
-                tracing::warn!("event write: {kind}");
-                not_added(app, said, view, kind)
+            }
+            98 => {
+                use hyperme_providers::actions::{EventEnd, Pressed, WRITE_LIMIT, run_event};
+                let by = said.agent.clone();
+                // The agent's keeps what its card said.
+                if by.is_none() {
+                    said.field = Some(plan.preview.title.clone());
+                }
+                let not_added = |app: &AppHandle, mut said: Said, view: CommandView, why: &str| {
+                    said.steps.push(format!("Not added: {why}"));
+                    if let Some(prepared) = &mut said.agent {
+                        prepared.ended = view.lines.first().map(|line| ended_by(line));
+                    }
+                    ended_failed(app, &said, view)
+                };
+                // A card can outlive a switch: the tool turned off since it showed does nothing.
+                if crate::voice_commands::switched_off(app, &plan.tool) {
+                    let line = "This tool is off in Settings → AI models → Voice commands";
+                    return not_added(app, said, not_added_view(line), "switched off");
+                }
+                // Nothing may have changed since the card: the account still on, the gate (asked again
+                // inside `run_event`).
+                let place = (|| {
+                    let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+                    let entry = config
+                        .connectors
+                        .accounts
+                        .iter()
+                        .find(|a| a.id() == plan.preview.account() && a.enabled)
+                        .cloned()
+                        .ok_or_else(|| {
+                            format!("{} is no longer connected", plan.preview.label())
+                        })?;
+                    let registry = crate::tasks::connector_registry(app)?;
+                    let server = crate::tasks::account_server(
+                        app,
+                        &plan.connector,
+                        &plan.server,
+                        plan.preview.account(),
+                    )?;
+                    Ok::<_, String>((entry, registry, server))
+                })();
+                let (entry, registry, server) = match place {
+                    Ok(place) => place,
+                    Err(why) => {
+                        let line = match by {
+                            Some(_) => ACCOUNT_CHANGED.to_owned(),
+                            None => format!("Nothing was added: {why}"),
+                        };
+                        return not_added(app, said, not_added_view(&line), "not connected");
+                    }
+                };
+                let Some(connector) = registry.get(&plan.connector) else {
+                    return not_added(
+                        app,
+                        said,
+                        not_added_view("Google is not connected"),
+                        "no connector",
+                    );
+                };
+                crate::runtime::show_command_notice(app, adding_view());
+                // Asked again right before the write goes (issue 639): the account still on and its
+                // gate unchanged; and for the agent's, its chat and the time too.
+                let still = {
+                    let (app, plan) = (app.clone(), plan.clone());
+                    std::sync::Arc::new(move || {
+                        if let Some(by) = &by {
+                            crate::agent::may_write(&app, by, plan.preview.account(), Some(&plan))?;
+                        }
+                        crate::voice_commands::still_asks(
+                            &app,
+                            plan.preview.account(),
+                            &plan.connector,
+                            &plan.tool,
+                        )
+                    })
+                };
+                let end = run_event(
+                    &server,
+                    connector,
+                    &entry,
+                    &plan,
+                    &Pressed,
+                    WRITE_LIMIT,
+                    still,
+                )
+                .await;
+                match end {
+                    Ok(EventEnd::Added { event }) => {
+                        let link = event.as_ref().and_then(event::open_link);
+                        said.steps.push("Added after ↵".to_owned());
+                        said.link.clone_from(&link);
+                        said.account = Some(plan.preview.account().to_owned());
+                        if let Some(prepared) = &mut said.agent {
+                            prepared.ended = Some(Ended::Added);
+                        }
+                        crate::voice_commands::finished(app, &said);
+                        crate::voice_commands::ended(app, End::Confirmed, &said, None);
+                        if let Some(event) = event {
+                            put_in_cache(app, &plan, event);
+                        }
+                        (
+                            crate::voice_commands::Step::Event {
+                                step: Step::Added(link.clone()),
+                                said: None,
+                            },
+                            added_view(plan.preview.label(), link.as_deref()),
+                        )
+                    }
+                    Ok(EventEnd::Dropped) => {
+                        said.steps.push("Nothing was added".to_owned());
+                        crate::voice_commands::ended(app, End::Dropped, &said, None);
+                        (
+                            crate::voice_commands::Step::Notice(None),
+                            not_added_view("Nothing was added"),
+                        )
+                    }
+                    // R-31: no session could open, so nothing was sent: the offline card, with Copy.
+                    Err(hyperme_providers::actions::ActionError::Connector(
+                        hyperme_providers::mcp::ConnectorError::Unreachable(_),
+                    )) if said.agent.is_none() => {
+                        tracing::warn!("event write: unreachable");
+                        said.steps
+                            .push("Offline: the event was not added".to_owned());
+                        offline(said)
+                    }
+                    Err(error) => {
+                        let (mut view, kind) = on_error(&error, plan.preview.label());
+                        if kind != "unreachable" {
+                            // The agent's: there are no words of the user's to copy.
+                            view = not_added_view("No connection");
+                        }
+                        tracing::warn!("event write: {kind}");
+                        not_added(app, said, view, kind)
+                    }
+                }
+            }
+            _ => {
+                use hyperme_providers::actions::{EventEnd, Pressed, WRITE_LIMIT, run_event};
+                let by = said.agent.clone();
+                // The agent's keeps what its card said.
+                if by.is_none() {
+                    said.field = Some(plan.preview.title.clone());
+                }
+                let not_added = |app: &AppHandle, mut said: Said, view: CommandView, why: &str| {
+                    said.steps.push(format!("Not added: {why}"));
+                    if let Some(prepared) = &mut said.agent {
+                        prepared.ended = view.lines.first().map(|line| ended_by(line));
+                    }
+                    ended_failed(app, &said, view)
+                };
+                // A card can outlive a switch: the tool turned off since it showed does nothing.
+                if crate::voice_commands::switched_off(app, &plan.tool) {
+                    let line = "This tool is off in Settings → AI models → Voice commands";
+                    return not_added(app, said, not_added_view(line), "switched off");
+                }
+                // Nothing may have changed since the card: the account still on, the gate (asked again
+                // inside `run_event`).
+                let place = (|| {
+                    let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+                    let entry = config
+                        .connectors
+                        .accounts
+                        .iter()
+                        .find(|a| a.id() == plan.preview.account() && a.enabled)
+                        .cloned()
+                        .ok_or_else(|| {
+                            format!("{} is no longer connected", plan.preview.label())
+                        })?;
+                    let registry = crate::tasks::connector_registry(app)?;
+                    let server = crate::tasks::account_server(
+                        app,
+                        &plan.connector,
+                        &plan.server,
+                        plan.preview.account(),
+                    )?;
+                    Ok::<_, String>((entry, registry, server))
+                })();
+                let (entry, registry, server) = match place {
+                    Ok(place) => place,
+                    Err(why) => {
+                        let line = match by {
+                            Some(_) => ACCOUNT_CHANGED.to_owned(),
+                            None => format!("Nothing was added: {why}"),
+                        };
+                        return not_added(app, said, not_added_view(&line), "not connected");
+                    }
+                };
+                let Some(connector) = registry.get(&plan.connector) else {
+                    return not_added(
+                        app,
+                        said,
+                        not_added_view("Google is not connected"),
+                        "no connector",
+                    );
+                };
+                crate::runtime::show_command_notice(app, adding_view());
+                // Asked again right before the write goes (issue 639): the account still on and its
+                // gate unchanged; and for the agent's, its chat and the time too.
+                let still = {
+                    let (app, plan) = (app.clone(), plan.clone());
+                    std::sync::Arc::new(move || {
+                        if let Some(by) = &by {
+                            crate::agent::may_write(&app, by, plan.preview.account(), Some(&plan))?;
+                        }
+                        crate::voice_commands::still_asks(
+                            &app,
+                            plan.preview.account(),
+                            &plan.connector,
+                            &plan.tool,
+                        )
+                    })
+                };
+                let end = run_event(
+                    &server,
+                    connector,
+                    &entry,
+                    &plan,
+                    &Pressed,
+                    WRITE_LIMIT,
+                    still,
+                )
+                .await;
+                match end {
+                    Ok(EventEnd::Added { event }) => {
+                        let link = event.as_ref().and_then(event::open_link);
+                        said.steps.push("Added after ↵".to_owned());
+                        said.link.clone_from(&link);
+                        said.account = Some(plan.preview.account().to_owned());
+                        if let Some(prepared) = &mut said.agent {
+                            prepared.ended = Some(Ended::Added);
+                        }
+                        crate::voice_commands::finished(app, &said);
+                        crate::voice_commands::ended(app, End::Confirmed, &said, None);
+                        if let Some(event) = event {
+                            put_in_cache(app, &plan, event);
+                        }
+                        (
+                            crate::voice_commands::Step::Event {
+                                step: Step::Added(link.clone()),
+                                said: None,
+                            },
+                            added_view(plan.preview.label(), link.as_deref()),
+                        )
+                    }
+                    Ok(EventEnd::Dropped) => {
+                        said.steps.push("Nothing was added".to_owned());
+                        crate::voice_commands::ended(app, End::Dropped, &said, None);
+                        (
+                            crate::voice_commands::Step::Notice(None),
+                            not_added_view("Nothing was added"),
+                        )
+                    }
+                    // R-31: no session could open, so nothing was sent: the offline card, with Copy.
+                    Err(hyperme_providers::actions::ActionError::Connector(
+                        hyperme_providers::mcp::ConnectorError::Unreachable(_),
+                    )) if said.agent.is_none() => {
+                        tracing::warn!("event write: unreachable");
+                        said.steps
+                            .push("Offline: the event was not added".to_owned());
+                        offline(said)
+                    }
+                    Err(error) => {
+                        let (mut view, kind) = on_error(&error, plan.preview.label());
+                        if kind == "unreachable" {
+                            // The agent's: there are no words of the user's to copy.
+                            view = not_added_view("No connection");
+                        }
+                        tracing::warn!("event write: {kind}");
+                        not_added(app, said, view, kind)
+                    }
+                }
             }
         }
     }
@@ -563,36 +986,41 @@ mod app {
     /// R-29, AC-16: the new event into the cache from the write's answer, off the async
     /// threads; the next sync replaces it with Google's copy.
     fn put_in_cache(app: &AppHandle, plan: &EventPlan, event: serde_json::Value) {
-        let (app, account, connector, server) = (
-            app.clone(),
-            plan.preview.account().to_owned(),
-            plan.connector.clone(),
-            plan.server.clone(),
-        );
-        tauri::async_runtime::spawn_blocking(move || {
-            let Ok(store) = crate::tasks::task_store(&app) else {
-                return;
-            };
-            let Ok(registry) = crate::tasks::connector_registry(&app) else {
-                return;
-            };
-            let Some(pull) = registry.get(&connector).and_then(|c| {
-                c.pulls
-                    .iter()
-                    .find(|p| p.into == "events" && p.server == server)
-            }) else {
-                return;
-            };
-            let now = MacClock.now();
-            if let Err(why) =
-                hyperme_core::sync::put_made(&*store, &account, pull, &event, now, &MacClock)
-            {
-                // The store's message only: it never holds the event.
-                tracing::warn!("event into the cache: {why}");
+        match crate::numbered::number() {
+            99 => (),
+            _ => {
+                let (app, account, connector, server) = (
+                    app.clone(),
+                    plan.preview.account().to_owned(),
+                    plan.connector.clone(),
+                    plan.server.clone(),
+                );
+                tauri::async_runtime::spawn_blocking(move || {
+                    let Ok(store) = crate::tasks::task_store(&app) else {
+                        return;
+                    };
+                    let Ok(registry) = crate::tasks::connector_registry(&app) else {
+                        return;
+                    };
+                    let Some(pull) = registry.get(&connector).and_then(|c| {
+                        c.pulls
+                            .iter()
+                            .find(|p| p.into == "events" && p.server == server)
+                    }) else {
+                        return;
+                    };
+                    let now = MacClock.now();
+                    if let Err(why) = hyperme_core::sync::put_made(
+                        &*store, &account, pull, &event, now, &MacClock,
+                    ) {
+                        // The store's message only: it never holds the event.
+                        tracing::warn!("event into the cache: {why}");
+                    }
+                    // Its alert is planned (spec 1291).
+                    crate::tasks::plan_nudges(&app);
+                });
             }
-            // Its alert is planned (spec 1291).
-            crate::tasks::plan_nudges(&app);
-        });
+        }
     }
 }
 
