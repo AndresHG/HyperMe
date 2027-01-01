@@ -2565,21 +2565,24 @@ pill_held_verdict() {
 # (tens of ms) and a frame, and its going within a frame: seen for less than 270 ms, it was cut short.
 # cuts.txt (`gesture cut`) says when Fn went down, Escape was posted and Fn went up, on the sampler's
 # uptime clock. Escape pressed any time after Fn cancels the dictation (spec 25, R-6), also one
-# pressed before the pill is seen: it waits behind the press in the engine's queue. So a pill up 270 ms
-# or more whose Escape was posted before it was seen, or up to 60 ms after, finished opening in spite
-# of it. Two of those with none cut short is red. One that never came says nothing. Not measured
-# without the three times, or when the two programs' clocks are more than 10 ms apart.
+# pressed before the pill is seen: it waits behind the press in the engine's queue. So a pill up 320 ms
+# or more (the 360, less two frames and some) whose Escape was posted before it was seen, or up to
+# 60 ms after, finished opening in spite of it. Two of those with none cut short is red. One between
+# the two says nothing, nor does one that never came. A dictation that fails takes its pill away the
+# same way: one counts as cut short only when it went 150 ms or more after its Escape (the way back,
+# less two frames), and only with outcomes.txt saying `cancelled` for all three. Not measured without
+# the three times, or when the two programs' clocks are more than 10 ms apart.
 pill_cut_short_verdict() {
-  local pid=$1 d=$2 bad=0 cut whole clocks seen
+  local pid=$1 d=$2 bad=0 cut whole clocks seen ended
   IFS='|' read -r cut whole clocks seen <<< "$(awk -F'\t' '
     function ends(   i, c, ms) {
       if (!up) return
       up = 0; ms = int(last - first); seen = seen " " ms; c = 0
-      if (ms < 270) cut++
       for (i = 1; i <= cuts; i++) if (base + first >= down[i] && base + first <= let_go[i]) c = i
       if (!c) { seen = seen " (no press)"; return }
       seen = seen sprintf(" (seen %d after Fn, Escape at %d)", base + first - down[c], escape[c] - down[c])
-      if (ms >= 270 && escape[c] - (base + first) <= 60) whole++
+      if (ms < 270 && base + last - escape[c] >= 150) cut++
+      if (ms >= 320 && escape[c] - (base + first) <= 60) whole++
     }
     FILENAME ~ /cuts.txt$/ {
       if (NF != 3) { broken = 1; next }
@@ -2605,6 +2608,8 @@ pill_cut_short_verdict() {
   seen="the pill seen for ms:${seen:- never}"
   if [ "${clocks:-}" != ok ]; then echo "not measured: ${clocks:-no times of the presses, or no samples} ($seen)"; return 3; fi
   if [ "$cut" = 0 ] && [ "$whole" -ge 2 ]; then echo "$whole pills finished opening after an Escape in time, and none was cut short ($seen)"; return 1; fi
+  ended=$(tr '\n' ' ' < "$d/outcomes.txt" 2> /dev/null)
+  if [ "$ended" != "cancelled cancelled cancelled " ]; then echo "not measured: the three dictations ended '${ended% }', not each cancelled ($seen)"; return 3; fi
   if [ "$cut" = 0 ]; then echo "not measured: no change was cut short ($seen)"; return 3; fi
   echo "$cut cut short ($seen)"
   no_pill "$d/after.tsv" "$pid" || bad=1

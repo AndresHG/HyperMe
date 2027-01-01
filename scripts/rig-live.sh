@@ -3411,7 +3411,7 @@ report_check panel_idle_waits_for_the_pointer idle_pointer_verdict "$panel6/idle
 # reads in a folder under look/black-pill, which the workflow keeps on both tries, with a picture of
 # the pill (pill.png). The app says its look at start and each verdict asserts that one (section 8):
 #   held/      AC-2     one held dictation, and Hyper's own window during it and after
-#   short/     #1435    Escape as soon as the pill is up, three times
+#   short/     #1435    Escape 60, 100 and 140 ms after Fn goes down
 #   buttons/   AC-3     hands-free twice: a click between the buttons, then ✓ (finish) or ✕ (cancel)
 #   second/    AC-5     full/ and reduced/: two quick clicks on ✓ and on ✕, and one a second later
 #   beside/    AC-8     Hyper at the right edge, the panel open, the cursor in its box: a dictation
@@ -3451,6 +3451,8 @@ pill_ended() {
   "$gesture" key escape hid
   until_n 5 pill_off "$work/windows.tsv" || say "#   run 2i: the pill still on screen after Escape"
 }
+# shellcheck disable=SC2329 # called through until_n
+three_traced() { [ "$(sql "SELECT count(*) FROM trace WHERE kind = 'dictation' AND id > ${traced:-0}")" -ge 3 ] 2> /dev/null; }
 # shellcheck disable=SC2329 # called through until_n
 done_over() { [ "$(done_count)" -gt "${1:-0}" ] 2> /dev/null; }
 # shellcheck disable=SC2329 # called through until_n
@@ -3556,11 +3558,16 @@ if HYPERME_NO_WALKTHROUGH=1 start_app black-pill "$pill_scenario" && until_n 30 
   rw frames "$pid" 8 "$d/frames.tsv" "Dictation pill" > "$d/sampler.txt" 2>&1 &
   sampler=$!
   sleep 1
+  traced=$(sql "SELECT coalesce(max(id), 0) FROM trace")
   for after in 60 100 140; do
     "$gesture" cut 900 "$after" >> "$d/cuts.txt" 2>> "$pills/hold.txt" || say "#   run 2i: a cut at $after ms failed"
     sleep 0.8
   done
   wait "$sampler"
+  # How each ended: a dictation that failed takes the pill away as soon as Escape does.
+  until_n 10 three_traced || say "#   run 2i: the three cuts not all traced in 10 s"
+  # The newest three: the trace of the held dictation before them may be written after `traced` was read.
+  sql "SELECT outcome FROM trace WHERE kind = 'dictation' AND id > ${traced:-0} ORDER BY id DESC LIMIT 3" > "$d/outcomes.txt" 2>&1 || true
   pill_ended "$d/after.tsv"
   sleep 1
   hyper_colours "$d" after

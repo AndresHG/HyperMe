@@ -244,8 +244,8 @@ live::shift_return_includes_the_selected_text
 # drawn under it, and no words pill; after it the window is gone and Hyper is back.
 live::black_pill_held
 # #1435 AC-3: Escape 60, 100 and 140 ms after Fn, from the program that holds it: at least one pill is
-# cut short, or it is red when two finished opening in spite of an Escape in time and not measured
-# otherwise; after them its window is gone and Hyper is drawn.
+# cut short and all three are traced as cancelled, or it is red when two finished opening in spite of an
+# Escape in time and not measured otherwise; after them its window is gone and Hyper is drawn.
 live::black_pill_cut_short
 # AC-3: hands-free the pill is 140 pt; a real click between its buttons does nothing, one on ✓
 # pastes once, one on ✕ pastes nothing, each at a point outside Hyper's cell.

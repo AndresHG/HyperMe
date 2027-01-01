@@ -3889,6 +3889,7 @@ good_short() {
   pill_list held.tsv 452 120
   pill_list after.tsv - 0
   (cd "$bp" && short_cuts 60 100 140 && short_frames 1040 1250 3040 3290 5040 5330)
+  printf 'cancelled\ncancelled\ncancelled\n' > "$bp/outcomes.txt"
   put hyper-after.txt 90
 }
 # A pill seen 40 ms after Fn that always finishes opening: 360 ms and more, whatever Escape did.
@@ -3904,7 +3905,16 @@ status_is 1 "1435 AC-3: an Escape 60 ms after the pill was seen was in time" cha
 status_is 3 "1435 AC-3: one 61 ms after may have come late" changed good_short "short_cuts 101 101 300; $whole" black cut_short
 status_is 3 "1435 AC-3: Escapes that came late are not measured" changed good_short "short_cuts 250 250 250; short_frames 1040 1430 3040 3430 5040 5430" black cut_short
 status_is 0 "1435 AC-3: a pill seen for 269 ms was cut short" changed good_short 'short_frames 1040 1309 3040 3410 5040 5410' black cut_short
-status_is 1 "1435 AC-3: one seen for 270 ms may have opened" changed good_short 'short_frames 1040 1310 3040 3410 5040 5410' black cut_short
+status_is 3 "1435 AC-3: one seen for 270 ms may have opened" changed good_short 'short_frames 1040 1310' black cut_short
+status_is 3 "1435 AC-3: pills seen for 319 ms may have turned back late" changed good_short 'short_frames 1040 1359 3040 3359 5040 5359' black cut_short
+status_is 1 "1435 AC-3: pills seen for 320 ms had opened" changed good_short 'short_frames 1040 1360 3040 3360 5040 5360' black cut_short
+status_is 3 "1435 AC-3: pills that went with a failed dictation were not cut short by Escape" changed good_short 'printf "failed\nfailed\nfailed\n" > outcomes.txt' black cut_short
+status_is 3 "1435 AC-3: nor with one of them failed" changed good_short 'printf "cancelled\nfailed\ncancelled\n" > outcomes.txt' black cut_short
+status_is 3 "1435 AC-3: nor with no word on how they ended" changed good_short 'rm outcomes.txt' black cut_short
+status_is 1 "1435 AC-3: pills that opened whole are red whatever is said of them" changed good_short "rm outcomes.txt; $whole" black cut_short
+status_is 3 "1435 AC-3: a flash is not a pill cut short" changed good_short 'short_frames 1040 1056 3040 3056 5040 5056' black cut_short
+status_is 3 "1435 AC-3: nor is one gone 149 ms after its Escape" changed good_short 'short_frames 1040 1209 3040 3249 5040 5289' black cut_short
+status_is 0 "1435 AC-3: one gone 150 ms after it is" changed good_short 'short_frames 1040 1210' black cut_short
 status_is 3 "1435 AC-3: a pill that never came is not measured" changed good_short 'short_frames' black cut_short
 status_is 3 "1435 AC-3: a pill of no press counts for neither" changed good_short 'short_frames 200 600 2200 2600' black cut_short
 status_is 3 "1435 AC-3: no times of the presses is not measured" changed good_short 'rm cuts.txt' black cut_short
