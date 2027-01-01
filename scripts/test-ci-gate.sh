@@ -33,7 +33,9 @@ needs() {
   renders=skipped
   [ "${10} ${HANDOFF-}" = "success false" ] && renders=success
   printf '"swift-renders-hosted":{"result":"%s"},' "${RENDERS-$renders}"
-  printf '"app-start":{"result":"%s"}}' "${APP_START-$app_start}"
+  printf '"app-start":{"result":"%s"},' "${APP_START-$app_start}"
+  # The draft's own answer (#1336's follow-up): $DRAFT_GATE, or `skipped`, as on every run but a draft's.
+  printf '"draft-gate":{"result":"%s"}}' "${DRAFT_GATE-skipped}"
 }
 
 # expect <pass|fail> <name> <the ten values of needs>
@@ -254,10 +256,127 @@ if NEEDS='not json' sh "$root/scripts/ci-gate.sh" > /dev/null 2>&1; then
   failures=$((failures + 1))
 fi
 
+# A draft's gate ends grey, never green (22 December 2026's rule kept: its Mac jobs have not run).
+# The `Draft checks` job asks `ci-gate.sh --grey`; only its `grey=true` skips the `CI gate` job, and
+# everything else leaves that job to run and end red. The costly mistake is a grey gate on a pull
+# request that is ready, or on a draft where something failed.
+# expect_grey <DRAFT> <true|false> <name> <the ten values of needs>
+expect_grey() {
+  draft=$1 want=$2 name=$3
+  shift 3
+  status=0
+  out=$(DRAFT=$draft NEEDS=$(needs "$@") sh "$root/scripts/ci-gate.sh" --grey 2> /dev/null) || status=$?
+  if [ "$status" != 0 ] || [ "$out" != "grey=$want" ]; then
+    echo "FAIL: grey: $name: expected 'grey=$want' alone and exit 0, got '$out' and exit $status" >&2
+    failures=$((failures + 1))
+  fi
+}
+expect_grey true true "a draft, every Linux job passed" success true false true success success success success skipped skipped
+expect_grey true true "a draft that changes documentation only" success false false true success skipped skipped skipped skipped skipped
+for r in failure cancelled skipped; do
+  expect_grey true false "a draft, the plan $r" "$r" "" "" "" success skipped skipped skipped skipped skipped
+  expect_grey true false "a draft, the lint $r" success true false true "$r" success success success skipped skipped
+  expect_grey true false "a draft, the scripts $r" success true false true success "$r" success success skipped skipped
+  expect_grey true false "a draft, the pages $r" success true false true success success "$r" success skipped skipped
+  expect_grey true false "a draft, Linux Rust $r" success true false true success success success "$r" skipped skipped
+  PICKER=$r
+  expect_grey true false "a draft, the picker $r" success true false true success success success success skipped skipped
+  unset PICKER
+  TOKENS=$r
+  expect_grey true false "a draft, the Swift tokens $r" success true false true success success success success skipped skipped
+  unset TOKENS
+done
+expect_grey true false "a draft whose Mac Rust ran and failed" success true false true success success success success failure skipped
+expect_grey true false "a draft whose app start ran and failed" success true true true success success success success success failure
+# Not a draft: never grey, whatever the jobs say; a needed job skipped by mistake is red.
+for d in false "" yes; do
+  expect_grey "$d" false "DRAFT='$d', everything passed" success true true true success success success success success success
+  expect_grey "$d" false "DRAFT='$d', what a draft's run gives" success true false true success success success success skipped skipped
+done
+expect_draft false fail "a ready pull request, every job skipped by mistake" "scripts must be 'success'; it is 'skipped'" success true true true success skipped skipped skipped skipped skipped
+expect_draft false fail "a ready pull request, its Linux Rust skipped by mistake" "rust-linux must be 'success'; it is 'skipped'" success true true true success success success skipped success success
+for r in success failure cancelled missing; do
+  DRAFT_GATE=$r
+  expect_draft false fail "a ready pull request whose Draft checks job is $r" "draft-gate must be 'skipped'" success true true true success success success success success success
+  unset DRAFT_GATE
+done
+# A draft whose Draft checks job was lost: the gate runs, and is red.
+DRAFT_GATE=cancelled
+expect_draft true fail "a draft with no answer on grey" "$unrun" success true false true success success success success skipped skipped
+unset DRAFT_GATE
+if DRAFT=true NEEDS='not json' sh "$root/scripts/ci-gate.sh" --grey 2> /dev/null | grep -q 'grey=true'; then
+  echo "FAIL: grey: NEEDS that is not JSON gives grey=true" >&2
+  failures=$((failures + 1))
+fi
+
+# The two conditions, word for word: GitHub evaluates them, no test here can. Without always() a
+# needed job's failure would skip the gate, which reads grey; with less than the exact `true`, a
+# lost answer would.
+# job_text <job>: that job's own lines in ci.yml.
+job_text() { awk -v j="  $1:" '$0 == j { on = 1; next } on && /^  [a-z#]/ { exit } on' "$root/.github/workflows/ci.yml"; }
+# holds <job> <line>: the job has exactly this line.
+holds() {
+  job_text "$1" | grep -qxF -- "$2" || { echo "FAIL: grey: the job $1 lacks the line '$2'" >&2; failures=$((failures + 1)); }
+}
+holds draft-gate "    if: always() && github.event.pull_request.draft == true"
+# shellcheck disable=SC2016 # the workflow's own text, here and below
+holds draft-gate '      grey: ${{ steps.grey.outputs.grey }}'
+holds draft-gate '      - id: grey'
+# shellcheck disable=SC2016
+holds draft-gate '        run: sh scripts/ci-gate.sh --grey >> "$GITHUB_OUTPUT"'
+# shellcheck disable=SC2016
+holds draft-gate '          DRAFT: ${{ github.event.pull_request.draft }}'
+# Only a job that runs gets its name worked out; a skipped one shows the text between the braces. So a
+# draft's grey line is never called `CI gate`, and cannot stand on a ready pull request as a gate that
+# did not fail (seen on GitHub, 1 January 2027).
+holds gate "    name: \${{ 'Draft, not judged' && 'CI gate' }}"
+if grep -qE "^    name: *['\"]?CI gate['\"]?[[:space:]]*(#.*)?$" .github/workflows/*.yml; then
+  echo "FAIL: grey: a job is called CI gate outright, so a skipped one would be too" >&2
+  failures=$((failures + 1))
+fi
+holds gate "    if: always() && needs.draft-gate.outputs.grey != 'true'"
+for job in draft-gate gate; do
+  if job_text "$job" | grep -q 'continue-on-error'; then
+    echo "FAIL: grey: the job $job goes on after an error" >&2
+    failures=$((failures + 1))
+  fi
+done
+
+# A Mac job GitHub gave no machine is named apart from one that failed; the gate is red for both.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+printf '#!/bin/sh\n[ "$*" = "api --paginate repos/owner/name/actions/runs/7/attempts/2/jobs?per_page=100" ] && cat "%s"\n' "$work/jobs" > "$work/gh"
+chmod +x "$work/gh"
+# expect_named <name> <jobs JSON> <words the output must hold> <words it must not> <the ten values of needs>
+expect_named() {
+  name=$1 says=$3 not=$4
+  printf '%s' "$2" > "$work/jobs"
+  shift 4
+  if out=$(GH="$work/gh" REPO=owner/name RUN_ID=7 RUN_ATTEMPT=2 NEEDS=$(needs "$@") sh "$root/scripts/ci-gate.sh" 2>&1); then got=pass; else got=fail; fi
+  if [ "$got" = pass ] || ! printf '%s\n' "$out" | grep -qxF -- "$says" || printf '%s\n' "$out" | grep -qF -- "$not"; then
+    echo "FAIL: no Mac: $name: expected red with '$says' and without '$not', got $got: $out" >&2
+    failures=$((failures + 1))
+  fi
+}
+lost='{"name":"Rust (macOS)","conclusion":"cancelled","runner_name":null,"steps":[],"labels":["macos-26"]}'
+broke='{"name":"Rust (., Linux)","conclusion":"failure","runner_name":"r","steps":[{"name":"x"}],"labels":["ubuntu-latest"]}'
+stopped='{"name":"Rust (macOS)","conclusion":"cancelled","runner_name":"r","steps":[{"name":"x"}],"labels":["macos-26"]}'
+itself='{"name":"CI gate","conclusion":null,"runner_name":"r","steps":[],"labels":["ubuntu-latest"]}'
+expect_named "a lost Mac alone" "{\"jobs\":[$lost,$itself]}" "CI gate: not run: no Mac: Rust (macOS)" "failed or cancelled" success true true true success success success success cancelled success
+expect_named "a lost Mac beside a failure" "{\"jobs\":[$lost]}{\"jobs\":[$broke]}" "CI gate: failed or cancelled: Rust (., Linux)" "no Mac: Rust (.," success true true true success success success failure cancelled success
+expect_named "a Mac job cancelled on its machine" "{\"jobs\":[$stopped]}" "CI gate: failed or cancelled: Rust (macOS)" "no Mac" success true true true success success success success cancelled success
+expect_named "the jobs cannot be read" "not json" "CI gate: the run's jobs could not be read, so a job with no Mac is not told from a cancelled one." "no Mac:" success true true true success success success success cancelled success
+# shellcheck disable=SC2016
+holds gate '          RUN_ID: ${{ github.run_id }}'
+holds gate "      actions: read"
+
 # Every job the gate script reads is one the workflow's gate waits for, and the other way round,
 # so a job added to the workflow cannot be left out of the decision.
-waited=$(sed -n '/^  gate:/,$p' "$root/.github/workflows/ci.yml" | sed -n 's/^    needs: \[\(.*\)\]$/\1/p' | tr -d ' ' | tr ',' '\n' | sort)
+# needed_by <job>: the jobs it waits for, sorted.
+needed_by() { job_text "$1" | sed -n 's/^    needs: \[\(.*\)\]$/\1/p' | tr -d ' ' | tr ',' '\n' | sort; }
+waited=$(needed_by gate)
 read_by_script="app-start
+draft-gate
 lint-workflows
 mac-runner
 pages
@@ -274,6 +393,11 @@ if [ "$waited" != "$read_by_script" ]; then
   echo "$waited" >&2
   echo "but scripts/ci-gate.sh decides on:" >&2
   echo "$read_by_script" >&2
+  failures=$((failures + 1))
+fi
+# The draft's answer rests on the same jobs.
+if [ "$(needed_by draft-gate)" != "$(printf '%s\n' "$waited" | grep -vx draft-gate)" ]; then
+  echo "FAIL: grey: the draft-gate job does not wait for the jobs the gate waits for" >&2
   failures=$((failures + 1))
 fi
 # And the gate waits for every other job in the workflow.

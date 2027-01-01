@@ -297,7 +297,7 @@ cat > "$work/gh" << EOF
 #!/bin/sh
 case "\$1 \$2" in
   "run list") echo '[{"databaseId": 555}]' ;;
-  "run view") echo '{"jobs": [{"name": "Rust (linux)", "steps": [{"name": "replay suite under 10 s", "conclusion": "success"}, {"name": "release tree", "conclusion": "failure"}, {"name": "never ran", "conclusion": "skipped"}]}]}' ;;
+  "run view") echo '{"jobs": [{"name": "Rust (linux)", "steps": [{"name": "replay suite under 10 s", "conclusion": "success"}, {"name": "release tree", "conclusion": "failure"}, {"name": "never ran", "conclusion": "skipped"}]}, {"name": "CI gate", "conclusion": "skipped", "steps": []}]}' ;;
   *) exit 1 ;;
 esac
 EOF
@@ -469,6 +469,11 @@ sh "$ledger" --root "$work/repo" --reports "$R" --commit "$C" --no-github "$work
 expect "AC-19 a job tag GitHub was not asked about is not run" "$work/job.out" AC-1 "not run"
 RIG_LEDGER_GH=false sh "$ledger" --root "$work/repo" --reports "$R" --commit "$C" "$work/repo/specs/3-job" > "$work/job2.out" 2>&1 || true
 expect "AC-19 a job tag when GitHub cannot be asked is not run" "$work/job2.out" AC-1 "not run"
+# A draft's grey gate is a skipped job, which GitHub lists with no steps.
+# shellcheck disable=SC2016 # the backquotes are Markdown, written as they are
+echo '- **AC-1** `[job: CI gate]`' > "$work/repo/specs/3-job/spec.md"
+RIG_LEDGER_GH="$work/gh" sh "$ledger" --root "$work/repo" --reports "$R" --commit "$C" "$work/repo/specs/3-job" > "$work/job3.out" 2>&1 || true
+expect "a grey CI gate (skipped, as a draft's) is not run, never passed" "$work/job3.out" AC-1 "not run"
 
 # With no reports at all, nothing passes.
 sh "$ledger" --root "$work/repo" --reports "$work/none" --commit "$C" --no-github "$work/repo/specs/1-demo" > "$work/none.out" 2>&1 || true

@@ -234,7 +234,8 @@ job rust-macos | grep -qxF "    if: needs.plan.outputs.code == 'true' && needs.p
 for j in rust-linux pages scripts lint-workflows; do
   if job "$j" | grep -v "^ *#" | grep -q "rust_mac\|outputs.swift"; then fail "AC-5: $j depends on a Mac answer"; fi
 done
-job gate | grep -qxF '    if: always()' || fail "AC-5: the gate does not always run"
+# Only a draft's grey answer skips the gate (scripts/test-ci-gate.sh); a push to master has none.
+job gate | grep -qxF "    if: always() && needs.draft-gate.outputs.grey != 'true'" || fail "AC-5: the gate does not always run"
 if printf '%s\n' "$plan" | grep -q 'continue-on-error'; then fail "the plan lets a failed step pass"; fi
 
 if [ "$failures" -gt 0 ]; then
