@@ -7,8 +7,8 @@ fails the check. `tests/fake_shapes.rs` holds the fake MCP answers in
 `crates/hyperme-standin/src/google.rs` to the same files, on every pull request. A new shape reaches the
 tree only by a pull request: `check --record <folder>` writes the live shapes there for one.
 
-Format (`examples/support/shapes.rs`): an object maps keys to shapes, an array holds its items'
-shape, a type is `string`, `number`, `boolean`, `null`, `any`, or several joined by `|`; a key
+Format (`examples/support/shapes.rs`): an object maps keys to shapes, an array holds the
+shape each of its items must have, a type is `string`, `number`, `boolean`, `null`, `any`, or several joined by `|`; a key
 ending in `?` may be missing.
 
 Where the files come from, until the first recorded run replaces them:
@@ -37,5 +37,5 @@ and are optional: [search_threads](https://developers.google.com/workspace/gmail
 - `create_event.json`: the fields an event of one day with no guests may have. A key for guests,
   repeats, attached files, a working place or a task is a difference.
 
-Types the sources did not give (`internalDate`, `omittedContent`, `resultCountEstimate`,
-`conferenceData`) are written as `any` or as the likely types joined by `|`.
+Types the sources did not settle (`internalDate`, `resultCountEstimate`) are written as the likely
+types joined by `|`. No key is `any`, since a new key under it would pass unseen.

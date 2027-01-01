@@ -16,7 +16,17 @@
       "created?": "string",
       "updated?": "string",
       "conferenceUrl?": "string",
-      "conferenceData?": "any",
+      "conferenceData?": {
+        "solutionName?": "string",
+        "joiningNotesText?": "string",
+        "videoEntryPoint?": {"uri?": "string", "codes?": [{"codeType?": "string", "value?": "string"}]},
+        "phoneEntryPoints?": [
+          {"phoneNumber?": "string", "regionCode?": "string", "isTollNumber?": "boolean",
+           "codes?": [{"codeType?": "string", "value?": "string"}]}
+        ],
+        "sipEntryPoint?": {"uri?": "string", "codes?": [{"codeType?": "string", "value?": "string"}]},
+        "moreDetailsEntryPoint?": {"uri?": "string", "codes?": [{"codeType?": "string", "value?": "string"}]}
+      },
       "htmlLink?": "string",
       "status?": "string",
       "creator?": {"email?": "string", "displayName?": "string", "self?": "boolean"},
@@ -38,10 +48,16 @@
       "useDefaultReminders?": "boolean",
       "overrideReminders?": [{"method?": "string", "minutes?": "number"}],
       "attachments?": [{"fileUrl?": "string", "title?": "string"}],
-      "guestPermissions?": "any",
+      "guestPermissions?": {"guestsCanInviteOthers?": "boolean", "guestsCanModify?": "boolean", "guestsCanSeeGuests?": "boolean"},
       "eventType?": "string",
-      "workingLocationProperties?": "any",
-      "label?": "any",
+      "workingLocationProperties?": {
+        "type?": "string", "customLocationLabel?": "string", "timeZone?": "string",
+        "officeLocation?": {
+          "buildingId?": "string", "floorId?": "string", "floorSectionId?": "string",
+          "deskId?": "string", "label?": "string"
+        }
+      },
+      "label?": {"id?": "string", "displayName?": "string", "backgroundColor?": "string"},
       "taskId?": "string"
     }
   ],

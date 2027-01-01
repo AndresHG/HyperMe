@@ -26,7 +26,7 @@
       "viewUrl?": "string"
     }
   ],
-  "omittedContent?": "any",
+  "omittedContent?": {"omittedReasonCounts?": [{"reason?": "string", "omittedCount?": "number"}]},
   "resultCountEstimate?": "number|string",
   "nextPageToken?": "string"
 }

@@ -1283,6 +1283,8 @@ async fn run_check(
     let subject = first.map(|mail| mail.subject).unwrap_or_default();
     let now = UtcDateTime::now();
     let tomorrow = now.date().next_day().unwrap_or(now.date());
+    // The end of a range is left out of it, so tomorrow alone ends here.
+    let after = tomorrow.next_day().unwrap_or(tomorrow);
     let mut passed = true;
     // Something the check made may still be in the test account: said, and the run fails.
     let mut left = false;
@@ -1335,7 +1337,7 @@ async fn run_check(
         step(&mut out, "agent opens a mail and gets its text", has_text);
     }
 
-    let listed = sync::fetch_range(&calendar, account, events, tomorrow, tomorrow, now, &Utc).await;
+    let listed = sync::fetch_range(&calendar, account, events, tomorrow, after, now, &Utc).await;
     step(&mut out, "calendar pull", listed.is_ok());
 
     let fields = hyperme_core::mail::draft::ReplyFields {
@@ -1401,13 +1403,12 @@ async fn run_check(
     let made = made_id(&answer, &mut left);
     step(&mut out, "event made", made.is_some());
     if let Some(id) = made.as_deref() {
-        let found = sync::fetch_range(&calendar, account, events, tomorrow, tomorrow, now, &Utc)
+        let found = sync::fetch_range(&calendar, account, events, tomorrow, after, now, &Utc)
             .await
             .is_ok_and(|list| list.iter().any(|e| e.id == id));
         step(&mut out, "event found by the calendar pull", found);
         // The agent's search (spec 922, R-16): words, and each order the app asks for, the newest
         // first over a past that ends tomorrow and the soonest first over tomorrow alone.
-        let after = tomorrow.next_day().unwrap_or(tomorrow);
         let end = after.midnight().assume_utc();
         let two_years_back = tomorrow - Duration::days(730);
         // An event the pull does not list is not looked for by words.
@@ -1480,7 +1481,8 @@ async fn run_check(
             }
         }
     }
-    out.count("answers compared with the committed shapes", live.len());
+    let answers = live.values().map(Vec::len).sum();
+    out.count("answers compared with the committed shapes", answers);
     out.count("shape differences", differences.len());
     passed &= differences.is_empty();
     if let Some(dir) = record {
@@ -1522,7 +1524,7 @@ fn record_shapes(
 ) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     for (tool, shapes) in live {
-        let shape = shapes.iter().cloned().reduce(shapes::merge);
+        let shape = shapes::merged(shapes.iter().cloned());
         let text = serde_json::to_string_pretty(&shape).unwrap_or_default();
         std::fs::write(format!("{dir}/{tool}.json"), text + "\n")?;
     }
@@ -2530,7 +2532,7 @@ exit 0
             "event with \"Lucía\" found by \"lucia\": yes",
             "event found with its exact title (seeder's grant): yes",
             "event removed (seeder's grant): yes",
-            "answers compared with the committed shapes: 4",
+            "answers compared with the committed shapes: 10",
             "shape differences: 0",
             "github: not set up",
             "linear: not set up",
@@ -2592,6 +2594,17 @@ exit 0
         assert_eq!(asked[4], (json!(CHECK_WORDS), json!("startTime")));
         assert_eq!(asked[5].0, "lucia");
         assert!(rig.calendar.arguments()[1]["summary"] == event_title());
+        // Google takes only a range that starts before it ends, and the event's midday is in each.
+        let noon = rig.calendar.arguments()[1]["startTime"].clone();
+        let asked = rig.calendar.arguments().into_iter().enumerate();
+        for (_, range) in asked.filter(|(at, _)| *at != 1) {
+            let time = |key: &str| range[key].as_str().unwrap().to_owned();
+            let noon = noon.as_str().unwrap().to_owned();
+            assert!(
+                time("startTime") < noon && noon < time("endTime"),
+                "{range}"
+            );
+        }
         let connector = google_connector(&rig.endpoints).unwrap();
         let mail = pull_into(&connector, "mail").unwrap();
         let pulled = &rig.gmail.arguments()[0];
@@ -2988,8 +3001,8 @@ exit 0
         assert!(written.contains("newKey") && !written.contains("planted-value-xyz"));
     }
 
-    /// AC-8 (issue #884): every key that Google's page lists for a mail search passes, and the body it
-    /// says a search never sends is a difference.
+    /// AC-8 (issue #884): keys that Google's page lists for a mail search pass, and the body it says
+    /// a search never sends is a difference.
     #[tokio::test]
     async fn ac8_googles_documented_keys_pass_and_a_body_in_a_search_does_not() {
         let mut answer = seeded_threads();
@@ -3026,7 +3039,8 @@ exit 0
         let mut first = hyperme_standin::google::list_events(&[]);
         first["newKey"] = json!("planted-value-xyz");
         let text = json!({"type": "text", "text": first.to_string()});
-        rig.calendar.script(vec![json!({ "content": [text] })]);
+        rig.calendar
+            .script(vec![json!({"resultType": "complete", "content": [text]})]);
         let dir = std::env::temp_dir().join(format!("hyperme-first-{}", std::process::id()));
         let _cleanup = Cleanup(dir.clone());
         let (out, passed) = rig
@@ -3040,7 +3054,7 @@ exit 0
             out.0
         );
         let written = std::fs::read_to_string(dir.join("list_events.json")).unwrap();
-        assert!(written.contains("newKey"));
+        assert!(written.contains("newKey") && !written.contains("planted-value-xyz"));
     }
 
     /// AC-8 (issue #884): a key the committed shape requires is missing from one answer: a difference.

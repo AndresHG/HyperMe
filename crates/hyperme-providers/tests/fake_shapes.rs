@@ -40,7 +40,8 @@ fn fake_shapes_match_live() {
     assert_eq!(files, tools);
 }
 
-/// AC-8: a shape keeps key names and types, never a value, and merges array items.
+/// AC-8: a shape keeps key names and types, never a value, and each item of a list; written down, the
+/// items are one.
 #[test]
 fn ac8_a_shape_has_key_names_and_types_only() {
     let answer = json!({"threads": [{"id": "planted-id", "n": 3}, {"id": "x", "ok": true}],
@@ -48,10 +49,27 @@ fn ac8_a_shape_has_key_names_and_types_only() {
     let shape = shapes::shape(&answer);
     assert_eq!(
         shape,
-        json!({"threads": [{"id": "string", "n": "number", "ok": "boolean"}],
+        json!({"threads": [{"id": "string", "n": "number"}, {"id": "string", "ok": "boolean"}],
                "next": "null"})
     );
     assert!(!shape.to_string().contains("planted-id"));
+    let more = json!({"threads": [], "count": "number"});
+    assert_eq!(
+        shapes::merged([shape, more]),
+        json!({"threads": [{"id": "string", "n": "number", "ok": "boolean"}],
+               "next": "null", "count": "number"})
+    );
+}
+
+/// AC-8: one good item of a list hides neither a key that another lacks nor another type.
+#[test]
+fn ac8_each_item_of_a_list_is_compared() {
+    let committed = json!({"items": [{"id": "string", "n?": "number"}]});
+    let answer = json!({"items": [{"id": "a", "n": 1}, {"n": 2}, {"id": "b", "n": "two"}]});
+    assert_eq!(
+        shapes::differences(&committed, &shapes::shape(&answer)),
+        vec!["items[].id: missing", "items[].n: string, committed number"]
+    );
 }
 
 /// AC-8: a new key, a missing required key and another type are each a difference;
