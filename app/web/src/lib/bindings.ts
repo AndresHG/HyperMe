@@ -2903,6 +2903,8 @@ export type KnowledgeSettings_Deserialize = {
 	/**  Where the folder is, in words, and whether it is there yet. */
 	folder: string,
 	made: boolean,
+	/**  Where a cloud service syncs it, when that is known (R-144). */
+	synced?: string | null,
 	models: LearnModel[],
 	/**  The one chosen, which may not be among them any more. */
 	model?: LearnModel | null,
@@ -2917,6 +2919,8 @@ export type KnowledgeSettings_Serialize = {
 	/**  Where the folder is, in words, and whether it is there yet. */
 	folder: string,
 	made: boolean,
+	/**  Where a cloud service syncs it, when that is known (R-144). */
+	synced: string | null,
 	models: LearnModel[],
 	/**  The one chosen, which may not be among them any more. */
 	model: LearnModel | null,

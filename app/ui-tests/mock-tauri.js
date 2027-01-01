@@ -41,7 +41,7 @@
     meetings_waiting: [],
     // Spec 12: a fresh install, with nothing learned and learning from Chat off.
     knowledge_waiting: 0,
-    knowledge_settings: { folder: 'HyperMe, in your home folder', made: false, models: [], model: null, month_usd: null, spent_usd: 0, chat: 'no_model', stopped: null },
+    knowledge_settings: { folder: 'HyperMe, in your home folder', made: false, synced: null, models: [], model: null, month_usd: null, spent_usd: 0, chat: 'no_model', stopped: null },
     // Spec 235: Insights, with 26 weeks of synthetic days ending Sunday 29 November 2026. Each
     // earlier page repeats the pattern; the third has nothing before it.
     insights: ({ page }) => {

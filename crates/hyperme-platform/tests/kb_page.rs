@@ -23,6 +23,7 @@ use hyperme_platform::learned::State;
 use hyperme_platform::learning::{Outcome, too_low};
 use hyperme_platform::questions::look;
 use hyperme_platform::remembering::Why;
+use hyperme_platform::synced::{Service, service_of};
 use kb_home::{Stops, files, no_byte_of};
 use kb_mac::{LEADS, MINUTE, Mac, QUOTE, fact, is_learned, learn, learned, mac, path, plain, seen};
 use serde_json::{Value, json};
@@ -1320,4 +1321,53 @@ async fn ten_thousand_facts() {
     let start = std::time::Instant::now();
     count(&mac).unwrap();
     println!("count: {:?}", start.elapsed());
+}
+
+/// AC-109 (R-144): a folder that is really in a service's place, by a link of its own or of a folder above
+/// it, is said to be in that service. The usual one is not, and nothing is said of what is not known.
+#[test]
+fn a_synced_folder() {
+    let home = kb_home::home();
+    let at = |place: &str| home.0.join("user").join(place);
+    std::fs::create_dir_all(at("")).unwrap();
+    let folder = at("HyperMe");
+    let says = || service_of(&folder, &at("")).map(Service::place);
+    assert_eq!(says(), None, "not there yet");
+    std::fs::create_dir(&folder).unwrap();
+    assert_eq!(says(), None);
+    std::fs::remove_dir(&folder).unwrap();
+    let other = "a place that a cloud service syncs";
+    for (place, said) in [
+        (
+            "Library/Mobile Documents/com~apple~CloudDocs/Notes",
+            "iCloud Drive",
+        ),
+        ("Library/CloudStorage/Dropbox/Notes", "Dropbox"),
+        (
+            "Library/CloudStorage/GoogleDrive-me@example.com/My Drive",
+            "Google Drive",
+        ),
+        ("Library/CloudStorage/OneDrive-Personal", "OneDrive"),
+        ("Library/CloudStorage/Box-Box/Notes", "Box"),
+        ("Library/CloudStorage/Boxes/Notes", other),
+        ("Dropbox/Notes", "Dropbox"),
+        ("Google Drive/Notes", "Google Drive"),
+        ("OneDrive/Notes", "OneDrive"),
+        ("Box/Notes", "Box"),
+    ] {
+        std::fs::create_dir_all(at(place)).unwrap();
+        std::os::unix::fs::symlink(at(place), &folder).unwrap();
+        assert_eq!(says(), Some(said), "{place}");
+        std::fs::remove_file(&folder).unwrap();
+    }
+    // The old place of Dropbox is a link to the new one.
+    std::fs::remove_dir_all(at("Dropbox")).unwrap();
+    std::os::unix::fs::symlink(at("Library/CloudStorage/Dropbox"), at("Dropbox")).unwrap();
+    std::os::unix::fs::symlink(at("Dropbox"), &folder).unwrap();
+    assert_eq!(says(), Some("Dropbox"));
+    // A link above it, and the folder not made yet.
+    let linked = at("linked");
+    std::os::unix::fs::symlink(at("OneDrive"), &linked).unwrap();
+    let said = service_of(&linked.join("HyperMe"), &at("")).map(Service::place);
+    assert_eq!(said, Some("OneDrive"));
 }

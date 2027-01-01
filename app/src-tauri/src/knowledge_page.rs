@@ -606,6 +606,8 @@ pub struct KnowledgeSettings {
     /// Where the folder is, in words, and whether it is there yet.
     folder: String,
     made: bool,
+    /// Where a cloud service syncs it, when that is known (R-144).
+    synced: Option<String>,
     models: Vec<LearnModel>,
     /// The one chosen, which may not be among them any more.
     model: Option<LearnModel>,
@@ -684,6 +686,12 @@ fn settings(here: &Here) -> Result<KnowledgeSettings, String> {
     };
     Ok(KnowledgeSettings {
         made: folder.exists(),
+        synced: app
+            .path()
+            .home_dir()
+            .ok()
+            .and_then(|home| hyperme_platform::synced::service_of(&folder, &home))
+            .map(|service| service.place().to_owned()),
         folder: if crate::install::running_test_copy() || cfg!(feature = "rig") {
             folder.display().to_string()
         } else {

@@ -92,7 +92,7 @@ Not here: recording and transcribing meetings (0.4), mail and its drafts
   takes at most 849 KB at once, where it took 18,516. The number in the app is not measured yet. Forget also says three places it did not see.
 - **Lines deleted by hand in the files** are followed since #1689's second part ([design](../../specs/12-knowledge-base/by-hand.md)): they go from the other
   pages, and can be put back or forgotten. Put back returns a line as HyperMe last wrote it, private if
-  HyperMe has seen the mark there since, and its row says before the press which it will be (owner, 1 January 2027). Open before 0.5: the warning for a synced folder, and the times on a hosted Mac (AC-110). The rest is in [#1686](https://github.com/AndresHG/hyperme/issues/1686).
+  HyperMe has seen the mark there since, and its row says before the press which it will be (owner, 1 January 2027). Open before 0.5: the times on a hosted Mac (AC-110). Settings says when the folder is in a synced place (AC-109). The rest is in [#1686](https://github.com/AndresHG/hyperme/issues/1686).
 - Deep runs that extract facts ([#508](https://github.com/AndresHG/hyperme/issues/508)).
 
 ## Budgets

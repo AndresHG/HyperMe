@@ -49,7 +49,7 @@ as today; the rest of R-16 stays in #1686.
 - R-144. When the folder is in a place that a service syncs, the row **Folder** in Settings → Knowledge says: "This folder is in
   iCloud Drive, so your facts may be copied there, private ones and HyperMe's log included. Anyone or any app with access to that account can read them." The same
   with Dropbox, Google Drive, OneDrive or Box, and "This folder is in a place that a cloud service syncs, so…" for another one in the folder macOS has for them. Where it does not know, it says
-  nothing; it never says that the folder is not synced. The folder is always `~/HyperMe`, so this is for who made it, or a folder above it, a link. **A change of its own, after this one.**
+  nothing; it never says that the folder is not synced. The folder is always `~/HyperMe`, so this is for who made it, or a folder above it, a link.
 
 **Why the log is not cut by itself.** A line can go by a slip in an editor, or when a service keeps an older copy. Words cut from the log
 cannot come back, and they may also be in chats and dictations, which only Forget's card shows. For the same reason there is Put back.

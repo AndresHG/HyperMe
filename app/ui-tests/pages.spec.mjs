@@ -4751,7 +4751,7 @@ const asked = (page, cmd) => page.evaluate((cmd) => window.__mockInvokes.filter(
 // Settings, Knowledge, whose answers follow the changes as `knowledge_settings_set` gives them.
 const mockKnowledgeSettings = (page, more = {}) => page.addInitScript((more) => {
   const model = (model) => ({ provider: 'anthropic', provider_name: 'Anthropic', model });
-  const state = { folder: 'HyperMe, in your home folder', made: true, models: [model('claude-haiku-5-5'), model('claude-sonnet-5-6'), model('claude-sonnet-5-5')], model: null, month_usd: null, spent_usd: 0, chat: 'no_model', stopped: null, ...more };
+  const state = { folder: 'HyperMe, in your home folder', made: true, synced: null, models: [model('claude-haiku-5-5'), model('claude-sonnet-5-6'), model('claude-sonnet-5-5')], model: null, month_usd: null, spent_usd: 0, chat: 'no_model', stopped: null, ...more };
   window.__learning = state;
   window.__mockOverrides = {
     ...window.__mockOverrides,
@@ -4835,6 +4835,18 @@ test('knowledge-settings', async ({ page }) => {
     { set: 'chat_on', provider: 'anthropic', model: 'claude-haiku-5-5' },
     { set: 'month', usd: null },
   ]);
+});
+
+// AC-109, AC-33 (R-144): in a place that a service syncs, the row of the folder says so, and whom it lets read.
+test('knowledge-settings-synced', async ({ page }) => {
+  await mockKnowledgeSettings(page, { made: true, synced: 'iCloud Drive' });
+  await openKnowledgeSettings(page);
+  const row = page.locator('#knowledge .row').first();
+  await expect(row).toContainText(
+    "This folder is in iCloud Drive, so your facts may be copied there, private ones and HyperMe's log included. Anyone or any app with access to that account can read them.",
+  );
+  await expect(page).toHaveScreenshot('settings-knowledge-synced.png');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
 });
 
 // A yes that was refused leaves the switch off on the screen too.
