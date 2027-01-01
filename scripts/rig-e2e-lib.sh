@@ -84,17 +84,20 @@ tests="$tests agent_draft_waits_for_enter agent_hostile_draft agent_two_marcos a
 tests="$tests agent_forbidden_tools agent_change_with_keep_chats_off agent_replaced_with_keep_chats_off"
 tests="$tests agent_change_of_a_deleted_chat agent_deleted_chat_stops_its_answer agent_card_waits_for_a_dictation"
 tests="$tests agent_another_card_stays agent_change_that_may_be_there"
-tests="$tests agent_needs_model"
+tests="$tests clear_chats_leaves_the_dictations agent_needs_model"
 # Spec 922 (slice 6): the same with the calendar and mail of two accounts, in a start of its own
 # (`agenttwo`), in this order. Once an account is signed in again the stand-in answers its new token 401,
 # and the record of a call so refused has no tool and no account: agent_chat_after_a_new_sign_in comes just
 # before agent_label_survives, which starts the app again and so gives each account a token it knows.
-tests="$tests agent_two_accounts agent_chat_of_an_account_turned_off agent_read_approval"
+tests="$tests agent_two_accounts agent_chat_of_an_account_turned_off agent_account_off_stops_its_answer"
+tests="$tests agent_read_approval"
 tests="$tests agent_hostile_read agent_chat_after_a_new_sign_in agent_label_survives"
 # Slice 7 (7b2): the event Hyper prepares; the last ones sign an account in again.
 tests="$tests agent_event_waits_for_enter agent_hostile_change agent_change_after_a_new_sign_in"
 # 7c: the first account signed in again, with a draft for it on its card.
 tests="$tests agent_draft_after_a_new_sign_in"
+# The last: it starts the app again, for a token each account knows, and disconnects the second account.
+tests="$tests agent_disconnect_ends_its_chats"
 # Issue #1036: the cleanup model at its limit (429), with a cleanup fallback (`limit`) and without
 # one (`limitraw`), each in a start of its own.
 tests="$tests a_limit_is_cleaned_by_the_fallback a_limit_without_fallback_says_so"
@@ -9821,7 +9824,7 @@ AGENT_LABEL=diary
 AGENT_SECOND=studio
 AGENT_ASK="Hyper, when did I last meet Lucía Prado?"
 # shellcheck disable=SC2034 # read by scripts/rig-e2e.sh, scenario
-AGENT_SPOKEN='["Hyper, when did I last meet Lucía Prado?", "Hyper, when did I last meet Lucía Prado?", "Hyper, what is a leap year?", "Hyper, how deep is the harbour?", "Hyper, when was my last dentist visit?", "Hyper, ask the dentist for another day", "Hyper, when did I see the dentist?", "Hyper, what is a leap year?", "Hyper, which of my to-dos are overdue?", "Hyper, what did Lucía Prado say about the delivery?", "Hyper, what is on today?", "Hyper, see when the car check-up is and remind me the day before at 5", "Hyper, what did Lucía Prado say about the delivery?", "the crates are by the door", "yes", "Hyper, sort out the thing with the boxes"]'
+AGENT_SPOKEN='["Hyper, when did I last meet Lucía Prado?", "Hyper, when did I last meet Lucía Prado?", "Hyper, what is a leap year?", "Hyper, how deep is the harbour?", "Hyper, when was my last dentist visit?", "Hyper, ask the dentist for another day", "Hyper, when did I see the dentist?", "Hyper, what is a leap year?", "Hyper, which of my to-dos are overdue?", "Hyper, what did Lucía Prado say about the delivery?", "Hyper, what is on today?", "Hyper, see when the car check-up is and remind me the day before at 5", "Hyper, what did Lucía Prado say about the delivery?", "the crates are by the door", "yes", "the crates are by the door", "Hyper, what is a leap year?", "Hyper, sort out the thing with the boxes"]'
 AGENT_STEP="Looking at your calendar: Lucía Prado"
 AGENT_A="You last had lunch with Lucía Prado in October."
 AGENT_BEFORE_A="Nothing earlier than that lunch."
@@ -10136,6 +10139,25 @@ used_shown() { [ -n "$(used_row "$1" "$2")" ]; }
 # bad <text>: one more fault of the test that runs, in its `why`, after those before it: one run tells
 # all it can, and a test with any is red.
 bad() { why="${why:+$why; }$1"; }
+# other_ready: before a press, an app no test speaks in is open behind Finder; what is pasted in either does
+# no harm. other_in_front: it comes to the front. other_goes: it is closed, if it was opened for this.
+other_ready() {
+  other_was=$(pgrep -x Calculator)
+  open -g -a Calculator 2> /dev/null
+  other_runs() { pgrep -x Calculator > /dev/null; }
+  until_n 10 other_runs
+  open -a Finder 2> /dev/null
+  sleep 1
+}
+other_in_front() {
+  open -a Calculator 2> /dev/null
+  other_is_front() { [[ "$(lsappinfo info -only name "$(lsappinfo front)" 2> /dev/null)" == *Calculator* ]]; }
+  until_n 10 other_is_front
+}
+other_goes() {
+  [ -n "$other_was" ] || pkill -x Calculator
+  open -a Finder 2> /dev/null
+}
 # agent_opened: "Let Hyper work things out" on, as Settings' switch writes it.
 agent_opened() {
   invoke agent_on settings_set '{"section":"commands","key":"work_it_out","value":true}'
@@ -10198,9 +10220,12 @@ agent_door_closed() {
 # page; a click opens the event's own page. A general question is still answered in Chat, one the
 # router reads as dictation and one it fails on (nothing scripted: words, not a tool call). Typed,
 # the same answer is in Chat with what it used.
+# Spec 271 R-3: Paste puts the whole answer only in the app it was asked from; with another in front it is
+# copied and the card says so. Asked again there (⌘R's command), it takes the old one's place and goes there.
 agent_answers_from_calendar() {
-  local mark asked row thread why=""
+  local mark asked row thread was turn why=""
   if ! agent_opened; then bad "the switch was not saved: $(answer agent_on)"; fi
+  other_ready
   hold_back searches || bad "the calendar could not be held"
   mark=$(record_count)
   if ! say_next; then
@@ -10233,6 +10258,27 @@ agent_answers_from_calendar() {
     fi
     js pill "[...document.querySelectorAll('button.used')].find(b => b.textContent.includes('$AGENT_USED'))?.click(); return true" > /dev/null
     until_n 10 opened "$AGENT_PAGE" || bad "a click did not open the event's page; opened: $(rig_opened | tr '\n' ' ')"
+    answer_gone() { ! page_has pill "$AGENT_A"; }
+    was=$(clip)
+    printf 'rig clipboard' | pbcopy
+    other_in_front || bad "no other app came to the front"
+    press_pill Paste
+    until_n 5 page_has pill "Copied, not pasted: another app is in front" || bad "with another app in front, after Paste the card says: $(pill_text)"
+    [[ "$(clip)" == *"$AGENT_A"* ]] || bad "Paste did not copy the answer: the clipboard holds '$(clip)'"
+    turn=$(sql "SELECT max(id) FROM chat_turns")
+    thread=$(turn_of "Lucía Prado")
+    invoke anew answer_regenerate '{}'
+    answer anew > /dev/null
+    if [ "$(turns_of "${thread%% *}")" != "answered:" ] || ! [ "$(sql "SELECT max(id) FROM chat_turns")" -gt "${turn:-0}" ] 2> /dev/null; then
+      bad "asked again, the chat's turns are $(turns_of "${thread%% *}"), the newest $(sql "SELECT max(id) FROM chat_turns") after ${turn:-none}"
+    fi
+    until_n 5 page_has pill "$AGENT_A" || bad "asked again, the card says: $(pill_text)"
+    press_pill Paste
+    until_n 5 answer_gone || bad "asked again from the app in front, after Paste the card says: $(pill_text)"
+    # A paste gives the clipboard back after 2 s.
+    sleep 3
+    other_goes
+    printf '%s' "$was" | pbcopy
   else
     bad "the answer is not on the card to be looked at"
   fi
@@ -10301,15 +10347,16 @@ agent_cancel() {
 
 # AC-18a (R-13a): "Paste as text" clicked while the agent works stops the request, as closing the card
 # does, and gives back the words that were said, without the name. In the app they were said in, they
-# are pasted and the card goes; with another in front by then, they are copied and the card says so.
+# are pasted and the card goes; with another in front by then, as here, they are copied and the card says so.
+# Retry on that card (spec 271, R-24) asks the same again in the same chat.
 # live::agent_words_pasted and live::agent_words_placed hold the paste itself, in a real field.
 agent_paste_as_text() {
-  local mark was="" said="ask the dentist for another day" agent="" why=""
+  local mark was="" said="ask the dentist for another day" agent="" thread why=""
   went_on() { [ "$(asked_of rig-agent)" != "$agent" ] || [ "$(agent_searches "$mark" dentist | grep -c .)" -gt 1 ]; }
   clip_said() { [ "$(clip | tr '[:upper:]' '[:lower:]')" = "$said" ]; }
-  copied_said() { page_has pill "Copied, not pasted" && page_has pill "Stopped" && clip_said; }
-  words_taken() { copied_said || ! page_has pill "another day"; }
+  copied_said() { page_has pill "Copied, not pasted: another app is in front" && page_has pill "Stopped" && clip_said; }
   agent_opened || bad "the switch was not saved"
+  other_ready
   hold_back searches || bad "the calendar could not be held"
   mark=$(record_count)
   was=$(clip)
@@ -10321,23 +10368,28 @@ agent_paste_as_text() {
   elif ! page_has pill "Paste as text"; then
     bad "the card does not offer the words as text: $(pill_text)"
   else
+    other_in_front || bad "no other app came to the front"
     agent=$(asked_of rig-agent)
     press_pill "Paste as text"
-    # Pasted or copied, the clipboard holds the words first (a paste gives it back after 2 s).
     if ! until_n 5 clip_said; then
       bad "the words never reached the clipboard, which holds '$(clip)'"
     elif ! until_n 5 turn_is "the dentist for another day" 1 "failed:Cancelled"; then
       bad "the turn was not kept as cancelled: $(turn_of "the dentist for another day")"
-    elif ! until_n 5 words_taken; then
-      bad "the card neither went nor says the words were copied: $(pill_text); the clipboard holds '$(clip)'"
+    elif ! until_n 5 copied_said; then
+      bad "the card does not say that the words were copied, and why: $(pill_text); the clipboard holds '$(clip)'"
     fi
     let_go
     # What a request still going would do next, given 3 s to.
     if ! is_number "$agent" || until_n 3 went_on; then
       bad "it went on after the click: ${agent:-not read} requests to the agent's model before, $(asked_of rig-agent) after"
-    elif ! words_taken; then
+    elif ! copied_said; then
       bad "the stopped answer took the card back: $(pill_text)"
     fi
+    other_goes
+    thread=$(turn_of "the dentist for another day")
+    press_pill Retry
+    until_n 20 turn_is "the dentist for another day" 1 "answered:" || bad "Retry did not answer: $(turn_of "the dentist for another day")"
+    [ "$(turns_of "${thread%% *}")" = "failed:Cancelled|answered:" ] || bad "after Retry the chat's turns: $(turns_of "${thread%% *}")"
   fi
   let_go
   clear_pill
@@ -11564,6 +11616,78 @@ agent_chat_of_an_account_turned_off() {
   report agent_chat_of_an_account_turned_off "$why"
 }
 
+# Spec 271 R-19a, R-21: "Clear chats" takes every chat with its sound, and leaves the dictations and theirs.
+# One of each is said first.
+clear_chats_leaves_the_dictations() {
+  local said id dictated got why=""
+  dictations_kept() { sql "SELECT count(*) || ' ' || sum(audio_bytes) FROM dictations"; }
+  sound_of() { [ -f "$data_dir/history/audio/q-$1.wav" ]; }
+  dictated=$(newest_done)
+  one_more() { newer_done "${dictated:-0}" && not_busy; }
+  # Both said whatever came before, so the next test's press gets its own transcript.
+  if ! say_next; then bad "the first press was not sent"; fi
+  until_n 40 one_more || bad "no dictation ended"
+  if ! say_next; then bad "the second press was not sent"; fi
+  until_n 40 page_has pill "$english_answer" || bad "the question was not answered in Chat: $(pill_text)"
+  until_n 5 turn_is "leap year" 0 "answered:" || bad "the question's turn: $(turn_of "leap year")"
+  clear_pill
+  said=$(sql "SELECT id FROM chat_turns WHERE audio_bytes > 0")
+  dictated=$(dictations_kept)
+  if [ -z "$said" ]; then
+    bad "no chat with its sound to clear"
+  elif [[ "$dictated" == "0 "* ]] || [ -z "$dictated" ]; then
+    bad "no dictation to leave: '$dictated'"
+  else
+    for id in $said; do sound_of "$id" || bad "the sound of question $id is not there before"; done
+    invoke clear_all chat_clear '{}'
+    got=$(answer clear_all)
+    echo "$got" | jq -e 'has("ok")' > /dev/null 2>&1 || bad "Clear chats answered: $got"
+    got=$(sql "SELECT (SELECT count(*) FROM chat_threads) || ' ' || (SELECT count(*) FROM chat_turns)")
+    [ "$got" = "0 0" ] || bad "chats and turns left: '$got'"
+    for id in $said; do ! sound_of "$id" || bad "the sound of question $id is left"; done
+    [ "$(dictations_kept)" = "$dictated" ] || bad "the dictations were '$dictated' and are '$(dictations_kept)'"
+  fi
+  report clear_chats_leaves_the_dictations "$why"
+}
+
+# agent_going <slot>: the agent asked about a mail, and its model held before it says which to open, so an
+# answer is on its way; sets $agent and $mark for stays_stopped. Says why not with `bad`. The command gives
+# its answer when it ends, so let go, `answer <slot>` says how.
+agent_going() {
+  hold_back answers || bad "the model could not be held"
+  mark=$(record_count)
+  agent=$(asked_of rig-agent)
+  invoke "$1" sheet_ask "{\"thread\":null,\"text\":$(jq -n --arg t "$AGENT_MAIL_ASK" '$t')}"
+  if ! until_n 20 car_held "$agent"; then
+    bad "the agent's model was not asked a second time: ${agent:-not read} requests before, $(asked_of rig-agent) after"
+  elif ! turn_is "the delivery" 1 "asking:"; then
+    bad "the answer had ended before: $(turn_of "the delivery")"
+  fi
+}
+
+# R-19, R-22: an account that is turned off while an answer is on its way stops it: the agent's model is not
+# asked again for it, and no mail is opened.
+agent_account_off_stops_its_answer() {
+  local mark agent went got why=""
+  agent_opened || bad "the switch was not saved"
+  clear_pill
+  agent_going off_going
+  if [ -z "$why" ]; then
+    invoke off_now connectors_set_enabled "{\"account\":\"google:$AGENT_SECOND\",\"enabled\":false}"
+    [ "$(answer off_now | jq -r 'has("ok")' 2> /dev/null)" = true ] || bad "the account was not turned off: $(answer off_now)"
+    let_go
+    got=$(answer off_going)
+    [ "$(echo "$got" | jq -r '.err // empty' 2> /dev/null)" = Stopped ] || bad "the answer on its way ended so: $got"
+    went=$(stays_stopped "$agent" "$mark")
+    [ -z "$went" ] || bad "$went"
+  fi
+  let_go
+  invoke on_again connectors_set_enabled "{\"account\":\"google:$AGENT_SECOND\",\"enabled\":true}"
+  [ "$(answer on_again | jq -r 'has("ok")' 2> /dev/null)" = true ] || bad "the account was not turned on again: $(answer on_again)"
+  clear_pill
+  report agent_account_off_stops_its_answer "$why"
+}
+
 # AC-20 (R-15): Google asks for an OK before a mail of the second account is opened. The answer says so
 # and names the account, with what else was not seen (AC-19): its first lines alone, and mails held
 # back. Nothing answers the form, so nothing is approved.
@@ -11852,12 +11976,57 @@ agent_draft_after_a_new_sign_in() {
   report agent_draft_after_a_new_sign_in "$why"
 }
 
+# R-22; spec 381, R-31: an account disconnected takes its chats with it, those about its mail and the
+# agent's that read it, and stops the answer on its way. A chat with nothing of it stays.
+agent_disconnect_ends_its_chats() {
+  local mark agent thread plain went got its why=""
+  its="c.mail_account = 'google:$AGENT_SECOND' OR (c.agent = 1 AND EXISTS (SELECT 1 FROM json_each(c.sources) WHERE value = 'google:$AGENT_SECOND'))"
+  its_chats() { sql "SELECT count(*) FILTER (WHERE c.agent = 1) || ' ' || count(*) FILTER (WHERE ifnull(c.agent, 0) = 0) FROM chat_threads c WHERE $its"; }
+  keep_keychain agenttwo
+  stop
+  launch "$work/agenttwo/scenario.toml" || bad "the app did not start again"
+  agent_opened || bad "the switch was not saved"
+  clear_pill
+  plain=$(chat_asks gone1 null "What is a leap year?")
+  thread=$(chat_asks gone2 null "What is a leap year?")
+  if ! is_number "$plain" || ! is_number "$thread" || [ "$plain" = "$thread" ]; then
+    bad "no two chats to begin with: '$plain' and '$thread'"
+  else
+    sqlite3 "$data_dir/history/history.sqlite3" ".timeout 5000" \
+      "UPDATE chat_threads SET mail_account = 'google:$AGENT_SECOND', mail_thread = 'thread-t1' WHERE id = $thread" > /dev/null 2>&1 \
+      || bad "the chat could not be tied to a mail"
+    # The agent's, which read both accounts.
+    is_number "$(chat_asks gone3 null "$AGENT_ASK")" || bad "no chat of the agent's: $(answer gone3)"
+    [ -n "$why" ] || agent_going gone_going
+  fi
+  if [ -z "$why" ]; then
+    case "$(its_chats)" in
+      "0 "* | *" 0" | "") bad "the account has no chat of each kind before: $(its_chats)" ;;
+    esac
+  fi
+  if [ -z "$why" ]; then
+    invoke gone connectors_disconnect "{\"account\":\"google:$AGENT_SECOND\"}"
+    got=$(answer gone)
+    echo "$got" | jq -e 'has("ok")' > /dev/null 2>&1 || bad "the disconnect answered: $got"
+    [ "$(its_chats)" = "0 0" ] || bad "chats of the account are left (the agent's, about its mail): $(its_chats)"
+    [ "$(turns_of "$plain")" = "answered:" ] || bad "a chat with nothing of the account went too: '$(turns_of "$plain")'"
+    let_go
+    got=$(answer gone_going)
+    [ "$(echo "$got" | jq -r '.err // empty' 2> /dev/null)" = Stopped ] || bad "the answer on its way ended so: $got"
+    went=$(stays_stopped "$agent" "$mark")
+    [ -z "$went" ] || bad "$went"
+  fi
+  let_go
+  clear_pill
+  report agent_disconnect_ends_its_chats "$why"
+}
+
 # R-19 (slice 6): one of the accounts a chat read is signed in again, through the sheet's own command and
 # the rig browser: a follow-up is refused and says why, and the agent's model, without which nothing is
-# searched, is not asked. The stand-in keeps no search made with the new sign-in. That the token goes
-# through `SignInKeyStore` is held by a type (`setup::SignInStore`), not here.
+# searched, is not asked. An answer on its way stops. The stand-in keeps no search made with the new sign-in.
+# That the token goes through `SignInKeyStore` is held by a type (`setup::SignInStore`), not here.
 agent_chat_after_a_new_sign_in() {
-  local mark agent thread searched signed turns why=""
+  local mark agent thread searched signed turns store begun="" why=""
   agent_opened || bad "the switch was not saved"
   mark=$(record_count)
   thread=$(chat_asks again1 null "$AGENT_ASK")
@@ -11867,10 +12036,25 @@ agent_chat_after_a_new_sign_in() {
   elif [ -z "$why" ] && [ "$searched" != "$AGENT_LABEL Lucía Prado:2|$AGENT_SECOND Lucía Prado:2" ]; then
     bad "the calendars were searched so: $searched"
   fi
+  [ -n "$why" ] || agent_going again_going
   if [ -z "$why" ]; then
+    # Another chat that read it comes just as the first are closed, as one asked while the sign-in is saved.
+    store="$data_dir/history/history.sqlite3"
+    sqlite3 "$store" ".timeout 5000" "CREATE TRIGGER rig_begun AFTER UPDATE OF sources ON chat_threads
+      WHEN NOT EXISTS (SELECT 1 FROM chat_threads WHERE started_ms = 1) BEGIN
+        INSERT INTO chat_threads (started_ms, updated_ms, agent, label, sources)
+          VALUES (1, NEW.updated_ms, 1, NEW.label, json_array('google:$AGENT_SECOND')); END" > /dev/null 2>&1 \
+      || bad "the other chat could not be made ready"
     signed=$(sign_in "$AGENT_SECOND" calendar gmail)
+    begun=$(sql "SELECT sources FROM chat_threads WHERE started_ms = 1")
+    sqlite3 "$store" ".timeout 5000" "DROP TRIGGER IF EXISTS rig_begun; DELETE FROM chat_threads WHERE started_ms = 1" > /dev/null 2>&1 \
+      || bad "the other chat could not be taken out"
     echo "$signed" | jq -e 'has("ok")' > /dev/null 2>&1 || bad "the sign-in through the rig browser answered: $signed"
+    let_go
+    signed=$(answer again_going)
+    [ "$(echo "$signed" | jq -r '.err // empty' 2> /dev/null)" = Stopped ] || bad "the answer on its way ended so: $signed"
   fi
+  let_go
   if [ -z "$why" ]; then
     mark=$(record_count)
     agent=$(asked_of rig-agent)
@@ -11886,6 +12070,7 @@ agent_chat_after_a_new_sign_in() {
     if { ! is_number "$agent" || [ "$(asked_of rig-agent)" != "$agent" ]; }; then
       bad "the agent's model was asked: ${agent:-not read} requests before, $(asked_of rig-agent) after"
     fi
+    [[ "$begun" == *"google:$AGENT_SECOND#earlier"* ]] || bad "a chat begun while the sign-in was saved was not closed: '$begun'"
   fi
   report agent_chat_after_a_new_sign_in "$why"
 }
@@ -16223,11 +16408,13 @@ start_of() {
     agent_door_closed | agent_follow_up_refused_when_off | agent_answers_from_calendar | agent_cancel | agent_paste_as_text) echo agent ;;
     agent_first_answer_kept_when_replaced | agent_door_typed | agent_data_path) echo agent ;;
     agent_partial_list | agent_answers_from_todos | agent_whole_day_question_asks_no_model | agent_needs_model) echo agent ;;
+    clear_chats_leaves_the_dictations) echo agent ;;
     agent_answers_from_mail) echo agent ;;
     agent_todo_from_event | agent_no_false_done | agent_change_with_keep_chats_off) echo agent ;;
     agent_draft_waits_for_enter | agent_hostile_draft | agent_two_marcos) echo agent ;;
     agent_two_things | agent_forbidden_tools) echo agent ;;
-    agent_draft_after_a_new_sign_in) echo agenttwo ;;
+    agent_draft_after_a_new_sign_in | agent_account_off_stops_its_answer) echo agenttwo ;;
+    agent_disconnect_ends_its_chats) echo agenttwo ;;
     agent_change_of_a_deleted_chat | agent_card_waits_for_a_dictation | agent_another_card_stays) echo agent ;;
     agent_replaced_with_keep_chats_off | agent_deleted_chat_stops_its_answer | agent_change_that_may_be_there) echo agent ;;
     agent_two_accounts | agent_chat_of_an_account_turned_off) echo agenttwo ;;
