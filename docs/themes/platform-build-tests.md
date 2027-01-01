@@ -670,7 +670,7 @@ request holds it instead of guessing a delay: `POST /rig/hold/searches` keeps th
 model's answers to what a tool found, until `/rig/hold/off`, 30 s at the most. The start `agent` gets a model that may run the agent from `agent_config`, which edits the run's own
 config between two launches, as `automatic_config` does: the shipped catalogue marks none, and `scripts/test-rig-e2e.sh` checks that.
 The live job's run 2l uses the same words, calendar and model (`live::agent_card_keeps_focus`, `live::agent_esc_cancels`, `live::agent_words_pasted`, `live::agent_words_placed`,
-`live::agent_card_after_typing`, `live::agent_event_takes_return`).
+`live::agent_answer_after_typing`, `live::agent_card_after_typing`, `live::agent_event_takes_return`).
 
 A run is red unless each test of its half reported exactly once (`scripts/test-rig-e2e.sh` proves that
 offline). The driver is registered only under a scenario: curl over the W3C endpoints, no Node. Native menus, the pointer and real keys are out of the driver's reach (slice

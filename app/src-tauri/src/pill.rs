@@ -4539,6 +4539,17 @@ mod level_tests {
         assert_eq!(cut, CARD_LINE);
     }
 
+    /// A command's card holds its title, its lines and its keys, between its two paddings.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_commands_card_holds_its_title_lines_and_keys() {
+        use super::{CARD_KEYS, CARD_LINE, CARD_PAD, CARD_TITLE, CARD_WIDTH, Card};
+        let lines = vec!["Call the dentist".to_owned(), "When: Mon 11 Jan".to_owned()];
+        let card = Card::Command(crate::voice_commands::done_card("Added", lines));
+        let height = 2.0 * CARD_PAD + CARD_TITLE + 2.0 * CARD_LINE + CARD_KEYS;
+        assert_eq!(card.size(), (CARD_WIDTH, height));
+    }
+
     /// Spec 27 slice 6, AC-7b, AC-11, AC-8b: each command step takes its keys, and each key
     /// leads to its action: ⌘Z undoes, ↵ saves, creates or pastes, ⌘↵ pastes a best guess, 1 to
     /// 3 pick, Esc closes. A digit past the choices does nothing.

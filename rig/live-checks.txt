@@ -34,6 +34,9 @@ live::agent_words_pasted
 # Spec 922 AC-18a: a real click on "Paste as text" on a whole answer puts the words in the field, not the
 # answer; with the password field focused they are copied, nothing is typed there and the card says so.
 live::agent_words_placed
+# Spec 922 R-33: a real key pressed while the agent works, and its answer then drawn on the same card: the card
+# says "Click to confirm" and a later real Return goes to the app in front.
+live::agent_answer_after_typing
 # Spec 922 AC-24 (slice 7): a real key pressed while the agent works makes its card say "Click to confirm",
 # and a real Return then goes to the app in front and adds nothing. With no key pressed, Return is the
 # card's and adds the to-do, once.

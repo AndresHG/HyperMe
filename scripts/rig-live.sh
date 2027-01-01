@@ -3873,7 +3873,7 @@ agent_scenario="data_dir = \"$data_dir\"
 logs_dir = \"$agent_live/logs\"
 selection = \"\"
 [speech]
-transcripts = [\"$AGENT_ASK\", \"$AGENT_ASK\", \"$AGENT_ASK\", \"$AGENT_ASK\", \"$AGENT_ASK\", \"$AGENT_CAR_ASK\", \"$AGENT_CAR_ASK\", \"$AGENT_CAR_ASK\"]
+transcripts = [\"$AGENT_ASK\", \"$AGENT_ASK\", \"$AGENT_ASK\", \"$AGENT_ASK\", \"$AGENT_ASK\", \"$AGENT_ASK\", \"$AGENT_CAR_ASK\", \"$AGENT_CAR_ASK\", \"$AGENT_CAR_ASK\"]
 transcript = \"$boat_ask\"
 delay_ms = 120
 [cleanup]
@@ -3887,6 +3887,7 @@ features = [\"calendar\"]"
 # The event of the last presses, on the day agent_script gives it, as Google is to be told of it.
 boat_day=$(seed_day $((AGENT_CAR_AT + 86400)) "$(date +%s)" %F)
 boat_event=$(event_of "$AGENT_BOAT" "${boat_day}T12:00:00" "${boat_day}T12:30:00" "$AGENT_LABEL")
+agent_answered=""
 agent_typed=""
 agent_entered=""
 agent_quiet=""
@@ -4102,6 +4103,32 @@ if [ "$agent_up" = 1 ] && HYPERME_NO_WALKTHROUGH=1 start_app run2l-agent "$agent
   fi
   let_go
   fx "focus text"
+  # R-33: a real key while the agent works, and the answer then drawn on the same card: a later Return is the
+  # app's.
+  clear_pill
+  front > /dev/null
+  hold_back searches || say "#   run 2l: the calendar could not be held for the key before the answer"
+  rig_post /rig/press > "$agent_live/press6.json"
+  if until_n 40 page_has pill "$AGENT_STEP" && until_n 3 keys_shown; then
+    sleep 1
+    "$gesture" key left hid
+    sleep 2
+    let_go
+    if until_n 30 page_has pill "What Hyper used"; then
+      sleep 2
+      answered_keys=none
+      if page_has pill "Click to confirm"; then answered_keys=click; elif keys_shown; then answered_keys=held; fi
+      answered_from=$(wc -l < "$flog")
+      "$gesture" key return hid
+      sleep 2
+      agent_answered="$answered_keys $(returns_since "$answered_from")"
+    else
+      say "#   run 2l: no answer after the key in 30 s: $(pill_text)"
+    fi
+  else
+    let_go
+    say "#   run 2l: no step with its keys on the card before the key: $(pill_text)"
+  fi
   # AC-24: a Return meant for the app in front, and one for the card.
   agent_typed=$(car_return left)
   agent_entered=$(car_return return)
@@ -4145,6 +4172,7 @@ report_check agent_card_keeps_focus focus_verdict "$agent_live/fixture.log" "$ag
 report_check agent_esc_cancels agent_esc_verdict "$esc_turn" "$esc_before" "$esc_after"
 report_check agent_words_pasted agent_words_verdict "$agent_live/words.txt" "$words_said" "$words_turn" "$words_before" "$words_after" "rig-live words" "$words_clip"
 report_check agent_words_placed agent_words_placed_verdict "$agent_live/placed.txt" "$placed_words" "$placed_card" "$(secure_of placed)" "$placed_clip"
+report_check agent_answer_after_typing agent_answered_verdict "$agent_answered"
 report_check agent_card_after_typing agent_typing_verdict "$agent_typed" "$agent_entered" "$agent_quiet"
 report_check agent_event_takes_return agent_event_verdict "$agent_early" "$agent_click" "$agent_late" "$agent_told"
 fx "clear"

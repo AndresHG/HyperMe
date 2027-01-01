@@ -2844,7 +2844,7 @@ EOF
 presses=$(sed -n '/^agent_door_closed()/,/^# These tests run in three starts/p' "$root/scripts/rig-e2e-lib.sh" | grep -cE '! say_(next|over)')
 # One press is in a loop of two, and one is held longer (agent_card_waits_for_a_dictation); one is of the
 # second start, which has a transcript of its own (agent_event_waits_for_enter).
-if [ "$agent_said" = "19 77 22" ] && [ "$presses" = 18 ]; then
+if [ "$agent_said" = "20 77 22" ] && [ "$presses" = 19 ]; then
   pass "the agent's start has its calls, its words and a transcript for each press"
 else
   fail "the agent's start has its calls, its words and a transcript for each press: $agent_said, $presses"

@@ -3589,6 +3589,10 @@ expect 1 "922 AC-18a: a card that does not say they were copied is red" placed_a
 expect 1 "922 AC-18a: words in a password field are red" placed_are words.txt "$copied_card" 15 "see the dentist"
 expect 1 "922 AC-18a: a password field not read is red" placed_are words.txt "$copied_card" "" "see the dentist"
 expect 1 "922 AC-18a: words not copied are red" placed_are words.txt "$copied_card" 0 mine
+expect 0 "922 R-33: an answer after a key that leaves Return to the app is green" agent_answered_verdict "click 1"
+expect 1 "922 R-33: an answer after a key with its keys is red" agent_answered_verdict "held 0"
+expect 1 "922 R-33: an answer after a key that leaves Return to nobody is red" agent_answered_verdict "click 0"
+expect 1 "922 R-33: an answer after a key never seen is red" agent_answered_verdict ""
 expect 0 "922 AC-24: a Return for the app after a key, and for the card after none, is green" agent_typing_verdict "click 0 1 0" "click 1 1 0" "held 0 0 1"
 expect 1 "922 AC-24: a card with its keys after a key is red" agent_typing_verdict "held 0 0 1" "click 1 1 0" "held 0 0 1"
 expect 1 "922 AC-24: a Return while the agent works, wrong card, is red" agent_typing_verdict "click 0 1 0" "held 1 0 1" "held 0 0 1"
@@ -3632,6 +3636,7 @@ verdict_for() {
     agent_esc_cancels) echo agent_esc_verdict ;;
     agent_words_pasted) echo agent_words_verdict ;;
     agent_words_placed) echo agent_words_placed_verdict ;;
+    agent_answer_after_typing) echo agent_answered_verdict ;;
     agent_card_after_typing) echo agent_typing_verdict ;;
     agent_event_takes_return) echo agent_event_verdict ;;
     bubble_countdown) echo bubble_countdown_verdict ;;

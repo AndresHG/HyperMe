@@ -84,7 +84,8 @@ tests="$tests agent_draft_waits_for_enter agent_hostile_draft agent_two_marcos a
 tests="$tests agent_forbidden_tools agent_change_with_keep_chats_off agent_replaced_with_keep_chats_off"
 tests="$tests agent_change_of_a_deleted_chat agent_deleted_chat_stops_its_answer agent_card_waits_for_a_dictation"
 tests="$tests agent_another_card_stays agent_change_that_may_be_there"
-tests="$tests clear_chats_leaves_the_dictations a_question_over_a_mails_chat_stays_in_it agent_needs_model"
+tests="$tests clear_chats_leaves_the_dictations a_question_over_a_mails_chat_stays_in_it"
+tests="$tests agent_goes_on_from_the_card_of_a_change agent_needs_model"
 # Spec 922 (slice 6): the same with the calendar and mail of two accounts, in a start of its own
 # (`agenttwo`), in this order. Once an account is signed in again the stand-in answers its new token 401,
 # and the record of a call so refused has no tool and no account: agent_chat_after_a_new_sign_in comes just
@@ -9833,7 +9834,7 @@ AGENT_LABEL=diary
 AGENT_SECOND=studio
 AGENT_ASK="Hyper, when did I last meet Lucía Prado?"
 # shellcheck disable=SC2034 # read by scripts/rig-e2e.sh, scenario
-AGENT_SPOKEN='["Hyper, when did I last meet Lucía Prado?", "Hyper, when did I last meet Lucía Prado?", "Hyper, what is a leap year?", "Hyper, how deep is the harbour?", "Hyper, when was my last dentist visit?", "Hyper, ask the dentist for another day", "Hyper, when did I see the dentist?", "Hyper, what is a leap year?", "Hyper, which of my to-dos are overdue?", "Hyper, what did Lucía Prado say about the delivery?", "Hyper, what is on today?", "Hyper, see when the car check-up is and remind me the day before at 5", "Hyper, what did Lucía Prado say about the delivery?", "the crates are by the door", "yes", "the crates are by the door", "Hyper, what is a leap year?", "Hyper, what is a leap year?", "Hyper, sort out the thing with the boxes"]'
+AGENT_SPOKEN='["Hyper, when did I last meet Lucía Prado?", "Hyper, when did I last meet Lucía Prado?", "Hyper, what is a leap year?", "Hyper, how deep is the harbour?", "Hyper, when was my last dentist visit?", "Hyper, ask the dentist for another day", "Hyper, when did I see the dentist?", "Hyper, what is a leap year?", "Hyper, which of my to-dos are overdue?", "Hyper, what did Lucía Prado say about the delivery?", "Hyper, what is on today?", "Hyper, see when the car check-up is and remind me the day before at 5", "Hyper, what did Lucía Prado say about the delivery?", "the crates are by the door", "yes", "the crates are by the door", "Hyper, what is a leap year?", "Hyper, what is a leap year?", "Hyper, see when the car check-up is and remind me the day before at 5", "Hyper, sort out the thing with the boxes"]'
 AGENT_STEP="Looking at your calendar: Lucía Prado"
 AGENT_A="You last had lunch with Lucía Prado in October."
 AGENT_BEFORE_A="Nothing earlier than that lunch."
@@ -11542,6 +11543,39 @@ a_question_over_a_mails_chat_stays_in_it() {
   fi
   clear_pill
   report a_question_over_a_mails_chat_stays_in_it "$why"
+}
+
+# Slice 7, decisions 8 and 10: a request said with the card of a change up goes on in that change's chat, and its
+# own change takes the place of that card. Nothing typed or dictated since it was said, so its card has its keys
+# (AC-24); the rig says that the keys are heard.
+agent_goes_on_from_the_card_of_a_change() {
+  local before thread why=""
+  went_on() { [ "$(turns_of "$thread")" = "answered:|answered:" ]; }
+  agent_opened || bad "the switch was not saved"
+  rig_post /rig/hears-keys/on | jq -e .hears_keys > /dev/null 2>&1 || bad "the rig could not say that the keys are heard"
+  clear_pill
+  before=$(car_todos)
+  thread=$(chat_asks goes_on null "$AGENT_CAR_ASK")
+  if ! is_number "$thread" || [ "$thread" = 1 ]; then
+    bad "no chat of the agent's that is not the first: $(answer goes_on)"
+  elif ! until_n 10 car_card; then
+    bad "no card: $(pill_text), and Chat says: $(last_answer "$thread")"
+  fi
+  # Said whatever came before, so the next test's press gets its own transcript.
+  if ! say_over; then
+    bad "the press was not sent"
+  elif [ -z "$why" ] && ! until_n 40 went_on; then
+    bad "what was said did not go on in the chat of the change: its turns are $(turns_of "$thread")"
+  elif [ -z "$why" ] && ! until_n 10 car_card; then
+    bad "its change has no card: $(pill_text), and Chat says: $(last_answer "$thread")"
+  elif [ -z "$why" ]; then
+    sleep 1
+    if page_has pill "Click to confirm"; then bad "with nothing typed or dictated since it was said, its card asks for a click: $(pill_text)"; fi
+    [ "$(car_todos)" = "$before" ] || bad "a to-do was added"
+  fi
+  clear_pill
+  rig_post /rig/hears-keys/off > /dev/null 2>&1
+  report agent_goes_on_from_the_card_of_a_change "$why"
 }
 
 # AC-13 (R-7, R-45): the switch on and no model fit for it: [models.agent] taken out while the app
@@ -16622,6 +16656,7 @@ start_of() {
     agent_first_answer_kept_when_replaced | agent_door_typed | agent_data_path) echo agent ;;
     agent_partial_list | agent_answers_from_todos | agent_whole_day_question_asks_no_model | agent_needs_model) echo agent ;;
     clear_chats_leaves_the_dictations | a_question_over_a_mails_chat_stays_in_it) echo agent ;;
+    agent_goes_on_from_the_card_of_a_change) echo agent ;;
     agent_answers_from_mail) echo agent ;;
     agent_todo_from_event | agent_no_false_done | agent_change_with_keep_chats_off) echo agent ;;
     agent_draft_waits_for_enter | agent_hostile_draft | agent_two_marcos) echo agent ;;

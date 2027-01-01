@@ -2844,6 +2844,14 @@ agent_words_placed_verdict() {
   return "$bad"
 }
 
+# Spec 922 R-33: the card of an answer that came after a real key: what it said of its keys, and how many of the
+# Returns pressed then reached the fixture.
+agent_answered_verdict() {
+  [ "$1" = "click 1" ] && return 0
+  echo "the answer after a key: \"$1\", not a card to click and the Return for the app"
+  return 1
+}
+
 # Spec 922 AC-24, R-33: the card of a change after a real arrow pressed while the agent worked, after a
 # Return, then after no key: what the card said of its keys (`click` or `held`), how many Returns reached the
 # fixture before it came and how many after, and how many to-dos came.
@@ -3294,7 +3302,7 @@ live_starts_of() {
     black_pill_held | black_pill_cut_short | black_pill_buttons | black_pill_second_click | black_pill_beside_panel | black_pill_dragged | black_pill_keeps_focus | black_pill_full_screen) echo black-pill black-pill-reduced ;;
     nothing_recorded_before_yes | each_side_in_its_own_file | dictation_inside_a_meeting | stops_after_hang_up | killed_while_recording) echo real-streams real-streams-killed ;;
     lost_sound_comes_back) echo real-freeze ;;
-    agent_card_keeps_focus | agent_esc_cancels | agent_words_pasted | agent_words_placed | agent_card_after_typing | agent_event_takes_return) echo run2l run2l-agent ;;
+    agent_card_keeps_focus | agent_esc_cancels | agent_words_pasted | agent_words_placed | agent_answer_after_typing | agent_card_after_typing | agent_event_takes_return) echo run2l run2l-agent ;;
     *) return 1 ;;
   esac
 }
