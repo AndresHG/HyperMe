@@ -3148,7 +3148,7 @@ fn an_undo_follows_each_line_of_a_fact() {
 
     // One that is on another page no more: nothing to take from it.
     let later = edit("acme", other("[[Alex]] likes tea"), None);
-    assert_eq!(after(&both, &[later]), [home.clone()]);
+    assert_eq!(after(&both, &[later]), std::slice::from_ref(&home));
 
     // The user wrote it anew, and a later change is of their words: those are not taken back.
     let later = [
