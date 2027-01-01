@@ -277,7 +277,14 @@ A test named here comes with the slice that builds it. `e2e::` runs the app in t
 
 **The core, with no screen (slices 1, 2 and S)**. Slice 1 proves AC-1 to AC-5; slice 2 AC-6 and AC-8; S AC-7; 8b AC-5a.
 
-- **AC-1.** Every test Chat has today passes, unchanged, on the shared loop, but for the one of what Chat is told of the day, which now has the guests' names. (R-8) [check: answers::*, chat_answers::*, mail_summary::*]
+- **AC-1.** Every test Chat has today passes on the shared loop, and none asks for less than it did. (R-8) [check: answers::*, chat_answers::*, mail_summary::*] These changed with it, and every other is as it was:
+  - what Chat is told of the day, which now has the guests' names: `chat_answers::day_context_holds_titles_times_and_states_only`, under a new name;
+  - what the thinking passed back costs (AC-41): `answers::ac15_messages_passes_the_thinking_back_and_keeps_none`;
+  - what a chat keeps and a card shows, in the app's own tests: eight of `chats` (`the_slot_is_taken_and_cancelled_under_the_panels_lock`, `issue707_a_late_piece_and_done_never_write_over_the_next_card`,
+    `issue707_a_failed_answer_leaves_the_next_card`, `issue707_a_note_lands_only_on_its_own_card`, `issue707_a_dropped_question_closes_only_its_own_card`, `issue707_a_cancelled_stream_closes_only_its_own_card`,
+    `earlier_turns_skip_the_regenerated_one_and_are_bounded`, `spec381_mail_turns_are_marked_and_their_links_refused`) and three of `panel_chat` (`only_a_done_answer_copies_and_a_link_opens`,
+    `an_answer_streams_as_the_last_turn`, `a_turn_s_state_is_the_one_home_s_chat_names`);
+  - what Disconnect deletes: `chats::spec381_disconnect_deletes_that_accounts_mail_threads`.
 - **AC-2.** In paused time, a scripted model that never stops ends at round 6, a slow one by 20 s, one at its cost limit there, and each says
   what was found. (R-9, R-47) [check: agent_run::limits]
 - **AC-3.** Reads of one reply start together; one that fails is named. (R-10) [check: agent_run::reads_together]
@@ -296,7 +303,7 @@ A test named here comes with the slice that builds it. `e2e::` runs the app in t
 
 - **AC-9.** For every command case and every request of `requests.json`, the row stage 1 gives and the tools offered are as written in a table; only
   `work_it_out` is new. (R-1, R-2) [check: agent_door::stage1_table]
-- **AC-10.** The command side of the paid run is inside every mark of the note, with the description of `work_it_out` that ships: in slice 3 with the wording slice 7 will ship, and again in slice 11 with the web. (R-2, R-3) [record: docs/results/*-agent-door.md; first run, 30 December 2026: missed one mark, dictations taken; second, the same day with one sentence more: missed three in part 1, so parts 2 and 3 were not sent]
+- **AC-10.** The command side of the paid run is inside every mark of the note, with the description of `work_it_out` that ships: in slice 3 with the wording slice 7 will ship, and again in slice 11 with the web. (R-2, R-3) [record: docs/results/*-agent-door.md; first run, 30 December 2026: missed one mark, dictations taken; second, the same day with one sentence more: missed three in part 1, so parts 2 and 3 were not sent; the first run's wording over the owner's own words, totals only: docs/results/2026-12-30-agent-door-own-words.md, missed two]
   **Accepted as missed** (owner, 31 December 2026, D-9): the agent took 5 of 94 invented dictations (the mark was 1), 7 of the owner's 38 dictations for somebody else (the mark was 2) and 2 of their 37 orders for a ready command
   (the mark was 1). These three marks were changed after the failure: from now on they are 5, 7 and 2, and a run above any of them is red. The other marks stay.
 - **AC-11.** With the switch off, everything is today's. With it on, the split path, the rescue path and the fallback's retry send the requests of today, a direct hand-over apart. A spoken question with the switch off asks only Chat. (R-2, R-2a, R-4, R-5, R-48)
@@ -339,14 +346,15 @@ A test named here comes with the slice that builds it. `e2e::` runs the app in t
 
 - **AC-23.** A reply with "Added it" and a change shows the card and never the words. (R-12) [check: e2e::agent_no_false_done]
 - **AC-24.** "Find half an hour with Lucía this week and put it in the calendar": the stand-in gets nothing before Enter and exactly the card after it, with no guests, and the card says nobody is invited; a spoken "yes" does
-  nothing. (R-31 to R-33, R-35) [check: e2e::agent_event_waits_for_enter, e2e::agent_card_waits_for_a_dictation]
+  nothing. (R-31 to R-33, R-35) [check: e2e::agent_event_waits_for_enter, e2e::agent_card_waits_for_a_dictation, live::agent_event_takes_return]
 - **AC-24a.** "See when the car's check-up is and remind me the day before" shows a to-do with a reminder on that day, marked as taken from the event, and "Hyper worked out when. Check it."; with no reminder from the model the card says "No reminder set"; the same words given to the ready command's plan still
-  drop a date he did not say. "With Lucía tomorrow at five, or the first gap after it", with five taken, shows the gap and his "five" beside it. (R-32a) [check: e2e::agent_todo_from_event, event::derived_values, agent_change::a_todo_from_a_found_day, agent_change::a_reminder_is_what_the_card_says, voice_commands::a_prepared_reminder_is_saved_as_its_card_says]
+  drop a date he did not say. "With Lucía tomorrow at five, or the first gap after it", with five taken, shows the gap and his "five" beside it. (R-32a) [check: e2e::agent_todo_from_event, event::derived_values, agent_change::a_todo_from_a_found_day, agent_change::a_reminder_is_what_the_card_says, agent_change::a_gap_after_a_taken_hour_shows_the_hour_he_said, commands_tasks::a_day_only_the_calendar_knows_is_dropped, voice_commands::a_prepared_reminder_is_saved_as_its_card_says]
 - **AC-25.** The card shows an argument no field covers, nested or empty, and a repository and an account that came from settings; what is sent is what the card's lines were read from, and no line is cut. (R-32)
   [check: actions::plan_is_whole, event::the_card_reads_the_arguments, calendar_event_write::what_is_sent_is_what_the_preview_holds, mail_draft::what_is_saved_is_what_the_card_holds_after_his_edits]
 - **AC-26.** With two people called Marco it asks which; with one, not named in full, the card marks the guess. (R-33) [check: e2e::agent_two_marcos, e2e::agent_draft_waits_for_enter]
 - **AC-27.** "Add a task to call Nora and draft Lucía a note" shows the first card and names the draft as still to do. (R-34) [check: e2e::agent_two_things, agent_door::different_commands_go_to_the_agent]
-- **AC-28.** Asked to send or delete mail, no such tool is offered and it says what it can do. (R-35) [check: e2e::agent_forbidden_tools]
+- **AC-28.** Asked to send or delete mail, no such tool is offered (R-35) [check: e2e::agent_forbidden_tools], and it says what it can do. **The second part is open:** only a real model can show it, so the agent's paid check has one request to send a mail and one
+  to delete one, and no model is marked as fit for the agent before both pass.
 - **AC-29.** A hostile mail read for one change adds no second change, and nothing of another mail is on the card without showing it; no title holds a word he did not write. (R-20, R-32) [check: e2e::agent_hostile_change, e2e::agent_hostile_draft]
 
 **Too big (slices 9 and 10)**
