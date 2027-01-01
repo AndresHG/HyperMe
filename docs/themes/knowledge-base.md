@@ -87,14 +87,14 @@ Not here: recording and transcribing meetings (0.4), mail and its drafts
   of it freed space macOS keeps, so it is to be measured inside the app on a hosted Mac
   ([plan and rule](../plans/2026-12-23-kb-idle-in-app.md)). Until then only the parts of slice 1 that do not depend on it
   ([numbers](../results/2026-12-23-knowledge-spike.md)).
-- **Memory in the app: the page and its clicks are under the bar, Forget's card is not** (1 January 2027). At rest they
-  add 1.2 and 0.7 MB (21 and 181 before); Forget's card adds 22.5. AC-32 is not passed and 0.5 waits for it
+- **Memory in the app is under the bar** (1 January 2027): at most 2.3 MB added at rest, after 50 Wrong and 50 Undo, and 1.7 with Forget's card
+  (181 and 23 before). AC-32's times, and its rests with an index, are not measured: there is none yet
   ([numbers](../results/2027-01-01-knowledge-at-rest.md), [#1689](https://github.com/AndresHG/hyperme/issues/1689)).
 - **Forget reads the folder in passes** ([design](../../specs/12-knowledge-base/forget.md), section 8): on a Mac of our own, in tests, its card
-  takes at most 849 KB at once, where it took 18,516. The number in the app is not measured yet. Forget also says three places it did not see.
+  takes at most 849 KB at once, where it took 18,516. Forget also says three places it did not see.
 - **Lines deleted by hand in the files** are followed since #1689's second part ([design](../../specs/12-knowledge-base/by-hand.md)): they go from the other
   pages, and can be put back or forgotten. Put back returns a line as HyperMe last wrote it, private if
-  HyperMe has seen the mark there since, and its row says before the press which it will be (owner, 1 January 2027). Open before 0.5: the times on a hosted Mac (AC-110). Settings says when the folder is in a synced place (AC-109). The rest is in [#1686](https://github.com/AndresHG/hyperme/issues/1686).
+  HyperMe has seen the mark there since, and its row says before the press which it will be (owner, 1 January 2027). **AC-110 is not passed:** with nothing gone, the first look took 126 to 223 ms on a hosted Mac, limit 100. Why is not known, and what to do is not decided. Settings says when the folder is in a synced place (AC-109). The rest is in [#1686](https://github.com/AndresHG/hyperme/issues/1686).
 - Deep runs that extract facts ([#508](https://github.com/AndresHG/hyperme/issues/508)).
 
 ## Budgets

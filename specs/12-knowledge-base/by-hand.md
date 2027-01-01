@@ -102,7 +102,7 @@ change that left its home page as it was does not count, so a Put back that coul
 | A fact counts as deleted when the user did not delete it | The rules above all lean to "not gone". A random test: after any run of remember, replace, Undo, Wrong, merge, relink, private mark, Forget and learning, with pages locked and a stop after any write, and no edit by hand, nothing is ever gone. And there is Put back |
 | A service keeps an older copy, and lines go by it | They count as deleted: no rule can tell. Each has Put back, and is whole again by itself when the newer copy comes (R-146) |
 | A file of iCloud that is not on the Mac yet | If it cannot be read, nothing counts as deleted. How long a read may wait for it is tried on a hosted Mac first |
-| Many lines deleted at once | One change each, so each has its Put back, written in one turn and timed (AC-110): about 3 s for 200, once. It runs off the app's own threads. The Knowledge page, and a card of "remember" being saved, wait for it; a dictation takes no lock of it |
+| Many lines deleted at once | One change each, so each has its Put back, written in one turn and timed (AC-110): about 3 s for 200 on a Mac of our own, and under 1 s on a hosted one, once. It runs off the app's own threads. The Knowledge page, and a card of "remember" being saved, wait for it; a dictation takes no lock of it |
 | More facts than AC-110 and the memory test have | **Known limit.** With 10,000 facts the page needs 979 KB at once, under the 1,024 KB the test allows; with 20,000 it needs 1,500 KB, which is over it. The list of 24 bytes a fact doubles its room when it is full, at about 16,000 facts, and holds the old and the new one while it does. It is freed after each reading |
 | The user typed `#private` on a line in the file, deletes the line and presses Put back | Each look says in the log which facts the user marked, by their ids, and the line comes back with the mark. Marked and deleted between two looks, HyperMe never saw the mark: the line comes back without it, and its row says so before the press (owner, 1 January 2027) |
 | A copy on another page cannot be written | `left`, as for any change: the row names the page |
@@ -138,6 +138,8 @@ An id for a typed line, other pages that still show a line as it was before it w
 - AC-109. A folder that is a link into iCloud Drive, and into each service's own place, shows the warning with its name; the usual folder
   shows none. (R-144) [check: kb_page::a_synced_folder, pages::knowledge-settings-synced, e2e::a_synced_folder]
 - AC-110. The look takes under 100 ms with 10,000 facts in 300 pages and nothing gone, and under 5 s with 200 lines gone at once, on a hosted runner; "Hyper, remember …" said meanwhile waits and is done. [record: docs/results]
+  **Not passed: one time is over** (1 January 2027, a hosted Mac). With nothing gone, the first look took 126, 143 and 223 ms; the next ones 50 to 57 ms. With 204 lines
+  gone, 0.63 to 0.82 s. Nobody has measured the first look after the Mac starts. [Numbers](../../docs/results/2027-01-01-knowledge-at-rest.md)
 
 ## 6. Prior art and reuse
 
