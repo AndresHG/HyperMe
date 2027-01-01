@@ -91,11 +91,12 @@
     // card, whose keys Rust still holds and sends no new event for, so they stay shown. So with an
     // alert whose words change (spec 1291); a new one's event comes right after it. So with a
     // meeting's card in its other language (spec 1293): ↵ is still its yes, and it must say so. So with
-    // the agent's card at each step (spec 922 R-33); its answer's own event comes right after it.
+    // an answer's card at each step and piece of its text: what changes its keys (spec 922 R-33), or a
+    // new answer, has an event of its own right after it.
     const same =
       (card?.kind === 'command' && view.kind === 'command' && card.serial === view.serial) ||
       (card?.kind === 'alert' && view.kind === 'alert') ||
-      (card?.kind === 'answer' && view.kind === 'answer' && card.by_agent && view.by_agent) ||
+      (card?.kind === 'answer' && view.kind === 'answer') ||
       (card?.kind === 'meeting' && view.kind === 'meeting' && card.serial === view.serial);
     const wasDraft = card?.kind === 'command' && card.sheet_frame;
     const held = keys;

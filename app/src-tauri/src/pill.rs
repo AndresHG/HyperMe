@@ -4339,7 +4339,7 @@ mod level_tests {
     /// Spec 391, AC-13 (R-29): an answer of one line offers "Open in Chat ⌘O" as a long one
     /// does, and so does a failed one (it takes ⌘O too; review of PR 398): the page shows it on
     /// every answer, with no length test (⌘O beside it while the card holds its keys, like every
-    /// other button; on the agent's card a note takes its place, spec 922 R-13a), and the card
+    /// other button; a note takes its place, spec 922 R-13a), and the card
     /// carries the thread it opens.
     #[test]
     fn every_answer_card_offers_open_in_chat() {
@@ -4352,7 +4352,7 @@ mod level_tests {
         let page = include_str!("../../web/src/pill/Card.svelte");
         assert!(!page.contains("More in Chat"));
         assert!(!page.contains("card.more"));
-        let button = r#"<button class="more" onclick={() => commands.answerOpen()}>Open in Chat{#if held && !(card.by_agent && card.note)}<kbd>⌘O</kbd>{/if}</button>"#;
+        let button = r#"<button class="more" onclick={() => commands.answerOpen()}>Open in Chat{#if held && !card.note}<kbd>⌘O</kbd>{/if}</button>"#;
         let answer = page
             .split("{#if card?.kind === 'answer'}")
             .nth(1)

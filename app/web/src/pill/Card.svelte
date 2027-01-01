@@ -60,7 +60,7 @@
     {#if card.failed}
       <div class="answer failed">{card.failed}</div>
       <div class="more-row">
-        <button class="more" onclick={() => commands.answerOpen()}>Open in Chat{#if held && !(card.by_agent && card.note)}<kbd>⌘O</kbd>{/if}</button>
+        <button class="more" onclick={() => commands.answerOpen()}>Open in Chat{#if held && !card.note}<kbd>⌘O</kbd>{/if}</button>
         {#if card.note}<span class="note">{card.note}</span>{/if}
       </div>
       <div class="keys">
@@ -83,7 +83,7 @@
         {/each}
       {/if}
       <div class="more-row">
-        <button class="more" onclick={() => commands.answerOpen()}>Open in Chat{#if held && !(card.by_agent && card.note)}<kbd>⌘O</kbd>{/if}</button>
+        <button class="more" onclick={() => commands.answerOpen()}>Open in Chat{#if held && !card.note}<kbd>⌘O</kbd>{/if}</button>
         <!-- Spec 922, R-13a: the person's own words, a click only, apart from Paste. -->
         {#if card.note}<span class="note">{card.note}</span>
         {:else if card.by_agent}<button class="more" onclick={() => commands.answerPasteWords(card.title)}>Paste as text</button>{/if}

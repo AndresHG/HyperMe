@@ -5712,6 +5712,7 @@ test('pill-answer-card', async ({ page }) => {
   // Spec 391, AC-13: an answer of one line offers Open in Chat too; ⌘O shows only while the card
   // holds its keys, like every other button.
   await page.evaluate((c) => window.__mockEmit('card', c), card({ text: 'Lima.' }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'none'));
   await expect(page.locator('#card .more')).toHaveText('Open in Chat');
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
   await expect(page.locator('#card .more')).toHaveText('Open in Chat⌘O');
@@ -5725,10 +5726,64 @@ test('pill-answer-card', async ({ page }) => {
   await page.evaluate((c) => window.__mockEmit('card', c), card({ text: '', done: false, failed: 'Took too long' }));
   await expect(page.locator('#card .answer')).toHaveText('Took too long');
   // Review of PR 398: a failed answer takes ⌘O, so it shows Open in Chat too (R-29, "always").
+  await page.evaluate(() => window.__mockEmit('card-keys', 'none'));
   await expect(page.locator('#card .more')).toHaveText('Open in Chat');
   await page.locator('#card button', { hasText: 'Retry' }).click();
   await expect(page.locator('#card button', { hasText: 'Paste as text' })).toBeVisible();
   expect(await page.evaluate(() => window.__mockCalls)).toContain('answer_retry');
+});
+
+// Spec 391 R-29 and spec 922 R-33: Chat's own card names its keys while it holds them, from the
+// first piece of the answer to the whole one, though Copy and Paste wait for the end. A note takes
+// the place of ⌘O, and a card of another kind names no key until its own keys are told.
+test('pill-chat-answer-keys', async ({ page }) => {
+  const card = (over) => ({ kind: 'answer', thread: 7, title: 'What do I need for the trip?', text: 'Thinking…', done: false, failed: null, note: null, working: false, added: [], turn: 0, used: [], by_agent: false, ...over });
+  const show = (over) => page.evaluate((c) => window.__mockEmit('card', c), card(over));
+  const emitKeys = (state) => page.evaluate((k) => window.__mockEmit('card-keys', k), state);
+  const names = page.locator('#card .keys button');
+  const more = page.locator('#card .more');
+  const copy = page.locator('#card .keys button', { hasText: 'Copy' });
+  await open(page, 'pill.html', { width: 360, height: 206 });
+  await show({});
+  await emitKeys('held');
+  for (const text of ['A passport', 'A passport and a charger']) {
+    await show({ text });
+    await expect(page.locator('#card .answer')).toHaveText(text);
+    await expect(names).toHaveText(['Copy↵', 'Paste⌘↵', 'Closeesc']);
+    await expect(more).toHaveText('Open in Chat⌘O');
+    await expect(copy).toBeDisabled();
+  }
+  await expect(page).toHaveScreenshot('pill-chat-answer-writing.png');
+
+  const whole = 'A passport and a charger. Take a coat too: the evenings are cold.';
+  await show({ text: whole, done: true });
+  await expect(page.locator('#card .answer')).toHaveText(whole);
+  await expect(names).toHaveText(['Copy↵', 'Paste⌘↵', 'Closeesc']);
+  await expect(more).toHaveText('Open in Chat⌘O');
+  await expect(copy).toBeEnabled();
+  await expect(page).toHaveScreenshot('pill-chat-answer-done.png');
+  expect(await layoutProblems(page)).toEqual([]);
+
+  const why = 'Copied, not pasted: another app is in front';
+  await show({ text: whole, done: true, note: why });
+  const note = page.locator('#card .more-row .note');
+  await expect(note).toHaveText(why);
+  await expect(more).toHaveText('Open in Chat');
+  await expect(names).toHaveText(['Copy↵', 'Paste⌘↵', 'Closeesc']);
+  expect(await note.evaluate((el) => el.scrollWidth > el.clientWidth + 1)).toBe(false);
+
+  await emitKeys('click');
+  await show({ text: whole, done: true });
+  await expect(page.locator('#card kbd')).toHaveCount(0);
+  await expect(page.locator('#card')).toContainText('Click to confirm');
+
+  await emitKeys('held');
+  await expect(page.locator('#card kbd')).not.toHaveCount(0);
+  await page.evaluate((c) => window.__mockEmit('card', c), { kind: 'alert', title: 'Weekly planning in 2 min', detail: '10:30–11:00', action: 'Join', link: null, copy: null });
+  await expect(names).toHaveText(['Join', 'Close']);
+  await expect(page.locator('#card kbd')).toHaveCount(0);
+  await emitKeys('held');
+  await expect(names).toHaveText(['Join↵', 'Closeesc']);
 });
 
 // Spec 922 AC-14 (R-14, R-21): the agent's card shows its steps, quietly, then the answer with what
@@ -5841,12 +5896,13 @@ test('pill-agent-paste-as-text', async ({ page }) => {
   await show({ text: 'Thursday is free.', done: true, note: 'Copied, not pasted: another app is in front' });
   await expect(offer).toHaveCount(0);
   expect(await cut()).toBe(false);
-  // Another answer keeps its key beside a note (spec 391, R-29).
+  // Chat's own answer gives its key way to a note too, and has it back without one.
   await show({ text: 'Thursday is free.', done: true, by_agent: false, note: 'Copied' });
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
-  await expect(page.locator('#card .more-row kbd')).toHaveText('⌘O');
+  await expect(page.locator('#card .keys kbd')).not.toHaveCount(0);
+  await expect(page.locator('#card .more-row kbd')).toHaveCount(0);
   await show({ text: 'Thursday is free.', done: true, by_agent: false });
-  await expect(page.locator('#card .more')).toHaveText(['Open in Chat']);
+  await expect(page.locator('#card .more')).toHaveText(['Open in Chat⌘O']);
 });
 
 // Issue 1361 AC-2, AC-4: a done card shows the time it has left as a line that fills a step a
