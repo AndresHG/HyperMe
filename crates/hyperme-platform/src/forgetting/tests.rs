@@ -1,7 +1,7 @@
 //! That reading less at once changes nothing of what Forget shows and erases (#1689): over a folder with
 //! every hard case, the plan of each fact, whole. All invented.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -12,7 +12,7 @@ use hyperme_core::knowledge::remember::Told;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::knowledge_store::OnDisk;
+use crate::knowledge_store::{OnDisk, print_of};
 
 const NOW: Moment<'_> = Moment {
     at: "2026-03-05T10:00:00.5Z",
@@ -394,7 +394,7 @@ fn whole(plan: &Plan) -> Value {
 }
 
 /// AC-8: for each fact of each folder, the whole plan or the reason to stop, as it was with everything in
-/// memory (#1689), and the files that looking wrote. Of each other folder, only the plans that are not as in
+/// memory (#1689), and what each look wrote in which file. Of each other folder, only the plans that are not as in
 /// the first. `HYPERME_UPDATE_PLANS=1` writes it anew.
 #[test]
 fn the_plans_as_written() {
@@ -402,7 +402,7 @@ fn the_plans_as_written() {
     let mut first = BTreeMap::new();
     for (name, differs) in FOLDERS {
         writeln!(all, "## {name}\n").unwrap();
-        let mut wrote = BTreeSet::new();
+        let mut wrote = BTreeMap::<String, Vec<&str>>::new();
         for fact in FACTS {
             let home = hard();
             differs(&home);
@@ -416,13 +416,18 @@ fn the_plans_as_written() {
             }
             first.entry(fact).or_insert(plan);
             let now = home.all();
-            wrote.extend(
-                now.into_iter()
-                    .filter(|(at, is)| was.get(at) != Some(is))
-                    .map(|(at, _)| at),
-            );
+            let gone = was.keys().filter(|at| !now.contains_key(*at));
+            let mut files: Vec<_> = gone.map(|at| format!("{at}: gone")).collect();
+            for (at, is) in now.iter().filter(|(at, is)| was.get(*at) != Some(is)) {
+                let hash = print_of(is).map(|byte| format!("{byte:02x}")).concat();
+                files.push(format!("{at}: {} bytes, {hash}", is.len()));
+            }
+            let files = files.join("\n").replace('\\', "/");
+            wrote.entry(files).or_default().push(fact);
         }
-        writeln!(all, "# looking wrote\n{wrote:?}\n").unwrap();
+        for (files, facts) in wrote {
+            writeln!(all, "# looking for {} wrote\n{files}\n", facts.join(", ")).unwrap();
+        }
     }
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/forgetting/plans.txt");
     if std::env::var_os("HYPERME_UPDATE_PLANS").is_some() {
