@@ -363,6 +363,25 @@
     {#if role === 'commands'}
       <!-- Spec 27, R-21: commands use the language model's fallback; none of their own. -->
       <p class="foot">If this model fails, the language model's fallback answers.</p>
+      {#if s.view?.commands}
+        <!-- Spec 922, R-7, R-18, R-48: the one switch for what no command answers, off by default. -->
+        {@const agent = s.view.commands.agent}
+        <div class="card-rows languages">
+          <div class="row" data-search data-words="let hyper work things out agent calendar mail steps">
+            <div class="what">Let Hyper work things out<small id="work-it-out-note">
+              Hyper searches your Google Calendar and Gmail and reads your to-dos for what no command answers, and shows the words it searches for. It can also prepare a new to-do, a new event in your Google Calendar or a Gmail draft that replies to a mail, each only if you confirm it on its card. To write that draft, the last messages of that thread and your messages in the chat go to the model that writes your emails.
+              {#if agent.why_not}
+                {agent.why_not}
+              {:else if agent.on_this_mac}
+                {agent.model} runs on this Mac, so the events, to-dos and other mails stay here; only the search words and days go to Google. Spoken questions go to your voice commands model first.
+              {:else}
+                The mails Hyper opens go to {agent.provider_name} ({agent.model}) with their text: who wrote them and to whom, their dates and subjects, the other messages of the thread and the names of attachments, not the attachments. A very long thread is cut. Of the mails it only finds, the sender, date, subject and first lines go. So do your words, the date and time zone, the titles and times of the events it finds, with the names of the people invited but not their email addresses, and the titles, state and dates of your open to-dos, those from meetings, GitHub, Linear and mail included. A meeting's notes and text do not go. All this is for that request and its follow-ups only. Spoken questions go to your voice commands model first.
+              {/if}
+            </small></div>
+            <Setting section="commands" key="work_it_out" field="work_it_out" label="Let Hyper work things out" describedby="work-it-out-note" />
+          </div>
+        </div>
+      {/if}
       <CommandTools {on} />
     {:else}
       <Fallback {r} />

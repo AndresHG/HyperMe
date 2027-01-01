@@ -32,6 +32,8 @@
   function closeMeeting() {
     if (performance.now() - shownAt >= 500) commands.cardDismiss();
   }
+  // What an answer used that the card shows (pill.rs USED_ROWS); Chat has them all.
+  const USED = 3;
   // Spec 1291, R-6: a card nobody touched for two minutes gives way to an alert.
   const touched = touches();
   // Spec 27, slice 6: the key each command step's main button answers to (pill.rs Card::keys).
@@ -52,11 +54,12 @@
   {#if card?.kind === 'answer'}
     <h1 class="question">{card.title}</h1>
     <!-- Spec 391, R-29: Open in Chat on every answer, whatever its length, failed or not; it
-         opens this answer's thread. -->
+         opens this answer's thread. On the agent's card its key gives way to a note, which is read whole. -->
     {#if card.failed}
       <div class="answer failed">{card.failed}</div>
       <div class="more-row">
-        <button class="more" onclick={() => commands.answerOpen()}>Open in Chat{#if held}<kbd>⌘O</kbd>{/if}</button>
+        <button class="more" onclick={() => commands.answerOpen()}>Open in Chat{#if held && !(card.by_agent && card.note)}<kbd>⌘O</kbd>{/if}</button>
+        {#if card.note}<span class="note">{card.note}</span>{/if}
       </div>
       <div class="keys">
         <button class="main" onclick={() => commands.answerRetry()}>Retry</button>
@@ -65,10 +68,23 @@
         {#if hint}<span class="hint">{hint}</span>{/if}
       </div>
     {:else}
-      <div class="answer" class:thinking={!card.done && card.text === 'Thinking…'}>{card.text}</div>
+      <div class="answer" class:thinking={card.working || (!card.done && card.text === 'Thinking…')}>{card.text}</div>
+      <!-- Spec 922, R-14, R-21: what HyperMe adds to the agent's answer, then what it used; a click
+           opens the event's own page. -->
+      {#each card.added as line, i (i)}<div class="added">{line}</div>{/each}
+      {#if card.used.length}
+        <div class="line">What Hyper used{card.used.length > USED ? ` · ${USED} of ${card.used.length}` : ''}</div>
+        {#each card.used.slice(0, USED) as item, i (i)}
+          <button class="line similar used" disabled={!item.opens} onclick={() => commands.chatOpenUsed(card.thread, card.turn, i)}>
+            <span class="title">{item.title}</span><span class="key">{item.starts}</span>{#if item.opens}<span class="go">↗</span>{/if}
+          </button>
+        {/each}
+      {/if}
       <div class="more-row">
-        <button class="more" onclick={() => commands.answerOpen()}>Open in Chat{#if held}<kbd>⌘O</kbd>{/if}</button>
-        {#if card.note}<span class="note">{card.note}</span>{/if}
+        <button class="more" onclick={() => commands.answerOpen()}>Open in Chat{#if held && !(card.by_agent && card.note)}<kbd>⌘O</kbd>{/if}</button>
+        <!-- Spec 922, R-13a: the person's own words, a click only, apart from Paste. -->
+        {#if card.note}<span class="note">{card.note}</span>
+        {:else if card.by_agent}<button class="more" onclick={() => commands.answerPasteWords(card.title)}>Paste as text</button>{/if}
       </div>
       <div class="keys">
         <button class="main" disabled={!card.done} onclick={() => commands.answerCopy()}>Copy{#if held}<kbd>↵</kbd>{/if}</button>
@@ -81,7 +97,10 @@
     <!-- Spec 27, slice 6: what a voice command understood, and what its keys do. -->
     <h1>{card.title}</h1>
     <!-- Spec 382 R-16a: a tracker HyperMe picked itself ("last used") is in the attention colour. -->
-    {#each card.lines as line, i (i)}<div class="line strong" class:attention={card.attention === i}>{line}</div>{/each}
+    <!-- Spec 922, AC-25: a change the agent prepared is read whole: its lines wrap, and scroll past the card's height. -->
+    <div class:whole={card.whole}>
+      {#each card.lines as line, i (i)}<div class="line strong" class:attention={card.attention === i}>{line}</div>{/each}
+    </div>
     <!-- Spec 382 R-28, R-29: similar open issues, filled in after the card opened; a click opens one. -->
     {#if card.similar.length}
       <div class="line">Similar open issues</div>
@@ -228,11 +247,16 @@
   .reads { line-height: 20px; color: var(--color-pill-label-secondary); font-size: var(--text-subheadline); overflow-wrap: anywhere; }
   .line.strong { color: var(--color-pill-label); font-size: var(--text-callout); }
   .line.strong.attention { color: var(--color-orange); }
+  /* pill.rs counts these lines (WHOLE_LETTERS): what is left of the card between its title and its keys. */
+  .whole { max-height: calc(100% - 66px); overflow-y: auto; }
+  .whole .line { height: auto; white-space: normal; overflow-wrap: anywhere; }
   .line.similar { display: flex; gap: var(--space-2); width: 100%; padding: 0; border: 0; background: none; text-align: left; color: var(--color-pill-label); cursor: pointer; }
   .line.similar:disabled { cursor: default; opacity: 0.5; }
   .line.similar .key { color: var(--color-pill-label-secondary); flex: none; }
   .line.similar .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .line.similar .go { flex: none; color: var(--color-pill-label-secondary); }
+  /* What an answer used is read, not only opened: full colour with no page. */
+  .line.used:disabled { opacity: 1; color: var(--color-pill-label); }
   .task { height: 28px; margin-bottom: var(--space-1); border-radius: var(--radius-card); background: var(--color-pill-raised); display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3); }
   .task i { width: 7px; height: 7px; border-radius: var(--radius-capsule); box-shadow: inset 0 0 0 1px var(--color-pill-label-secondary); flex: none; }
   .task.due i { background: var(--color-raw); box-shadow: none; }
@@ -263,6 +287,7 @@
   h1.question, h1.one-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .answer { height: 80px; line-height: 20px; display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; }
   .answer.thinking, .answer.failed { color: var(--color-pill-label-secondary); }
+  .added { line-height: 20px; overflow-wrap: anywhere; color: var(--color-pill-label-secondary); }
   .more-row { height: 20px; display: flex; gap: var(--space-3); }
   .more-row .note { flex: 1; min-width: 0; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--color-pill-label-secondary); font-size: var(--text-subheadline); }
   button.more { flex: none; height: 20px; padding: 0; background: none; color: var(--color-pill-accent-text); font-weight: 400; }
