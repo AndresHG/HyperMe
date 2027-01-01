@@ -318,7 +318,7 @@ pub fn yes(app: &impl App, held: &mut Held, number: u32, ticked: &[usize]) -> Re
     for name in stayed.may.iter().chain(&left) {
         add(&mut may, place(name, "The"), None);
     }
-    // Nobody looked in it for this.
+    // Said whether or not its words were found.
     if let Some(source) = &about.source {
         add(&mut may, source.what.clone(), source.day.clone());
     }
