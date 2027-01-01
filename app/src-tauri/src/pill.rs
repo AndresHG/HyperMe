@@ -2568,6 +2568,7 @@ impl Card {
 
     /// Whether one of the card's texts `has` something: all that the page gets of it, so that no
     /// field is left out.
+    #[cfg(target_os = "macos")]
     pub fn says(&self, has: &dyn Fn(&str) -> bool) -> bool {
         fn any(json: &serde_json::Value, has: &dyn Fn(&str) -> bool) -> bool {
             match json {

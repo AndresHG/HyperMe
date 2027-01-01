@@ -2040,7 +2040,7 @@ knowledge_untouched() {
     fi
   fi
   gone_home
-  made=$(cd "$data" && ls -d Knowledge knowledge.sqlite3 knowledge-writer 2> /dev/null | tr '\n' ' ')
+  made=$(cd "$data" && for it in Knowledge knowledge.sqlite3 knowledge-writer; do [ ! -e "$it" ] || printf '%s ' "$it"; done)
   sent=$(learn_count)
   if [ -n "$made" ]; then why="${why:+$why; }looking made: $made"; fi
   if [ "$sent" != 0 ]; then why="${why:+$why; }requests for facts: ${sent:-unread}"; fi
