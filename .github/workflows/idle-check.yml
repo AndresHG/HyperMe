@@ -52,7 +52,7 @@ jobs:
       label: pull-request
       seconds: "180"
       settle: ${{ inputs.settle || '30' }}
-      rounds: "3"
+      rounds: "5"
       red_fails: true
       # #1193: the whole app, helpers included, after Home was opened once and closed; red over
       # the 100 MB budget (docs/results/2026-12-21-whole-app-idle.md).

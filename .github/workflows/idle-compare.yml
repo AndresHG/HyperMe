@@ -116,6 +116,11 @@ jobs:
             build "$POINT" point
           fi
           wrap point "$(git -C src rev-parse --short "$POINT")"
+          # Throwaway measure of spec 922, AC-43: the size of each program as built, and of its bundle.
+          for side in base point; do
+            app="$RUNNER_TEMP/apps/$side/HyperMe Dev.app"
+            echo "Size, $side: program $(stat -f %z "$RUNNER_TEMP/bins/$side") bytes, bundle $(du -sk "$app" | cut -f1) KiB" | tee -a "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/sizes.txt"
+          done
 
       - name: Invented provider keys
         if: inputs.keys
@@ -216,6 +221,7 @@ jobs:
             "$RUNNER_TEMP/apps/base/HyperMe Dev.app" "$RUNNER_TEMP/apps/point/HyperMe Dev.app"
           code=$?
           set -e
+          mkdir -p "$RUNNER_TEMP/evidence"; cp "$RUNNER_TEMP/sizes.txt" "$RUNNER_TEMP/evidence/sizes.txt"
           [ -f "$RUNNER_TEMP/type.pid" ] && kill "$(cat "$RUNNER_TEMP/type.pid")"
           { echo "### $BASE against $POINT"; echo; cat "$RUNNER_TEMP/evidence/report.md" 2>/dev/null || echo "No report."; echo; echo "Exit: $code"; } >> "$GITHUB_STEP_SUMMARY"
           # 1 is the verdict "worse": red here only when the caller asks (the pull-request check);
