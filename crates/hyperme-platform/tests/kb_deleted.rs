@@ -18,7 +18,7 @@ use hyperme_platform::knowledge_page::{
     Did, Do, Held, Learned, Say, What, act, answer, open, view,
 };
 use hyperme_platform::knowledge_store::{Disk, KnowledgeStore, StoreError};
-use hyperme_platform::learned::State;
+use hyperme_platform::learned::{self as rows, State};
 use hyperme_platform::remembering::{Answer, Moment, Why, replace, tell};
 use kb_home::{Home, Stops, files, no_byte_of};
 use kb_mac::{MINUTE, Mac, fact, is_learned, learn, learned, mac, path, plain, seen};
@@ -448,6 +448,25 @@ async fn a_mark_on_the_other_page_comes_back() {
         assert!(read(&mac, ACME).contains(&marked), "{reword}");
         assert!(read(&mac, ANA).contains(&line), "{reword}");
     }
+}
+
+/// AC-116: what the row says is of the fact's own page. A mark that only the other page's line had comes
+/// back there with it.
+#[tokio::test]
+async fn a_mark_only_on_the_other_page() {
+    let mac = knows_two().await;
+    by_hand(&mac, ACME, |t| {
+        let line = t.lines().find(|l| l.contains("signs the offer")).unwrap();
+        t.replace(line, &line.replace(" ^", " #private ^"))
+    });
+    let acme = read(&mac, ACME);
+    open(&mac).unwrap();
+    let line = cut(&mac, ANA, "signs the offer");
+    let one = learned(&mac, SIGNS);
+    assert!(!one.row.private);
+    assert!(put_back(&mac, &one).left.is_empty());
+    assert!(read(&mac, ANA).contains(&line) && !line.contains("#private"));
+    assert_eq!(read(&mac, ACME), acme);
 }
 
 /// AC-112 (R-26): a private line that is typed again without its mark is still private on the other page.
@@ -944,6 +963,12 @@ async fn forgotten_after_it_could_not_be_put_back() {
 
 /// Ana's page and that of somebody else as one, and its change.
 fn merged(mac: &Mac) -> Change {
+    let change = merging(mac);
+    mac.0.home.folder().commit(&change).unwrap();
+    change
+}
+
+fn merging(mac: &Mac) -> Change {
     let text = "---\nid: ana2\ntype: person\n---\n# Ana R\n\n## Now\n\n";
     std::fs::write(path(mac, "people/Ana R.md"), text).unwrap();
     let (kept, taken) = (read(mac, "people/Ana R.md"), read(mac, ANA));
@@ -954,9 +979,7 @@ fn merged(mac: &Mac) -> Change {
         "merge00001",
         "2026-03-05T10:00:00Z",
     );
-    let change = change.unwrap();
-    mac.0.home.folder().commit(&change).unwrap();
-    change
+    change.unwrap()
 }
 
 /// AC-107: a merge and its undo take nothing away, and after both a deleted line is seen.
@@ -1250,6 +1273,102 @@ async fn stopped_after_every_write() {
         // On both pages or on neither, and not always the same but for the look.
         assert!(ends.iter().all(|n| [0, 2].contains(n)), "{ends:?}");
         assert_eq!(ends.last(), Some(&0));
+    }
+}
+
+/// AC-107 (R-3): each other change of HyperMe's own, stopped at each write, before and after it. Nothing
+/// counts as deleted, and a line deleted after it does.
+#[tokio::test]
+async fn any_change_stopped() {
+    const KINDS: [&str; 8] = [
+        "wrong",
+        "relink",
+        "not private",
+        "remember",
+        "replace",
+        "merge",
+        "unmerge",
+        "forget",
+    ];
+    let at = "2026-03-09T10:00:00Z";
+    let now = Moment {
+        at,
+        today: "2026-03-09",
+    };
+    let name = |said: &str| json!({"said": said, "whole": said, "other": ""});
+    let told = |words: &str, private: bool| {
+        let heard = format!("remember that Ana Ruiz {words}");
+        let told = json!({
+            "sentence": words, "sensitive": private, "about": name("Ana Ruiz"),
+            "names": [name("Acme")], "kind": "preference",
+        });
+        let read = Told::read(&told, &heard, datetime!(2026-03-09 0:00)).unwrap();
+        (read, heard)
+    };
+    for kind in KINDS {
+        let (mut stops, mut whole) = (0, 0);
+        for (left, after) in (0..8).flat_map(|left| [(left, false), (left, true)]) {
+            let what = format!("{kind} {left} {after}");
+            let mac = knows_two().await;
+            let (mut folder, mut waits) = (mac.0.home.folder(), mac.0.home.store());
+            let first = Moment {
+                at: "2026-03-08T10:00:00Z",
+                today: "2026-03-08",
+            };
+            let (told, heard) = match kind {
+                "not private" | "replace" => {
+                    let (one, heard) = told("shows Acme the plan", kind == "not private");
+                    let said = tell(&mut folder, &one, &heard, first).unwrap();
+                    assert!(matches!(said, Answer::Saved(_)), "{what}");
+                    told("shows Acme the budget", false)
+                }
+                _ => told("shows Acme the budget", false),
+            };
+            if kind == "unmerge" {
+                merged(&mac);
+            }
+            let words = if kind == "not private" {
+                "shows Acme the plan"
+            } else {
+                SIGNS
+            };
+            let row = learned(&mac, words).row;
+            let shown = (kind == "replace").then(|| match tell(&mut folder, &told, &heard, now) {
+                Ok(Answer::Saved(shown)) => shown,
+                _ => panic!("{what}"),
+            });
+            let plan =
+                (kind == "forget").then(|| card(&mut folder, &mut waits, &row.fact, now).unwrap());
+            let merge = (kind == "merge").then(|| merging(&mac));
+            let root = mac.0.home.0.join("kb");
+            let mut store = KnowledgeStore::with_disk(&root, "this-mac", Stops { left, after });
+            let later = Moment {
+                at: "2026-03-09T10:00:30Z",
+                ..now
+            };
+            let ended = match kind {
+                "wrong" => rows::wrong(&mut store, &row, now).is_ok(),
+                "relink" => rows::relink(&mut store, &row, "Acme", Some("acme"), None, now).is_ok(),
+                "not private" => rows::not_private(&mut store, &row, now).is_ok(),
+                "remember" => tell(&mut store, &told, &heard, now).is_ok(),
+                "replace" => replace(&mut store, shown.unwrap(), 0, later).is_ok(),
+                "merge" => store.commit(&merge.unwrap()).is_ok(),
+                "unmerge" => store.undo("merge00001", "unmerge001", at).is_ok(),
+                _ => forget(&mut store, &mut waits, &plan.unwrap(), now).is_ok(),
+            };
+            *(if ended { &mut whole } else { &mut stops }) += 1;
+            mac.later(MINUTE);
+            assert_eq!(open(&mac).unwrap().gone, 0, "{what}");
+            assert!(!log(&mac.0.home).contains("\"by_hand\""), "{what}");
+            let on = [ANA, "people/Ana R.md"].into_iter();
+            let mut on = on.filter(|page| path(&mac, page).exists());
+            let page = on.find(|page| read(&mac, page).contains(LEADS)).unwrap();
+            cut(&mac, page, LEADS);
+            assert_eq!(state(&mac, LEADS), Some(State::Deleted), "{what}");
+        }
+        // The last stop is past the last write of each. One at a page's own write is no error, so that
+        // not all of them count here.
+        assert!(stops > 1 && whole > 1, "{kind}: {stops} {whole}");
     }
 }
 
