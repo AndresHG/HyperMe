@@ -1836,6 +1836,7 @@ the_selected_text_goes_only_when_the_words_refer_to_it() {
     why="'$SELECTED_LOST' was not understood, and its card does not say the selected text was left out: $(pill_text)"
   fi
   # Spec 922 R-7: the card names the agent's switch only when it is on with no model.
+  # shellcheck disable=SC1111 # the card's own quotes
   if [ -z "$why" ] && page_has pill "“Let Hyper work things out” has no model yet"; then
     why="the card names a switch that is off: $(pill_text)"
   fi
@@ -5149,6 +5150,8 @@ a_ticket_waits_for_its_account() {
   invoke repos connectors_set_repos "{\"account\":\"$PANEL_GITHUB_ACCOUNT\",\"defaultRepo\":\"rig-example/demo\",\"repos\":[]}"
   [ "$(answer repos | jq -r 'has("ok")' 2> /dev/null)" = true ] || bad "the repository was not set: $(answer repos)"
   before=$(issues_asked)
+  # Alone in a new start, the morning card may still come: it takes a command's card away.
+  until_n 10 page_has pill "Good morning"
   clear_pill
   chat_asks ticket null "Hyper, create a ticket: the search page is slow" > /dev/null
   if [ -n "$why" ]; then
@@ -11470,6 +11473,7 @@ agent_card_waits_for_a_dictation() {
     press_pill Save
     until_n 10 car_added "$before" || bad "a click did not add it once: $before before, $(car_todos) after"
     # The Commands page names what Hyper prepared and takes it back; its row is written when the card goes.
+    until_n 5 pill_button Undo
     clear_pill
     car_row() { case "$(sql "SELECT outcome || '|' || field FROM command_log ORDER BY id DESC LIMIT 1")" in "confirmed|$AGENT_CAR"*) ;; *) return 1 ;; esac; }
     car_back() { [ "$(car_todos)" = "$before" ]; }
