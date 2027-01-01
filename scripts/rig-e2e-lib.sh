@@ -2487,12 +2487,14 @@ has_due_time() { case "$(when_of "$1")" in "" | *" none") return 1 ;; esac; }
 command_ended() { sql "SELECT outcome FROM command_log WHERE said LIKE '%$1%' ORDER BY id DESC LIMIT 1"; }
 command_ended_as() { [ "$(command_ended "$1")" = "$2" ]; }
 # undo_on_page <words>: goes to Home's Commands page and presses Undo on the row that shows them;
-# fails while there is no such row or button.
-undo_on_page() {
+# fails while there is no such row or button. retry_on_page <words>: the same for Retry.
+undo_on_page() { on_commands_page "$1" Undo; }
+retry_on_page() { on_commands_page "$1" Retry; }
+on_commands_page() { # words, button
   [ "$(js home "if (location.hash !== '#commands') { location.hash = 'commands'; return false; }
     const row = [...document.querySelectorAll('#page-commands .row')].find(r => r.innerText.includes('$1'));
-    const undo = row && [...row.querySelectorAll('button')].find(b => b.innerText.trim() === 'Undo');
-    if (undo) undo.click(); return !!undo")" = true ]
+    const button = row && [...row.querySelectorAll('button')].find(b => b.innerText.trim() === '$2');
+    if (button) button.click(); return !!button")" = true ]
 }
 # #1345: a task with no day and no due time gets both by a typed command (the scenario's scripted
 # update_task call); Undo on the Commands page, which reads the undo kept as JSON, takes both away.
@@ -5127,7 +5129,8 @@ web_sheet_keeps_its_tab_and_waiting() {
 }
 
 # Issue 639: a ticket's card up while its account is switched off in Settings: Create makes nothing and says
-# why. Asked again with the account on, one call to create it reaches GitHub, which the stand-in refuses.
+# why. With the account on, Retry on the Commands page brings the card again (#231, AC-6), and Create sends one
+# call to GitHub, which the stand-in refuses.
 TICKET_TITLE="The search page is slow"
 issues_asked() {
   jq -c 'select(.rpc == "tools/call" and .tool == "issue_write" and .arguments.method == "create")' \
@@ -5140,16 +5143,14 @@ github_is() { # on or off
   invoke github_now connectors_set_enabled "{\"account\":\"$PANEL_GITHUB_ACCOUNT\",\"enabled\":$enabled}"
   [ "$(answer github_now | jq -r 'has("ok")' 2> /dev/null)" = true ]
 }
-ticket_card_up() {
-  clear_pill
-  chat_asks ticket null "Hyper, create a ticket: the search page is slow" > /dev/null
-  until_n 15 page_has pill "$TICKET_TITLE" && until_n 5 pill_button "Create issue" && sleep 1
-}
+ticket_card_up() { until_n 15 page_has pill "$TICKET_TITLE" && until_n 5 pill_button "Create issue" && sleep 1; }
 a_ticket_waits_for_its_account() {
   local before why=""
   invoke repos connectors_set_repos "{\"account\":\"$PANEL_GITHUB_ACCOUNT\",\"defaultRepo\":\"rig-example/demo\",\"repos\":[]}"
   [ "$(answer repos | jq -r 'has("ok")' 2> /dev/null)" = true ] || bad "the repository was not set: $(answer repos)"
   before=$(issues_asked)
+  clear_pill
+  chat_asks ticket null "Hyper, create a ticket: the search page is slow" > /dev/null
   if [ -n "$why" ]; then
     :
   elif ! ticket_card_up; then
@@ -5164,15 +5165,21 @@ a_ticket_waits_for_its_account() {
     page_has pill "Nothing was created: $PANEL_GITHUB_ACCOUNT is no longer connected" || bad "the card does not say why: $(pill_text)"
   fi
   github_is on || bad "the account was not switched on again: $(answer github_now)"
+  clear_pill
   if [ -z "$why" ]; then
-    if ! ticket_card_up; then
-      bad "no second card for the ticket: $(pill_text), $(answer ticket)"
+    if ! open_home home || ! until_n 15 retry_on_page "search page is slow"; then
+      bad "the Commands page offers no Retry on the ticket: $(home_words)"
+    elif ! ticket_card_up; then
+      bad "Retry brought no card for the ticket: $(pill_text)"
+    elif ! page_has pill "This ticket may already exist"; then
+      bad "the retried card does not say that the ticket may exist: $(pill_text)"
     else
       press_pill "Create issue"
       until_n 10 page_has pill "Ticket not created"
       sleep 1
       issue_was_asked $((before + 1)) || bad "with the account on, GitHub was asked $(issues_asked) times after $before, not once"
     fi
+    if home_is_open; then gone_home; fi
   fi
   clear_pill
   report a_ticket_waits_for_its_account "$why"
@@ -11462,6 +11469,17 @@ agent_card_waits_for_a_dictation() {
     [ "$(car_todos)" = "$before" ] || bad "a to-do was added before it was confirmed"
     press_pill Save
     until_n 10 car_added "$before" || bad "a click did not add it once: $before before, $(car_todos) after"
+    # The Commands page names what Hyper prepared and takes it back; its row is written when the card goes.
+    clear_pill
+    car_row() { case "$(sql "SELECT outcome || '|' || field FROM command_log ORDER BY id DESC LIMIT 1")" in "confirmed|$AGENT_CAR"*) ;; *) return 1 ;; esac; }
+    car_back() { [ "$(car_todos)" = "$before" ]; }
+    until_n 10 car_row || bad "the command log does not end with the to-do confirmed"
+    if ! open_home home || ! until_n 15 undo_on_page "Task · $AGENT_CAR"; then
+      bad "the Commands page has no row \"Task · $AGENT_CAR\" with Undo: $(home_words)"
+    elif ! until_n 10 car_back; then
+      bad "Undo on the Commands page left the to-do in the list"
+    fi
+    if home_is_open; then gone_home; fi
   fi
   clear_pill
   before=$(car_todos)
