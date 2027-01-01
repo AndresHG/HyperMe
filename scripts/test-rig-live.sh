@@ -3867,20 +3867,69 @@ status_is 3 "1364: no look said is not measured" changed good_held : black_pill_
 status_is 1 "1364 AC-14: a pill's window with the glass look is red" changed good_held : black_pill_verdict held glass 77 "$bp"
 status_is 0 "1364 AC-14: none with the glass look is green" changed good_held 'rm held.tsv' black_pill_verdict held glass 77 "$bp"
 
+# 77's pill at so many ms of the sampler, whose 0 is 5000 on the uptime clock, and three presses 2 s
+# apart from 6000 (1000 of the sampler's) on, each with its Escape that long after Fn.
+short_up() { # <from> <to>…: a sample at each, and one without the pill after it
+  while [ $# -gt 0 ]; do
+    printf '%s\t464\t569\t96\t96\t452\t601\t120\t32\n%s\t464\t569\t96\t96\t452\t601\t120\t32\n%s\t464\t569\t96\t96\t-\t-\t-\t-\n' "$1" "$2" "$(($2 + 16))"
+    shift 2
+  done >> frames.tsv
+}
+short_frames() { printf '# clock 1700000005000\n# uptime 5000.0\n0\t464\t569\t96\t96\t-\t-\t-\t-\n' > frames.tsv; short_up "$@"; }
+short_cuts() { # <escape after Fn>…
+  local down=6000 after
+  : > cuts.txt
+  for after in "$@"; do
+    printf 'fn down\t%s.0\t1700000%06d.0\nescape\t%s.0\t1700000%06d.0\nfn up\t%s.0\t1700000%06d.0\n' \
+      "$down" "$down" "$((down + after))" "$((down + after))" "$((down + 900))" "$((down + 900))" >> cuts.txt
+    down=$((down + 2000))
+  done
+}
 good_short() {
   pill_list held.tsv 452 120
   pill_list after.tsv - 0
-  printf '0\t464\t569\t96\t96\t-\t-\t-\t-\n1\t464\t569\t96\t96\t452\t601\t120\t32\n' > "$bp/frames.tsv"
+  (cd "$bp" && short_cuts 60 100 140 && short_frames 1040 1250 3040 3290 5040 5330)
   put hyper-after.txt 90
 }
+# A pill seen 40 ms after Fn that always finishes opening: 360 ms and more, whatever Escape did.
+whole='short_frames 1040 1410 3040 3410 5040 5410'
 status_is 0 "1435 AC-3: Hyper alone after the changes cut short" changed good_short : black cut_short
 status_is 1 "1435 AC-3: a pill that stays is red" changed good_short 'cp held.tsv after.tsv' black cut_short
 status_is 1 "1435 AC-3: neither of them is red" changed good_short 'put hyper-after.txt 1' black cut_short
-status_is 3 "1435 AC-3: a pill that had opened first is not measured" changed good_short 'printf "500\t464\t569\t96\t96\t452\t601\t120\t32\n" >> frames.tsv' black cut_short
-status_is 0 "1435 AC-3: a pill seen for 269 ms was cut short" changed good_short 'printf "270\t464\t569\t96\t96\t452\t601\t120\t32\n" >> frames.tsv' black cut_short
-status_is 3 "1435 AC-3: a pill seen for 271 ms may have opened" changed good_short 'printf "272\t464\t569\t96\t96\t452\t601\t120\t32\n" >> frames.tsv' black cut_short
-status_is 3 "1435 AC-3: a pill that never came is not measured" changed good_short 'sed -i.old 2d frames.tsv' black cut_short
+status_is 1 "1435 AC-3: a pill that always finishes opening is red" changed good_short "$whole" black cut_short
+expect 0 "1435 AC-3: and says when each Escape was posted" says_is "370 (seen 40 after Fn, Escape at 60) 370 (seen 40 after Fn, Escape at 100) 370 (seen 40 after Fn, Escape at 140)" changed good_short "$whole" black cut_short
+status_is 1 "1435 AC-3: so is one whose Escape came before it was seen: that one cancels too" changed good_short 'short_frames 1200 1570 3200 3570 5200 5570' black cut_short
+status_is 3 "1435 AC-3: one that finished in spite of it is not enough" changed good_short 'short_frames 1040 1410' black cut_short
+status_is 1 "1435 AC-3: an Escape 60 ms after the pill was seen was in time" changed good_short "short_cuts 100 100 300; $whole" black cut_short
+status_is 3 "1435 AC-3: one 61 ms after may have come late" changed good_short "short_cuts 101 101 300; $whole" black cut_short
+status_is 3 "1435 AC-3: Escapes that came late are not measured" changed good_short "short_cuts 250 250 250; short_frames 1040 1430 3040 3430 5040 5430" black cut_short
+status_is 0 "1435 AC-3: a pill seen for 269 ms was cut short" changed good_short 'short_frames 1040 1309 3040 3410 5040 5410' black cut_short
+status_is 1 "1435 AC-3: one seen for 270 ms may have opened" changed good_short 'short_frames 1040 1310 3040 3410 5040 5410' black cut_short
+status_is 3 "1435 AC-3: a pill that never came is not measured" changed good_short 'short_frames' black cut_short
+status_is 3 "1435 AC-3: a pill of no press counts for neither" changed good_short 'short_frames 200 600 2200 2600' black cut_short
+status_is 3 "1435 AC-3: no times of the presses is not measured" changed good_short 'rm cuts.txt' black cut_short
+status_is 3 "1435 AC-3: nor with one press's missing" changed good_short 'short_cuts 60 100' black cut_short
+status_is 3 "1435 AC-3: nor with a time cut off" changed good_short 'sed -i.old 9d cuts.txt' black cut_short
+status_is 3 "1435 AC-3: nor without the sampler's uptime" changed good_short 'sed -i.old "/uptime/d" frames.tsv' black cut_short
+status_is 3 "1435 AC-3: nor with its clock 11 ms off" changed good_short 'sed -i.old "s/^# clock .*/# clock 1700000005011/" frames.tsv' black cut_short
+status_is 0 "1435 AC-3: 10 ms off is near enough" changed good_short 'sed -i.old "s/^# clock .*/# clock 1700000005010/" frames.tsv' black cut_short
+# The six pills of run 53128107231, which had no times of its Escapes.
+status_is 3 "1435 AC-3: run 53128107231 stays not measured" changed good_short 'rm cuts.txt; short_frames 1086 1453 2969 3351 4853 5254' black cut_short
 status_is 3 "1435 AC-3: Hyper not captured is not measured" changed good_short 'rm hyper-after.txt' black cut_short
+# Once `gesture cut` has Fn down nothing ends it before Fn is let go. Read from the source, as above.
+lets_fn_go() { # <swift file>
+  awk '/^case "cut":/ { on = 1; next } /^(case|default)/ { on = 0 } !on || /^[[:space:]]*\/\// { next }
+       /signal\(stop, SIG_IGN\)/ { kept = !down }
+       /press\.post\(/ { down = 1 }
+       down && !gone && /fail\(|usage\(|exit\(|guard|return|throw|try|!$|! / { early++ }
+       /release\.post\(/ { gone = 1 }
+       END { exit !(kept && down && gone && !early) }' "$1"
+}
+expect 0 "1435: a cut lets Fn go whatever happens" lets_fn_go "$here/rig/fixture/Gesture.swift"
+for broken in '/SIG_IGN/d' '/release.post(/d' 's/^    let cut = uptime()/    guard ms > 0 else { exit(1) }/'; do
+  sed "$broken" "$here/rig/fixture/Gesture.swift" > "$scratch/cut.swift"
+  expect 1 "1435: a cut without that is caught ($broken)" lets_fn_go "$scratch/cut.swift"
+done
 
 good_buttons() {
   local s

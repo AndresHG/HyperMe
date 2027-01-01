@@ -2563,15 +2563,50 @@ pill_held_verdict() {
 # Hyper alone, and hyper-after.txt counts his colours: he is drawn. The way back takes 180 ms, so a
 # pill that had opened first is up 360 ms at least. The sampler sees it again within one slow list
 # (tens of ms) and a frame, and its going within a frame: seen for less than 270 ms, it was cut short.
+# cuts.txt (`gesture cut`) says when Fn went down, Escape was posted and Fn went up, on the sampler's
+# uptime clock. Escape pressed any time after Fn cancels the dictation (spec 25, R-6), also one
+# pressed before the pill is seen: it waits behind the press in the engine's queue. So a pill up 270 ms
+# or more whose Escape was posted before it was seen, or up to 60 ms after, finished opening in spite
+# of it. Two of those with none cut short is red. One that never came says nothing. Not measured
+# without the three times, or when the two programs' clocks are more than 10 ms apart.
 pill_cut_short_verdict() {
-  local pid=$1 d=$2 bad=0 n seen
-  read -r n seen <<< "$(awk -F'\t' '
-    function ends() { if (up) { seen = seen " " int(last - first); if (last - first < 270) cut++ } up = 0 }
+  local pid=$1 d=$2 bad=0 cut whole clocks seen
+  IFS='|' read -r cut whole clocks seen <<< "$(awk -F'\t' '
+    function ends(   i, c, ms) {
+      if (!up) return
+      up = 0; ms = int(last - first); seen = seen " " ms; c = 0
+      if (ms < 270) cut++
+      for (i = 1; i <= cuts; i++) if (base + first >= down[i] && base + first <= let_go[i]) c = i
+      if (!c) { seen = seen " (no press)"; return }
+      seen = seen sprintf(" (seen %d after Fn, Escape at %d)", base + first - down[c], escape[c] - down[c])
+      if (ms >= 270 && escape[c] - (base + first) <= 60) whole++
+    }
+    FILENAME ~ /cuts.txt$/ {
+      if (NF != 3) { broken = 1; next }
+      if ($1 == "fn down") down[++cuts] = $2
+      else if ($1 == "escape") { escape[cuts] = $2; n++ }
+      else if ($1 == "fn up") { let_go[cuts] = $2; m++ }
+      apart[++lines] = $3 - $2
+      next
+    }
+    /^# clock / { split($0, a, " "); wall = a[3]; next }
+    /^# uptime / { split($0, a, " "); base = a[3]; next }
     /^#/ || NF < 9 { next }
     $6 == "-" { ends(); next }
     { if (!up) first = $1; up = 1; last = $1 }
-    END { ends(); print cut + 0, seen }' "$d/frames.tsv" 2> /dev/null)"
-  if [ "${n:-0}" = 0 ]; then echo "not measured: no change was cut short (the pill seen for ms: ${seen:-never})"; return 3; fi
+    END {
+      ends()
+      said = "ok"
+      if (broken || cuts != 3 || n != 3 || m != 3) said = "the times of the three presses are not all there"
+      else if (wall == "" || base == "") said = "the sampler did not say its clocks"
+      else for (i = 1; i <= lines; i++) { off = apart[i] - (wall - base); if (off > 10 || off < -10) said = "the two clocks are " int(off) " ms apart" }
+      print cut + 0 "|" whole + 0 "|" said "|" seen
+    }' "$d/cuts.txt" "$d/frames.tsv" 2> /dev/null)"
+  seen="the pill seen for ms:${seen:- never}"
+  if [ "${clocks:-}" != ok ]; then echo "not measured: ${clocks:-no times of the presses, or no samples} ($seen)"; return 3; fi
+  if [ "$cut" = 0 ] && [ "$whole" -ge 2 ]; then echo "$whole pills finished opening after an Escape in time, and none was cut short ($seen)"; return 1; fi
+  if [ "$cut" = 0 ]; then echo "not measured: no change was cut short ($seen)"; return 3; fi
+  echo "$cut cut short ($seen)"
   no_pill "$d/after.tsv" "$pid" || bad=1
   if ! is_count "$(cat "$d/hyper-after.txt" 2> /dev/null)"; then echo "not measured: Hyper's window was not captured"; [ "$bad" = 1 ] || return 3; return 1; fi
   if [ "$(cat "$d/hyper-after.txt")" -le 2 ]; then echo "Hyper is not back after the changes cut short"; bad=1; fi

@@ -3548,17 +3548,16 @@ if HYPERME_NO_WALKTHROUGH=1 start_app black-pill "$pill_scenario" && until_n 30 
   hyper_colours "$d" after
 
   # #1435 AC-3: cut short by Escape: a short tap keeps recording for the double press, so it cuts
-  # nothing.
+  # nothing. One program presses Fn and then Escape, so that Escape comes while the pill opens: one
+  # started once the pill was seen came after it had opened, six times of six (run 53128107231). The
+  # three times were set before the first run with them.
   d="$pills/short"
   cp "$pills/held/held.tsv" "$d/held.tsv" 2> /dev/null
   rw frames "$pid" 8 "$d/frames.tsv" "Dictation pill" > "$d/sampler.txt" 2>&1 &
   sampler=$!
   sleep 1
-  for _ in 1 2 3; do
-    speak 900
-    for _ in $(seq 40); do pill_on "$work/windows.tsv" && break; done
-    "$gesture" key escape hid
-    wait "$holding"
+  for after in 60 100 140; do
+    "$gesture" cut 900 "$after" >> "$d/cuts.txt" 2>> "$pills/hold.txt" || say "#   run 2i: a cut at $after ms failed"
     sleep 0.8
   done
   wait "$sampler"

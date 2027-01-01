@@ -48,6 +48,11 @@
 //                              R-9: the dictation key and the command key). With <times>, that
 //                              often, 170 ms apart: twice for 80 ms is hands-free. To hold it
 //                              during a drag, run it beside `gesture drag` (spec 1364 AC-9)
+//   gesture cut <ms> <after>   Fn held that long at the HID level, and Escape pressed <after> ms
+//                              after the press (1435 AC-3: a pill cut short while it opens, which
+//                              a second program, started once the pill is seen, comes too late for).
+//                              Prints `fn down`, `escape` and `fn up`, each with the uptime ms and
+//                              the wall clock's Unix ms, tab-separated
 //   gesture scroll <x> <y> <dy-points> <seconds>
 //                              a trackpad flick at that point (#1191): continuous pixel scroll
 //                              events, as a trackpad sends them, with the finger's phases (began,
@@ -74,7 +79,7 @@ guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-host
 }
 
 func usage() -> Never {
-    FileHandle.standardError.write("usage: gesture move X Y | click X Y | doubleclick X Y | twice X Y MS | drag X1 Y1 X2 Y2 SECONDS | scroll X Y DY SECONDS | cursor OUT.PNG | key escape|down|left|return|shift_return|cmd_z|cmd_a|cmd_return hid|session | type TEXT hid|session | dock PID | minimise PID | close PID | title PID | frame PID | switch | hold fn|right_option MS hid|session [TIMES]\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: gesture move X Y | click X Y | doubleclick X Y | twice X Y MS | drag X1 Y1 X2 Y2 SECONDS | scroll X Y DY SECONDS | cursor OUT.PNG | key escape|down|left|return|shift_return|cmd_z|cmd_a|cmd_return hid|session | type TEXT hid|session | dock PID | minimise PID | close PID | title PID | frame PID | switch | hold fn|right_option MS hid|session [TIMES] | cut MS AFTER\n".data(using: .utf8)!)
     exit(64)
 }
 
@@ -543,6 +548,49 @@ case "hold":
         release.post(tap: at)
         usleep(60_000)
     }
+case "cut":
+    guard args.count == 3, let ms = UInt64(args[1]), let after = UInt64(args[2]), ms <= 5_000, after + 100 <= ms else { usage() }
+    // Every event is made before the first is posted, and a request to stop waits for the end: once
+    // Fn is down, nothing ends this program before it is let go.
+    guard let press = CGEvent(keyboardEventSource: source, virtualKey: 63, keyDown: true),
+          let release = CGEvent(keyboardEventSource: source, virtualKey: 63, keyDown: false),
+          let escape = CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: true),
+          let escaped = CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: false) else { fail("the events of a cut could not be made") }
+    press.type = .flagsChanged
+    release.type = .flagsChanged
+    for stop in [SIGINT, SIGTERM, SIGHUP, SIGPIPE] { signal(stop, SIG_IGN) }
+    func uptime() -> UInt64 { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
+    var told = ""
+    func tell(_ what: String, _ at: UInt64) {
+        let wall = Date().timeIntervalSince1970 * 1000 - Double(uptime() - at) / 1e6
+        told += String(format: "%@\t%.1f\t%.1f\n", what, Double(at) / 1e6, wall)
+    }
+    let from = uptime()
+    press.timestamp = from
+    press.flags = .maskSecondaryFn
+    press.post(tap: .cghidEventTap)
+    // Not a sleep: on a runner those end tens of ms late, and the pill opens in 180.
+    while uptime() - from < after * 1_000_000 {}
+    escape.timestamp = uptime()
+    escape.flags = []
+    escape.post(tap: .cghidEventTap)
+    // Once it is posted: what is said of it is never earlier than it was.
+    let cut = uptime()
+    usleep(60_000)
+    escaped.timestamp = uptime()
+    escaped.flags = []
+    escaped.post(tap: .cghidEventTap)
+    let held = (uptime() - from) / 1000
+    if held < ms * 1000 { usleep(UInt32(ms * 1000 - held)) }
+    release.timestamp = uptime()
+    release.flags = []
+    release.post(tap: .cghidEventTap)
+    let up = uptime()
+    tell("fn down", from)
+    tell("escape", cut)
+    tell("fn up", up)
+    print(told, terminator: "")
+    usleep(60_000)
 default:
     usage()
 }
