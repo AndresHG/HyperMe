@@ -509,12 +509,14 @@ async fn what_a_stop_left() {
             pages,
             again,
             still: also,
+            may,
         } = end
         else {
             panic!("the page could not be written");
         };
         // Its own line there is said once, and the log was rightly not cut.
         assert!(whats(&also).is_empty(), "{also:?}");
+        assert!(may.is_empty(), "{may:?}");
         assert_eq!(whats(&pages), ["The page of Ana Ruiz"]);
         assert_eq!((&*pages[0].words, again), (&[FACT.to_owned()][..], true));
         assert_eq!(still.len(), 1);
@@ -753,10 +755,11 @@ async fn says_what_is_left() {
     let card = card::open(&desk, &mut held, &fact).unwrap();
     let todo = number_of(&card, "To-do");
     let end = card::yes(&desk, &mut held, card.number, &[todo, todo]).unwrap();
-    let End::Still { parts, short } = end else {
+    let End::Still { parts, may, short } = end else {
         panic!("{end:?}");
     };
     assert_eq!(whats(&parts), ["1 dictation with its sound"]);
+    assert!(may.is_empty(), "{may:?}");
     assert_eq!(
         (parts[0].day.as_deref(), short),
         (Some("2026-03-03"), false)
@@ -893,15 +896,15 @@ async fn a_name_with_the_words() {
         part(&card.stays, &format!("On the page of {named}")).words,
         [&*named]
     );
-    let log = part(&card.stays, "HyperMe's own log");
+    let log = part(&card.stays, "HyperMe’s own log");
     assert_eq!(log.words, ["Who runs the support team now"]);
     let parts = parts_of(card::yes(&desk, &mut held, card.number, &[]).unwrap());
     part(&parts, &format!("The page of {named}"));
-    part(&parts, "HyperMe's own log");
+    part(&parts, "HyperMe’s own log");
 }
 
 /// AC-8, R-18: words that come to a page or to the log after the last look and before the erasing are said
-/// to stay, and so is a page that cannot be read by then.
+/// to stay. A page that cannot be read by then may have them, and is never said to have them (R-127).
 #[tokio::test]
 async fn words_that_come_during_the_yes() {
     type Comes = fn(&Desk);
@@ -909,7 +912,7 @@ async fn words_that_come_during_the_yes() {
         ("The page of Acme", |desk| {
             desk.add(ACME, "\nAna runs the support team, they say\n");
         }),
-        ("HyperMe's own log", |desk| {
+        ("HyperMe’s own log", |desk| {
             let said = json!({ "fact": "another001", "said": format!("Ana {FACT}") });
             let change = json!({ "change": { "id": "c9", "at": "2026", "details": [said] } });
             desk.add(
@@ -929,11 +932,16 @@ async fn words_that_come_during_the_yes() {
         assert!(!whats(&card.stays).contains(&what.replace("The", "On the").as_str()));
         *desk.meanwhile.lock().unwrap() = Some(comes);
         let end = card::yes(&desk, &mut held, card.number, &[]).unwrap();
-        let said = match &end {
-            End::Still { parts, .. } | End::NotAll { pages: parts, .. } => whats(parts),
-            _ => Vec::new(),
+        let (known, may) = match &end {
+            End::Still { parts, may, .. } => (whats(parts), whats(may)),
+            End::NotAll {
+                pages, still, may, ..
+            } => ([whats(pages), whats(still)].concat(), whats(may)),
+            _ => panic!("{what}: {end:?}"),
         };
-        assert!(said.contains(&what), "{what}: {end:?}");
+        let unread = what == "The page of New";
+        assert_eq!(known.contains(&what), !unread, "{what}: {end:?}");
+        assert_eq!(may.contains(&what), unread, "{what}: {end:?}");
     }
 }
 
@@ -977,9 +985,116 @@ async fn a_temporary_file_that_stays() {
         // A folder is not removed as a file is.
         std::fs::create_dir(desk.path(left)).unwrap();
         let card = card::open(&desk, &mut held, &fact).unwrap();
-        let what = "A temporary file of HyperMe's that could not be removed";
+        let what = "A temporary file of HyperMe’s that could not be removed";
         assert_eq!(part(&card.stays, what).words, ["It may have these words."]);
-        let parts = parts_of(card::yes(&desk, &mut held, card.number, &[]).unwrap());
-        part(&parts, what);
+        let end = card::yes(&desk, &mut held, card.number, &[]).unwrap();
+        let End::Still { parts, may, .. } = end else {
+            panic!("{end:?}");
+        };
+        // The question it came from was not ticked, and is known to have them.
+        assert_eq!(whats(&parts), ["1 chat"]);
+        assert_eq!(whats(&may), [what]);
     }
+}
+
+/// R-127: the chat it came from is there, and its question is not: nobody knows that the chat has the words.
+#[tokio::test]
+async fn its_source_may_have_the_words() {
+    let desk = desk();
+    let mut held = Held::default();
+    let (fact, question) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+    let chat = desk.mac.chats(|h| h.threads(None, 1))[0].id;
+    desk.mac.ask(Some(chat), "What is a good first week?");
+    desk.mac.chats(|h| h.delete_turn(question));
+    let card = card::open(&desk, &mut held, &fact).unwrap();
+    let end = card::yes(&desk, &mut held, card.number, &[]).unwrap();
+    let End::Still { parts, may, .. } = end else {
+        panic!("{end:?}");
+    };
+    assert!(parts.is_empty(), "{parts:?}");
+    assert_eq!(whats(&may), ["The chat it came from"]);
+}
+
+/// R-127, R-128: a fact that is gone from its page, and a page that cannot be read: the log is not cut, so it
+/// has the words, and that page only may have them.
+#[tokio::test]
+async fn the_log_stays_with_a_page_that_cannot_be_read() {
+    let desk = desk();
+    let mut held = Held::default();
+    let (fact, question) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+    desk.mac.chats(|h| h.delete_turn(question));
+    let ana = std::fs::read_to_string(desk.path(ANA)).unwrap();
+    let kept = ana.lines().filter(|line| !line.contains(FACT));
+    let kept: String = kept.map(|line| format!("{line}\n")).collect();
+    std::fs::write(desk.path(ANA), kept).unwrap();
+    open(&desk.mac).unwrap();
+    let card = card::open(&desk, &mut held, &fact).unwrap();
+    *desk.meanwhile.lock().unwrap() = Some(|desk| {
+        std::fs::write(desk.path("people/New.md"), b"\xff\xfe").unwrap();
+    });
+    let end = card::yes(&desk, &mut held, card.number, &[]).unwrap();
+    let End::NotAll {
+        pages, still, may, ..
+    } = end
+    else {
+        panic!("{end:?}");
+    };
+    assert!(pages.is_empty(), "{pages:?}");
+    assert_eq!(whats(&still), ["HyperMe’s own log"]);
+    assert_eq!(whats(&may), ["The page of New"]);
+    let log = std::fs::read_to_string(desk.path(".hyperme/log.jsonl")).unwrap();
+    assert!(log.contains(FACT));
+}
+
+/// R-127: a recording whose text is gone and one that was not written whole may have the words. A text in the
+/// same folder that was cut short, and has them, is known to.
+#[tokio::test]
+async fn recordings_that_nobody_can_read() {
+    for cut in [false, true] {
+        let desk = desk();
+        let mut held = Held::default();
+        let (fact, question) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+        desk.mac.chats(|h| h.delete_turn(question));
+        let dir = desk.mac.0.home.0.join("samples");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("es-h900.wav"), "RIFF sound").unwrap();
+        std::fs::write(dir.join(".en-h7.wav.abcdefghij.tmp"), "RIFF").unwrap();
+        if cut {
+            let text = format!(r#"{{"en-h7": "Ana {FACT}\nand"#);
+            std::fs::write(dir.join(".gold.json.abcdefghij.tmp"), text).unwrap();
+        }
+        let card = card::open(&desk, &mut held, &fact).unwrap();
+        let end = card::yes(&desk, &mut held, card.number, &[]).unwrap();
+        let End::Still { parts, may, .. } = end else {
+            panic!("{end:?}");
+        };
+        let folder = "The ground truth folder";
+        assert_eq!(whats(&parts), if cut { vec![folder] } else { Vec::new() });
+        assert_eq!(whats(&may).contains(&folder), !cut, "{:?}", whats(&may));
+        let sound = whats(&may)
+            .iter()
+            .filter(|what| what.contains("ground truth with"))
+            .count();
+        assert_eq!((sound, may.len()), (1, if cut { 1 } else { 2 }));
+    }
+}
+
+/// R-127, R-128: the fact's own page cannot be read any more when the yes is at work: the card saw the fact there,
+/// so it is said to have it.
+#[tokio::test]
+async fn its_own_page_cannot_be_read_any_more() {
+    let desk = desk();
+    let mut held = Held::default();
+    let (fact, question) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+    desk.mac.chats(|h| h.delete_turn(question));
+    let card = card::open(&desk, &mut held, &fact).unwrap();
+    *desk.meanwhile.lock().unwrap() = Some(|desk| mode(&desk.path(ANA), 0o000));
+    let end = card::yes(&desk, &mut held, card.number, &[]);
+    mode(&desk.path(ANA), 0o600);
+    let end = end.unwrap();
+    let End::NotAll { pages, may, .. } = end else {
+        panic!("{end:?}");
+    };
+    assert_eq!(whats(&pages), ["The page of Ana Ruiz"]);
+    assert!(may.is_empty(), "{may:?}");
 }

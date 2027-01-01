@@ -2601,10 +2601,14 @@ export type ForgetSays = ForgetSays_Serialize | ForgetSays_Deserialize;
 export type ForgetSays_Deserialize = { says: "card"; card: ForgetCard_Deserialize } | 
 /**  It cannot be done, or not now. With `by_hand` the user has to mend a page. */
 { says: "no"; why: string; by_hand: boolean } | { says: "forgotten" } | { says: "still"; parts: ForgetPart_Deserialize[]; 
+/**  Those that may have the words: nobody could look. */
+may: ForgetPart_Deserialize[]; 
 /**  Some of its words were not looked for elsewhere. */
 short: boolean } | { says: "not_all"; pages: ForgetPart_Deserialize[]; 
 /**  It can be forgotten again. */
-again: boolean; still: ForgetPart_Deserialize[] } | { says: "halfway"; why: string; gone: ForgetPart_Deserialize[]; left: ForgetPart_Deserialize[]; 
+again: boolean; still: ForgetPart_Deserialize[]; 
+/**  As above. */
+may: ForgetPart_Deserialize[] } | { says: "halfway"; why: string; gone: ForgetPart_Deserialize[]; left: ForgetPart_Deserialize[]; 
 /**  Whether the fact is still in Learned, when that is known. */
 learned?: boolean | null };
 
@@ -2612,10 +2616,14 @@ learned?: boolean | null };
 export type ForgetSays_Serialize = { says: "card"; card: ForgetCard_Serialize } | 
 /**  It cannot be done, or not now. With `by_hand` the user has to mend a page. */
 { says: "no"; why: string; by_hand: boolean } | { says: "forgotten" } | { says: "still"; parts: ForgetPart_Serialize[]; 
+/**  Those that may have the words: nobody could look. */
+may: ForgetPart_Serialize[]; 
 /**  Some of its words were not looked for elsewhere. */
 short: boolean } | { says: "not_all"; pages: ForgetPart_Serialize[]; 
 /**  It can be forgotten again. */
-again: boolean; still: ForgetPart_Serialize[] } | { says: "halfway"; why: string; gone: ForgetPart_Serialize[]; left: ForgetPart_Serialize[]; 
+again: boolean; still: ForgetPart_Serialize[]; 
+/**  As above. */
+may: ForgetPart_Serialize[] } | { says: "halfway"; why: string; gone: ForgetPart_Serialize[]; left: ForgetPart_Serialize[]; 
 /**  Whether the fact is still in Learned, when that is known. */
 learned: boolean | null };
 

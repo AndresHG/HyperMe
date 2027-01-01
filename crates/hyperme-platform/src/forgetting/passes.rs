@@ -11,7 +11,9 @@ use hyperme_core::knowledge::forget::{Came, FORGOTTEN, Forgot, Mark, Words};
 use hyperme_core::knowledge::page::{self, Section};
 
 use super::stopped::Way;
-use super::{Known, LOG, Moment, Plan, Stay, Stop, TEMPORARY, WAITING, broken, one_line, stay};
+use super::{
+    Known, LOG, Moment, Plan, Stay, Stop, TEMPORARY, UNREAD, WAITING, broken, one_line, stay,
+};
 use crate::intake_store::IntakeStore;
 use crate::knowledge_store::{Disk, Entry, KnowledgeStore, Print, StoreError, print_of};
 use crate::learned;
@@ -289,7 +291,7 @@ pub(super) fn look<D: Disk>(
         Ok(())
     })?;
     if waits.unreadable()? > 0 {
-        let one = "One that cannot be read".to_owned();
+        let one = UNREAD.to_owned();
         stay(&mut stays, WAITING, vec![one]);
     }
 
@@ -414,28 +416,43 @@ fn temporary<D: Disk>(stays: &mut Vec<Stay>, store: &KnowledgeStore<D>) -> Resul
     Ok(())
 }
 
-/// What of the folder has the words after the erasing, and the names of its pages. Somebody may have written there since it was last
-/// compared: the answer is of the folder as it is now. An error when its log or its list of pages cannot be
-/// read.
+/// The folder after the erasing.
+#[derive(Default)]
+pub(super) struct After {
+    /// What of it has the words.
+    pub stays: Vec<Stay>,
+    /// The names of the pages that cannot be read.
+    pub unread: Vec<String>,
+    /// The names of all its pages.
+    pub pages: Vec<String>,
+}
+
+/// Somebody may have written there since it was last compared: the answer is of the folder as it is now. An
+/// error when its log or its list of pages cannot be read.
 pub(super) fn after<D: Disk>(
     store: &KnowledgeStore<D>,
     words: &Words,
-) -> Result<(Vec<Stay>, Vec<String>), StoreError> {
-    let (mut stays, mut pages) = (Vec::new(), Vec::new());
+) -> Result<After, StoreError> {
+    let mut after = After::default();
+    let stays = &mut after.stays;
     for path in store.pages()? {
         let name = file(&path);
         match store.read(&path) {
-            Ok(text) => on_a_page(&mut stays, words, &name, &text),
-            Err(_) => stay(&mut stays, &name, vec!["It cannot be read".to_owned()]),
+            Ok(text) => on_a_page(stays, words, &name, &text),
+            Err(_) => {
+                // Its name can be read.
+                stay(stays, &name, words.lines(&name));
+                after.unread.push(name.clone());
+            }
         }
-        pages.push(name);
+        after.pages.push(name);
     }
     let mut wrong = false;
-    store.each_entry_printed(|entry| wrong |= in_the_log(&mut stays, words, &entry).is_err())?;
-    temporary(&mut stays, store)?;
+    store.each_entry_printed(|entry| wrong |= in_the_log(stays, words, &entry).is_err())?;
+    temporary(stays, store)?;
     if wrong {
         Err(StoreError::BrokenLog)
     } else {
-        Ok((stays, pages))
+        Ok(after)
     }
 }

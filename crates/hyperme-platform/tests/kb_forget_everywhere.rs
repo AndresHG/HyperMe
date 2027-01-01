@@ -493,7 +493,7 @@ async fn any_other_table_is_named() {
                 "Your calendar, as HyperMe last read it",
                 "Ana chose the red bicycle: party"
             ),
-            ("HyperMe's own data", "she chose the red bicycle"),
+            ("HyperMe’s own data", "she chose the red bicycle"),
             (
                 "Your mail, as HyperMe last read it",
                 "Ana chose the red bicycle today"

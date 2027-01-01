@@ -5304,6 +5304,7 @@ test('knowledge-gone', async ({ page }) => {
   await expect(row('g1').locator('s')).toHaveText('Pays in 30 days');
   const color = (of) => of.evaluate((e) => getComputedStyle(e).color);
   expect(await color(row('g2').locator('.where'))).toBe(await color(page.locator('body')));
+  await page.mouse.move(0, 0);
   await expect(page).toHaveScreenshot('home-knowledge-gone-review.png');
   expect(await layoutProblems(page)).toEqual([]);
 
@@ -5322,6 +5323,10 @@ test('knowledge-gone', async ({ page }) => {
   await expect(sheet).toContainText('Was on the page of Acme');
   await expect(sheet).toContainText('Not on the page of Acme any more. Beta Studio still says it in other words. HyperMe’s log has the words. If you put it back, it will not be marked private.');
   await expect(sheet.getByRole('button')).toHaveText(['Put back', 'Forget…', 'Done']);
+  // Only Today and Yesterday are written small, and the two buttons are one width.
+  await expect(sheet).toContainText('You told Hyper, Tuesday 17 November at 08:10');
+  const width = async (name) => (await sheet.getByRole('button', { name, exact: true }).boundingBox()).width;
+  expect(await width('Forget…')).toBe(await width('Put back'));
   await expect(page).toHaveScreenshot('home-knowledge-gone-fact.png');
   expect(await layoutProblems(page, '.sheet')).toEqual([]);
   expect(await edgeProblems(page)).toEqual([]);
@@ -5470,7 +5475,7 @@ test('knowledge-forget', async ({ page }) => {
   await page.clock.resume();
 
   // AC-94: while it works, neither Esc nor a click outside closes it.
-  await set({ wait: true, says: { says: 'still', parts: [{ what: '1 to-do', day: '2026-11-27', words: [] }], short: false } });
+  await set({ wait: true, says: { says: 'still', parts: [{ what: '1 to-do', day: '2026-11-27', words: [] }], may: [], short: false } });
   await sheet.getByRole('checkbox').nth(0).check();
   await sheet.getByRole('checkbox').nth(1).check();
   await press('Forget').click();
@@ -5512,7 +5517,7 @@ test('knowledge-forget-not-all', async ({ page }) => {
   // However long the card is, its buttons are in sight.
   await expect(press('Forget')).toBeInViewport();
   await expect(page).toHaveScreenshot('home-forget-small.png');
-  await ends({ says: 'not_all', pages: [{ what: 'The page of Acme', day: null, words: ['The launch moves to 20 January'] }], again: true, still: [] });
+  await ends({ says: 'not_all', pages: [{ what: 'The page of Acme', day: null, words: ['The launch moves to 20 January'] }], again: true, still: [], may: [] });
   await expect(sheet.getByRole('alert')).toHaveText('Not all was forgotten');
   await expect(sheet).toContainText('The page of Acme');
   await expect(sheet).not.toContainText('Forgotten');
@@ -5544,13 +5549,14 @@ test('knowledge-forget-not-all', async ({ page }) => {
 test('knowledge-forget-names', async ({ page }) => {
   await mockKnowledge(page);
   const named = 'Notes on The launch moves to 20 January';
-  const file = 'A temporary file of HyperMe\'s that could not be removed';
+  const file = 'A temporary file of HyperMe’s that could not be removed';
   const back = `The page of ${named}, if it comes back`;
   const stays = [
     { what: `On the page of ${named}`, day: null, words: [named] },
     { what: file, day: null, words: ['It may have these words.'] },
   ];
-  const says = { says: 'still', parts: [back, file].map((what) => ({ what, day: null, words: [] })), short: false };
+  const part = (what) => ({ what, day: null, words: [] });
+  const says = { says: 'still', parts: [part(back)], may: [part(file)], short: false };
   await page.addInitScript(([card, says]) => (window.__forget = { card, says }), [forgetCard(1, { choices: [], stays }), says]);
   await open(page, 'home.html#knowledge');
   const sheet = page.locator('#forget');
@@ -5561,15 +5567,56 @@ test('knowledge-forget-names', async ({ page }) => {
   await expect(sheet.getByRole('button')).toHaveText(['Cancel', 'Forget']);
   // "This stays" is near the end of the card.
   await page.locator('.sheet:has(#forget)').evaluate((s) => (s.scrollTop = s.scrollHeight));
+  await page.mouse.move(0, 0);
   await expect(page).toHaveScreenshot('home-forget-names.png');
   expect(await layoutProblems(page, '.sheet:has(#forget)')).toEqual([]);
 
   await sheet.getByRole('button', { name: 'Forget', exact: true }).click();
   await expect(sheet.getByRole('status')).toHaveText('Forgotten from your knowledge');
-  await expect(sheet.getByRole('listitem')).toHaveText([back, file]);
+  const under = (heading) => sheet.locator(`p:text-is("${heading}") + ul > li`);
+  await expect(under('The words are still in:')).toHaveText([back]);
+  await expect(under('They may also be in:')).toHaveText([file]);
   await expect(sheet.getByRole('button')).toHaveText(['Done']);
+  await page.mouse.move(0, 0);
   await expect(page).toHaveScreenshot('home-forget-names-still.png');
   expect(await layoutProblems(page, '.sheet:has(#forget)')).toEqual([]);
+});
+
+// R-127, R-151, AC-122: what only may have the words is said apart from what has them.
+test('knowledge-forget-may', async ({ page }) => {
+  await mockKnowledge(page, { not_gone: [{ fact: 'l2', page: 'Acme', again: true }] });
+  await page.addInitScript((card) => (window.__forget = { card }), forgetCard(1, { choices: [] }));
+  await open(page, 'home.html#knowledge');
+  const sheet = page.locator('#forget');
+  const press = (name) => sheet.getByRole('button', { name, exact: true });
+  const ends = async (says) => {
+    await page.evaluate((says) => (window.__forget.says = says), says);
+    await page.locator('#page-knowledge > [role="alert"]').getByRole('button', { name: 'Look again' }).click();
+    await press('Forget').click();
+  };
+  const part = (what, ...words) => ({ what, day: null, words });
+  const under = (heading) => sheet.locator(`p:text-is("${heading}") + ul > li`);
+  const none = async (...headings) => {
+    for (const heading of headings) await expect(sheet.getByText(heading, { exact: true })).toHaveCount(0);
+  };
+  const file = 'A temporary file of HyperMe’s that could not be removed';
+
+  await ends({ says: 'still', parts: [], may: [part(file)], short: false });
+  await expect(sheet.getByRole('heading')).toHaveText('Forgotten from your knowledge');
+  await expect(under('The words may still be in:')).toHaveText([file]);
+  await none('The words are still in:', 'They may also be in:');
+  await press('Done').click();
+
+  await ends({ says: 'not_all', pages: [part('The page of Acme', 'The launch moves to 20 January')], again: true, still: [part('1 to-do')], may: [part('The page of New')] });
+  await expect(sheet.locator('p:text-is("These still have it:") + p.part > span')).toHaveText(['The page of Acme', 'The launch moves to 20 January']);
+  await expect(under('The words are also in:')).toHaveText(['1 to-do']);
+  await expect(under('They may also be in:')).toHaveText(['The page of New']);
+  await press('Done').click();
+
+  await ends({ says: 'not_all', pages: [], again: true, still: [part('HyperMe’s own log')], may: [part('The page of New')] });
+  await expect(under('The words are still in:')).toHaveText(['HyperMe’s own log']);
+  await expect(under('They may also be in:')).toHaveText(['The page of New']);
+  await none('These still have it:', 'The words are also in:');
 });
 
 test('knowledge-forget-changing', async ({ page }) => {
@@ -5583,6 +5630,7 @@ test('knowledge-forget-changing', async ({ page }) => {
   await expect(sheet.getByRole('heading')).toHaveText('Not forgotten');
   await expect(sheet.getByRole('alert')).toHaveText(why);
   await expect(sheet.getByRole('button')).toHaveText(['Done']);
+  await page.mouse.move(0, 0);
   await expect(page).toHaveScreenshot('home-forget-changing.png');
   expect(await layoutProblems(page, '.sheet:has(#forget)')).toEqual([]);
 });
@@ -5606,6 +5654,8 @@ test('knowledge-small', async ({ page }) => {
   await page.evaluate(() => (window.__mockOverrides.knowledge_act = () => { throw 'Your knowledge folder cannot be read'; }));
   await sheet.getByRole('button', { name: 'Not this one' }).click();
   await expect(sheet.getByRole('alert')).toHaveText('Your knowledge folder cannot be read');
+  // What was pressed has moved, so the pointer may be on something else or on nothing.
+  await page.mouse.move(0, 0);
   await expect(page).toHaveScreenshot('home-knowledge-small-fact.png');
   expect(await layoutProblems(page, '.sheet')).toEqual([]);
   expect(await edgeProblems(page)).toEqual([]);

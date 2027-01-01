@@ -87,7 +87,9 @@ impl std::fmt::Debug for Stay {
 
 const LOG: &str = "HyperMe's own log";
 const WAITING: &str = "Waiting for your yes";
-const TEMPORARY: &str = "A temporary file of HyperMe's that could not be removed";
+const TEMPORARY: &str = "A temporary file of HyperMe’s that could not be removed";
+/// Said of one that waits.
+const UNREAD: &str = "One that cannot be read";
 
 /// All that is known of a fact: what it said in each version, and where that came from.
 #[derive(Default)]
@@ -191,30 +193,68 @@ fn as_it_was(now: Result<Plan, Stop>, plan: &Plan) -> Result<(), Stop> {
     }
 }
 
+/// What has the words after a yes, in the folder and in what waits. What is known and what is not are apart: the
+/// sheet says neither for the other.
+#[derive(Default)]
+struct Left {
+    has: Vec<Stay>,
+    /// Places that nobody could look in.
+    may: Vec<String>,
+    /// Pages that had the words and have left the folder since: they may come back.
+    away: Vec<String>,
+}
+
+impl Left {
+    fn add(&mut self, stay: &Stay) {
+        // Nobody knows what is in these two.
+        if stay.place == TEMPORARY || (stay.place == WAITING && stay.words == UNREAD) {
+            self.may.push(stay.place.clone());
+        } else {
+            self.has.push(stay.clone());
+        }
+    }
+
+    /// Each place once, and what is known first.
+    fn settled(mut self) -> Self {
+        let mut seen: HashSet<_> = self.has.iter().map(|stay| stay.place.clone()).collect();
+        self.may.retain(|place| seen.insert(place.clone()));
+        self
+    }
+
+    /// As the card said it.
+    fn as_said(plan: &Plan) -> Self {
+        let mut left = Self::default();
+        plan.stays.iter().for_each(|stay| left.add(stay));
+        left.settled()
+    }
+}
+
 /// What stays of what `plan` forgot, after a yes that ended: what waits as the card said it, and the folder as
-/// it is now. When that cannot be read, all as the card said it, and the log too. With it, the pages that had
-/// the words and have left the folder since: they may come back.
-fn left_by<D: Disk>(store: &KnowledgeStore<D>, plan: &Plan) -> (Vec<Stay>, Vec<String>) {
-    let now = passes::after(store, &plan.seek);
-    let (mut all, now, away) = match now {
-        Ok((now, there)) => {
+/// it is now. When that cannot be read, all as the card said it, and the log may have them too.
+fn left_by<D: Disk>(store: &KnowledgeStore<D>, plan: &Plan) -> Left {
+    let mut left = Left::default();
+    match passes::after(store, &plan.seek) {
+        Ok(now) => {
             let waits = plan.stays.iter().filter(|stay| stay.place == WAITING);
+            waits.chain(&now.stays).for_each(|stay| left.add(stay));
+            for name in now.unread {
+                // The card saw words there that no Forget takes away.
+                let known = plan.stays.iter().filter(|stay| stay.place == name);
+                left.has.extend(known.cloned());
+                left.may.push(name);
+            }
             let home = (!plan.gone).then_some(&plan.page);
             let had = plan.stays.iter().chain(&plan.also_on).map(|s| &s.place);
             let pages = had.filter(|place| ![LOG, WAITING, TEMPORARY].contains(&place.as_str()));
-            let away = home.into_iter().chain(pages).filter(|p| !there.contains(p));
-            (waits.cloned().collect(), now, away.cloned().collect())
+            let away = home.into_iter().chain(pages);
+            left.away = away.filter(|p| !now.pages.contains(p)).cloned().collect();
         }
         Err(_) => {
-            let log = Stay {
-                place: LOG.to_owned(),
-                words: "It cannot be read".to_owned(),
-            };
-            (plan.stays.clone(), vec![log], Vec::new())
+            left = Left::as_said(plan);
+            left.may.push(LOG.to_owned());
         }
-    };
-    all.extend(now);
-    (all, away)
+    }
+    left.settled()
 }
 
 /// Erases what `plan` has, which was compared just before.

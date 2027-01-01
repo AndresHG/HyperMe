@@ -61,6 +61,8 @@ pub enum ForgetSays {
     Forgotten,
     Still {
         parts: Vec<ForgetPart>,
+        /// Those that may have the words: nobody could look.
+        may: Vec<ForgetPart>,
         /// Some of its words were not looked for elsewhere.
         short: bool,
     },
@@ -69,6 +71,8 @@ pub enum ForgetSays {
         /// It can be forgotten again.
         again: bool,
         still: Vec<ForgetPart>,
+        /// As above.
+        may: Vec<ForgetPart>,
     },
     Halfway {
         why: String,
@@ -216,18 +220,25 @@ pub async fn knowledge_forget(
             Err(why) => no(why),
             Ok(End::Again(card)) => says(card),
             Ok(End::Forgotten) => ForgetSays::Forgotten,
-            Ok(End::Still { parts: all, short }) => ForgetSays::Still {
+            Ok(End::Still {
+                parts: all,
+                may,
+                short,
+            }) => ForgetSays::Still {
                 parts: parts(all),
+                may: parts(may),
                 short,
             },
             Ok(End::NotAll {
                 pages,
                 again,
                 still,
+                may,
             }) => ForgetSays::NotAll {
                 pages: parts(pages),
                 again,
                 still: parts(still),
+                may: parts(may),
             },
             Ok(End::Halfway {
                 why,

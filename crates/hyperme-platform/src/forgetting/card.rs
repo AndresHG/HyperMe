@@ -10,13 +10,14 @@ use time::{OffsetDateTime, UtcDateTime};
 
 use super::everywhere::{self, Found, Item, Open, Shown};
 use super::stopped::Stop;
-use super::{LOG, Plan, TEMPORARY, WAITING, left_by};
+use super::{LOG, Left, Plan, TEMPORARY, WAITING, left_by};
 use crate::history::ThreadId;
 use crate::knowledge_page::{Held, Now, not_there, turn};
 use crate::knowledge_store::{Disk, KnowledgeStore};
 use crate::learned::{self, Row};
 use crate::questions::chat_of;
 use crate::remembering::{Why, file};
+use crate::sample_store::{NO_TEXT, NOT_WHOLE};
 
 /// What the app gives.
 pub trait App: crate::questions::App + Open {
@@ -104,6 +105,8 @@ pub enum End {
     /// It is in the knowledge no more, and the words are still in these.
     Still {
         parts: Vec<Part>,
+        /// Nobody knows whether these have them: they cannot be read, or HyperMe does not look in them.
+        may: Vec<Part>,
         /// Some of its words were not looked for elsewhere.
         short: bool,
     },
@@ -113,6 +116,8 @@ pub enum End {
         /// It is in Learned, so it can be forgotten again.
         again: bool,
         still: Vec<Part>,
+        /// As in [`End::Still`], with the pages that may have the fact.
+        may: Vec<Part>,
     },
     /// Stopped in the middle.
     Halfway {
@@ -233,21 +238,20 @@ pub fn yes(app: &impl App, held: &mut Held, number: u32, ticked: &[usize]) -> Re
         let done = everywhere::forget(folder, store, app, shown, &items, now.moment());
         // Read again and not supposed.
         let learned = learned::one(folder, fact).ok().map(|row| row.is_some());
-        let pages = still_on(folder, fact);
+        let pages = still_on(folder, &shown.plan);
         // Last, since that may cut the log itself.
-        let whole =
-            matches!((&done, &pages), (Ok(left), Ok(on)) if left.is_empty() && on.is_empty());
+        let whole = matches!((&done, &pages), (Ok(left), Ok((on, may))) if left.is_empty() && on.is_empty() && may.is_empty());
         let left = if whole {
             left_by(folder, &shown.plan)
         } else {
             // A page still has the fact, and is said as that: the card's answer stays.
-            (shown.plan.stays.clone(), Vec::new())
+            Left::as_said(&shown.plan)
         };
-        Ok(Ok((done, learned, pages, left)))
+        Ok(Ok((done, learned, pages, whole, left)))
     });
     let done = done.and_then(|done| done.ok_or_else(not_there));
     let done = done.map_err(|why| No::because(why.to_string()))?;
-    let (done, learned, pages, (stays, away)) = match done {
+    let (done, learned, pages, whole, stayed) = match done {
         Ok(done) => done,
         Err(why) => {
             held.card = Some(card);
@@ -272,7 +276,7 @@ pub fn yes(app: &impl App, held: &mut Held, number: u32, ticked: &[usize]) -> Re
         left: left.iter().map(part).collect(),
         learned,
     };
-    let (left, mut pages) = match (done, pages) {
+    let (left, (pages, mut may)) = match (done, pages) {
         (Ok(left), Ok(pages)) => (left, pages),
         (Ok(_), Err(why)) => return Ok(halfway(why.to_string(), &[])),
         (Err(stop), _) => {
@@ -283,79 +287,117 @@ pub fn yes(app: &impl App, held: &mut Held, number: u32, ticked: &[usize]) -> Re
             return Ok(halfway(stop.to_string(), left));
         }
     };
-    let stayed = shown
+    // With a page that cannot be read, the log is not cut (R-128).
+    let log_stays = pages.is_empty() && !may.is_empty();
+    let kept = shown
         .may_go
         .iter()
         .filter(|found| !items.contains(&found.item));
-    let mut still: Vec<Part> = stayed.map(part).collect();
-    let mut add = |what: String, day: Option<String>| {
-        let part = Part {
-            what,
-            day,
-            words: Vec::new(),
-        };
-        if !still.contains(&part) {
-            still.push(part);
-        }
-    };
-    for stay in &stays {
-        add(place(&stay.place, "The"), None);
+    // Nobody can read what a recording without its text says.
+    let (unheard, kept): (Vec<_>, Vec<_>) = kept.partition(|found| found.words == [NO_TEXT]);
+    may.extend(unheard.into_iter().map(part));
+    let mut still: Vec<Part> = kept.into_iter().map(part).collect();
+    for stay in &stayed.has {
+        add(&mut still, place(&stay.place, "The"), None);
     }
     for stay in &shown.stays {
-        add(stay.place.clone(), None);
+        let all = if stay.words == NOT_WHOLE {
+            &mut may
+        } else {
+            &mut still
+        };
+        add(all, stay.place.clone(), None);
     }
-    for page in shown.plan.missing.iter().chain(&away) {
-        add(format!("The page of {page}, if it comes back"), None);
+    for page in shown.plan.missing.iter().chain(&stayed.away) {
+        let what = format!("The page of {page}, if it comes back");
+        add(&mut still, what, None);
     }
+    if log_stays {
+        add(&mut still, place(LOG, "The"), None);
+    }
+    // With those that the erasing left, and that do not have the fact now.
+    for name in stayed.may.iter().chain(&left) {
+        add(&mut may, place(name, "The"), None);
+    }
+    // Its words were looked for where HyperMe looks, and not found there.
     if let Some(source) = &about.source {
-        add(source.what.clone(), source.day.clone());
+        add(&mut may, source.what.clone(), source.day.clone());
     }
-    // What the folder says now, and what the erasing said of a page that cannot be read.
-    for name in left {
-        let what = place(&name, "The");
-        if !pages.iter().any(|page| page.what == what) {
-            pages.push(Part {
-                what,
-                ..Part::default()
-            });
-        }
-    }
-    Ok(if !pages.is_empty() {
+    let not_all = !whole;
+    may.retain(|one| {
+        !pages
+            .iter()
+            .chain(&still)
+            .any(|known| (&known.what, &known.day) == (&one.what, &one.day))
+    });
+    Ok(if not_all {
         End::NotAll {
             pages,
             again: learned.unwrap_or_default(),
             still,
+            may,
         }
-    } else if still.is_empty() && !shown.plan.short {
+    } else if still.is_empty() && may.is_empty() && !shown.plan.short {
         End::Forgotten
     } else {
         End::Still {
             parts: still,
+            may,
             short: shown.plan.short,
         }
     })
 }
 
-/// Where the folder still has the fact, with what is there.
-fn still_on<D: Disk>(folder: &mut KnowledgeStore<D>, fact: &str) -> Result<Vec<Part>, Why> {
-    let all = folder
-        .not_gone()?
-        .into_iter()
-        .filter(|one| one.fact == fact);
-    let part = |one: crate::knowledge_store::NotGone| Part {
-        what: one
-            .path
-            .map_or_else(|| LOG.to_owned(), |path| place(&file(&path), "The")),
-        day: None,
-        words: one.words,
+/// Each once.
+fn add(all: &mut Vec<Part>, what: String, day: Option<String>) {
+    let part = Part {
+        what,
+        day,
+        words: Vec::new(),
     };
-    Ok(all.map(part).collect())
+    if !all.contains(&part) {
+        all.push(part);
+    }
+}
+
+/// Where the folder still has the fact, with what is there, and the pages that may have it: those that cannot
+/// be read, unless the card said that they had it.
+fn still_on<D: Disk>(
+    folder: &mut KnowledgeStore<D>,
+    plan: &Plan,
+) -> Result<(Vec<Part>, Vec<Part>), Why> {
+    let had = |name: &str| {
+        !plan.gone && plan.page == name || plan.also_on.iter().any(|stay| stay.place == name)
+    };
+    let (mut has, mut may) = (Vec::new(), Vec::new());
+    for one in folder.not_gone()? {
+        if one.fact != plan.forgot.fact {
+            continue;
+        }
+        let (what, known) = match &one.path {
+            None => (place(LOG, "The"), true),
+            Some(path) => {
+                let name = file(path);
+                let known = had(&name) || folder.read(path).is_ok();
+                (place(&name, "The"), known)
+            }
+        };
+        let part = Part {
+            what,
+            day: None,
+            words: one.words,
+        };
+        let all = if known { &mut has } else { &mut may };
+        all.push(part);
+    }
+    Ok((has, may))
 }
 
 /// A place in the folder: a page by its name, or one of ours.
 fn place(place: &str, begins: &str) -> String {
     match place {
-        LOG | WAITING | TEMPORARY => place.to_owned(),
+        LOG => "HyperMe’s own log".to_owned(),
+        WAITING | TEMPORARY => place.to_owned(),
         page => format!("{begins} page of {page}"),
     }
 }
@@ -369,7 +411,7 @@ fn goes(app: &impl App, shown: &Shown) -> Vec<Part> {
     };
     let mut all = vec![on(&plan.page, &plan.words)];
     if plan.gone {
-        "In HyperMe's own log".clone_into(&mut all[0].what);
+        "In HyperMe’s own log".clone_into(&mut all[0].what);
     }
     all.extend(plan.also_on.iter().map(|stay| on(&stay.place, &stay.words)));
     all.extend(shown.told.iter().map(|found| Part {

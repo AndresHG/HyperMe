@@ -440,24 +440,63 @@ fn the_plans_as_written() {
     );
 }
 
-/// R-18: after the yes, a page that cannot be read is said, and with a log that cannot be read all that the
-/// card said, and the log: never nothing.
+/// R-18, R-151: after the yes, a page that cannot be read may have the words, unless the card saw words there
+/// that stay. With a log that cannot be read, all is as the card said, and the log may have them: never nothing.
 #[test]
 fn what_cannot_be_read_after_the_yes() {
     let home = hard();
     let plan = look(&mut home.folder(), &mut home.waits(), "twopages00", NOW).unwrap();
     home.write("people/New.md", b"\xff\xfe");
-    let unread = |place: &str| Stay {
-        place: place.to_owned(),
-        words: "It cannot be read".to_owned(),
-    };
-    let (stays, away) = left_by(&home.folder(), &plan);
-    assert!(stays.contains(&unread("New")));
-    assert_eq!(away, Vec::<String>::new());
+    let has = |left: &Left, place: &str| left.has.iter().any(|stay| stay.place == place);
+    let left = left_by(&home.folder(), &plan);
+    assert!(left.may.contains(&"New".to_owned()) && !has(&left, "New"));
+    assert_eq!(left.away, Vec::<String>::new());
+
+    let ours = [LOG, WAITING, TEMPORARY];
+    let page = plan.stays.iter().find(|s| !ours.contains(&&*s.place));
+    let page = page.unwrap().place.clone();
+    let paths = home.folder().pages().unwrap();
+    let path = paths.iter().find(|path| file(path) == page).unwrap();
+    home.write(path, b"\xff\xfe");
+    let left = left_by(&home.folder(), &plan);
+    assert!(has(&left, &page) && !left.may.contains(&page));
+
+    // The log is not known to have them, when nothing of it was read before.
+    let mut plan = plan;
+    plan.stays.retain(|stay| stay.place != LOG);
     home.change(LOG_FILE, |log| format!("{{\"change\":1}}\n{log}"));
-    let (stays, _) = left_by(&home.folder(), &plan);
-    assert!(stays.contains(&unread(LOG)));
-    assert!(plan.stays.iter().all(|stay| stays.contains(stay)));
+    let left = left_by(&home.folder(), &plan);
+    assert!(left.may.contains(&LOG.to_owned()) && !has(&left, LOG));
+    let said = plan.stays.iter().map(|stay| &*stay.place);
+    for place in said {
+        assert!(has(&left, place) || left.may.iter().any(|may| may == place));
+    }
+}
+
+/// R-151: what waits and cannot be read, and a temporary file, may have the words. What waits and was read has
+/// them, and is said once.
+#[test]
+fn known_and_not_known_are_apart() {
+    let stay = |place: &str, words: &str| Stay {
+        place: place.to_owned(),
+        words: words.to_owned(),
+    };
+    let left = |stays: &[Stay]| {
+        let mut left = Left::default();
+        stays.iter().for_each(|stay| left.add(stay));
+        let left = left.settled();
+        let has = left.has.into_iter().map(|stay| stay.place);
+        (has.collect::<Vec<_>>(), left.may)
+    };
+    let unread = stay(WAITING, UNREAD);
+    let file = stay(TEMPORARY, "It may have these words.");
+    let none = Vec::<String>::new();
+    assert_eq!(
+        left(&[unread.clone(), file]),
+        (none.clone(), vec![WAITING.to_owned(), TEMPORARY.to_owned()])
+    );
+    let read = stay(WAITING, "Ana signs the offer");
+    assert_eq!(left(&[unread, read]), (vec![WAITING.to_owned()], none));
 }
 
 /// What somebody else may do to the folder while it is looked at.

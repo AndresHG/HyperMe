@@ -33,6 +33,10 @@ const JSON_FILES: [&str; 4] = [GOLD, RAW, APPS, FACTS];
 /// the folder in Finder asks again.
 const AGREED: &str = ".agreed";
 
+/// Said for the words that nobody can read (R-127 of `forget.md`).
+pub(crate) const NO_TEXT: &str = "A recording whose text is gone";
+pub(crate) const NOT_WHOLE: &str = "A recording that was not written whole";
+
 fn error(what: impl std::fmt::Display) -> Error {
     Error {
         kind: ErrorKind::Device,
@@ -162,7 +166,7 @@ impl SampleStore {
                 .or_else(|| file.strip_suffix(".tmp"))
                 .is_some_and(|of| of.ends_with(".wav"))
             {
-                left.push("A recording that was not written whole".to_owned());
+                left.push(NOT_WHOLE.to_owned());
             } else if file.ends_with(".tmp") && path.is_file() {
                 let text =
                     std::fs::read(&path).map_err(|e| error(format!("{}: {e}", path.display())))?;
@@ -186,7 +190,7 @@ impl SampleStore {
             let sample = Value::Object(sample);
             let mut lines = holding::once(words.lines_of(&sample));
             if lines.is_empty() && !has_text {
-                lines.push("A recording whose text is gone".to_owned());
+                lines.push(NO_TEXT.to_owned());
             }
             if !lines.is_empty() {
                 held.push(Held {

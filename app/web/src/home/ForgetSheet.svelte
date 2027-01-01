@@ -163,15 +163,25 @@
         <p>The words are still in:</p>
         {@render named(says.parts)}
       {/if}
+      {#if says.may.length}
+        <p>{says.parts.length ? 'They may also be in:' : 'The words may still be in:'}</p>
+        {@render named(says.may)}
+      {/if}
       {#if says.short}<p class="meta">Some of its words are too short to look for elsewhere.</p>{/if}
       <div class="foot"><Button bind:ref={cancel} onclick={closed}>Done</Button></div>
     {:else if says.says === 'not_all'}
       <h2 role="alert">Not all was forgotten</h2>
-      <p>These still have it:</p>
-      {@render list(says.pages)}
+      {#if says.pages.length}
+        <p>These still have it:</p>
+        {@render list(says.pages)}
+      {/if}
       {#if says.still.length}
-        <p>The words are also in:</p>
+        <p>{says.pages.length ? 'The words are also in:' : 'The words are still in:'}</p>
         {@render named(says.still)}
+      {/if}
+      {#if says.may.length}
+        <p>{says.pages.length || says.still.length ? 'They may also be in:' : 'The words may still be in:'}</p>
+        {@render named(says.may)}
       {/if}
       {#if !says.again}<p class="meta">Take the line away in its file, and the rest goes when you open Knowledge.</p>{/if}
       <div class="foot">
