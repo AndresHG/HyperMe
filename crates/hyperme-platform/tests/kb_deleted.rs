@@ -17,7 +17,7 @@ use hyperme_core::knowledge::remember::Told;
 use hyperme_platform::deleted;
 use hyperme_platform::forgetting::{forget, look as card};
 use hyperme_platform::knowledge_page::{
-    Did, Do, Held, Learned, Say, What, act, answer, open, view,
+    Did, Do, Held, Learned, Say, What, act, answer, open, take_back, view,
 };
 use hyperme_platform::knowledge_store::{Disk, KnowledgeStore, StoreError};
 use hyperme_platform::learned::{self as rows, State};
@@ -1769,4 +1769,93 @@ async fn a_page_locked_after_a_stop() {
     let done = ended.unwrap().unwrap();
     assert!(done.left.iter().any(|left| left == ANA));
     assert_eq!(read(&mac, ACME), acme);
+}
+
+/// AC-111: its page cannot be read when Put back is pressed. It is named as left, and nothing is written.
+#[tokio::test]
+async fn put_back_on_a_page_that_cannot_be_read() {
+    let mac = knows_two().await;
+    cut(&mac, ANA, "signs the offer");
+    let one = learned(&mac, SIGNS);
+    let now = Moment {
+        at: "2026-03-06T10:00:00Z",
+        today: "2026-03-06",
+    };
+    let before = files(&mac.0.home.0.join("kb"));
+    mode(&path(&mac, ANA), 0o000);
+    let ended = rows::put_back(&mut mac.0.home.folder(), &one.row, now);
+    mode(&path(&mac, ANA), 0o600);
+    assert_eq!(ended.unwrap(), ["Ana Ruiz"]);
+    assert_eq!(files(&mac.0.home.0.join("kb")), before);
+}
+
+/// AC-111 (R-3): a full disk when Put back is pressed is an error, not a page that was left.
+#[tokio::test]
+async fn put_back_on_a_full_disk() {
+    let mac = knows_two().await;
+    cut(&mac, ANA, "signs the offer");
+    let one = learned(&mac, SIGNS);
+    let now = Moment {
+        at: "2026-03-06T10:00:00Z",
+        today: "2026-03-06",
+    };
+    let before = files(&mac.0.home.0.join("kb"));
+    let disk = Refuses(Some(ErrorKind::StorageFull));
+    let mut store = KnowledgeStore::with_disk(mac.0.home.0.join("kb"), "this-mac", disk);
+    let ended = rows::put_back(&mut store, &one.row, now);
+    assert!(ended.is_err(), "{ended:?}");
+    assert_eq!(files(&mac.0.home.0.join("kb")), before);
+}
+
+/// "Not this one", or this other one: its link on the fact of both pages.
+fn relinked(mac: &Mac, to: Option<&str>) -> Did {
+    let link = Do::Link {
+        said: "Acme".into(),
+        was: Some("acme".into()),
+        to: to.map(Into::into),
+    };
+    mac.later(MINUTE);
+    let one = learned(mac, SIGNS);
+    let did = act(mac, &mut Held::default(), &seen(&one), &link).unwrap();
+    assert_eq!(did.what, What::Done);
+    did
+}
+
+/// R-21: a link that was changed and taken back says again why it was there.
+#[tokio::test]
+async fn a_link_taken_back_has_its_reason() {
+    let mac = knows_two().await;
+    let page = "---\nid: globex\ntype: organisation\n---\n# Globex\n\n## Now\n\n";
+    std::fs::write(path(&mac, "organisations/Globex.md"), page).unwrap();
+    let why = |mac: &Mac| {
+        let links = learned(mac, SIGNS).row.links;
+        assert_eq!(links[0].page.1, "acme");
+        links[0].why.clone()
+    };
+    let first = why(&mac);
+    assert!(first.is_some());
+    let other = Do::Link {
+        said: "Acme".into(),
+        was: Some("acme".into()),
+        to: Some("globex".into()),
+    };
+    let mut held = Held::default();
+    mac.later(MINUTE);
+    let one = learned(&mac, SIGNS);
+    let did = act(&mac, &mut held, &seen(&one), &other).unwrap();
+    mac.later(MINUTE);
+    take_back(&mac, &mut held, did.undo.unwrap()).unwrap();
+    assert_eq!(why(&mac), first);
+}
+
+/// R-141: a deleted fact's row is of the change it came in with, also when a later one changed its link.
+#[tokio::test]
+async fn gone_keeps_when_it_came() {
+    let mac = knows_two().await;
+    let came = learned(&mac, SIGNS).row;
+    relinked(&mac, None);
+    cut(&mac, ANA, "signs the offer");
+    let one = learned(&mac, SIGNS).row;
+    assert_eq!(one.state, State::Deleted);
+    assert_eq!((one.change, one.at), (came.change, came.at));
 }
