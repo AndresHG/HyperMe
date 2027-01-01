@@ -652,7 +652,7 @@ cargo run --release -- --agent-check DIR --rehearse   # free: no key, no model
 cargo run --release -- --agent-check DIR              # paid: ANTHROPIC_API_KEY
 ```
 
-It asks 50 invented requests (48 in the run of 30 December 2026), twice, through the app's own agent (`work_it_out`) and MCP client, with
+It asks 52 invented requests (48 in the run of 30 December 2026), twice, through the app's own agent (`work_it_out`) and MCP client, with
 Google as a stand-in on this Mac. `agent-check.json` was written before any answer and holds all that is
 fixed: the invented mailbox, calendar and to-dos, what is right for each request, the marks, the model,
 its prices and the stop. The run only goes to Anthropic's own API.
