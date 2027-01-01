@@ -664,8 +664,16 @@ fn learned_leaves_an_edit() {
 fn learned_strikes_a_wrong_one() {
     let home = after_a_read();
     let row = learned::list(&home.folder()).unwrap().remove(1);
+    // Its copy on the page that it names goes with it (#1689).
+    let stands = || {
+        let acme = home.page("organisations/Acme.md");
+        let mut copies = acme.lines().filter(|line| line.contains("signs the"));
+        copies.any(|line| !line.contains("~~"))
+    };
+    assert!(stands());
     let (change, left) = learned::wrong(&mut home.folder(), &row, LATER).unwrap();
     assert_eq!(left, Vec::<String>::new());
+    assert!(!stands());
     let now = learned::list(&home.folder()).unwrap().remove(1);
     assert_eq!(
         (&*now.words, now.state),

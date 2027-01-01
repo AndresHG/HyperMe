@@ -1316,6 +1316,9 @@ fn is_real_dir(path: &Path) -> bool {
 }
 
 #[cfg(test)]
+mod before;
+
+#[cfg(test)]
 mod tests {
     use super::append_whole;
 

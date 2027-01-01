@@ -40,6 +40,8 @@ pub struct Page {
     pub disagree: Vec<[Side; 2]>,
     /// The newest first.
     pub learned: Vec<Learned>,
+    /// There is more of [`Self::learned`] than was asked for.
+    pub more: bool,
     /// Every page a fact can be of, for "Someone else…".
     pub pages: Vec<Named>,
     /// Pages and waiting facts that cannot be read.
@@ -353,31 +355,44 @@ pub fn worth_keeping(outcome: Outcome) -> Option<Option<Outcome>> {
     }
 }
 
-/// Reads it all, and puts on its page what a yes had left half done, with learning off too (R-121).
+/// All of it, with nothing searched for.
 pub fn open(app: &impl App) -> Result<Page, Why> {
+    view(app, "", usize::MAX)
+}
+
+/// What there is with these words, and of what was learned the newest `limit` (R-106). Puts on its page
+/// what a yes had left half done, with learning off too (R-121).
+pub fn view(app: &impl App, words: &str, limit: usize) -> Result<Page, Why> {
     let now = Now::of(app);
     let page = turn(app, |store, folder| {
         let read = store
             .finish(folder, &now.at)
             .map_err(Why::from)
-            .and_then(|_| read(app, store, folder));
+            .and_then(|_| {
+                // Without History no fact has a link to its chat, and all the rest is as it is.
+                let chats = chats(app).unwrap_or_default();
+                read(&chats, store, folder, (words, limit))
+            });
         // Then only what has a yes can be said: the rest needs the names of the pages.
         read.or_else(|why| {
             let kept = store.kept()?;
-            Ok(Page {
+            let mut page = Page {
                 closed: Some(why.to_string()),
                 kept: kept.iter().map(|(id, fact)| bare(id, fact)).collect(),
                 ..Page::default()
-            })
+            };
+            search(&mut page, words);
+            Ok(page)
         })
     })?;
     Ok(page.unwrap_or_default())
 }
 
 fn read<D: Disk>(
-    app: &impl App,
+    chats: &HashSet<String>,
     store: &IntakeStore,
     folder: &mut KnowledgeStore<D>,
+    (words, limit): (&str, usize),
 ) -> Result<Page, Why> {
     let not_gone = folder.not_gone()?;
     let folder = &*folder;
@@ -396,9 +411,7 @@ fn read<D: Disk>(
         page: one.path.map(|path| file(&path)),
     });
     let not_gone = not_gone.collect();
-    // Without History no fact has a link to its chat, and all the rest is as it is.
-    let chats = chats(app).unwrap_or_default();
-    Ok(now.with(&HashSet::new(), &[], |base| {
+    let mut page = now.with(&HashSet::new(), &[], |base| {
         let known = base.known.iter().filter(|k| k.kind != Kind::Meeting);
         let mut pages: Vec<_> = known
             .map(|k| Named {
@@ -420,13 +433,18 @@ fn read<D: Disk>(
                 .collect(),
             kept: kept.iter().map(not_yet).collect(),
             disagree: disagree(&rows, &settled, base),
-            learned: rows.into_iter().map(|row| in_list(row, &chats)).collect(),
+            learned: rows.into_iter().map(|row| in_list(row, chats)).collect(),
+            more: false,
             pages,
             unread,
             missing,
             not_gone,
         }
-    }))
+    });
+    search(&mut page, words);
+    page.more = page.learned.len() > limit;
+    page.learned.truncate(limit);
+    Ok(page)
 }
 
 fn in_list(row: Row, chats: &HashSet<String>) -> Learned {
@@ -1176,7 +1194,7 @@ pub fn stopped(last: Outcome, at: &str, now: &str) -> Option<Stopped> {
 
 /// Leaves the rows that have these words, in the fact, its page's name or the words it comes from
 /// (R-106).
-pub fn search(page: &mut Page, words: &str) {
+fn search(page: &mut Page, words: &str) {
     let words = words.trim().to_lowercase();
     let has = |all: &[&str]| all.iter().any(|text| text.to_lowercase().contains(&words));
     let waits = |row: &Waiting| {
@@ -1194,3 +1212,8 @@ pub fn search(page: &mut Page, words: &str) {
     page.learned
         .retain(|l| has(&[&l.row.words, &l.row.page.0, &l.row.said]));
 }
+
+#[cfg(test)]
+mod before;
+#[cfg(test)]
+mod tests;

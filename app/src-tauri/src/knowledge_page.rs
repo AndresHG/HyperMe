@@ -407,10 +407,8 @@ pub async fn knowledge_view(
     limit: usize,
 ) -> Result<KnowledgeView, String> {
     let config = crate::runtime::config(&app);
-    let mut all = away(app, |here, _| page::open(here)).await?;
-    page::search(&mut all, &query);
+    let all = away(app, move |here, _| page::view(here, &query, limit)).await?;
     let learns = config.is_ok_and(|config| config.from_chat() == FromChat::On);
-    let more = all.learned.len() > limit;
     let pages = all.pages.into_iter();
     Ok(KnowledgeView {
         closed: all.closed,
@@ -421,8 +419,8 @@ pub async fn knowledge_view(
             .map(waiting)
             .collect(),
         disagree: all.disagree.into_iter().map(|two| two.map(side)).collect(),
-        learned: all.learned.into_iter().take(limit).map(learned).collect(),
-        more,
+        learned: all.learned.into_iter().map(learned).collect(),
+        more: all.more,
         pages: pages.map(|page| known((page.name, page.id))).collect(),
         learns,
         unread: all.unread,

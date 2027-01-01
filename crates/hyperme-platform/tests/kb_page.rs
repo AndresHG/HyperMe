@@ -17,7 +17,7 @@ use hyperme_core::knowledge::page::Kind;
 use hyperme_core::traits::ErrorKind;
 use hyperme_platform::knowledge_page::{
     Asks, Did, Do, Held, Learned, Page, Say, Seen, Stopped, Waiting, What, act, answer, both,
-    count, is_right, keep_all, open, search, spent_usd, stopped, take_back, worth_keeping,
+    count, is_right, keep_all, open, spent_usd, stopped, take_back, view, worth_keeping,
 };
 use hyperme_platform::knowledge_store::KnowledgeStore;
 use hyperme_platform::learned::State;
@@ -958,8 +958,7 @@ async fn what_search_finds() {
         ("nothing like it", 0, 0),
         ("", 1, 1),
     ] {
-        let mut page = open(&mac).unwrap();
-        search(&mut page, words);
+        let page = view(&mac, words, 50).unwrap();
         assert_eq!(
             (page.waiting.len(), page.learned.len()),
             (waiting, learned),
