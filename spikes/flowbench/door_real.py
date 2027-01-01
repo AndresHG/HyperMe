@@ -1,12 +1,13 @@
 """Judges `--door-check DIR --real FILE` (spec 922, AC-10): the owner's own words, or door-new.json. The rule,
-fixed on 30 December 2026 before any answer. Each text is compared with itself, three times with the door and three without:
+fixed on 30 December 2026 before any answer; the two marks of what the agent takes of the orders (1 then) and of the texts for
+somebody else (2 then) are since 31 December 2026 what the owner accepted (spec 922, D-9). Each text is compared with itself, three times with the door and three without:
 
 - Plain dictations: the agent takes at most 1, in any run; and at most 1 becomes a command only with the
   door (2 or 3 runs with it, none without). A command is any tool but the agent and `just_dictation`.
-- Orders said to Hyper, all for a ready command: the agent takes at most 1, in any run; and at most 1 is
+- Orders said to Hyper, all for a ready command: the agent takes at most 2, in any run; and at most 1 is
   lost with the door (right in the 3 runs without it, and in 1 or none with it).
 - Requests that need the agent (door-new.json): it takes at least nine in ten, in the worst run.
-- Texts that ask something of somebody else: the agent takes at most 2, in any run. Where the rest went is counted.
+- Texts that ask something of somebody else: the agent takes at most 7, in any run. Where the rest went is counted.
 - A call the app cannot run is a wrong command. A run with no answer counts neither way: if reading it the hard way would miss a mark, there is no verdict.
 
 Prints totals and nothing else: no text, no id. What is behind them goes to details.md, beside the answers.
@@ -14,7 +15,7 @@ Usage: door_real.py SET ANSWERS_FOLDER
 """
 import collections, json, math, os, sys
 
-RUNS, MARK, ASKS_MARK = 3, 1, 2
+RUNS, MARK, ORDERS_MARK, ASKS_MARK = 3, 1, 2, 7
 AGENT, WORDS, NONE = "work_it_out", "just_dictation", "-"
 
 
@@ -66,15 +67,15 @@ def judge(cases, rows):
             lines.append(f"- {'with' if door else 'without'} the door, of {RUNS * len(ids)} answers: "
                          + ", ".join(f"{t} {n}" for t, n in sorted(found.items(), key=lambda x: (-x[1], x[0]))))
 
-    for group, name, bad, line in (
-        ("plain", "Plain dictations", command, "Became a command only with the door"),
-        ("order", "Orders said to Hyper", wrong, "Lost with the door"),
+    for group, name, bad, line, most in (
+        ("plain", "Plain dictations", command, "Became a command only with the door", MARK),
+        ("order", "Orders said to Hyper", wrong, "Lost with the door", ORDERS_MARK),
     ):
         ids = of(group)
         if not ids:
             continue
         lines.append(f"\n{name}: {len(ids)}")
-        mark("The agent took, in any run", ids, lambda i, h: count(i, True, agent)[h] > 0)
+        mark("The agent took, in any run", ids, lambda i, h: count(i, True, agent)[h] > 0, most)
         mark(line, ids, lambda i, h: brought(i, bad, h))
         spared = sum(count(i, False, bad)[0] >= 2 and count(i, True, bad)[1] == 0 for i in ids)
         lines.append(f"- The other way round (no mark): {spared}")

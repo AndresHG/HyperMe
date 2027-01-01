@@ -3866,7 +3866,8 @@ agent_scenario="data_dir = \"$data_dir\"
 logs_dir = \"$agent_live/logs\"
 selection = \"\"
 [speech]
-transcript = \"$AGENT_ASK\"
+transcripts = [\"$AGENT_ASK\", \"$AGENT_ASK\", \"$AGENT_ASK\", \"$AGENT_ASK\", \"$AGENT_ASK\"]
+transcript = \"$AGENT_CAR_ASK\"
 delay_ms = 120
 [cleanup]
 text = \"$answer\"
@@ -3877,6 +3878,7 @@ seed = \"$root/rig/google/agent.toml\"
 label = \"$AGENT_LABEL\"
 features = [\"calendar\"]"
 agent_typed=""
+agent_entered=""
 agent_quiet=""
 # A real click on the agent's card's "Paste as text".
 click_words() {
@@ -3889,19 +3891,28 @@ click_words() {
   fi
 }
 card_title() { js pill "return document.querySelector('#card h1').textContent" | jq -r '. // empty'; }
-# car_return <key|none>: the to-do asked for by its words, with a real Left pressed while the agent works,
-# or no key. Its card up for longer than its first half second, a real Return: what the card said of its
-# keys, the Returns the fixture got and the to-dos that came.
+AGENT_CAR_STEP="Looking at your calendar: car check-up"
+returns_since() { tail -n +$(($1 + 1)) "$flog" | grep -c '^keydown code=36$' || true; }
+# car_return <left|return|none>: the to-do asked for by voice, with that key really pressed while the
+# agent's card says what it looks at, or none. The to-do's card up for longer than its first half second, a real
+# Return: what the card said of its keys, the Returns the fixture got before the card and after it, and the
+# to-dos that came.
 car_return() {
-  local agent before from keys=none
+  local agent before from early=0 keys=none
   clear_pill
+  front > /dev/null
   before=$(car_todos)
   agent=$(asked_of rig-agent)
   hold_back answers || say "#   run 2l: the model could not be held" >&2
-  ask_car "car_$1"
-  until_n 20 car_held "$agent" || say "#   run 2l: the agent did not look for the event" >&2
-  # Longer than a card's own wait after a key (card_keys::TYPING_GRACE), so only the count can tell.
-  if [ "$1" = key ]; then "$gesture" key left hid; sleep 2; fi
+  rig_post /rig/press > "$agent_live/press-$1.json"
+  until_n 40 car_held "$agent" || say "#   run 2l: the agent did not look for the event" >&2
+  until_n 10 page_has pill "$AGENT_CAR_STEP" || say "#   run 2l: no step on the card for the to-do: $(pill_text)" >&2
+  # The agent's card is up for longer than a card's first half second, so it has all the keys it takes. Then
+  # longer than a card's own wait after a key (card_keys::TYPING_GRACE), so only the count can tell.
+  sleep 1
+  from=$(wc -l < "$flog")
+  if [ "$1" != none ]; then "$gesture" key "$1" hid; sleep 2; fi
+  early=$(returns_since "$from")
   let_go
   if until_n 20 car_card; then
     sleep 2
@@ -3913,7 +3924,7 @@ car_return() {
     from=$(wc -l < "$flog")
     "$gesture" key return hid
     sleep 2
-    echo "$keys $(tail -n +$((from + 1)) "$flog" | grep -c '^keydown code=36$') $(($(car_todos) - before))"
+    echo "$keys $early $(returns_since "$from") $(($(car_todos) - before))"
   else
     say "#   run 2l: no card for the to-do: $(pill_text)" >&2
   fi
@@ -4069,7 +4080,8 @@ if [ "$agent_up" = 1 ] && HYPERME_NO_WALKTHROUGH=1 start_app run2l-agent "$agent
   let_go
   fx "focus text"
   # AC-24: a Return meant for the app in front, and one for the card.
-  agent_typed=$(car_return key)
+  agent_typed=$(car_return left)
+  agent_entered=$(car_return return)
   agent_quiet=$(car_return none)
 else
   printf 'agent_card_rose -\nagent_card_grew -\nagent_card_left -\n' >> "$expect"
@@ -4083,7 +4095,7 @@ report_check agent_card_keeps_focus focus_verdict "$agent_live/fixture.log" "$ag
 report_check agent_esc_cancels agent_esc_verdict "$esc_turn" "$esc_before" "$esc_after"
 report_check agent_words_pasted agent_words_verdict "$agent_live/words.txt" "$words_said" "$words_turn" "$words_before" "$words_after" "rig-live words" "$words_clip"
 report_check agent_words_placed agent_words_placed_verdict "$agent_live/placed.txt" "$placed_words" "$placed_card" "$(secure_of placed)" "$placed_clip"
-report_check agent_card_after_typing agent_typing_verdict "$agent_typed" "$agent_quiet"
+report_check agent_card_after_typing agent_typing_verdict "$agent_typed" "$agent_entered" "$agent_quiet"
 fx "clear"
 expect=$expect_before
 

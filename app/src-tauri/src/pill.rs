@@ -2415,6 +2415,13 @@ pub fn alert_keeps_keys(on: &AlertView, new: &AlertView, holding: bool) -> bool 
     (&on.action, &on.link) == (&new.action, &new.link) && !opens && (same || !holding)
 }
 
+/// Whether the answer on screen, `on`, is drawn again as one with other keys: the agent's, once it has
+/// its answer ([`Card::keys`]).
+#[cfg(target_os = "macos")]
+pub fn answer_keys_change(on: Option<&Card>, new: &Card) -> bool {
+    matches!((on, new), (Some(on @ Card::Answer(_)), Card::Answer(_)) if on.keys(0) != new.keys(0))
+}
+
 /// The mark a moment leaves when it waits unseen or was let go: a to-do or a meeting has one,
 /// whichever of its moments it is.
 pub fn alert_mark(key: &str) -> (String, hyperme_core::waiting_mark::WaitingKind) {
@@ -2612,6 +2619,14 @@ impl Card {
                 vec![CardKey::Return, CardKey::CmdK, CardKey::Escape]
             }
             Card::Morning(_) | Card::Alert(_) => vec![CardKey::Return, CardKey::Escape],
+            // Spec 922 R-33: the agent's card has ↵ and ⌘↵ once there is something to copy or paste.
+            Card::Answer(view) if view.by_agent && !view.done => {
+                let mut keys = vec![CardKey::CmdO, CardKey::CmdR, CardKey::Escape];
+                if view.failed.is_some() {
+                    keys.push(CardKey::CmdReturn);
+                }
+                keys
+            }
             Card::Answer(_) => vec![
                 CardKey::Return,
                 CardKey::CmdReturn,
@@ -4373,6 +4388,40 @@ mod level_tests {
                 CardKey::Escape
             ]
         );
+    }
+
+    /// Spec 922 AC-24 (R-33): the keys of the agent's card before its answer, and with it. Chat's has all
+    /// of them from the start.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_agents_cards_keys_before_and_after_its_answer() {
+        use super::{AnswerState, answer_card, answer_keys_change, by_agent};
+        use hyperme_platform::card_keys::CardKey;
+        let card = |state| answer_card(7, "Remind me of the check-up", state);
+        let takes = |card: &super::Card| {
+            [CardKey::Return, CardKey::CmdReturn].map(|key| card.keys(0).contains(&key))
+        };
+        let working = [
+            AnswerState::Thinking,
+            AnswerState::Working("Looking at your calendar".into()),
+        ];
+        let done = by_agent(card(AnswerState::Done("On Tuesday.".into())));
+        for state in working {
+            let chats = card(state);
+            assert_eq!(takes(&chats), [true, true]);
+            let agents = by_agent(chats);
+            assert_eq!(takes(&agents), [false, false]);
+            assert!(agents.keys(0).contains(&CardKey::Escape));
+            assert!(answer_keys_change(Some(&agents), &done));
+            assert!(!answer_keys_change(Some(&agents), &agents));
+        }
+        assert_eq!(takes(&done), [true, true]);
+        assert!(!answer_keys_change(None, &done));
+        let failed = by_agent(card(AnswerState::Failed("No connection".into())));
+        assert_eq!(takes(&failed), [false, true]);
+        let streams = card(AnswerState::Streaming("On".into()));
+        let whole = card(AnswerState::Done("On Tuesday.".into()));
+        assert!(!answer_keys_change(Some(&streams), &whole));
     }
 
     /// R-36, AC-16: an alert card has one size, and serialises with its kind for the page.

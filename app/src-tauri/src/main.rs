@@ -1650,6 +1650,12 @@ mod tests {
         assert!(runtime.contains("hold_card_keys_if(app, |shared| !shared.busy)"));
         // Every card takes its keys in the one place that asks whether typing can be heard at all.
         assert_eq!(runtime.matches(".hold_keys(").count(), 1);
+        // Spec 922 R-33: the agent's card has the keys of its answer once it is there, and each way of
+        // asking has its own count.
+        assert!(runtime.contains("shared.card.show(card.clone(), update && !anew);"));
+        assert!(runtime.contains("if !update || anew {"));
+        assert_eq!(runtime.matches("shared.asked.note(true, now)").count(), 1);
+        assert_eq!(runtime.matches("shared.asked.note(false, now)").count(), 1);
         // A card that the user's own key drew again takes its keys at once.
         assert!(runtime.contains("is_some_and(|card| card.by_hand(alert_up(&shared)))"));
         assert!(runtime.contains("keys_of,\n            |_| by_hand,\n"));

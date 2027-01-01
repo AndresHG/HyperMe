@@ -14,6 +14,8 @@
   let { card, keys = null, time = null }: { card: Card | null; keys?: string | null; time?: Payload<'card-time'> | null } = $props();
   const line = $derived(card?.kind === 'command' && time?.serial === card.serial ? time : null);
   const held = $derived(keys === 'held');
+  // Spec 922 R-33: the agent's card takes ↵ and ⌘↵ only once it has its answer (`Card::keys`).
+  const takesReturn = $derived(held && !(card?.kind === 'answer' && card.by_agent && !card.done));
   const hint = $derived(keys === 'click' ? 'Click to confirm' : keys === 'unavailable' ? 'Keys need Accessibility · click' : '');
   // Spec 1293, R-3: a meeting's card that may not hold its keys names none.
   const meetingKeys = $derived(held && card?.kind === 'meeting' && card.keys);
@@ -87,8 +89,8 @@
         {:else if card.by_agent}<button class="more" onclick={() => commands.answerPasteWords(card.title)}>Paste as text</button>{/if}
       </div>
       <div class="keys">
-        <button class="main" disabled={!card.done} onclick={() => commands.answerCopy()}>Copy{#if held}<kbd>↵</kbd>{/if}</button>
-        <button disabled={!card.done} onclick={() => commands.answerPaste()}>Paste{#if held}<kbd>⌘↵</kbd>{/if}</button>
+        <button class="main" disabled={!card.done} onclick={() => commands.answerCopy()}>Copy{#if takesReturn}<kbd>↵</kbd>{/if}</button>
+        <button disabled={!card.done} onclick={() => commands.answerPaste()}>Paste{#if takesReturn}<kbd>⌘↵</kbd>{/if}</button>
         <button onclick={() => commands.cardDismiss()}>Close{#if held}<kbd>esc</kbd>{/if}</button>
         {#if hint}<span class="hint">{hint}</span>{/if}
       </div>

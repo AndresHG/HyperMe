@@ -675,7 +675,7 @@ async fn a_half_written_file_is_named() {
     assert!(shown.stays.iter().any(|s| s.words == recording));
 }
 
-/// An answer of the agent's that has the words only in what it used, or in HyperMe's note under it, is
+/// AC-8i: an answer of the agent's that has the words only in what it used, or in HyperMe's note under it, is
 /// shown with them.
 #[tokio::test]
 async fn what_is_under_an_answer() {
@@ -705,7 +705,7 @@ async fn what_is_under_an_answer() {
     }
 }
 
-/// The words an agent's chat sent are kept one by one: a chat that sent one of these keeps none, and sends
+/// AC-8i: the words an agent's chat sent are kept one by one: a chat that sent one of these keeps none, and sends
 /// no more, its searches counted as before; another chat keeps its own.
 #[tokio::test]
 async fn the_words_a_chat_sent() {

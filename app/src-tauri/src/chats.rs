@@ -3424,6 +3424,8 @@ mod tests {
             work_it_out: true,
         };
         assert_eq!(HisWords::said(&said).as_str(), question);
+        // R-33: only what is said now was asked by the dictation that carries it.
+        assert!(HisWords::said(&said).aloud() && !HisWords::typed(question).aloud());
 
         let answer = "You met Lucía Prado in March.";
         let threads = store("spec922-his-words");
@@ -3433,6 +3435,7 @@ mod tests {
         store.agent_answered(turn, answer, "m", &[], None).unwrap();
         let kept = store.turns(thread).unwrap();
         assert_eq!(HisWords::again(&kept[0]).as_str(), question);
+        assert!(!HisWords::again(&kept[0]).aloud());
         assert_eq!(store.questions(thread).unwrap(), [question]);
 
         let done = crate::pill::AnswerState::Done(answer.to_owned());
@@ -3441,6 +3444,7 @@ mod tests {
             panic!("no answer card");
         };
         assert_eq!(HisWords::on_card(&card).as_str(), question);
+        assert!(!HisWords::on_card(&card).aloud());
     }
 
     /// Spec 922 R-22, R-48 (review of PR 1413): what is asked in the agent's thread goes to the

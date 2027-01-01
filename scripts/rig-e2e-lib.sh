@@ -10488,7 +10488,7 @@ EOF
 # chat reads the calendar, for that day and with no words. The model gets where a to-do comes from, and
 # never the name of its account.
 agent_answers_from_todos() {
-  local mark agent thread bodies days part db="${data_dir:-$work/data}/hyperme.sqlite3" why=""
+  local mark agent thread bodies days part others logs db="${data_dir:-$work/data}/hyperme.sqlite3" why=""
   agent_opened || why="the switch was not saved"
   if [ -z "$why" ]; then
     why="$(seed_mirror issues e2e-overdue "Renew the passport")$(seed_mirror issues e2e-later "Plan the offsite")$(
@@ -10539,6 +10539,17 @@ agent_answers_from_todos() {
     fi
     for part in "$AGENT_SECOND" e2e-overdue; do
       if [ -z "$why" ] && grep -qF "$part" <<< "$bodies"; then why="the agent's model got \"$part\""; fi
+    done
+    # AC-16 (R-18, R-22): no other model and no log gets what was read of the list.
+    others=$(rig_get /rig/said | jq -c '.[] | to_entries[] | select(.key != "rig-agent") | .value[]' 2> /dev/null)
+    logs=$(cat "$work/agent/logs"/* "$work/app.out" 2> /dev/null)
+    if [ -z "$why" ] && { [ -z "$others" ] || [ -z "$(cat "$work/agent/logs"/* 2> /dev/null)" ]; }; then
+      why="the other models' requests or the logs were not read"
+    fi
+    for part in "Renew the passport" "Plan the offsite"; do
+      [ -z "$why" ] || break
+      if grep -qF "$part" <<< "$others"; then why="another model got \"$part\""; fi
+      if grep -qF "$part" <<< "$logs"; then why="the logs hold \"$part\""; fi
     done
   fi
   gone_home

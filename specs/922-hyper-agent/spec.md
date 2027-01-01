@@ -212,7 +212,7 @@ its source and its label.
   say it. Where the plan gets a found value, that value is used and marked, and what he said is shown beside it if they
   differ. A to-do's reminder is the one the model gives, always on its card, at the usual hour when it gives none, and the card
   always says "Hyper worked out when. Check it.": which hour he said, and for what, is not guessed. Asked for and not given, it says "No reminder set". The rule for ready commands does not change.
-- **R-33.** Only a key press or a click on that card runs it, never speech. When he pressed a key or dictated since he asked, only a click does: the card comes late, and an Enter may be meant for another app. The same when HyperMe cannot hear the keys of other apps (no Input Monitoring), since he may have typed. A new sign-in to the account an event or a draft goes to, between the card and Enter, stops it. A person, address, ticket or event he did not name exactly is marked as Hyper's guess, with
+- **R-33.** Only a key press or a click on that card runs it, never speech. When he pressed a key or dictated since he asked, only a click does: the card comes late, and an Enter may be meant for another app. The same when HyperMe cannot hear the keys of other apps (no Input Monitoring), since he may have typed. Until it has an answer the agent's card has no Enter of its own. A new sign-in to the account an event or a draft goes to, between the card and Enter, stops it. A person, address, ticket or event he did not name exactly is marked as Hyper's guess, with
   what it was taken from. Two that fit equally well are a question.
 - **R-34.** The loop returns a **list** of changes from the first slice. Until slice 12 the card shows the first and names the
   rest as still to do; nothing is dropped in silence.
@@ -271,11 +271,11 @@ will own both rules; until it says them, this is the only text, and until the ow
 
 ## 6. Acceptance criteria
 
-Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` runs on a real desktop at night.
+A test named here comes with the slice that builds it. `e2e::` runs the app in the rig; `live::` runs on a real desktop at night.
 
 **The core, with no screen (slices 1, 2 and S)**. Slice 1 proves AC-1 to AC-5; slice 2 AC-6 and AC-8; S AC-7; 8b AC-5a.
 
-- **AC-1.** Every test Chat has today passes, unchanged, on the shared loop. (R-8) [check: answers::*, chat_answers::*, mail_summary::*]
+- **AC-1.** Every test Chat has today passes, unchanged, on the shared loop, but for the one of what Chat is told of the day, which now has the guests' names. (R-8) [check: answers::*, chat_answers::*, mail_summary::*]
 - **AC-2.** In paused time, a scripted model that never stops ends at round 6, a slow one by 20 s, one at its cost limit there, and each says
   what was found. (R-9, R-47) [check: agent_run::limits]
 - **AC-3.** Reads of one reply start together; one that fails is named. (R-10) [check: agent_run::reads_together]
@@ -299,7 +299,7 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
   (the mark was 1). These three marks were changed after the failure: from now on they are 5, 7 and 2, and a run above any of them is red. The other marks stay.
 - **AC-11.** With the switch off, everything is today's. With it on, the split path, the rescue path and the fallback's retry send the requests of today, a direct hand-over apart. A spoken question with the switch off asks only Chat. (R-2, R-2a, R-4, R-5, R-48)
   [check: e2e::agent_door_closed]
-- **AC-12.** The same words typed with the name reach the door; without it, in the ask box and on the Chat page, they open Chat, and in a mail thread "make it shorter" still asks no model. (R-6) [check: e2e::agent_door_typed]
+- **AC-12.** The same words typed with the name reach the door; without it, in the ask box and on the Chat page, they open Chat, and in a mail thread "make it shorter" still asks neither the Commands model nor the agent's. (R-6) [check: e2e::agent_door_typed]
   A question about the whole day still gets the day card, and no model is asked. (R-2a, R-3) [check: e2e::agent_whole_day_question_asks_no_model]
 - **AC-13.** With no fit model set, a request no command fits shows "Didn't understand" with the setting's name, the tools offered are today's, and no agent's provider is called. (R-7, R-45) [check: e2e::agent_needs_model]
 
@@ -532,7 +532,7 @@ To be checked before its design:
   before the run; note, section 6.2).
 - **D-8.** AC-10's second run has three parts, each with its own marks (note, 6.2): the invented texts again, 72 new ones, and the owner's own words. Of the owner's 38 dictations that ask something of somebody else,
   the agent takes at most 2, in any run (the coordinator's ruling, 30 December 2026, before any answer).
-- **D-9.** The agent ships in 0.5, off until the person turns it on, with AC-10 missed on three marks and "Paste as text" on its card (R-13a) as the way back. A second question to the model, which would have
+- **D-9.** The agent ships in 0.5, off until the person turns it on, with AC-10 missed on three marks, which are since then 5 of the 94 dictations, 7 of the 38 texts for somebody else and 2 of the 37 orders, and "Paste as text" on its card (R-13a) as the way back. A second question to the model, which would have
   stopped messages for somebody else, missed its own marks twice and is not built. (owner, 31 December 2026: "Okey, adelante cómo recomiendas")
 
 **Questions for the owner:** Q-1, Q-4 and Q-5 are answered; Q-3 was told with the plan before his go-ahead; Q-6 is a default he can veto; Q-2 waits for the test (section 2); and Q-7 is not asked yet.

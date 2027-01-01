@@ -85,6 +85,29 @@ impl Since {
     }
 }
 
+/// The counts at the last request of each way of asking: one by voice and one typed or clicked may both
+/// be on their way to the agent (R-33).
+#[derive(Debug, Default)]
+pub struct Asked {
+    typed: Since,
+    aloud: Since,
+}
+
+impl Asked {
+    /// A request was made `now`, by voice when `aloud`.
+    pub fn note(&mut self, aloud: bool, now: Since) {
+        *if aloud {
+            &mut self.aloud
+        } else {
+            &mut self.typed
+        } = now;
+    }
+
+    pub fn of(&self, aloud: bool) -> Since {
+        if aloud { self.aloud } else { self.typed }
+    }
+}
+
 /// The request whose change a card holds: the turn that says in Chat how the card ended (slice 7,
 /// decision 10).
 #[derive(Debug, Clone)]
@@ -411,7 +434,7 @@ pub(crate) async fn answer(
     use hyperme_core::trace::{ANSWER, QUESTION};
     use tracing::Instrument;
 
-    let since = crate::runtime::asked(app);
+    let since = crate::runtime::asked(app, question.aloud());
     let is_new = thread.is_none();
     let turns = match thread {
         Some(id) => with_history(app, |h| h.turns(id))?,
@@ -621,6 +644,23 @@ mod tests {
     use hyperme_core::commands::event::Clashes;
     use hyperme_platform::history::TurnState;
     use time::macros::datetime;
+
+    /// Spec 922, AC-24 (R-33): each way of asking has its own count, whichever was noted last.
+    #[test]
+    fn each_way_of_asking_has_its_own_count() {
+        let at = |keys, dictations| Since {
+            keys: Some(keys),
+            dictations,
+        };
+        let mut asked = Asked::default();
+        asked.note(false, at(4, 1));
+        asked.note(true, at(6, 2));
+        assert_eq!(asked.of(false), at(4, 1));
+        assert_eq!(asked.of(true), at(6, 2));
+        asked.note(false, at(7, 2));
+        assert_eq!(asked.of(false), at(7, 2));
+        assert_eq!(asked.of(true), at(6, 2));
+    }
 
     /// Spec 922, AC-24 (R-33): the card takes an Enter only when nothing was typed or dictated since the
     /// request, and a click when that cannot be known, as without Input Monitoring.

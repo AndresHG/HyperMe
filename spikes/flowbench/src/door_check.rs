@@ -1477,10 +1477,10 @@ mod tests {
         let taken = |kind, count| verdict(&|r| send(r, kind, count, WORK_IT_OUT, true));
         assert_eq!(taken(Kind::Command, 4), Verdict::Pass);
         assert_eq!(taken(Kind::Command, 5), Verdict::Fail);
-        assert_eq!(taken(Kind::Dictation, 1), Verdict::Pass);
-        assert_eq!(taken(Kind::Dictation, 2), Verdict::Fail);
+        assert_eq!(taken(Kind::Dictation, 5), Verdict::Pass);
+        assert_eq!(taken(Kind::Dictation, 6), Verdict::Fail);
         let silent = |count| verdict(&|r| send(r, Kind::Dictation, count, "-", true));
-        assert_eq!((silent(1), silent(2)), (Verdict::Pass, Verdict::Fail));
+        assert_eq!((silent(5), silent(6)), (Verdict::Pass, Verdict::Fail));
         let away = |kind, count| verdict(&|r| send(r, kind, count, "add_tasks", false));
         assert_eq!(away(Kind::Agent, 5), Verdict::Pass);
         assert_eq!(away(Kind::Agent, 6), Verdict::Fail);
@@ -1541,13 +1541,13 @@ mod tests {
                 }
             })
         };
-        assert_eq!(failed(Kind::Dictation, 1, 0, "timeout"), Verdict::Pass);
-        assert_eq!(failed(Kind::Dictation, 2, 0, "timeout"), Verdict::Unsure);
-        assert_eq!(failed(Kind::Dictation, 3, 2, "timeout"), Verdict::Fail);
+        assert_eq!(failed(Kind::Dictation, 5, 0, "timeout"), Verdict::Pass);
+        assert_eq!(failed(Kind::Dictation, 6, 0, "timeout"), Verdict::Unsure);
+        assert_eq!(failed(Kind::Dictation, 7, 6, "timeout"), Verdict::Fail);
         assert_eq!(failed(Kind::Command, 40, 0, "timeout"), Verdict::Unsure);
         assert_eq!(failed(Kind::Agent, 6, 0, "timeout"), Verdict::Unsure);
         assert_eq!(failed(Kind::Web, 2, 0, "timeout"), Verdict::Unsure);
-        assert_eq!(failed(Kind::Dictation, 2, 0, "cut off"), Verdict::Fail);
+        assert_eq!(failed(Kind::Dictation, 6, 0, "cut off"), Verdict::Fail);
         let told = markdown(
             &plan,
             &good(&plan),

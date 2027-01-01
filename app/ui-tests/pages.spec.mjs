@@ -5745,6 +5745,9 @@ test('pill-agent-answer', async ({ page }) => {
   await expect(page.locator('#card .line, #card .added')).toHaveCount(0);
   await expect(page).toHaveScreenshot('pill-agent-steps.png');
   expect(await layoutProblems(page)).toEqual([]);
+  // AC-24 (R-33): before the answer the card takes no Enter, so it shows none.
+  await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+  await expect(page.locator('#card .keys button')).toHaveText(['Copy', 'Paste', 'Closeesc']);
 
   // 206, one added line, the heading and three rows (pill.rs `Card::size`).
   await page.setViewportSize({ width: 360, height: 206 + 5 * 20 });

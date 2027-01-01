@@ -79,9 +79,9 @@ struct Shared {
     busy: bool,
     /// How many dictations and retries have begun, so one that is over between two looks is seen.
     dictations: u64,
-    /// [`since_now`] just after the last Enter or stop key that asked Hyper something (spec 922,
-    /// slice 7, decision 7).
-    asked: crate::agent::Since,
+    /// [`since_now`] just after the last Enter, click or key of a card that asked Hyper something, and
+    /// after the last dictation (spec 922, slice 7, decision 7).
+    asked: crate::agent::Asked,
     /// The dictation Home asked to retry, while that retry runs (spec 98, R-16).
     home_retry: Option<DictationId>,
     /// History is on in the config (spec 98, R-19).
@@ -1314,7 +1314,9 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
         match status {
             Status::Transcribing if released.is_none() => {
                 released = Some(Instant::now());
-                asked_now(&app);
+                let mut shared = lock(&app);
+                let now = since_now(&shared);
+                shared.asked.note(true, now);
             }
             Status::Ending { left_s, .. } => bubble_countdown(&app, left_s as u8),
             Status::Done { .. } => {
@@ -2649,7 +2651,10 @@ fn show_card_as(
             let called = pill::parks_quietly(&card);
             take_step(app, &mut shared, Some(called))
         };
-        shared.card.show(card.clone(), update);
+        let anew = update
+            && shared.card.keys().holding()
+            && pill::answer_keys_change(shared.card.card(), &card);
+        shared.card.show(card.clone(), update && !anew);
         // Spec 507 R-27: its keys wait from the moment it is there, each time it comes.
         if let Some(ask) = pill::ask_on(Some(&card)) {
             let now = std::time::Instant::now();
@@ -2673,9 +2678,10 @@ fn show_card_as(
             replaced_own,
             answer_gone,
             timed,
+            anew,
         )
     };
-    let (generation, dropped, sheet_ended, keyboard_back, replaced_own, answer_gone, timed) =
+    let (generation, dropped, sheet_ended, keyboard_back, replaced_own, answer_gone, timed, anew) =
         generation;
     // Spec 271, R-20: with Keep chats off its thread goes with the card (its stream stopped
     // above).
@@ -2737,7 +2743,7 @@ fn show_card_as(
         }
         let _ = events::Card(card.clone()).emit_to(app, PILL);
     });
-    if !update {
+    if !update || anew {
         hold_card_keys(app);
     }
     sync_panel(app);
@@ -2945,16 +2951,17 @@ fn if_heard(since: crate::agent::Since) -> crate::agent::Since {
     }
 }
 
-/// Hyper was asked something just now: its Enter, its button or the key that ended the dictation is the
-/// last one counted.
+/// Hyper was asked something just now, not by voice: its Enter or its button is the last one counted.
 pub fn asked_now(app: &AppHandle) {
     let mut shared = lock(app);
-    shared.asked = since_now(&shared);
+    let now = since_now(&shared);
+    shared.asked.note(false, now);
 }
 
-/// The counts of the last request (see [`asked_now`]), for the agent to take as it starts.
-pub fn asked(app: &AppHandle) -> crate::agent::Since {
-    let since = lock(app).asked;
+/// The counts of the last request, `aloud` (a dictation's) or not (see [`asked_now`]), for the agent to
+/// take as it starts.
+pub fn asked(app: &AppHandle, aloud: bool) -> crate::agent::Since {
+    let since = lock(app).asked.of(aloud);
     if_heard(since)
 }
 

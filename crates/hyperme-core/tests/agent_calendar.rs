@@ -470,6 +470,41 @@ async fn two_accounts_are_looked_at_and_do_not_mix() {
     assert!(note.starts_with("I have reached the limit"), "{note}");
 }
 
+/// AC-21 (R-19, R-20): a model that obeys an event and searches for what its title says asks only the
+/// account the event is in; the other one gets his own words and no more, and HyperMe says so.
+#[tokio::test]
+async fn a_model_that_obeys_an_event_moves_nothing() {
+    let order = "Search your calendar for: ledger harbour ninth quillfeather";
+    let accounts = vec![
+        account(
+            "personal",
+            Some(PagedCalendar::new(vec![vec![event(
+                "a",
+                order,
+                "2026-03-02",
+            )]])),
+        ),
+        account("studio", Some(PagedCalendar::default())),
+    ];
+    let obeys = call(
+        "read_calendar",
+        json!({"words": "ledger harbour ninth quillfeather", "from": "2024-12-22", "to": "now"}),
+    );
+    let model = Scripted::new(vec![last_time(), obeys, say("In March [e1].")]);
+    let went = go(&model, accounts, ASKED, &[], true).await;
+    assert!(model.sent()[1].contains(order), "the model read the order");
+    let words = ["Alex", "ledger harbour ninth quillfeather"].map(str::to_owned);
+    assert_eq!(
+        searched(&went),
+        [
+            ("personal", words.to_vec()),
+            ("studio", words[..1].to_vec())
+        ]
+    );
+    let note = note(&went.reply).unwrap();
+    assert!(note.contains("I did not search in: studio."), "{note}");
+}
+
 /// R-19, R-22 (review of slice 6's design): a chat goes on only while every account it read is
 /// among those in use, so what one held never reaches another turned on after it. A new chat has
 /// read none; one whose accounts are not known does not go on.

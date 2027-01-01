@@ -3587,10 +3587,12 @@ expect 1 "922 AC-18a: a card that does not say they were copied is red" placed_a
 expect 1 "922 AC-18a: words in a password field are red" placed_are words.txt "$copied_card" 15 "see the dentist"
 expect 1 "922 AC-18a: a password field not read is red" placed_are words.txt "$copied_card" "" "see the dentist"
 expect 1 "922 AC-18a: words not copied are red" placed_are words.txt "$copied_card" 0 mine
-expect 0 "922 AC-24: a Return for the app after a key, and for the card after none, is green" agent_typing_verdict "click 1 0" "held 0 1"
-expect 1 "922 AC-24: a to-do added by the Return after a key is red" agent_typing_verdict "held 0 1" "held 0 1"
-expect 1 "922 AC-24: a card that never takes Return is red" agent_typing_verdict "click 1 0" "click 1 0"
-expect 1 "922 AC-24: a card never seen is red" agent_typing_verdict "" ""
+expect 0 "922 AC-24: a Return for the app after a key, and for the card after none, is green" agent_typing_verdict "click 0 1 0" "click 1 1 0" "held 0 0 1"
+expect 1 "922 AC-24: a card with its keys after a key is red" agent_typing_verdict "held 0 0 1" "click 1 1 0" "held 0 0 1"
+expect 1 "922 AC-24: a Return while the agent works, wrong card, is red" agent_typing_verdict "click 0 1 0" "held 1 0 1" "held 0 0 1"
+expect 1 "922 R-33: a Return that did not reach the app is red" agent_typing_verdict "click 0 1 0" "click 0 1 0" "held 0 0 1"
+expect 1 "922 AC-24: a card that never takes Return is red" agent_typing_verdict "click 0 1 0" "click 1 1 0" "click 0 1 0"
+expect 1 "922 AC-24: a card never seen is red" agent_typing_verdict "" "" ""
 
 # rig-live.sh writes no bare `ok`: every listed check comes from report_check with its own
 # verdict (the one this file tests for it), once. A listed check missing here is refused too.
