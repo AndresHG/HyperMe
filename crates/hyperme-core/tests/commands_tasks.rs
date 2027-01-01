@@ -2312,6 +2312,10 @@ async fn a_day_counted_from_one_nobody_said_is_no_date() {
             json!({"due": "the day before the trip", "due_iso": "2026-12-10"}),
         ),
         (
+            "add buy oil for the day before the trip",
+            json!({"remind": "the day before the trip", "remind_iso": "2026-12-10"}),
+        ),
+        (
             "remind me tomorrow to buy oil by the day before the trip",
             json!({"remind": "tomorrow", "remind_iso": "2026-11-27",
                    "due": "by the day before the trip", "due_iso": "2026-12-10"}),
