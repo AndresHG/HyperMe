@@ -2,9 +2,13 @@
 //! that. This is the knowledge's own part: its folder, its log and what waits. The other places are in
 //! [`everywhere`], which is what the app is to call.
 
+#[cfg(test)]
+mod before;
 pub mod card;
 pub mod everywhere;
 mod stopped;
+#[cfg(test)]
+mod tests;
 
 use std::collections::HashSet;
 

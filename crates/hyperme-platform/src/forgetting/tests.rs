@@ -1,0 +1,448 @@
+//! That reading less at once changes nothing of what Forget shows and erases (#1689): over a folder with
+//! every hard case, the plan of each fact, whole. All invented.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use hyperme_core::knowledge::change::SourceKind;
+use hyperme_core::knowledge::intake::Why as Waits;
+use hyperme_core::knowledge::remember::Told;
+use serde_json::{Value, json};
+
+use super::*;
+use crate::knowledge_store::OnDisk;
+
+const NOW: Moment<'_> = Moment {
+    at: "2026-03-05T10:00:00.5Z",
+    today: "2026-03-05",
+};
+
+struct Home(PathBuf);
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Home {
+    fn new() -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("hyperme-forget-{}-{n}", std::process::id());
+        let home = Self(std::env::temp_dir().join(name));
+        let _ = std::fs::remove_dir_all(&home.0);
+        home.folder().create().unwrap();
+        home
+    }
+    fn folder(&self) -> KnowledgeStore<OnDisk> {
+        KnowledgeStore::new(self.0.join("kb"), "this-mac")
+    }
+    fn waits(&self) -> IntakeStore {
+        IntakeStore::open(&self.0.join("knowledge.sqlite3")).unwrap()
+    }
+    fn write(&self, path: &str, text: impl AsRef<[u8]>) {
+        std::fs::write(self.0.join("kb").join(path), text).unwrap();
+    }
+    fn change(&self, path: &str, change: impl FnOnce(String) -> String) {
+        let text = std::fs::read_to_string(self.0.join("kb").join(path)).unwrap();
+        self.write(path, change(text));
+    }
+    /// Every file of the folder, and what waits.
+    fn all(&self) -> BTreeMap<String, Vec<u8>> {
+        fn add(all: &mut BTreeMap<String, Vec<u8>>, root: &Path, dir: &Path) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    add(all, root, &path);
+                } else {
+                    let name = path.strip_prefix(root).unwrap().display().to_string();
+                    all.insert(name, std::fs::read(&path).unwrap());
+                }
+            }
+        }
+        let mut all = BTreeMap::new();
+        add(&mut all, &self.0.join("kb"), &self.0.join("kb"));
+        let waits = serde_json::to_vec(&self.waits().waiting().unwrap()).unwrap();
+        all.insert("waits".to_owned(), waits);
+        all
+    }
+}
+
+const ANA: &str = "people/Ana Ruiz.md";
+const BEA: &str = "people/Bea Lin.md";
+const ACME: &str = "organisations/Acme.md";
+const BROKEN: &str = "people/Broken.md";
+const LOG_FILE: &str = ".hyperme/log.jsonl";
+
+/// Every fact there is, by its case.
+const FACTS: [&str; 22] = [
+    "twopages00", // on two pages, with its words in every other place
+    "hidden0000", // also in a block of code
+    "notes00000", // with notes of the user's under it
+    "inbroken00", // on a page with a broken header
+    "again00002", // saved before and taken back
+    "again00001",
+    "again20002", // the same, and the one from before had a copy on a page that is away
+    "again20001",
+    "againlive2", // the same words of the same one, on a page under another id
+    "againlive1",
+    "copyaway00", // only a copy of it was on the page that is away
+    "away000000", // its page is away
+    "gone000000", // its line is gone from its page
+    "merged0000", // a merge moved it
+    "short00000", // two words
+    "nofact0000", // a line that cannot be read as a fact
+    "told000000", // the user told it
+    "quotes0000", // the words, in another case, in its own source
+    "twiceinlog", // twice in one change
+    "onlylog000", // it came with the words, and no line of it was ever there
+    "broken0000", // it came with the words, and its line is on a page with a broken header
+    "nothing000", // never there
+];
+
+fn line(words: &str, fact: &str) -> String {
+    format!("- {words} (2026-03-03) ^{fact}")
+}
+
+fn edit(page: &str, path: &str, fact: &str, from: Value, to: Value) -> Value {
+    json!({ "page": page, "path": path, "fact": fact, "from": from, "to": to })
+}
+
+fn on(section: &str, words: &str, fact: &str) -> Value {
+    json!({ "section": section, "line": line(words, fact) })
+}
+
+fn source(id: &str, title: &str) -> Value {
+    json!({ "read": format!("r-{id}"), "kind": "mail", "id": id, "piece": "1", "title": title, "day": "2026-03-03" })
+}
+
+/// A page's text.
+fn page(id: &str, name: &str, rest: &str) -> String {
+    format!("---\nid: {id}\ntype: person\n---\n# {name}\n\n{rest}")
+}
+
+const SIGNS: &str = "signs the [[Acme]] offer";
+
+/// A folder with all of [`FACTS`].
+fn hard() -> Home {
+    let home = Home::new();
+    let old = page(
+        "old",
+        "Old",
+        &format!(
+            "He signs the Acme offer, they say.\n\n## Now\n\n{}\n",
+            line("moved with the merge", "merged0000")
+        ),
+    );
+    let none = Value::Null;
+    let now = |words: &str, fact: &str| on("now", words, fact);
+    let came = |page: &str, path: &str, words: &str, fact: &str| {
+        edit(page, path, fact, Value::Null, now(words, fact))
+    };
+    let of_ana = |words: &str, fact: &str| came("ana", ANA, words, fact);
+    let of_bea = |words: &str, fact: &str| came("bea", BEA, words, fact);
+    let said =
+        |fact: &str, said: &str, from: Value| json!({ "fact": fact, "said": said, "source": from });
+    let offer = || source("mail1", "The offer");
+    let changes = [
+        json!({ "id": "c1", "edits": [
+            of_ana(SIGNS, "twopages00"),
+            edit("acme", ACME, "twopages00", none.clone(), on("others", "[[Ana Ruiz]] signs the [[Acme]] offer", "twopages00")),
+            edit("away", "people/Away.md", "twopages00", none.clone(), on("others", "[[Ana Ruiz]] signs the [[Acme]] offer", "twopages00")),
+            of_bea("pays for it on Monday", "quotes0000"),
+        ], "details": [
+            said("twopages00", "Ana will sign it, and Bea pays", offer()),
+            said("quotes0000", "Ana will sign it, and Bea pays", offer()),
+        ]}),
+        json!({ "id": "c2", "new_pages": [{ "path": BEA, "text": page("bea", "Bea Lin", "They say that Ana signs the Acme offer.\n") }],
+        "edits": [
+            of_ana("likes long walks outside", "hidden0000"), of_ana("plays the old piano", "notes00000"),
+            of_ana("keeps bees at home", "inbroken00"), of_ana("is calm", "short00000"),
+            of_ana("was there at noon", "nofact0000"),
+        ],
+        "details": [
+            said("hidden0000", "she walks", source("mail2", "Ana Ruiz SIGNS the Ácme offer")),
+            said("notes00000", "Yes: Ana SIGNS the\nÁcme offer", source("mail3", "Piano")),
+            { "fact": "inbroken00", "said": "bees", "search": ["signs the Acme offer"],
+                "open": [{ "said": "signs the acme offer", "pages": ["acme"] }],
+                "links": [{ "said": "Acme", "page": "acme", "how": "plain", "why": "Ana signs the Acme offer" }],
+                "source": source("mail3", "Bees") },
+            said("short00000", "is calm", source("mail4", "Calm")),
+            said("nofact0000", "at noon", source("mail4", "Noon")),
+        ]}),
+        json!({ "id": "c3", "edits": [of_ana("wants the blue room", "again00001")],
+            "details": [said("again00001", "the blue one, please", source("mail5", "Rooms"))] }),
+        json!({ "id": "u3", "undoes": "c3", "edits": [edit("ana", ANA, "again00001", now("wants the blue room", "again00001"), none.clone())] }),
+        json!({ "id": "c4", "edits": [of_ana("wants the blue room", "again00002")],
+            "details": [said("again00002", "blue it is", source("mail6", "Rooms again"))] }),
+        json!({ "id": "c5", "edits": [
+            of_ana("reads about deep rivers", "again20001"),
+            edit("away", "people/Away.md", "again20001", none.clone(), on("others", "[[Ana Ruiz]] reads about deep rivers", "again20001")),
+        ], "details": [said("again20001", "rivers", source("mail7", "Rivers"))] }),
+        json!({ "id": "u5", "undoes": "c5", "edits": [edit("ana", ANA, "again20001", now("reads about deep rivers", "again20001"), none.clone())] }),
+        json!({ "id": "c6", "edits": [of_ana("reads about deep rivers", "again20002"), of_ana("grows tall green plants", "againlive1")],
+            "details": [said("again20002", "rivers again", source("mail8", "Rivers")), said("againlive1", "plants", source("mail8", "Plants"))] }),
+        json!({ "id": "c7", "edits": [
+            of_ana("grows tall green plants", "againlive2"), of_ana("knows the way home", "copyaway00"),
+            edit("away", "people/Away.md", "copyaway00", none.clone(), on("others", "[[Ana Ruiz]] knows the way home", "copyaway00")),
+            came("away", "people/Away.md", "lives by the sea", "away000000"),
+            of_bea("took the night train", "gone000000"),
+            edit("acme", ACME, "gone000000", none.clone(), on("others", "[[Bea Lin]] took the night train", "gone000000")),
+            came("old", "people/Old.md", "moved with the merge", "merged0000"),
+        ], "details": [
+            said("againlive2", "green plants", source("mail9", "Plants")), said("copyaway00", "the way", source("mail9", "Way")),
+            said("away000000", "by the sea, in the night train", source("mail9", "Sea")),
+            said("gone000000", "I took the night train to Porto", source("mail9", "Train")),
+            said("merged0000", "moved", source("mail9", "Moves")),
+        ]}),
+        json!({ "id": "c8", "edits": [of_ana("has a red bicycle", "told000000")],
+            "details": [{ "fact": "told000000", "said": "remember that Ana has a red bicycle" }] }),
+        json!({ "id": "c9", "edits": [of_bea("says it twice", "twiceinlog")], "details": [
+            said("twiceinlog", "Ana signs the Acme offer", source("mail10", "Twice")),
+            said("twiceinlog", "nothing at all", source("mail10", "signs the Acme offer")),
+            said("onlylog000", "she signs the Acme offer", source("mail10", "Only here")),
+            said("broken0000", "who signs the Acme offer?", source("mail11", "Who")),
+        ]}),
+        // The same two ids again.
+        json!({ "id": "c9", "details": [said("twiceinlog", "Ana signs the Acme offer again", source("mail12", "Thrice"))] }),
+        json!({ "id": "join", "edits": [
+            edit("old", "people/Old.md", "merged0000", now("moved with the merge", "merged0000"), none.clone()),
+            of_ana("moved with the merge", "merged0000"),
+        ], "parts": [{ "page": "ana", "path": ANA, "part": "lastline", "from": line(SIGNS, "twopages00"), "to": format!("{}\n", line(SIGNS, "twopages00")) }],
+            "gone_pages": [{ "path": "people/Old.md", "text": old }] }),
+    ];
+    let mut log = String::new();
+    for mut change in changes {
+        change["at"] = json!("2026-03-03T10:00:00Z");
+        let done = json!({ "done": change["id"], "left": [] });
+        writeln!(log, "{}\n{done}", json!({ "change": change })).unwrap();
+    }
+    home.write(LOG_FILE, log);
+    home.write(".hyperme/writer", "this-mac");
+
+    let lines = |all: &[(&str, &str)]| -> String {
+        all.iter()
+            .map(|(words, fact)| line(words, fact) + "\n")
+            .collect()
+    };
+    let ana = lines(&[
+        (SIGNS, "twopages00"),
+        ("likes long walks outside", "hidden0000"),
+        ("keeps bees at home", "inbroken00"),
+        ("is calm", "short00000"),
+        ("wants the blue room", "again00002"),
+        ("reads about deep rivers", "again20002"),
+        ("grows tall green plants", "againlive1"),
+        ("grows tall green plants", "againlive2"),
+        ("knows the way home", "copyaway00"),
+        ("moved with the merge", "merged0000"),
+        ("has a red bicycle", "told000000"),
+    ]);
+    let ana = format!(
+        "## Now\n\n{ana}- ^nofact0000\n{}\n  she said so at lunch\n",
+        line("plays the old piano", "notes00000")
+    );
+    home.write(ANA, page("ana", "Ana Ruiz", &ana));
+    let bea = lines(&[
+        ("pays for it on Monday", "quotes0000"),
+        ("says it twice", "twiceinlog"),
+    ]);
+    home.write(BEA, page("bea", "Bea Lin", &format!("## Now\n\n{bea}\n## Notes\nShe says that he signs\nthe ÁCME offer. He wants the blue room.\n")));
+    let acme = lines(&[
+        ("[[Ana Ruiz]] signs the [[Acme]] offer", "twopages00"),
+        ("[[Bea Lin]] took the night train", "gone000000"),
+    ]);
+    home.write(
+        ACME,
+        page(
+            "acme",
+            "Acme",
+            &format!(
+                "## Now\n\n### From other pages\n\n{acme}\n```\n{}\n```\n",
+                line("likes long walks outside", "hidden0000")
+            ),
+        ),
+    );
+    let broken = lines(&[
+        ("keeps bees at home", "inbroken00"),
+        ("asks who it is", "broken0000"),
+    ]);
+    home.write(
+        BROKEN,
+        format!("---\n[\nid: x\n---\n# Broken\n\nAna signs the Acme offer.\n\n## Now\n\n{broken}"),
+    );
+
+    let fact = |words: &str| Told {
+        about: None,
+        names: Vec::new(),
+        fact: Fact {
+            words: words.to_owned(),
+            ..Fact::default()
+        },
+        search: Vec::new(),
+    };
+    let waiting = |words: &str, home: &str, quote: &str, id: &str, title: &str| {
+        let waits = Checked {
+            told: fact(words),
+            quote: quote.to_owned(),
+            from: From {
+                read: format!("r-{id}"),
+                kind: SourceKind::Mail,
+                id: id.to_owned(),
+                piece: "1".to_owned(),
+                title: title.to_owned(),
+                day: "2026-03-03".to_owned(),
+            },
+            matters: 2,
+            home: Some(home.to_owned()),
+            ends: None,
+            against: None,
+            waits: vec![Waits::Private],
+        };
+        serde_json::to_string(&waits).unwrap()
+    };
+    drop(home.waits());
+    let db = rusqlite::Connection::open(home.0.join("knowledge.sqlite3")).unwrap();
+    for (n, body) in [
+        waiting(SIGNS, "ana", "once more", "mail20", "Again"),
+        waiting(SIGNS, "acme", "of another", "mail20", "Again"),
+        waiting(
+            "brings the pen",
+            "ana",
+            "Ana will sign it, and Bea pays",
+            "mail1",
+            "The offer",
+        ),
+        waiting(
+            "says it twice",
+            "bea",
+            "twice",
+            "mail21",
+            "Ana signs the Acme offer",
+        ),
+        waiting(
+            "takes trains",
+            "bea",
+            "I took the night train too",
+            "mail21",
+            "Trains",
+        ),
+        "{".to_owned(),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let row = "INSERT INTO fact (id, read, change, body) VALUES (?1, 'r', NULL, ?2)";
+        db.execute(row, rusqlite::params![format!("w{n}"), body])
+            .unwrap();
+    }
+    home
+}
+
+/// What may be otherwise in that folder.
+type Differs = fn(&Home);
+const FOLDERS: [(&str, Differs); 6] = [
+    ("as it is", |_| ()),
+    ("a page that cannot be read", |home| {
+        home.write("people/Lee.md", b"---\nid: lee\n---\n\xff\xfe");
+    }),
+    ("without the broken page", |home| {
+        std::fs::remove_file(home.0.join("kb").join(BROKEN)).unwrap();
+    }),
+    ("two pages with one id", |home| {
+        let text = std::fs::read(home.0.join("kb").join(ANA)).unwrap();
+        home.write("people/Ana copy.md", text);
+    }),
+    ("a log cut short", |home| {
+        home.change(LOG_FILE, |log| log + "{\"change\":{\"id\":\"half");
+    }),
+    ("another Mac's", |home| {
+        home.write(".hyperme/writer", "other-mac");
+    }),
+];
+
+/// Every field, the private ones too: they decide what is erased.
+fn whole(plan: &Plan) -> Value {
+    let Plan {
+        words,
+        page,
+        gone,
+        also_on,
+        before,
+        sources,
+        waiting,
+        stays,
+        missing,
+        short,
+        seek,
+        heard,
+        forgot,
+        struck,
+        refused,
+        cut,
+    } = plan;
+    let lines =
+        |all: &[Stay]| -> Vec<Value> { all.iter().map(|s| json!([s.place, s.words])).collect() };
+    json!({
+        "words": words, "page": page, "gone": gone, "also_on": lines(also_on), "before": before,
+        "sources": sources, "waiting": waiting, "stays": lines(stays), "missing": missing, "short": short,
+        "seek": format!("{seek:?}"), "heard": heard, "forgot": forgot, "struck": struck, "refused": refused, "cut": cut,
+    })
+}
+
+type Look = fn(&mut KnowledgeStore, &mut IntakeStore, &str, Moment<'_>) -> Result<Plan, Stop>;
+
+/// AC-8: for each fact of each folder, the same plan as with everything in memory, field by field, or the
+/// same reason to stop; and the same files after it, since a look finishes what a stop had left.
+#[test]
+fn the_same_plan() {
+    let (mut plans, mut stops) = (0, 0);
+    for (name, differs) in FOLDERS {
+        for fact in FACTS {
+            let run = |look: Look| {
+                let home = hard();
+                differs(&home);
+                let made = look(&mut home.folder(), &mut home.waits(), fact, NOW);
+                (made, home.all())
+            };
+            let (was, files_were) = run(before::look);
+            let (is, files_are) = run(look);
+            match (&was, &is) {
+                (Ok(was), Ok(is)) => {
+                    plans += 1;
+                    assert_eq!(whole(is), whole(was), "{name}, {fact}");
+                }
+                _ => stops += 1,
+            }
+            assert_eq!(is, was, "{name}, {fact}");
+            assert!(files_are == files_were, "{name}, {fact}: other files");
+        }
+    }
+    assert!(plans > 40 && stops > 20, "{plans} plans, {stops} stops");
+}
+
+/// The same, written down: it stays when the old way is gone. `HYPERME_UPDATE_PLANS=1` writes it anew.
+#[test]
+fn the_plans_as_written() {
+    let mut all = String::new();
+    for fact in FACTS {
+        let home = hard();
+        let plan = match look(&mut home.folder(), &mut home.waits(), fact, NOW) {
+            Ok(plan) => serde_json::to_string_pretty(&whole(&plan)).unwrap(),
+            Err(stop) => stop.to_string(),
+        };
+        writeln!(all, "# {fact}\n{plan}\n").unwrap();
+    }
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/forgetting/plans.txt");
+    if std::env::var_os("HYPERME_UPDATE_PLANS").is_some() {
+        std::fs::write(&file, &all).unwrap();
+    }
+    let written = std::fs::read_to_string(&file).unwrap_or_default();
+    assert!(
+        all == written.replace("\r\n", "\n"),
+        "not as in plans.txt:\n{all}"
+    );
+}
