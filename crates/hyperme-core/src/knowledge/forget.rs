@@ -212,3 +212,27 @@ pub fn same(one: &str, other: &str) -> bool {
 fn fold(text: &str) -> Vec<String> {
     words(&shown(text))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Spec 12, AC-8i: the words looked for are whole runs of three or more, and a shorter one is said. What is
+    /// kept word by word is known by any word of them, of a short one too, however it is written.
+    #[test]
+    fn a_word_to_forget_is_known_alone_and_another_is_not() {
+        let words = Words::of(["Ana keeps the Bicycle", "Calle Mayor"]);
+        assert!(words.short);
+        assert!(words.are_in("Yesterday ana keeps the bicycle again"));
+        for apart in ["Ana has the bicycle", "Calle Mayor", "umbrella"] {
+            assert!(!words.are_in(apart), "{apart}");
+        }
+        for word in ["bicycle", "BICYCLE", "mayor", "my bicycle"] {
+            assert!(words.share_one(word), "{word}");
+        }
+        for word in ["umbrella", "bicycles", "may", ""] {
+            assert!(!words.share_one(word), "{word}");
+        }
+        assert!(!Words::of([]).share_one("bicycle"));
+    }
+}
