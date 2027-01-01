@@ -1,12 +1,13 @@
-//! What the Knowledge page and a click on it need in memory at once, with 10,000 facts (#1689). The
+//! What the Knowledge page, a click on it and Forget need in memory at once, with 10,000 facts (#1689). The
 //! memory they free is not given back to macOS at once, so the most at once is what a person's Mac keeps
-//! counting for HyperMe. Alone in its file: every test of a file counts in the same process.
+//! counting for HyperMe. Alone in its file, and one test at a time: they all count in the same process.
 
 mod kb_home;
 mod kb_mac;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::fmt::Write as _;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use hyperme_core::knowledge::change::{From, SourceKind};
@@ -14,7 +15,12 @@ use hyperme_core::knowledge::fact::Fact;
 use hyperme_core::knowledge::intake::{Checked, Why as Waits};
 use hyperme_core::knowledge::link::Name;
 use hyperme_core::knowledge::remember::Told;
+use hyperme_platform::forgetting::card::{self, End};
+use hyperme_platform::forgetting::everywhere::{Open, Places};
+use hyperme_platform::history::SqliteHistory;
 use hyperme_platform::knowledge_page::{Did, Do, Held, Page, Seen, act, take_back, view};
+use hyperme_platform::sample_store::SampleStore;
+use hyperme_platform::task_store::SqliteTaskStore;
 use kb_mac::{MINUTE, Mac, mac};
 use serde_json::{Value, json};
 
@@ -51,6 +57,9 @@ unsafe impl GlobalAlloc for Counted {
 }
 #[global_allocator]
 static COUNTED: Counted = Counted;
+
+/// Held by the test that counts.
+static ONE: Mutex<()> = Mutex::new(());
 
 /// The most at once over what there was before, in KB.
 fn most<T>(what: &str, work: impl FnOnce() -> T) -> (usize, T) {
@@ -195,6 +204,7 @@ fn clicks(mac: &Mac, held: &mut Held, page: &Page, at: usize) -> Did {
 /// #1689, AC-2 (AC-32): 1 MB at most.
 #[test]
 fn a_small_reading() {
+    let _one = ONE.lock();
     let (mac, mut held) = (mac(), Held::default());
     world(&mac);
     let (_, page) = most("the first look", || view(&mac, "", 250, false).unwrap());
@@ -237,5 +247,96 @@ fn a_small_reading() {
     let (kb, page) = most("those alone", || view(&mac, "", 250, true).unwrap());
     all.push(kb);
     assert_eq!(page.learned.len(), EACH);
+    assert!(all.iter().all(|kb| *kb < 1024), "{all:?} KB");
+}
+
+/// Forget's other places, with nothing in them.
+impl Open for Mac {
+    fn places<T>(&self, work: impl FnOnce(&mut Places<'_>) -> T) -> Result<T, String> {
+        let root = &self.0.home.0;
+        let mut samples = SampleStore::open(&root.join("samples")).unwrap();
+        let tasks = SqliteTaskStore::open(&root.join("hyperme.sqlite3")).unwrap();
+        Ok(work(&mut Places {
+            samples: &mut samples,
+            tasks: &tasks,
+        }))
+    }
+    fn history_and_last<T>(
+        &self,
+        work: impl FnOnce(&mut SqliteHistory, &mut Option<String>) -> T,
+    ) -> Result<T, String> {
+        Ok(work(&mut self.0.history.lock().unwrap(), &mut None))
+    }
+}
+
+impl card::App for Mac {
+    fn in_the_way(&self) -> Option<&'static str> {
+        None
+    }
+    fn deep_projects(&self) -> bool {
+        false
+    }
+}
+
+/// The same words of the same one, saved before under another id and taken back.
+fn taken_back(mac: &Mac, page: usize, n: usize) {
+    let words = format!(
+        "told [[Person {}]] about thing {n} of the work they do",
+        page + n
+    );
+    let line = json!({ "section": "now", "line": format!("- {words} ^f99990000{n}") });
+    let log = mac.0.home.0.join("kb/.hyperme/log.jsonl");
+    let mut text = std::fs::read_to_string(&log).unwrap();
+    for (change, from, to) in [
+        ("before", Value::Null, line.clone()),
+        ("undone", line, Value::Null),
+    ] {
+        let edit = json!({ "page": format!("p{page}"), "path": format!("people/Person {page}.md"),
+            "fact": format!("f99990000{n}"), "from": from, "to": to });
+        let made = json!({ "id": change, "at": "2026-03-01T11:00:00Z", "edits": [edit] });
+        let done = json!({ "done": change, "left": [] });
+        writeln!(text, "{}\n{done}", json!({ "change": made })).unwrap();
+    }
+    std::fs::write(log, text).unwrap();
+}
+
+/// #1689 (AC-32): Forget's card, its yes and the page after it, 1 MB at most each. Of a fact at home on its
+/// page, of one whose line the user deleted, and of one that was saved before and taken back.
+#[test]
+fn a_small_forget() {
+    let _one = ONE.lock();
+    let (mac, mut held) = (mac(), Held::default());
+    world(&mac);
+    taken_back(&mac, 6, 7);
+    let page = mac.0.home.0.join("kb/people/Person 5.md");
+    let text = std::fs::read_to_string(&page).unwrap();
+    let gone = format!("^{}", id(5, 7));
+    let kept = text.lines().filter(|line| !line.ends_with(&gone));
+    std::fs::write(&page, kept.collect::<Vec<_>>().join("\n") + "\n").unwrap();
+    assert_eq!(view(&mac, "", 50, false).unwrap().gone, 1);
+
+    let mut all = Vec::new();
+    for (what, at) in [("at home", 4), ("gone", 5), ("saved before", 6)] {
+        mac.later(MINUTE);
+        let fact = id(at, 7);
+        let (kb, card) = most(&format!("{what}: the card"), || {
+            card::open(&mac, &mut held, &fact).unwrap()
+        });
+        all.push(kb);
+        assert!(card.words.contains("about thing 7"));
+        mac.later(MINUTE);
+        let (kb, end) = most(&format!("{what}: its yes"), || {
+            card::yes(&mac, &mut held, card.number, &[]).unwrap()
+        });
+        all.push(kb);
+        assert!(matches!(end, End::Forgotten), "{what}");
+        mac.later(MINUTE);
+        let (kb, _) = most(&format!("{what}: the page after it"), || {
+            view(&mac, "", 50, false).unwrap()
+        });
+        all.push(kb);
+        let log = std::fs::read_to_string(mac.0.home.0.join("kb/.hyperme/log.jsonl")).unwrap();
+        assert!(!log.contains(&format!("about thing 7 of the work they do ^{fact}")));
+    }
     assert!(all.iter().all(|kb| *kb < 1024), "{all:?} KB");
 }
