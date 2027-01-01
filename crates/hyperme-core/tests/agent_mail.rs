@@ -24,7 +24,7 @@ use hyperme_core::config::ModelEntry;
 use hyperme_core::connector_settings as cs;
 use hyperme_core::cost::TokenPrices;
 use hyperme_core::health::ServerState;
-use hyperme_core::registry::Connector;
+use hyperme_core::registry::{Connector, Pull};
 use hyperme_core::schedule::Zone;
 use hyperme_core::sync::{SyncError, ToolCaller};
 use hyperme_core::tasks::{DayRules, Task};
@@ -212,6 +212,41 @@ async fn opened(messages: Vec<Value>, seen: &Seen) -> String {
     let access = access_over(&google, &sources, &chat, "", Vec::new());
     search(&access, "delivery").await.unwrap();
     open(&access, "m1").await.unwrap()
+}
+
+/// R-16: mail is offered only over a pull that can both search and open it. One that can do half of that is
+/// passed over, and alone offers nothing.
+#[test]
+fn half_a_mail_service_offers_no_read() {
+    let mut connector = google();
+    let whole = reads_of(&connector).unwrap().0.clone();
+    for half in [
+        Pull {
+            thread: None,
+            ..whole.clone()
+        },
+        Pull {
+            look: None,
+            ..whole.clone()
+        },
+    ] {
+        connector.pulls = vec![half.clone()];
+        assert!(reads_of(&connector).is_none());
+        connector.pulls = vec![half, whole.clone()];
+        assert_eq!(reads_of(&connector).unwrap().0, &whole);
+    }
+}
+
+/// R-16: what a log holds of the mail of a request is how many accounts it has, and never which.
+#[test]
+fn a_log_holds_no_account() {
+    let (connector, seen) = (google(), Seen::default());
+    for labels in [&["harbour"][..], &["harbour", "pier"]] {
+        let accounts = labels.iter().map(|l| account(l, Gmail::default()));
+        let mail = mail(&connector, accounts.collect(), &quiet, &seen);
+        let logged = format!("Mail {{ accounts: {}, .. }}", labels.len());
+        assert_eq!(format!("{mail:?}"), logged);
+    }
 }
 
 /// AC-14a, AC-21 (R-16): what the model writes is words to look for, whatever it writes: nothing of
