@@ -135,7 +135,7 @@ jobs:
           # The job runs downloaded release binaries in this folder: no token left in .git.
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
         with:
           components: llvm-tools
 
