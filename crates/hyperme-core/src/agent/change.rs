@@ -829,6 +829,30 @@ mod tests {
         }
     }
 
+    /// AC-24a (R-32a): one of its two times that cannot be read is enough to tell the model so, before any card.
+    #[test]
+    fn a_todo_with_one_time_that_cannot_be_read_does_not_fit() {
+        let his = His::new("Lunch", Vec::new());
+        let (good, bad) = ("2027-01-07", "2027-02-30");
+        for (day, remind, fits) in [
+            (good, good, Fit::Fits),
+            (bad, good, Fit::Unreadable),
+            (good, bad, Fit::Unreadable),
+        ] {
+            let asked = json!({"title": "Lunch", "day": day, "remind": remind});
+            assert_eq!(fit(ADD_TODO, &asked, &his), fits, "{asked}");
+        }
+    }
+
+    /// AC-26 (R-33): a word of three letters tells who somebody is, and one of two does not.
+    #[test]
+    fn a_short_name_is_a_name() {
+        for (name, named) in [("Ana Gil", true), ("Li Wu", false)] {
+            let his = [format!("Answer {name}")];
+            assert_eq!(is_named(&his, name, "someone@example.com"), named, "{name}");
+        }
+    }
+
     /// The mail of these senders, each in a thread of its own, `m1` first.
     fn mails(senders: &[(&str, &str)]) -> Seen {
         let seen = Seen::default();

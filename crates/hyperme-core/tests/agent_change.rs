@@ -17,7 +17,7 @@ use calendars::{Madrid, allowed, two};
 use hyperme_core::agent::access::{Access, Source};
 use hyperme_core::agent::calendar::{Account, Calendar, read_of};
 use hyperme_core::agent::change::{
-    self, ADD_EVENT, ADD_TODO, Around, Events, Fit, His, NoCard, Todo,
+    self, ADD_EVENT, ADD_TODO, Around, Events, Fit, His, NoCard, Reply, Todo,
 };
 use hyperme_core::agent::seen::Seen;
 use hyperme_core::agent::{self, Outcome, Params, run};
@@ -27,6 +27,7 @@ use hyperme_core::commands::task_actions::{self, Change};
 use hyperme_core::config::{Connectors, ModelEntry};
 use hyperme_core::connector_settings as cs;
 use hyperme_core::cost::TokenPrices;
+use hyperme_core::people::Mailbox;
 use hyperme_core::sync::MemoryEvents;
 use hyperme_core::tasks::{DayRules, TaskStore};
 use pages::PagedCalendar;
@@ -701,13 +702,14 @@ fn a_title_holds_only_his_words() {
     assert_eq!(plan.preview.lines[0], line("What", &title));
 }
 
-/// AC-24a (R-32a): a day or a time that cannot be read, or an end before its start, is no change the
-/// user could confirm.
+/// AC-24a (R-32a): a day or a time that cannot be read, or an end that is not after its start, is no change
+/// the user could confirm.
 #[test]
 fn a_time_that_makes_no_sense_is_no_change() {
     let his = wrote(&["Lunch"]);
     for arguments in [
         json!({"title": "Lunch", "start": "2027-01-07T13:00", "end": "2027-01-07T12:00"}),
+        json!({"title": "Lunch", "start": "2027-01-07T13:00", "end": "2027-01-07T13:00"}),
         json!({"title": "Lunch", "start": "2027-01-07"}),
         json!({"title": "Lunch", "start": "2027-02-30T13:00"}),
         json!({"title": "Lunch", "start": "2027-01-07", "end": "2027-01-09", "all_day": true}),
@@ -725,6 +727,60 @@ fn a_time_that_makes_no_sense_is_no_change() {
         let todo = todo_at(now(), &his, &Seen::default(), &asked);
         assert_eq!(todo, Err(NoCard::Unreadable), "{asked}");
     }
+}
+
+/// AC-24a (R-32a): the day of a to-do with no reminder is when to do it, and not a date it is due.
+#[test]
+fn a_day_with_no_reminder_is_no_due_date() {
+    let asked = json!({"title": "Lunch", "day": "2027-01-07"});
+    let todo = todo_at(now(), &wrote(&["Lunch"]), &Seen::default(), &asked).unwrap();
+    let Change::Add(tasks) = &todo.plan.change else {
+        panic!("{todo:?}");
+    };
+    assert_eq!(
+        (tasks[0].day, tasks[0].due),
+        (Some(date!(2027 - 01 - 07)), None)
+    );
+}
+
+/// AC-29: what a change is made from may reach a log, and then it holds nothing that the user wrote, nor who
+/// they answer.
+#[test]
+fn a_log_holds_no_word_of_the_user() {
+    let his = wrote(&["Tell Nora the harbour plan"]);
+    let connectors = Connectors::default();
+    let around = Around {
+        his: &his,
+        seen: &Seen::default(),
+        now: now(),
+        zone: &Madrid,
+        rules: &DayRules::default(),
+    };
+    let events = Events {
+        registry: &cs::registry(None, &connectors).unwrap(),
+        connectors: &connectors,
+        time_zone: "Europe/Madrid",
+        cache: &MemoryEvents::default(),
+    };
+    let reply = Reply {
+        account: "google:work".to_owned(),
+        thread: "thread-1".to_owned(),
+        messages: vec!["Tell Nora the harbour plan".to_owned()],
+        sender: Mailbox {
+            address: Some("nora@example.com".to_owned()),
+            name: Some("Nora Vidal".to_owned()),
+        },
+    };
+    assert_eq!(format!("{his:?}"), "His { messages: 1, .. }");
+    assert_eq!(
+        format!("{around:?}"),
+        "Around { his: His { messages: 1, .. }, .. }"
+    );
+    assert_eq!(format!("{events:?}"), "Events { .. }");
+    assert_eq!(
+        format!("{reply:?}"),
+        "Reply { account: \"google:work\", .. }"
+    );
 }
 
 /// The agent's limits, for a model that costs 1 USD a million tokens in and 5 out.
