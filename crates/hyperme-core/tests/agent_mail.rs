@@ -10,7 +10,8 @@ mod sources;
 
 use std::sync::Mutex;
 
-use hyperme_core::agent::access::{Access, READ_LIMIT, Source};
+use futures_util::future::BoxFuture;
+use hyperme_core::agent::access::{Access, Cleared, Piece, READ_LIMIT, Source};
 use hyperme_core::agent::calendar::{Account, Calendar, read_of};
 use hyperme_core::agent::change::{DRAFT_MAIL, Made};
 use hyperme_core::agent::label::Used;
@@ -20,6 +21,7 @@ use hyperme_core::agent::seen::Seen;
 use hyperme_core::agent::todos::{Todos, read_todos};
 use hyperme_core::chat::{AnswerEvent, ToolRunner};
 use hyperme_core::commands::stages::Context;
+use hyperme_core::commands::tools::Tool;
 use hyperme_core::config::ModelEntry;
 use hyperme_core::connector_settings as cs;
 use hyperme_core::cost::TokenPrices;
@@ -587,6 +589,60 @@ async fn a_mark_opens_only_in_its_account() {
         assert!(open(&access, no_mail).await.is_err(), "{no_mail}");
     }
     assert_eq!(calls(&mail, 0).len() + calls(&mail, 1).len(), 3);
+}
+
+/// The opening of a mail, cleared for the account `goes` whoever listed the mark; `cleared` keeps
+/// what reached it.
+struct ClearedFor<'a> {
+    reading: ReadMail<'a, Gmail>,
+    goes: &'static str,
+    cleared: Mutex<Vec<String>>,
+}
+
+impl Source for ClearedFor<'_> {
+    fn tool(&self) -> &Tool {
+        self.reading.tool()
+    }
+
+    fn goes_to(&self, _: &Value) -> Result<Vec<String>, &'static str> {
+        Ok(vec![self.goes.to_owned()])
+    }
+
+    fn read(&self, places: Vec<Cleared>) -> BoxFuture<'_, Result<Vec<Piece>, &'static str>> {
+        let places_of = places.iter().map(|place| place.source().to_owned());
+        self.cleared.lock().unwrap().extend(places_of);
+        self.reading.read(places)
+    }
+}
+
+/// AC-17a, AC-21 (R-19): a mail opens in an account only when that one listed it and is the one that
+/// was cleared. Either alone is refused, and no account is asked.
+#[tokio::test]
+async fn a_mail_opens_only_where_it_was_listed_and_cleared() {
+    for (mark, goes) in [("m1", "google:home"), ("m2", "google:work")] {
+        let google = google();
+        let seen = Seen::default();
+        let accounts = vec![
+            account("work", with_mails(&["t-w"], "at work")),
+            account("home", with_mails(&["t-h"], "at home")),
+        ];
+        let mail = mail(&google, accounts, &quiet, &seen);
+        let (searching, reading) = reads(&google, &mail);
+        let reading = ClearedFor {
+            reading,
+            goes,
+            cleared: Mutex::default(),
+        };
+        let sources: [&dyn Source; 2] = [&searching, &reading];
+        let chat = Chat::default();
+        let access = access_over(&google, &sources, &chat, "delivery", Vec::new());
+        search(&access, "delivery").await.unwrap();
+        access.together(&[READ_MAIL]);
+        assert!(open(&access, mark).await.is_err(), "{mark}");
+        assert_eq!(*reading.cleared.lock().unwrap(), [goes], "{mark}");
+        // The search alone.
+        assert_eq!((calls(&mail, 0).len(), calls(&mail, 1).len()), (1, 1));
+    }
 }
 
 /// AC-17a (R-19, decision 10): with two accounts read and the three words of the chat spent, the

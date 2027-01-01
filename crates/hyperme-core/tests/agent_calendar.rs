@@ -1565,6 +1565,27 @@ async fn with_two_accounts_his_yes_holds_for_the_one_that_answered() {
     }
 }
 
+/// AC-17a (R-19): an earlier answer for which nothing was read holds no account's text, so what it
+/// says is searched for in every account, as in a first request.
+#[tokio::test]
+async fn an_answer_that_read_nothing_keeps_no_search_back() {
+    let connector = google(&Connectors::default());
+    let earlier = [Earlier {
+        question: "Who did I have lunch with?".to_owned(),
+        answer: "Do you mean María Fernández García?".to_owned(),
+    }];
+    let search = json!({"words": "María Fernández García", "period": "past_2_years"});
+    let model = Scripted::new(vec![call("read_calendar", search), say("In March.")]);
+    let accounts = two_accounts(vec![]);
+    let chat = Chat::default();
+    let went = go_in(chat, &connector, &model, accounts, "And when?", &earlier).await;
+    let asked = vec!["María Fernández García".to_owned()];
+    assert_eq!(
+        searched(&went),
+        [("personal", asked.clone()), ("studio", asked)]
+    );
+}
+
 /// AC-17a (R-19): an answer held text of an account nobody knows, and the next one repeats it after
 /// reading a known one. The model gets only the second, and still no account is searched for it free.
 #[tokio::test]
