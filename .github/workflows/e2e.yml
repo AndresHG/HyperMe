@@ -10,11 +10,11 @@ name: End to end
 #     without it; a scripted dictation reaches History. Speech and cleanup are loopback stand-ins,
 #     the Keychain is in memory, and the folders are the scenario's own (spec 671, R-27).
 #
-# Four jobs, each with a Mac of its own, build the same and run one part of the tests each (issue
+# Five jobs, each with a Mac of its own, build the same and run one part of the tests each (issue
 # 1496); scripts/rig-e2e-lib.sh says which part ("half") a test is in (tests_of).
 #
 # A workflow of its own: ci.yml has one writer in this version (T-2). Its reports go to the
-# artifacts `rig-reports-e2e-1of4` to `rig-reports-e2e-4of4` in the ledger's format (tests named
+# artifacts `rig-reports-e2e-1of5` to `rig-reports-e2e-5of5` in the ledger's format (tests named
 # `e2e::<test>`), which reads a run with one missing as failed;
 # `scripts/rig-ledger.sh --from-ci` reads ci.yml's runs only, so until ci.yml calls this file
 # (`workflow_call`) the ledger reads it by hand.
@@ -78,7 +78,7 @@ env:
 
 jobs:
   e2e:
-    name: End to end, part ${{ matrix.half }} of 4 (macos-26)
+    name: End to end, part ${{ matrix.half }} of 5 (macos-26)
     if: github.event.pull_request.draft != true
     # The image the probe read (docs/results/2026-12-09-rig-probe.md): the embedded driver
     # answers, and a binary started from the job's shell has the runner's grants.
@@ -89,10 +89,10 @@ jobs:
       fail-fast: false
       matrix:
         # The halves of scripts/rig-e2e-lib.sh, held to it by scripts/ci-wiring.sh.
-        half: [1, 2, 3, 4]
+        half: [1, 2, 3, 4, 5]
     env:
       HALF: ${{ matrix.half }}
-      REPORTS: e2e-${{ matrix.half }}of4
+      REPORTS: e2e-${{ matrix.half }}of5
     defaults:
       run:
         shell: bash
@@ -193,7 +193,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-evidence-${{ matrix.half }}of4
+          name: e2e-evidence-${{ matrix.half }}of5
           path: |
             ${{ runner.temp }}/e2e/*.tap
             ${{ runner.temp }}/e2e/*.json
@@ -220,8 +220,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: rig-reports-e2e-${{ matrix.half }}of4
-          path: target/rig-reports/e2e-${{ matrix.half }}of4
+          name: rig-reports-e2e-${{ matrix.half }}of5
+          path: target/rig-reports/e2e-${{ matrix.half }}of5
           retention-days: 14
           if-no-files-found: error
           overwrite: true

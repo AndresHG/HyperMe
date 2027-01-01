@@ -29,6 +29,9 @@
 #   2j. alerts, with the fixture in front: whose key ↵, Esc and the digits are, and a click on a
 #      choice of Later or elsewhere (spec 1291); a real pointer on the Done card (#1361);
 #   2k. a deep draft's question card: no key is its own until it is clicked (spec 507);
+#   2l. Hyper as an agent (spec 922, AC-22): its card rises with the step it is on, grows with the
+#      answer and goes with a real Escape, over the fixture; a real Escape while it reads the
+#      calendar stops it (AC-18);
 #   3. the soak (AC-8b-1): 30 scripted dictations a minute apart, the app's memory after the 5th
 #      and the 30th, the crash files of the whole job; then idle (design 9) and the budget report
 #      on the soak's own traces with --require key_down (design 4.1). Left out with --no-soak, the
@@ -3849,6 +3852,240 @@ fi
 report_check command_key_warms_the_commands_host warm_verdict "${warm_port:-0}" "$scored_model" "$after_fn" "$after_command"
 report_check a_real_key_press_is_timed press_wait_verdict "$press_waits"
 data_dir=""
+
+# --- Run 2l: the agent's card (spec 922, AC-22) -------------------------------------------------
+
+# The end-to-end run's calendar, words and model (agent_script, agent_config), "Let Hyper work
+# things out" on in the config. The calendar is held while the step is looked at (hold_back,
+# let_go). Then the same question again, and a real Escape while the calendar is held (AC-18). The
+# fixture's log is judged from this run's start on: an earlier run's fault is not this one's.
+agent_live="$work/run2l"
+data_dir="$agent_live/data"
+mkdir -p "$agent_live"
+agent_scenario="data_dir = \"$data_dir\"
+logs_dir = \"$agent_live/logs\"
+selection = \"\"
+[speech]
+transcript = \"$AGENT_ASK\"
+delay_ms = 120
+[cleanup]
+text = \"$answer\"
+$(agent_script)
+[google]
+seed = \"$root/rig/google/agent.toml\"
+[[google.accounts]]
+label = \"$AGENT_LABEL\"
+features = [\"calendar\"]"
+agent_typed=""
+agent_quiet=""
+# A real click on the agent's card's "Paste as text".
+click_words() {
+  local point
+  if point=$(page_point "[...document.querySelectorAll('#card .more-row button')].find((b) => b.innerText === 'Paste as text')"); then
+    # shellcheck disable=SC2086 # the point's "x y"
+    "$gesture" click $point
+  else
+    missed_click "run 2l: no point for Paste as text"
+  fi
+}
+card_title() { js pill "return document.querySelector('#card h1').textContent" | jq -r '. // empty'; }
+# car_return <key|none>: the to-do asked for by its words, with a real Left pressed while the agent works,
+# or no key. Its card up for longer than its first half second, a real Return: what the card said of its
+# keys, the Returns the fixture got and the to-dos that came.
+car_return() {
+  local agent before from keys=none
+  clear_pill
+  before=$(car_todos)
+  agent=$(asked_of rig-agent)
+  hold_back answers || say "#   run 2l: the model could not be held" >&2
+  ask_car "car_$1"
+  until_n 20 car_held "$agent" || say "#   run 2l: the agent did not look for the event" >&2
+  # Longer than a card's own wait after a key (card_keys::TYPING_GRACE), so only the count can tell.
+  if [ "$1" = key ]; then "$gesture" key left hid; sleep 2; fi
+  let_go
+  if until_n 20 car_card; then
+    sleep 2
+    if page_has pill "Click to confirm"; then
+      keys=click
+    elif [ "$(js pill "return !!document.querySelector('#card kbd')")" = true ]; then
+      keys=held
+    fi
+    from=$(wc -l < "$flog")
+    "$gesture" key return hid
+    sleep 2
+    echo "$keys $(tail -n +$((from + 1)) "$flog" | grep -c '^keydown code=36$') $(($(car_todos) - before))"
+  else
+    say "#   run 2l: no card for the to-do: $(pill_text)" >&2
+  fi
+  clear_pill
+}
+card_height() { js pill "const c = document.getElementById('card'); return c && !c.hidden ? Math.round(c.getBoundingClientRect().height) : 0"; }
+agent_up=0
+esc_turn=""
+esc_before=""
+esc_after=""
+words_said=""
+words_turn=""
+words_before=""
+words_after=""
+words_clip=""
+placed_words=""
+placed_card=""
+placed_clip=""
+if HYPERME_NO_WALKTHROUGH=1 start_app run2l "$agent_scenario"; then
+  stop
+  if agent_config "$data_dir/config.toml" \
+    && awk '{ print } $0 == "[commands]" { print "work_it_out = true" }' "$data_dir/config.toml" > "$data_dir/config.toml.new" \
+    && mv "$data_dir/config.toml.new" "$data_dir/config.toml"; then
+    agent_up=1
+  else
+    say "#   run 2l: its config could not be given a model for the agent"
+  fi
+else
+  stop
+  say "#   run 2l: the rig build's driver did not answer in 60 s"
+fi
+front
+held=$(sel_of "$last_front")
+expect_before=$expect
+expect="$agent_live/expect.txt"
+: > "$expect"
+agent_from=$(wc -l < "$flog")
+fx "mark watch"
+if [ "$agent_up" = 1 ] && HYPERME_NO_WALKTHROUGH=1 start_app run2l-agent "$agent_scenario"; then
+  # The morning card first, so the agent's rises by itself.
+  if until_n 10 page_has pill "Good morning"; then clear_pill; fi
+  hold_back searches || say "#   run 2l: the calendar could not be held"
+  rig_post /rig/press > "$agent_live/press.json"
+  step_height=0
+  if until_n 40 page_has pill "$AGENT_STEP"; then
+    moment agent_card_rose "$held"
+    step_height=$(card_height)
+  else
+    echo "agent_card_rose $held" >> "$expect"
+    say "#   run 2l: no step on the card in 40 s: $(pill_text)"
+  fi
+  let_go
+  if until_n 30 page_has pill "What Hyper used"; then
+    sleep 1
+    moment agent_card_grew "$held"
+    answer_height=$(card_height)
+    if ! is_count "$step_height" || ! is_count "$answer_height" || [ "$answer_height" -le "$step_height" ]; then
+      echo "agent_card_taller $held" >> "$expect"
+      say "#   run 2l: the card did not grow: $step_height points at the step, $answer_height at the answer"
+    fi
+    "$gesture" key escape hid
+    if until_n 10 card_gone; then
+      moment agent_card_left "$held"
+    else
+      echo "agent_card_left $held" >> "$expect"
+      say "#   run 2l: the card still shown 10 s after Escape"
+    fi
+  else
+    printf 'agent_card_grew %s\nagent_card_left %s\n' "$held" "$held" >> "$expect"
+    say "#   run 2l: no answer on the card in 30 s: $(pill_text)"
+  fi
+  # AC-18: the real Escape while the calendar is read, then what a request still going would do.
+  clear_pill
+  hold_back searches || say "#   run 2l: the calendar could not be held again"
+  rig_post /rig/press > "$agent_live/press2.json"
+  if until_n 40 page_has pill "$AGENT_STEP"; then
+    # The card says its keys once it holds them.
+    # shellcheck disable=SC2329 # called through until_n
+    keys_shown() { [ "$(js pill "return !!document.querySelector('#card kbd')")" = true ]; }
+    until_n 3 keys_shown || say "#   run 2l: the step's card does not say its keys"
+    esc_before=$(asked_of rig-agent)
+    "$gesture" key escape hid
+    until_n 5 turn_is "Lucía Prado" 1 "failed:Cancelled" || say "#   run 2l: the turn 5 s after Escape: $(turn_of "Lucía Prado")"
+    let_go
+    # shellcheck disable=SC2329 # called through until_n
+    asked_more() { [ "$(asked_of rig-agent)" != "$esc_before" ]; }
+    until_n 3 asked_more || true
+    esc_after=$(asked_of rig-agent)
+    esc_turn=$(turn_of "Lucía Prado")
+  else
+    let_go
+    say "#   run 2l: no step on the card the second time in 40 s: $(pill_text)"
+  fi
+  # AC-18a: a real click on "Paste as text" while the calendar is read: the words go into the fixture's
+  # empty field, and nothing more is asked.
+  clear_pill
+  sleep "$SETTLED_S" # #1221
+  front
+  fx "clear"
+  sleep 0.5
+  printf 'rig-live words' | pbcopy
+  hold_back searches || say "#   run 2l: the calendar could not be held for Paste as text"
+  rig_post /rig/press > "$agent_live/press3.json"
+  if until_n 40 page_has pill "$AGENT_STEP"; then
+    words_said=$(card_title)
+    words_before=$(asked_of rig-agent)
+    click_words
+    until_n 5 turn_is "Lucía Prado" 1 "failed:Cancelled" || say "#   run 2l: the turn 5 s after Paste as text: $(turn_of "Lucía Prado")"
+    let_go
+    # shellcheck disable=SC2329 # called through until_n
+    words_asked_more() { [ "$(asked_of rig-agent)" != "$words_before" ]; }
+    until_n 3 words_asked_more || true
+    words_after=$(asked_of rig-agent)
+    words_turn=$(turn_of "Lucía Prado")
+    fx "value $agent_live/words.txt"
+    sleep 1
+    words_clip=$(pbpaste 2> /dev/null)
+  else
+    let_go
+    say "#   run 2l: no step on the card for Paste as text in 40 s: $(pill_text)"
+  fi
+  # AC-18a: on a whole answer the words are pasted, not the answer.
+  clear_pill
+  front
+  fx "clear"
+  rig_post /rig/press > "$agent_live/press4.json"
+  if until_n 40 page_has pill "What Hyper used"; then
+    sleep 1
+    placed_words=$(card_title)
+    click_words
+    sleep 3
+    fx "value $agent_live/placed.txt"
+    sleep 1
+  else
+    say "#   run 2l: no whole answer for Paste as text in 40 s: $(pill_text)"
+  fi
+  # And with the password field focused by then they are only copied, and the card says so.
+  clear_pill
+  hold_back searches || say "#   run 2l: the calendar could not be held for the password field"
+  rig_post /rig/press > "$agent_live/press5.json"
+  if until_n 40 page_has pill "$AGENT_STEP"; then
+    fx "focus secure"
+    sleep 0.5
+    click_words
+    until_n 5 page_has pill "Copied, not pasted" || true
+    placed_card=$(pill_text)
+    placed_clip=$(pbpaste 2> /dev/null)
+    fx "state placed"
+    sleep 0.5
+  else
+    say "#   run 2l: no step on the card for the password field in 40 s: $(pill_text)"
+  fi
+  let_go
+  fx "focus text"
+  # AC-24: a Return meant for the app in front, and one for the card.
+  agent_typed=$(car_return key)
+  agent_quiet=$(car_return none)
+else
+  printf 'agent_card_rose -\nagent_card_grew -\nagent_card_left -\n' >> "$expect"
+  if [ "$agent_up" = 1 ]; then say "#   run 2l: the rig build's driver did not answer in 60 s after the restart"; fi
+fi
+fx "mark unwatch"
+stop
+sleep 0.5
+tail -n +$((agent_from + 1)) "$flog" > "$agent_live/fixture.log"
+report_check agent_card_keeps_focus focus_verdict "$agent_live/fixture.log" "$agent_live/expect.txt" "$fixture_pid_logged"
+report_check agent_esc_cancels agent_esc_verdict "$esc_turn" "$esc_before" "$esc_after"
+report_check agent_words_pasted agent_words_verdict "$agent_live/words.txt" "$words_said" "$words_turn" "$words_before" "$words_after" "rig-live words" "$words_clip"
+report_check agent_words_placed agent_words_placed_verdict "$agent_live/placed.txt" "$placed_words" "$placed_card" "$(secure_of placed)" "$placed_clip"
+report_check agent_card_after_typing agent_typing_verdict "$agent_typed" "$agent_quiet"
+fx "clear"
+expect=$expect_before
 
 # --- Run 2i: a real ⇧↵ includes the selected text (#1567) ---------------------------------------
 

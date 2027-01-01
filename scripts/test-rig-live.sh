@@ -3565,6 +3565,33 @@ expect 0 "#1191: both flick checks ok is green" flick_skips "ok history_flick_ke
 expect 1 "#1191: History's flick not measured is red" flick_skips "ok history_flick_keeps_place # SKIP not measured: no recording" "ok calendar_flick_settles"
 expect 1 "#1191: the calendar's flick not measured is red" flick_skips "ok history_flick_keeps_place" "ok calendar_flick_settles # SKIP not measured: no recording"
 
+expect 0 "922 AC-18: the turn cancelled and no request after the Escape is green" agent_esc_verdict "4 1 failed:Cancelled" 3 3
+expect 1 "922 AC-18: a request after the Escape is red" agent_esc_verdict "4 1 failed:Cancelled" 3 4
+expect 1 "922 AC-18: an answer after the Escape is red" agent_esc_verdict "4 1 answered:" 3 3
+expect 1 "922 AC-18: a count not read is red" agent_esc_verdict "4 1 failed:Cancelled" "" ""
+printf 'see the dentist' > "$scratch/words.txt"
+printf 'You saw the dentist in September.' > "$scratch/words-answer.txt"
+words_are() { agent_words_verdict "$scratch/$1" "see the dentist" "$2" 3 "$3" mine "$4"; }
+expect 0 "922 AC-18a: the words in the field, the turn cancelled and the clipboard back is green" words_are words.txt "4 1 failed:Cancelled" 3 mine
+expect 1 "922 AC-18a: the answer in the field is red" words_are words-answer.txt "4 1 failed:Cancelled" 3 mine
+expect 1 "922 AC-18a: a field not read is red" words_are none.txt "4 1 failed:Cancelled" 3 mine
+expect 1 "922 AC-18a: a request after the click is red" words_are words.txt "4 1 failed:Cancelled" 4 mine
+expect 1 "922 AC-18a: an answer after the click is red" words_are words.txt "4 1 answered:" 3 mine
+expect 1 "922 AC-18a: a clipboard not put back is red" words_are words.txt "4 1 failed:Cancelled" 3 "see the dentist"
+expect 1 "922 AC-18a: no words read from the card is red" agent_words_verdict "$scratch/none.txt" "" "4 1 failed:Cancelled" 3 3 mine mine
+placed_are() { agent_words_placed_verdict "$scratch/$1" "see the dentist" "$2" "$3" "$4"; }
+copied_card="see the dentist Stopped Open in Chat Copied, not pasted: password field"
+expect 0 "922 AC-18a: the words from a whole answer, and copied for a password field, is green" placed_are words.txt "$copied_card" 0 "see the dentist"
+expect 1 "922 AC-18a: the answer pasted from a whole answer is red" placed_are words-answer.txt "$copied_card" 0 "see the dentist"
+expect 1 "922 AC-18a: a card that does not say they were copied is red" placed_are words.txt "" 0 "see the dentist"
+expect 1 "922 AC-18a: words in a password field are red" placed_are words.txt "$copied_card" 15 "see the dentist"
+expect 1 "922 AC-18a: a password field not read is red" placed_are words.txt "$copied_card" "" "see the dentist"
+expect 1 "922 AC-18a: words not copied are red" placed_are words.txt "$copied_card" 0 mine
+expect 0 "922 AC-24: a Return for the app after a key, and for the card after none, is green" agent_typing_verdict "click 1 0" "held 0 1"
+expect 1 "922 AC-24: a to-do added by the Return after a key is red" agent_typing_verdict "held 0 1" "held 0 1"
+expect 1 "922 AC-24: a card that never takes Return is red" agent_typing_verdict "click 1 0" "click 1 0"
+expect 1 "922 AC-24: a card never seen is red" agent_typing_verdict "" ""
+
 # rig-live.sh writes no bare `ok`: every listed check comes from report_check with its own
 # verdict (the one this file tests for it), once. A listed check missing here is refused too.
 verdict_for() {
@@ -3578,6 +3605,11 @@ verdict_for() {
     panel_look) echo look_verdict ;;
     panel_draft_follows_hyper) echo draft_follows_verdict ;;
     panel_open_ms) echo panel_open_verdict ;;
+    agent_card_keeps_focus) echo focus_verdict ;;
+    agent_esc_cancels) echo agent_esc_verdict ;;
+    agent_words_pasted) echo agent_words_verdict ;;
+    agent_words_placed) echo agent_words_placed_verdict ;;
+    agent_card_after_typing) echo agent_typing_verdict ;;
     bubble_countdown) echo bubble_countdown_verdict ;;
     black_pill_*) echo "black_pill_verdict ${1#black_pill_}" ;;
     soak) echo soak_verdict ;;

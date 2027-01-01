@@ -5,15 +5,15 @@
 #
 #   bash scripts/rig-e2e.sh <rig build with the driver> <work folder> [<half>]
 #
-# <half> (1, 2 or 3; issue 1496) runs that half of the tests only (tests_of in scripts/rig-e2e-lib.sh),
-# as e2e.yml's three jobs do; without it, by hand, every test runs.
+# <half> (1 to 5; issue 1496) runs that half of the tests only (tests_of in scripts/rig-e2e-lib.sh),
+# as e2e.yml's five jobs do; without it, by hand, every test runs.
 #
 # The build is `cargo build -p hyperme-app --features rig,custom-protocol` with
 # TAURI_CONFIG="$(cat app/src-tauri/rig/tauri.rig.json)". It starts with a scenario (rig.rs): its
 # own folders, speech and cleanup on loopback stand-ins, the Keychain in memory, one scripted key
 # press, and the stand-in Google connector with one account signed in (spec 975); the driver is
 # registered only under that scenario. A packet capture runs for the whole run (AC-32). Writes <work folder>/e2e.tap for
-# scripts/rig-ledger.sh (`# e2e`, `# part <k> of 4` for a half, one line per test, `# exit N` last), so its tests are named
+# scripts/rig-ledger.sh (`# e2e`, `# part <k> of 5` for a half, one line per test, `# exit N` last), so its tests are named
 # `e2e::<test>`, and prints the same lines. Exits non-zero when any test is not ok, or when a test
 # of the run, listed in scripts/rig-e2e-lib.sh, did not report exactly once (e2e_verdict). A test on
 # rig/awaiting-checks.txt was added red before the slice that makes it pass: it must report
@@ -164,9 +164,16 @@ finish() {
 # streams and recognizer are made up, and the cleanup stand-in answers with notes a request that
 # holds what was said. `meetdisk` is the same, and its sound goes to a small disk of its own
 # (meet_disk_make), which its second test fills.
+# Spec 922's `agent`, no timed press: its config gets a
+# model that may run the agent after its first launch (agent_config); its tests press in the order
+# of AGENT_SPOKEN, one transcript a press; the models' calls and words are the lib's
+# (agent_script), and its calendar and mail are rig/google/agent.toml (agent_seeds); a test that reads a step holds the
+# calendar or the model until it has (hold_back, let_go). `agenttwo` is the same with a second
+# account, with other mail (rig/google/agent-studio.toml) that asks for an OK before a thread is
+# opened, and no press.
 # Every start scripts the two add_tasks calls of #1027.
 scenario() {
-  local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead hour
+  local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead label hour
   if [ "$1" != main ]; then
     dir="$work/$1"
     text="$reply"
@@ -205,6 +212,7 @@ scenario() {
   fi
   mkdir -p "$dir"
   if [ "$1" = deep ] || [ "$1" = deepred ]; then deep_set_up "$dir" "$(dirname "$binary")"; fi
+  case "$1" in agent | agenttwo) agent_seeds "$root/rig/google" "$dir" ;; esac
   if [ "$1" = deepred ]; then
     red_folders "$dir"
     red_seed "$root/rig/google/two-threads.toml" > "$dir/seed.toml"
@@ -232,7 +240,7 @@ scenario() {
       echo "day_start = \"$(python3 -c 'import sys, time; print(time.strftime("%H:%M", time.localtime(int(sys.argv[1]))))' "$turn")\""
     fi
     # Spec 1037 AC-10: `auto` dictates with nothing selected, whatever the runner's screen holds.
-    if [ "$1" = auto ]; then echo 'selection = ""'; fi
+    if [ "$1" = auto ] || [ "$1" = agent ]; then echo 'selection = ""'; fi
     if [ "$1" = giveway ]; then echo 'selection = "Thank you for the kind invitation, Thursday at one works well for me."'; fi
     if [ "$1" = selected ]; then echo "selection = \"$SELECTED_TEXT\""; fi
     echo "[speech]"
@@ -241,6 +249,7 @@ scenario() {
       printf 'transcripts = ["the lighthouse keeper waved", "%s"]\n' \
         "$(echo "$DICTATION_LONG" | tr '[:upper:]' '[:lower:]' | tr -d '.,')"
     fi
+    if [ "$1" = agent ]; then echo "transcripts = $AGENT_SPOKEN"; fi
     if [ "$1" = selected ]; then
       printf 'transcripts = ["Hyper, add a task to %s", "Hyper, add a task to %s", "Hyper, add a task to %s"]\n' \
         "$SELECTED_NONE" "$SELECTED_MAYBE" "$SELECTED_LOST"
@@ -284,6 +293,7 @@ scenario() {
       printf '[[cleanup.replies]]\nsystem_has = "%s"\ntext = "%s"\n' "$english_rule" "$english_answer"
       printf '[[cleanup.replies]]\nsystem_has = "%s"\ntext = "%s"\n' "$spanish_rule" "$spanish_answer"
     fi
+    case "$1" in agent | agenttwo) agent_script ;; esac
     if [ "$1" = languages ]; then
       printf '[[keys]]\nat_ms = 110000\nhold_ms = 1600\n'
     fi
@@ -408,19 +418,26 @@ CALLS
     case "$1" in
       panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;
       panel-http) echo "seed = \"$root/rig/google/panel-http.toml\"" ;;
-      deepred) echo "seed = \"$dir/seed.toml\"" ;;
+      agent | agenttwo | deepred) echo "seed = \"$dir/seed.toml\"" ;;
       calendar) echo "seed = \"$root/rig/google/reminders.toml\"" ;;
       *) echo "seed = \"$root/rig/google/two-threads.toml\"" ;;
     esac
     if [ "$1" = two ]; then
       printf '[[google.accounts]]\nlabel = "other"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n'
     fi
+    # Spec 922 AC-16: `agent`'s account has a name of its own, which no model may get; `agenttwo` has
+    # another one too.
+    case "$1" in agent | agenttwo) label=$AGENT_LABEL ;; *) label=rig ;; esac
+    if [ "$1" = agenttwo ]; then
+      printf '[[google.accounts]]\nlabel = "%s"\nfeatures = ["gmail", "calendar"]\nseed = "%s"\n' "$AGENT_SECOND" "$dir/studio.toml"
+      printf '[[google.scripts]]\ntool = "get_thread"\napproval = 1\naccount = "%s"\n' "$AGENT_SECOND"
+    fi
     # Spec 1291 AC-11 (`giveway`): no calendar, so its only meetings are the test's own. AC-27
     # (`calendar`): no mail, which would bring to-dos.
     case "$1" in
       giveway) printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["gmail", "gmail.drafts"]\n' ;;
       calendar) printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["calendar"]\n' ;;
-      *) printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n' ;;
+      *) printf '[[google.accounts]]\nlabel = "%s"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n' "$label" ;;
     esac
     if [ "$1" != main ] && [ "$1" != deep ] && [ "$1" != deepred ]; then
       printf '[[google.scripts]]\ntool = "create_draft"\napproval = 1\n'
@@ -497,6 +514,14 @@ start_app() {
     keep_keychain "$1"
     stop
     history_off_seeded "$data_dir" || { say "#   the failed dictations were not seeded in $data_dir"; return 1; }
+    launch "$file" || return 1
+  fi
+  # Spec 922 (slice 1c-3): `agent` and `agenttwo`, the same way, get a model that may run the agent.
+  if [ "$1" = agent ] || [ "$1" = agenttwo ]; then
+    keep_keychain "$1"
+    stop
+    agent_config "$data_dir/config.toml" || { say "#   no commands model of the rig's in $data_dir/config.toml"; return 1; }
+    date +%s > "$work/$1/dated.at"
     launch "$file" || return 1
   fi
 }

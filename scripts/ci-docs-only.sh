@@ -22,6 +22,8 @@ while IFS= read -r path || [ -n "$path" ]; do
     # The hands-on steps of 0.3.1 are read by scripts/test-hands-on.sh (issue 1422).
     docs/config-rollback.md | docs/results/2026-12-10-budgets-30-days.md | \
       docs/results/0-3-1-hands-on-steps.md | CHANGELOG.md) code=true ;;
+    # The agent's requests, read by crates/hyperme-core/tests/agent_door.rs (spec 922, AC-9).
+    specs/922-hyper-agent/requests.json) code=true ;;
     # Rust is code wherever it sits: `include!` and `#[path]` can reach it in any folder
     # (issue 711).
     *.rs) code=true ;;

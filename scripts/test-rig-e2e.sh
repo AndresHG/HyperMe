@@ -1789,7 +1789,7 @@ else
   fail "rig/awaiting-checks.txt reads, and its e2e names are listed tests ($(tr '\n' ' ' < "$scratch/names.out"))"
 fi
 
-# Issue 1496: the run in four parts, one hosted Mac each. halves_of <list> <case body>: that list's
+# Issue 1496: the run in five parts, one hosted Mac each. halves_of <list> <case body>: that list's
 # parts with those cases in front of the starts' own table, or `refused`.
 halves_of() {
   (
@@ -1802,7 +1802,7 @@ halves_of() {
 }
 listed=$(setup list > /dev/null && echo "$tests")
 both=$(halves_of "" "")
-if [ "$(echo "$both" | grep -c .)" = 4 ] \
+if [ "$(echo "$both" | grep -c .)" = 5 ] \
   && [ "$(echo "$both" | tr ' ' '\n' | sort)" = "$(echo "$listed" | tr ' ' '\n' | sort -u)" ]; then
   pass "1496 AC-1: every listed test is in exactly one half"
 else
@@ -1813,21 +1813,21 @@ if [ "$(halves_of "a_new_test home_opens_once" 'a_new_test) echo brand-new ;;' |
 else
   fail "1496 AC-1: a new start that is in no half is red"
 fi
-if (setup halves > /dev/null; tests_of 5 || tests_of "") > /dev/null 2>&1; then
+if (setup halves > /dev/null; tests_of 6 || tests_of "") > /dev/null 2>&1; then
   fail "1496 AC-1: a half that does not exist lists no test"
 else
   pass "1496 AC-1: a half that does not exist lists no test"
 fi
 # A test with no start of its own runs in the start before it, so it goes where that start goes.
-got=$(halves_of "home_opens_once first_loose the_first_dictation_pastes_while_the_app_is_busy second_loose panel_holds_cards third_loose deep_draft_off_shows_nothing fourth_loose" 'first_loose | second_loose | third_loose | fourth_loose) echo "" ;;' | command paste -sd '|' -)
-if [ "$got" = "home_opens_once first_loose|the_first_dictation_pastes_while_the_app_is_busy second_loose|panel_holds_cards third_loose|deep_draft_off_shows_nothing fourth_loose" ]; then
+got=$(halves_of "home_opens_once first_loose the_first_dictation_pastes_while_the_app_is_busy second_loose panel_holds_cards third_loose deep_draft_off_shows_nothing fourth_loose agent_door_closed fifth_loose" 'first_loose | second_loose | third_loose | fourth_loose | fifth_loose) echo "" ;;' | command paste -sd '|' -)
+if [ "$got" = "home_opens_once first_loose|the_first_dictation_pastes_while_the_app_is_busy second_loose|panel_holds_cards third_loose|deep_draft_off_shows_nothing fourth_loose|agent_door_closed fifth_loose" ]; then
   pass "1496 AC-2: a test with no start of its own stays with the start before it"
 else
   fail "1496 AC-2: a test with no start of its own stays with the start before it (got: $got)"
 fi
 # The line scripts/rig-e2e.sh writes in a half's report, which the ledger reads (rig-ledger.sh).
 # shellcheck disable=SC2016 # the line of the script, as it is written there
-if [ "$(setup part > /dev/null; part_line 1)" = "# part 1 of 4" ] \
+if [ "$(setup part > /dev/null; part_line 1)" = "# part 1 of 5" ] \
   && grep -qxF 'if [ $# -eq 3 ]; then part_line "$3" >> "$tap"; fi' "$root/scripts/rig-e2e.sh"; then
   pass "1496 AC-3: a half's report says which part of the run it is"
 else
@@ -1835,9 +1835,9 @@ else
 fi
 # What the end of a whole run checks of every start, each half checks of its own.
 ends=$(echo "$both" | grep -oE '[a-z_]*saw_nothing_forbidden' | command paste -sd ' ' -)
-if [ "$ends" = "the_first_half_saw_nothing_forbidden the_google_stand_in_saw_nothing_forbidden the_alerts_part_saw_nothing_forbidden the_deep_part_saw_nothing_forbidden" ] \
+if [ "$ends" = "the_first_half_saw_nothing_forbidden the_google_stand_in_saw_nothing_forbidden the_alerts_part_saw_nothing_forbidden the_deep_part_saw_nothing_forbidden the_agent_part_saw_nothing_forbidden" ] \
   && [[ $(echo "$both" | head -1) == *" the_first_half_saw_nothing_forbidden" ]] \
-  && [[ $(echo "$both" | tail -1) == *" the_deep_part_saw_nothing_forbidden" ]]; then
+  && [[ $(echo "$both" | tail -1) == *" the_agent_part_saw_nothing_forbidden" ]]; then
   pass "1496 AC-2: each half ends with its own check of the record, the Keychain and the packets"
 else
   fail "1496 AC-2: each half ends with its own check of the record, the Keychain and the packets (got: $ends)"
@@ -2777,6 +2777,127 @@ if (setup autonone > /dev/null && printf '[models.default]\n' > "$work/config.to
   pass "automatic_config fails on a config with no cleanup stand-in"
 else
   fail "automatic_config fails on a config with no cleanup stand-in"
+fi
+# Spec 922 (slice 1c-3): agent_config makes a config that still reads as TOML, whose Commands model
+# has a score and whose [models.agent] is a marked model at the same level; the switch stays as it
+# ships. The input has the lines the rig writes (rig.rs, config_text).
+agent_toml=$(
+  setup agentconfig > /dev/null
+  printf '%s\n' '[commands]' '# work_it_out = true' '[models.commands]' 'provider = "rig-cleanup"' 'model = "rig-commands"' \
+    '[models.chat]' 'provider = "rig-cleanup"' 'model = "rig-chat"' '[providers.rig-cleanup]' \
+    'endpoint = "http://127.0.0.1:4321/v1"' '[[providers.rig-cleanup.models]]' 'id = "rig"' 'tools = true' \
+    '[[providers.rig-cleanup.models]]' 'id = "rig-commands"' 'tools = true' \
+    '[[providers.rig-cleanup.models]]' 'id = "rig-chat"' 'tools = true' > "$work/config.toml"
+  agent_config "$work/config.toml" && python3 - "$work/config.toml" << 'EOF'
+import sys, tomllib
+c = tomllib.load(open(sys.argv[1], "rb"))
+models = {m["id"]: m for m in c["providers"]["rig-cleanup"]["models"]}
+agent, commands = c["models"]["agent"], c["models"]["commands"]
+fit, scored = models[agent["model"]], models["rig-commands"]
+assert "work_it_out" not in c["commands"]
+assert commands["reasoning"] == scored["commands"][0]["reasoning"] == "off"
+assert fit["agent"][0]["reasoning"] == agent["reasoning"] and fit["price_input_per_million_usd"] == 0
+assert [i for i, m in models.items() if "agent" in m] == ["rig-agent"] and set(models["rig"]) == {"id", "tools"}
+print("ok")
+EOF
+)
+if [ "$agent_toml" = ok ]; then
+  pass "agent_config gives the rig a model that may run the agent, the switch left off"
+else
+  fail "agent_config gives the rig a model that may run the agent, the switch left off: $agent_toml"
+fi
+if (setup agentnone > /dev/null && printf '[models.commands]\nmodel = "another"\n' > "$work/config.toml" && ! agent_config "$work/config.toml"); then
+  pass "agent_config fails on a config without the rig's Commands model"
+else
+  fail "agent_config fails on a config without the rig's Commands model"
+fi
+# No shipped catalogue or config marks a model as fit for the agent: only the rig's own file does.
+if ! grep -rqE '^\[\[(providers\.[a-z0-9-]+\.)?models\.agent\]\]' "$root/crates" --include='*.toml'; then
+  pass "no shipped file marks a model as fit for the agent"
+else
+  fail "no shipped file marks a model as fit for the agent"
+fi
+# only_searches takes the searches of the question and nothing else sent to Google.
+search='{"tool":"list_events","arguments":{"fullText":"Ana","startTime":"a","endTime":"b","orderBy":"startTimeDesc","pageSize":250}}'
+searches() { (setup agentsent > /dev/null; printf '%s\n' "$@" | only_searches Ana 2); }
+if searches "$search" "${search/\"pageSize\"/\"pageToken\":\"1\",\"pageSize\"}" \
+  && ! searches "$search" && ! searches "$search" "${search/Ana/Ana Ruiz, lunch}" \
+  && ! searches "$search" "${search/list_events/search_threads}" && ! searches "$search" "${search/\"orderBy\"/\"note\":\"x\",\"orderBy\"}"; then
+  pass "only_searches refuses other words, another tool, another argument and a missing page"
+else
+  fail "only_searches refuses other words, another tool, another argument and a missing page"
+fi
+# The agent's scenario reads as TOML, with a transcript for each press its tests make, and each of
+# its calls' arguments reads as JSON.
+agent_said=$(
+  setup agentscript > /dev/null
+  { echo '[speech]'; echo "transcripts = $AGENT_SPOKEN"; echo '[cleanup]'; echo 'text = "x"'; agent_script; } > "$work/s.toml"
+  python3 - "$work/s.toml" << 'EOF'
+import json, sys, tomllib
+s = tomllib.load(open(sys.argv[1], "rb"))
+for c in s["commands"]:
+    for call in [c, *c.get("with", [])]:
+        json.loads(call["arguments"])
+print(len(s["speech"]["transcripts"]), len(s["commands"]), len(s["cleanup"]["replies"]))
+EOF
+)
+presses=$(sed -n '/^agent_door_closed()/,/^# These tests run in three starts/p' "$root/scripts/rig-e2e-lib.sh" | grep -cE '! say_(next|over)')
+# One press is in a loop of two, and one is held longer (agent_card_waits_for_a_dictation).
+if [ "$agent_said" = "15 73 22" ] && [ "$presses" = 13 ]; then
+  pass "the agent's start has its calls, its words and a transcript for each press"
+else
+  fail "the agent's start has its calls, its words and a transcript for each press: $agent_said, $presses"
+fi
+# A reply's words are looked for in the whole request: words that the agent's tools or rules hold too
+# would give that answer to every question.
+agent_words=$(
+  setup agentwords > /dev/null
+  agent_script > "$work/s.toml"
+  python3 - "$work/s.toml" "$root"/crates/hyperme-core/src/agent/{calendar,mail,todos,request}.rs << 'EOF'
+import re, sys, tomllib
+code = "".join(open(f, encoding="utf-8").read().split("#[cfg(test)]")[0] for f in sys.argv[2:])
+code = re.sub(r"(?m)^\s*//.*$", "", code)
+said = [r["said_has"] for r in tomllib.load(open(sys.argv[1], "rb"))["cleanup"]["replies"] if "system_has" in r]
+print(len(said), [w for w in said if w in code])
+EOF
+)
+if [ "$agent_words" = "18 []" ]; then
+  pass "no reply of the agent's answers by words its tools or rules hold"
+else
+  fail "no reply of the agent's answers by words its tools or rules hold: $agent_words"
+fi
+# The two accounts of the agent's starts read as TOML: the same events, no mail in both, their newest
+# inbox mail of one date (both are moved by the same days), and a thread too long to be read whole.
+agent_seeded=$(
+  setup agentseeds > /dev/null
+  agent_seeds "$root/rig/google" "$work"
+  python3 - "$work/seed.toml" "$work/studio.toml" << 'EOF'
+import sys, tomllib
+diary, studio = (tomllib.load(open(f, "rb")) for f in sys.argv[1:])
+ids = [{t["id"] for t in s["threads"]} for s in (diary, studio)]
+newest = [max(m["internal_date"] for t in s["threads"] for m in t["messages"] if "INBOX" in m.get("labels", [])) for s in (diary, studio)]
+long = sum(len(m["body"]) for t in diary["threads"] if t["id"] == "thread-minutes" for m in t["messages"])
+print(diary["events"] == studio["events"], not ids[0] & ids[1], newest[0] == newest[1], long > 16000)
+EOF
+)
+if [ "$agent_seeded" = "True True True True" ]; then
+  pass "the agent's two accounts have the same events and other mail"
+else
+  fail "the agent's two accounts have the same events and other mail: $agent_seeded"
+fi
+# When the card says an event starts, moved with the seed: the same time of day, the day before the
+# run's when the newest mail is, and the year only when it is another.
+agent_when=$(
+  setup agentwhen > /dev/null
+  export TZ=UTC
+  mkdir -p "$work/agent"
+  echo $((1796900000 + 86400 * 3 + 60)) > "$work/agent/dated.at"
+  agent_starts 1792501200
+)
+if [[ "$agent_when" =~ ^Fri\ 23\ Oct(\ 2026)?,\ 13:00$ ]]; then
+  pass "agent_starts says a seeded event's start as the card does"
+else
+  fail "agent_starts says a seeded event's start as the card does: $agent_when"
 fi
 # The Privacy test is ok only when the row turns from the default's to the scored stand-in's once
 # the key is saved.
