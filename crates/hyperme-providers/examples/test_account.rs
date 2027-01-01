@@ -1275,6 +1275,8 @@ async fn run_check(
     let calendar = recorded(&events.server, &events.tool)?;
     let drafts = recorded(&mail.server, "create_draft")?;
     let new_events = recorded(&events.server, "create_event")?;
+    let first = parse_fixtures(FIXTURES)?.mails.into_iter().next();
+    let subject = first.map(|mail| mail.subject).unwrap_or_default();
     let now = UtcDateTime::now();
     let tomorrow = now.date().next_day().unwrap_or(now.date());
     let mut passed = true;
@@ -1302,15 +1304,16 @@ async fn run_check(
         out.yes_no("the sender of a mail holds a name", named);
     }
 
-    // The agent's two reads (spec 922, R-14, R-16), over the seeded mail: words between our quotes,
-    // since they have a hyphen, and a period.
+    // The agent's two reads (spec 922, R-14, R-16), over the seeded mail: the words of the first one's
+    // subject, one of them between our quotes for its question mark, and a period.
     let look = mail.look.as_ref();
-    let query = look.and_then(|look| hyperme_core::agent::mail::query(look, MARK, "", Some(31)));
+    let query =
+        look.and_then(|look| hyperme_core::agent::mail::query(look, &subject, "", Some(31)));
     let query = query.unwrap_or_default();
     let asked = std::time::Instant::now();
     let found = sync::look_for_mail(&mail_search, account, &mail, &query, now).await;
     out.count("agent's mail search, milliseconds", since(asked));
-    let seeded = |found: &sync::FoundMail| found.mail.subject.contains(MARK);
+    let seeded = |found: &sync::FoundMail| found.mail.subject == subject;
     let found = found.unwrap_or_default().mails;
     let ours = found.into_iter().find(seeded);
     step(
@@ -2344,6 +2347,17 @@ exit 0
     /// The dev copy's account key in its shared item, as the app names one.
     const DEV_ACCOUNT: &str = "google:test";
 
+    /// What the mail search answers on a seeded account: a mail as `seed` makes it, its subject with no
+    /// mark in it, dated now since old mail is not kept.
+    fn seeded_threads() -> Value {
+        let mut threads = hyperme_standin::google::search_threads();
+        let mail = &mut threads["threads"][1]["messages"][0];
+        let now_ms = UtcDateTime::now().unix_timestamp() * 1_000;
+        mail["internalDate"] = json!(now_ms.to_string());
+        mail["subject"] = json!("Lunch on Thursday?");
+        threads
+    }
+
     /// The connector check's world: the seeder signed in (its own fake OAuth server), the dev
     /// copy's grant on a second fake OAuth server, and Google's Gmail and Calendar MCP servers
     /// as fakes that accept only the dev grant's tokens. The fake MCP answers are the shared
@@ -2372,11 +2386,7 @@ exit 0
             };
             let gmail = FakeMcp::start_stateless(accept.clone()).await;
             let calendar = FakeMcp::start_stateless(accept).await;
-            // Dated now, since old mail is not kept.
-            let mut threads = google::search_threads();
-            let now_ms = UtcDateTime::now().unix_timestamp() * 1_000;
-            threads["threads"][1]["messages"][0]["internalDate"] = json!(now_ms.to_string());
-            gmail.answer_tool("search_threads", &threads.to_string());
+            gmail.answer_tool("search_threads", &seeded_threads().to_string());
             gmail.answer_tool(
                 "create_draft",
                 &google::create_draft("draft-check-1").to_string(),
@@ -2498,7 +2508,7 @@ exit 0
             "mail pull lists the seeded mail: yes",
             "the sender of a mail holds a name: yes",
             "agent's mail search finds the seeded mail: yes",
-            "agent gets the sender's name: no",
+            "agent gets the sender's name: yes",
             "agent opens a mail and gets its text: yes",
             "calendar pull: yes",
             "draft made: yes",
@@ -2525,6 +2535,7 @@ exit 0
             "dev-secret",
             "dev-access",
             "Rivera",
+            "Lunch",
             MARK,
         ] {
             assert!(!printed.contains(planted), "AC-4: {planted}");
@@ -2539,9 +2550,9 @@ exit 0
                 "search_threads"
             ]
         );
-        // Spec 922 R-16: the agent's search is over all the mail, its words between our quotes.
+        // Spec 922 R-16: the agent's search is over all the mail, a word with a mark of its own between our quotes.
         let agents = &rig.gmail.arguments()[1];
-        assert_eq!(agents["query"], format!("\"{MARK}\" newer_than:31d"));
+        assert_eq!(agents["query"], "lunch on \"thursday?\" newer_than:31d");
         assert_eq!(agents["pageSize"], 25);
         let search = &rig.gmail.arguments()[4];
         assert_eq!(
@@ -2937,7 +2948,7 @@ exit 0
     #[tokio::test]
     async fn ac8_a_changed_shape_fails_the_check_and_is_recorded_without_values() {
         let rig = CheckRig::new().await;
-        let mut answer = hyperme_standin::google::search_threads();
+        let mut answer = seeded_threads();
         answer["newKey"] = json!("planted-value-xyz");
         rig.gmail.answer_tool("search_threads", &answer.to_string());
         let dir = std::env::temp_dir().join(format!("hyperme-shapes-{}", std::process::id()));
