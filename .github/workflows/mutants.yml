@@ -49,6 +49,12 @@ on:
         default: ""
         type: string
 
+      tests:
+        description: "Run this package's tests instead of the changed crate's own; empty for its own"
+        required: false
+        default: ""
+        type: string
+
 permissions:
   contents: read
   pull-requests: read
@@ -69,6 +75,7 @@ jobs:
       PR: ${{ inputs.pr }}
       FILES: ${{ inputs.files }}
       SHARD: ${{ inputs.shard }}
+      TESTS: ${{ inputs.tests }}
     steps:
       - name: Check the input
         run: |
@@ -136,6 +143,8 @@ jobs:
           set --
           for f in $FILES; do set -- "$@" --file "$f"; done
           if [ -n "$SHARD" ]; then set -- "$@" --shard "$SHARD"; fi
+          # A rule of hyperme-core may have its tests in another crate, which a run of its own never starts.
+          if [ -n "$TESTS" ]; then set -- "$@" --test-package "$TESTS"; fi
           set +e
           cargo mutants --no-shuffle -vV --test-tool nextest --in-diff "$RUNNER_TEMP/pr.diff" "$@"
           code=$?
