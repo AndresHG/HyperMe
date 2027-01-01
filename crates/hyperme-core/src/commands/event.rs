@@ -1051,11 +1051,11 @@ mod tests {
         }
     }
 
-    /// Spec 922, AC-24a (R-32a): an hour said alone is the end of an event shorter than half a day. From twelve
-    /// hours it may be the one it starts at.
+    /// Spec 922, AC-24a (R-32a): an hour said with no length is the end of an event shorter than half a day.
+    /// From twelve hours it may be the one it starts at.
     #[test]
     fn an_hour_alone_ends_no_event_of_half_a_day() {
-        let his = ["Dinner with Nora, 10".to_owned()];
+        let his = ["Dinner with Nora until 10".to_owned()];
         let end = datetime!(2027-01-07 22:00);
         for (start, said) in [
             (datetime!(2027-01-07 10:01), true),

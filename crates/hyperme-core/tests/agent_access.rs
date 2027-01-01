@@ -1109,19 +1109,15 @@ async fn a_log_holds_no_word_of_a_chat() {
     let account = ("harbour@example.test", Some("Regatta on Friday\n"));
     let accounts = Accounts::new(&[account]);
     let question = "Where is the lantern?";
+    let from = format!("google:{}", account.0);
     let chat = Chat {
-        sources: Some(vec![format!("google:{}", account.0)]),
+        sources: Some(vec![from.clone()]),
         label: Label::Private,
         ..asked(&["Who has the anchor?", question])
     };
     let sources: [&dyn Source; 1] = [&accounts];
-    let access = access_over(
-        google,
-        &sources,
-        &chat,
-        question,
-        answer("In the boathouse."),
-    );
+    let earlier = vec![(Some(from), "In the boathouse.".to_owned())];
+    let access = access_over(google, &sources, &chat, question, earlier);
     for read in [false, true] {
         if read {
             read_all(&access).await;
