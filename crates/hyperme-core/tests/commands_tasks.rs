@@ -2247,3 +2247,31 @@ async fn remember_comes_back_as_remind_me_does() {
         assert_eq!(reminder(&store, applied.ids[0]).await, wanted, "{said}");
     }
 }
+
+/// Spec 922, AC-24a (R-32a): a day the user did not say, which only a look at the calendar could give, is
+/// no date of the ready command's to-do, wherever the model puts it.
+#[tokio::test]
+async fn a_day_only_the_calendar_knows_is_dropped() {
+    let said = "see when the car's check-up is and remind me the day before";
+    for fields in [
+        json!({"day_iso": "2026-12-10"}),
+        json!({"day": "10 December", "day_iso": "2026-12-10"}),
+        json!({"day": "the day before", "day_iso": "2026-12-10"}),
+        json!({"due": "the day before", "due_iso": "2026-12-10"}),
+        json!({"remind": "the day before", "remind_iso": "2026-12-10"}),
+    ] {
+        let mut item = fields.clone();
+        item["title"] = json!("Car's check-up");
+        let store = MemoryTaskStore::default();
+        let plan = plan(&store, said, "add_tasks", json!({"tasks": [item]})).await;
+        let Change::Add(tasks) = plan.unwrap().change else {
+            panic!("{fields}");
+        };
+        let task = &tasks[0];
+        assert_eq!(
+            (task.day, task.due, task.remind),
+            (None, None, None),
+            "{fields}"
+        );
+    }
+}
