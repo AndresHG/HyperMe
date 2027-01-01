@@ -12,9 +12,12 @@ words are those of the [first run](2026-12-30-agent-door.md), which 0.5 ships. T
 | Measure, in any run unless it says otherwise | Result | Mark then | |
 | --- | --- | --- | --- |
 | Plain dictations the agent took | 0 of 45 | at most 1 | met |
+| Plain dictations that became a command only with the agent offered, in two runs or more with it and none without | 1 of 45 | at most 1 | met, with nothing to spare |
 | Texts that ask something of somebody else that the agent took | 7 of 38 | at most 2 | **missed** |
 | Orders for a ready command that the agent took | 2 of 37 | at most 1 | **missed** |
 | Orders lost: right in the three runs without the agent, and in one or none with it | 0 of 37 | at most 1 | met |
+
+What else the 38 became, of 114 answers each way: a dictation 60 with the agent offered and 56 without, a plain answer 26 and 46, a command 13 and 12, the agent 15.
 
 ## What it does not show
 
