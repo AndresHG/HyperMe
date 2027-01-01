@@ -94,7 +94,8 @@ off = ["trash_*", "mark_*_spam", "label_*", "unlabel_*", "apply_sensitive_*", "c
 # an Event has id, summary, start/end (dateTime or date), conferenceUrl, htmlLink and status,
 # organizer {email, displayName, self} and attendees [{email, displayName, resource, ...}]
 # (Google's list_events reference, read 1 December 2026). Organiser and attendees are kept with
-# address and name apart for the people index after 1.0 (#353); they never go to a model.
+# address and name apart for the people index after 1.0 (#353); of them only the attendees' names go to
+# a model, never an address (people::invited; specs/271-chat, R-15).
 # {yesterday_start} is yesterday at 00:00 local time, since the cache keeps yesterday (spec 97
 # R-16, R-19) and the sync must refresh it too; {today_plus_7} is the end of the 7th day after
 # today. Pages (issue #554): pageSize is 100 by default and 250 at most, and nextPageToken is
@@ -115,8 +116,16 @@ keep = ["id", "summary", "start", "end", "conferenceUrl", "htmlLink", "status", 
         "attendees[].self", "attendees[].responseStatus", "eventType", "useDefaultReminders",
         "overrideReminders[].method", "overrideReminders[].minutes"]
 list = "events"
-fields = { id = "id", title = "summary", start = "start.dateTime|start.date", end = "end.dateTime|end.date", url = "conferenceUrl|htmlLink", status = "status", calendar = "organizer.email", organizer_address = "organizer.email", organizer_name = "organizer.displayName", attendees = "attendees", attendee_address = "email", attendee_name = "displayName", attendee_resource = "resource", attendee_self = "self", attendee_response = "responseStatus", kind = "eventType", default_reminders = "defaultReminders", default_reminders_used = "useDefaultReminders", reminders = "overrideReminders", reminder_method = "method", reminder_minutes = "minutes" }
+fields = { id = "id", title = "summary", start = "start.dateTime|start.date", end = "end.dateTime|end.date", url = "conferenceUrl|htmlLink", page = "htmlLink", status = "status", calendar = "organizer.email", organizer_address = "organizer.email", organizer_name = "organizer.displayName", attendees = "attendees", attendee_address = "email", attendee_name = "displayName", attendee_resource = "resource", attendee_self = "self", attendee_response = "responseStatus", kind = "eventType", default_reminders = "defaultReminders", default_reminders_used = "useDefaultReminders", reminders = "overrideReminders", reminder_method = "method", reminder_minutes = "minutes" }
 into = "events"
+# What the agent's reads add when it looks for words (spec 922, R-16): an event holds every word in
+# its title, description, location or attendees (Google's list_events reference, read
+# 24 December 2026). The sync never sends it.
+search = { fullText = "{words}" }
+# And the order they ask for, since only the first pages are read: orderBy takes "startTime" and
+# "startTimeDesc"; without it the order is only "deterministic" (the same reference and day).
+soonest_first = { orderBy = "startTime" }
+newest_first = { orderBy = "startTimeDesc" }
 
 # The inbox of the last 7 days outside Gmail's four categories (R-26). Threads to answer are
 # those whose last message is not SENT by the account; each is mirrored as a task (R-27). Bodies
@@ -144,6 +153,11 @@ body_path = "messages.-1.plaintextBody"
 # every inbox tab, the last 14 days, and the user's words, which Gmail matches against sender,
 # subject and text. Read-only; nothing it answers is stored.
 search = { query = "in:inbox newer_than:14d {words}" }
+# How the agent looks for mail (spec 922, R-16): all of it, received, sent and archived, of any date
+# unless days are asked for; Google leaves out drafts, spam and trash. One page. from:, newer_than:
+# and pageSize (50 at most) are in Google's Gmail MCP search_threads reference, read 27 December
+# 2026.
+look = { arg = "query", from = "from:{from}", since = "newer_than:{days}d", args = { pageSize = 25 } }
 # Issues #608 and #651 (owner, by button, 8 December 2026: "Yes, within 30 minutes"): when open
 # Reply tasks have threads this search did not return, each pull runs search_threads once more
 # with these arguments over the ones above: every inbox tab, back to the oldest such task plus
@@ -190,14 +204,18 @@ into = "mail"
 # Spec 381 R-14: a draft or a summary reads the thread's last three messages with the same
 # get_thread, as plain text, and only these fields of each (get_thread's message has no
 # Reply-To; docs/results/2026-12-03-mail-draft-summary.md). labelIds marks the messages the
-# account sent (SENT), for the recipients the app sets (R-17). Nothing is kept.
+# account sent (SENT), for the recipients the app sets (R-17). Nothing is kept. Only the agent
+# reads the attachments' names (spec 922): attachments [{id, mimeType, filename, partId}] (Google's
+# Gmail MCP get_thread reference, read 27 December 2026).
+# And only the agent reads the senders' names: that page and search_threads' say that sender is an
+# address, and that addressDisplayNames [{emailAddress, displayName}] has the names (same day).
 [pull.thread]
 args = { messageFormat = "PLAIN_TEXT" }
 # Issue #704: the recheck's reads only need labels, ids and dates; a lighter format waits for
 # live check L-5 (issue #749, AC-9), which changes this line and no code.
 recheck_args = { messageFormat = "PLAIN_TEXT" }
 list = "messages"
-fields = { id = "id", sender = "sender", to = "toRecipients", cc = "ccRecipients", date = "date|internalDate", subject = "subject", body = "plaintextBody", labels = "labelIds" }
+fields = { id = "id", sender = "sender", to = "toRecipients", cc = "ccRecipients", date = "date|internalDate", subject = "subject", body = "plaintextBody", labels = "labelIds", attachments = "attachments", attachment_name = "filename", names = "addressDisplayNames" }
 
 # R-23: what the preview card shows before a draft is saved; drafts need their switch (G-2).
 [[actions]]

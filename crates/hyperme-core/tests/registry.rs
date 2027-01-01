@@ -156,6 +156,15 @@ fn a_job_allowlist_takes_read_tools_only() {
     }
 }
 
+/// A preset whose mail pull has `keys` in its `look`.
+fn look(keys: &str) -> String {
+    format!(
+        "{TEST_PRESET}\n[[pull]]\nserver = \"notes\"\ntool = \"list_notes\"\n\
+         fields = {{ id = \"id\", labels = \"labels\" }}\n\
+         look = {{ arg = \"query\", {keys} }}\ninto = \"mail\"\n"
+    )
+}
+
 /// R-2: a broken preset is refused with the file and the reason, never half loaded.
 #[test]
 fn broken_presets_are_refused_with_the_reason() {
@@ -200,6 +209,22 @@ fn broken_presets_are_refused_with_the_reason() {
                 "{TEST_PRESET}\n[[pull]]\nserver = \"notes\"\ntool = \"delete_note\"\nkeep = []\ninto = \"notes\"\n"
             ),
             "delete_note",
+        ),
+        // Spec 922: what the agent looks for mail with.
+        (
+            "look with an unknown key",
+            look("from = \"from:{from}\", since = \"newer_than:{days}d\", inbox = true"),
+            "inbox",
+        ),
+        (
+            "look that drops the sender",
+            look("from = \"from:me\", since = \"newer_than:{days}d\""),
+            "{from}",
+        ),
+        (
+            "look that drops the days",
+            look("from = \"from:{from}\", since = \"\""),
+            "{days}",
         ),
     ];
     for (case, text, expected) in cases {
