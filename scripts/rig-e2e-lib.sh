@@ -1418,7 +1418,7 @@ remember_a_fact() {
       why="it took $((${after:-0} - ${before:-0})) model requests, not one"
     elif ! rig_get /rig/said | jq -e --arg w "$words" '[.[][][] | select(contains($w))] | length > 0' > /dev/null 2>&1; then
       why="the rig does not show the request, so what it held is not known"
-    elif rig_get /rig/said | jq -e '[.[][][] | select(contains("likes tea"))] | length > 0' > /dev/null 2>&1; then
+    elif rig_get /rig/said | jq -e --arg w "$words" '[.[][][] | select(contains($w) and contains("likes tea"))] | length > 0' > /dev/null 2>&1; then
       why="the request had a fact of the page"
     elif ! card_press "Undo" || ! until_n 10 known_lacks "$page" "$words"; then
       why="Undo on the card left the fact on the page"
@@ -2345,14 +2345,15 @@ forget_open() {
 # "Paste last dictation", in the same lines of the app, and needs no field to paste in.
 copied_last() {
   printf 'rig clipboard' | pbcopy
-  rig_post /rig/menu/copy-last > /dev/null
+  # An app that did not take it is no proof that nothing was copied.
+  [ "$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' -X POST "$(rig_url /rig/menu/copy-last)")" = 202 ] || return 1
   sleep 2
   clip
 }
 # AC-96 and AC-97: with a card of "remember" on screen Forget is refused and the fact stays; then,
 # with all ticked, no file of the app has its word.
 forget_everywhere() {
-  local why="" page="people/Alex Example.md" left
+  local why="" page="people/Alex Example.md" left last
   remember_said "Hyper, remember that Alex Example $FORGET_FACT"
   if ! until_n 15 known_has "$page" "- $FORGET_FACT" || ! until_n 5 page_has pill "Remembered"; then
     why="it was not remembered: $(pill_text)"
@@ -2381,7 +2382,7 @@ forget_everywhere() {
       why="the question had no answer in Chat: $(pill_text)"
     elif ! key_pressed || ! until_n 60 forget_dictated; then
       why="no dictation with it in History"
-    elif ! copied_last | grep -qiF "$FORGET_WORD"; then
+    elif ! last=$(copied_last) || ! grep -qiF "$FORGET_WORD" <<< "$last"; then
       why="the last dictation is not copied before Forget either: $(clip)"
     elif ! open_home home || ! forget_open; then
       why="no second card of Forget: $(js home 'return document.body.innerText.slice(0, 300)')"
@@ -2396,7 +2397,9 @@ forget_everywhere() {
         left=$(forget_kept)
         if [ -n "$left" ]; then
           why="its word is still in: $(echo "$left" | tr '\n' ' ')"
-        elif copied_last | grep -qiF "$FORGET_WORD"; then
+        elif ! last=$(copied_last); then
+          why="the menu did not take \"Copy last dictation\" after Forget"
+        elif grep -qiF "$FORGET_WORD" <<< "$last"; then
           why="the last dictation still has it after Forget: $(clip)"
         fi
       fi

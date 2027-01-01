@@ -5038,7 +5038,7 @@ const walkByKeyboard = async (page, where, key) => {
   expect(all.filter((_, n) => !met.has(n)), `not reached in ${where}`).toEqual([]);
 };
 
-// AC-85: every control is reached by keyboard and shows it, on the page and in the opened fact. Its settings are with the menus' ring.
+// AC-85: every control is reached by keyboard and shows it, on the page and in the opened fact. Its settings wait for #1707.
 test('knowledge-by-keyboard', async ({ page }) => {
   await mockKnowledge(page);
   await open(page, 'home.html#knowledge');
