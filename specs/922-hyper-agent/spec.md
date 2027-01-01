@@ -367,7 +367,7 @@ A test named here comes with the slice that builds it. `e2e::` runs the app in t
 
 **Model, time, cost**
 
-- **AC-40.** A model is marked as fit only with a results file inside every mark of the note's section 6.2. (R-45)
+- **AC-40.** A model is marked as fit only with a results file inside every mark of the note's section 6.2, from a run over the rules that the model gets in that version: a change of them asks for a new run (first, #1694). (R-45)
   [record: docs/results/*-agent-model.md] [check: catalogue::agent_mark_has_a_record]
 - **AC-44.** With a Claude, OpenAI or Gemini model on OpenRouter, or one it does not know, by any spelling of its name, under a provider with another name whose address is OpenRouter's, or as the judge, and with Claude on any other host than Anthropic's, the bench ends before any request, naming it; gpt-oss and Mistral there pass; a model with no key is
   left out and named. With the option for that run an OpenAI model passes there and the report says it; Claude and Gemini still do not. (R-51) [check: agent_bench::refuses_wrong_provider]

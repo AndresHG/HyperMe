@@ -356,7 +356,7 @@ Claude Sonnet 5.6 (`claude-sonnet-5-6`) on the user's own Anthropic key, named i
 3. **A way to reach a `config.toml` that exists.** `[models.agent]` in `config/default-config.toml` is only what a new install starts from; the others need it from Settings or a migration. Once the section is there, its provider and endpoint are checked at every start, switch on or off
    (`config/validate.rs`), and the tests of `agent_door.rs` that add the section to the default file would have it twice.
 
-No fit mark comes with it: that waits for the model test and the E2E. Without the mark, and with `work_it_out` off, none of this starts the agent.
+No fit mark comes with it: that waits for the model test and the E2E. It waits too for [#1694](https://github.com/AndresHG/hyperme/issues/1694) (Hyper says that it cannot look for drafts) and for a paid check made after it, since that changes what the model is told. Without the mark, and with `work_it_out` off, none of this starts the agent.
 
 ## Slice 7
 
