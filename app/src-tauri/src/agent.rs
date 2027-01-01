@@ -431,7 +431,7 @@ pub(crate) async fn answer(
     on_thread: impl FnOnce(TurnKept),
     on_text: impl FnMut(&str) + Send,
 ) -> Result<(i64, AnswerOutcome, Option<Change>), String> {
-    use hyperme_core::trace::{ANSWER, QUESTION};
+    use hyperme_core::trace::{ANSWER, FIRST_STEP, QUESTION};
     use tracing::Instrument;
 
     let since = crate::runtime::asked(app, question.aloud());
@@ -494,7 +494,9 @@ pub(crate) async fn answer(
     );
 
     let on_text = Mutex::new(on_text);
+    let first = std::sync::Once::new();
     let step = |line: &str| {
+        first.call_once(|| tracing::info!(name: FIRST_STEP, "first step"));
         let mut on_text = on_text.lock().unwrap_or_else(PoisonError::into_inner);
         (*on_text)(&format!("{line}\n"));
     };

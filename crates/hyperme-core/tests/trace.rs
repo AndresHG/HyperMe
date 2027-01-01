@@ -166,7 +166,7 @@ async fn undeclared_fields_and_text_never_reach_a_trace() {
 /// outcome; its text (question, answer, day context) never reaches it.
 #[tokio::test(start_paused = true)]
 async fn a_question_trace_keeps_numbers_and_names_only() {
-    use hyperme_core::trace::{ANSWER, FIRST_TOKEN, QUESTION, ROUTE};
+    use hyperme_core::trace::{ANSWER, FIRST_STEP, FIRST_TOKEN, QUESTION, ROUTE};
     let traces = FakeTraces::default();
     let sinks: Vec<Arc<dyn TraceSink>> = vec![Arc::new(traces.clone())];
     let subscriber = tracing_subscriber::registry().with(TraceLayer::new(sinks));
@@ -194,6 +194,7 @@ async fn a_question_trace_keeps_numbers_and_names_only() {
             );
             let _in = answer.enter();
             tracing::info!(name: FIRST_TOKEN, "first");
+            tracing::info!(name: FIRST_STEP, step = "secret: the dentist", "secret: mail");
             answer.record("tokens_out", 9u64);
         }
         root.record("day_context_called", true);
@@ -219,6 +220,8 @@ async fn a_question_trace_keeps_numbers_and_names_only() {
     assert_eq!(answer.u64("tokens_in"), Some(120));
     assert_eq!(answer.u64("tokens_out"), Some(9));
     assert!(answer.event_us(FIRST_TOKEN).is_some());
+    // Spec 922, AC-42: when the agent's first step came, and nothing else of it.
+    assert!(answer.event_us(FIRST_STEP).is_some());
 }
 
 /// Spec 671 AC-18: the trace holds the microphone's word as it was given, and `unknown`, never
