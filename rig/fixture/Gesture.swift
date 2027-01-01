@@ -439,12 +439,12 @@ case "key":
     // Virtual key codes as a US keyboard sends them; the flags are written out on the line before
     // each post (issue 960), Shift or Command on the press of ⇧↵, ⌘Z and ⌘↵ only.
     // `a`: a plain letter, typing into the app in front (spec 1049 5.4: it lets the panel keys go).
-    // `2` and `6`: the digits of a menu's choices (spec 1291 R-20). ⌘K: Later on an alert (R-24).
+    // `1`: the first choice of a card. `2` and `6`: the digits of a menu's choices (spec 1291 R-20). ⌘K: Later on an alert (R-24).
     // Slice 5: Tab, ⌘2 and ⌘4 typed in the ask box; ⌥Space, the panel's shortcut (Option on the
     // press of the space bar), the same held down for 1.2 s with its repeats, ⇧⌥Space, and the
     // space bar alone (#1493).
     let codes: [String: CGKeyCode] = ["escape": 53, "down": 125, "left": 123, "return": 36, "shift_return": 36, "cmd_z": 6, "cmd_a": 0,
-                                      "cmd_return": 36, "a": 0, "2": 19, "6": 22, "tab": 48, "cmd_2": 19, "cmd_4": 21, "cmd_k": 40, "option_space": 49, "option_space_held": 49,
+                                      "cmd_return": 36, "a": 0, "1": 18, "2": 19, "6": 22, "tab": 48, "cmd_2": 19, "cmd_4": 21, "cmd_k": 40, "option_space": 49, "option_space_held": 49,
                                       "shift_option_space": 49, "space": 49]
     guard args.count == 3, let code = codes[args[1]], ["hid", "session"].contains(args[2]) else { usage() }
     let at: CGEventTapLocation = args[2] == "hid" ? .cghidEventTap : .cgSessionEventTap

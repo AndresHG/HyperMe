@@ -2883,18 +2883,20 @@ mkdir -p "$early_dir"
 early=""
 early_click=""
 late=""
-# event_rises: asks for the event and prints when its card first said its keys (Unix ms, the page's own
-# clock), or nothing. Looked for without a pause, since half a second is all there is.
-event_rises() {
+early_one=""
+late_one=""
+# card_rises <key's selector> <words>: asks for that and prints when its card first said its keys (Unix ms,
+# the page's own clock), or nothing. Looked for without a pause, since half a second is all there is.
+card_rises() {
   local at
   clear_pill
   js pill "window.__risen = 0;
-    const look = () => { if (!window.__risen && document.querySelector('#card button.main kbd')) window.__risen = Date.now(); };
+    const look = () => { if (!window.__risen && document.querySelector('$1')) window.__risen = Date.now(); };
     window.__look?.disconnect();
     window.__look = new MutationObserver(look);
     window.__look.observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true});
     return true" > /dev/null
-  invoke event sheet_ask '{"thread":null,"text":"Hyper, put the offsite on my calendar tomorrow at one"}'
+  invoke event sheet_ask "{\"thread\":null,\"text\":\"$2\"}"
   for _ in $(seq 1 400); do
     at=$(js pill "return window.__risen || 0")
     if [ "${at:-0}" != 0 ]; then echo "$at"; return; fi
@@ -2906,7 +2908,7 @@ event_return() {
   local risen sent before from says=other
   before=$(google_writes)
   from=$(wc -l < "$flog")
-  risen=$(event_rises)
+  risen=$(card_rises "#card button.main kbd" "Hyper, put the offsite on my calendar tomorrow at one")
   if [ -z "$risen" ]; then say "#   early-enter: no card with its keys: $(pill_text)" >&2; return; fi
   sleep "$1"
   "$gesture" key return hid
@@ -2914,6 +2916,20 @@ event_return() {
   sleep 2
   if page_has pill "Click to confirm"; then says=click; elif page_has pill "Added"; then says=added; fi
   echo "$((sent - risen)) $says $(tail -n +$((from + 1)) "$flog" | grep -c '^keydown code=36$') $(($(google_writes) - before))"
+}
+# number_one <wait s>: the card of a to-do, which offers 1, the wait and a real 1: when it went down, as above,
+# what the card says then and the 1s the fixture got.
+number_one() {
+  local risen sent from says=other
+  from=$(wc -l < "$flog")
+  risen=$(card_rises "#card:has(button.pick) .keys kbd" "Hyper, recuerda llamar a Ana el jueves")
+  if [ -z "$risen" ]; then say "#   early-enter: no to-do's card with its keys: $(pill_text)" >&2; return; fi
+  sleep "$1"
+  "$gesture" key 1 hid
+  sent=$(($(now_ms) - 120))
+  sleep 2
+  if page_has pill "Remember it instead" && page_has pill "Click to confirm"; then says=click; elif page_has pill "Who or what is"; then says=chosen; fi
+  echo "$((sent - risen)) $says $(tail -n +$((from + 1)) "$flog" | grep -c '^keydown code=18$')"
 }
 front
 if HYPERME_NO_WALKTHROUGH=1 start_app early-enter "data_dir = \"$data_dir\"
@@ -2927,6 +2943,14 @@ text = \"$cleaned\"
 when = \"the offsite\"
 tool = \"create_event\"
 arguments = '{\"title\":\"The offsite\",\"when\":\"tomorrow at one\",\"when_iso\":\"$(date -v+1d +%F)T13:00\"}'
+[[commands]]
+when = \"llamar a Ana el jueves\"
+tool = \"remember\"
+arguments = '{\"sentence\":\"llamar a Ana el jueves\",\"about\":{\"said\":\"Ana\"},\"kind\":\"event\",\"sensitive\":false}'
+[[commands]]
+when = \"llamar a Ana el jueves\"
+tool = \"add_tasks\"
+arguments = '{\"tasks\":[{\"title\":\"llamar a Ana\",\"day\":\"el jueves\"}]}'
 [google]
 seed = \"$root/rig/google/two-threads.toml\"
 [[google.accounts]]
@@ -2954,12 +2978,21 @@ features = [\"calendar\"]"; then
   front
   sleep 1
   late=$(event_return 1)
+  for _ in 1 2 3 4 5 6; do
+    sleep 1
+    early_one=$(number_one 0)
+    if [ -n "$early_one" ] && [ "${early_one%% *}" -le "$EARLY_ENTER_MS" ]; then break; fi
+    say "#   early-enter: not in time: '$early_one'"
+  done
+  sleep 1
+  late_one=$(number_one 1)
   clear_pill
 else
   say "#   early-enter: the rig build's driver did not answer in 60 s"
 fi
 stop
 report_check early_enter_goes_to_the_app early_enter_verdict "$early" "$early_click" "$late"
+report_check early_number_goes_to_the_app early_number_verdict "$early_one" "$late_one"
 data_dir=""
 
 # --- Run 2k: the question card and real keys (spec 507 slice 7, AC-33, AC-34, AC-75) -------------

@@ -1288,6 +1288,22 @@ early_enter_verdict() {
   fi
   return "$bad"
 }
+# early_number_verdict <early> <late>: the same for a number (docs/UX.md), on a to-do's card that offers 1:
+# number_one's words: the latest the 1 can have gone down (ms), what the card says and the fixture's 1s. The
+# early one is the fixture's, and the card keeps its to-do and says to click; the late one is the card's.
+early_number_verdict() {
+  local early=$1 late=$2 bad=0
+  if ! is_count "${early%% *}" || [ "${early%% *}" -gt "$EARLY_ENTER_MS" ]; then
+    echo "not measured: no 1 within $EARLY_ENTER_MS ms of the card's keys: '$early'"
+    return 3
+  fi
+  if [ "${early#* }" != "click 1" ]; then echo "early: '$early', not a to-do to click and a 1 for the app"; bad=1; fi
+  if ! is_count "${late%% *}" || [ "${late#* }" != "chosen 0" ]; then
+    echo "late: '$late', not a choice made on the card and no 1 for the app"
+    bad=1
+  fi
+  return "$bad"
+}
 # meeting_return_verdict <folder>: spec 1293 AC-4 (R-3, R-52). In each of typed (↵ again and again while
 # the card rises), dictated (right after a dictation) and returned (a card that came by itself with nobody
 # at the Mac), every real ↵ sent reached the fixture, no stream was asked for and the card was still up.
@@ -3150,7 +3166,7 @@ live_starts_of() {
   case "$1" in
     bubble_countdown) echo countdown ;;
     meeting_card_takes_no_stray_return) echo meeting-card ;;
-    early_enter_goes_to_the_app) echo early-enter ;;
+    early_enter_goes_to_the_app | early_number_goes_to_the_app) echo early-enter ;;
     recording_sign_is_always_there) echo meeting-sign ;;
     black_pill_held | black_pill_cut_short | black_pill_buttons | black_pill_second_click | black_pill_beside_panel | black_pill_dragged | black_pill_keeps_focus | black_pill_full_screen) echo black-pill black-pill-reduced ;;
     nothing_recorded_before_yes | each_side_in_its_own_file | dictation_inside_a_meeting | stops_after_hang_up | killed_while_recording) echo real-streams real-streams-killed ;;

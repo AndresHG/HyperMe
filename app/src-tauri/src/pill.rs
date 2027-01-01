@@ -2428,6 +2428,13 @@ pub fn closing_pill_skipped(question_card_up: bool, status: &Status) -> bool {
 pub const ANSWER_LINGER_MS: u64 = 30_000;
 
 impl Card {
+    /// What it shows came up by the user's own key or click on it: the choices of an alert's Later
+    /// (spec 1291 R-24), whose numbers are the card's at once.
+    #[cfg(target_os = "macos")]
+    pub fn opened_by_hand(&self) -> bool {
+        matches!(self, Card::Alert(alert) if !alert.choices().is_empty())
+    }
+
     /// The keys the card takes while it holds them (card keys, docs/UX.md rule 2): ↵ for the
     /// main action and Esc to close; the answer card also ⌘↵ to paste and ⌘O to open Chat
     /// (spec 271, R-3). macOS only, like the platform crate it names. A draft panel state holds
@@ -5879,6 +5886,8 @@ mod own_card_tests {
         assert_eq!(closed.answer(CardKey::Digit(2), 0), None);
 
         let open = card(&[7], &[0, 2]);
+        // The user opened them: a number right after ⌘K is the card's.
+        assert!(open.opened_by_hand() && !closed.opened_by_hand());
         assert_eq!(
             open.keys(0),
             [

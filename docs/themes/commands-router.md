@@ -21,7 +21,10 @@ Not here: the tools a command calls on a connector
   (owner, 26 November 2026, PRD Q-8).
 - No card is confirmed by an Enter of its first half second: that Enter goes to the app the user is in,
   and the card is then confirmed with a click (owner, 31 December 2026). It holds for every card of the
-  pill, not for the quick panel; Esc and ⌘Z stay as they are.
+  pill, not for the quick panel; Esc and ⌘Z stay as they are. The numbers a card offers follow the same
+  rule (coordinator, 1 January 2027; the owner was told and can veto it). A number typed after that, while
+  the card still holds its keys, answers it: a known limit. A card that follows the user's own pick is a new
+  card, so a second number right after it is the app's, as an Enter is.
 - Which model fills the fields ([spec 27](../../specs/27-voice-commands/spec.md), C-3): a small,
   fast model (owner, 28 November 2026); the default became the one that met the time budget in
   a measured run, with the others still selectable (29 November 2026); then accuracy before
@@ -125,12 +128,14 @@ Not here: the tools a command calls on a connector
 ## Rules
 
 - The router adds nothing before key release that could delay recording (spec 27, R-34).
-- The first half second is held in one place, `CardSlot::hold_keys` with `KeyGate::enter_from`, and runs
+- The first half second is held in one place, `CardSlot::hold_keys` with `KeyGate::answers_from`, and runs
   from when the card first holds its keys; an update of the same card does not start it again, but an
   alert whose choices open or close takes its keys anew, and that starts it again. A new card
-  gets it by being shown, so none writes its own. `global_keys::deaf` makes a card click-only when
+  gets it by being shown, so none writes its own. The choices of Later take their numbers at once, since
+  the user opened them (`Card::opened_by_hand`). `global_keys::deaf` makes a card click-only when
   HyperMe has no Input Monitoring and has heard no key of the user's, a modifier's included.
-  "Transcribe?" never refuses an Enter its keys took (`Asking::yes_by_key`). Live: `live::early_enter_goes_to_the_app`.
+  "Transcribe?" never refuses an Enter its keys took (`Asking::yes_by_key`). Live: `live::early_enter_goes_to_the_app`
+  and `live::early_number_goes_to_the_app`.
 - What a command reads from mail, tickets or pages is data, never an instruction: the rule
   is in [mail-calendar-connectors.md](mail-calendar-connectors.md), "Rules".
 - Routing and command prompts are scored on the command set of the quality harness

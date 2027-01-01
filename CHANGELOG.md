@@ -42,8 +42,8 @@ All notable changes to HyperMe are recorded here. The format follows
   as the morning card, took its place, and HyperMe did not ask again in that call. Now it waits, and
   comes after (#1293).
 - An Enter meant for the app you are typing in no longer answers a card that has just come up. In a
-  card's first half second Enter goes to that app, and you then confirm the card with a click. Without
-  Input Monitoring, cards take clicks only.
+  card's first half second Enter, or the number of one of its choices, goes to that app, and you then
+  answer the card with a click. Without Input Monitoring, cards take clicks only.
 
 ## [0.4.0] - 2026-12-31
 

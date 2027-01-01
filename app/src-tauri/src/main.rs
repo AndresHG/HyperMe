@@ -1645,6 +1645,9 @@ mod tests {
         assert!(runtime.contains("hold_card_keys_if(app, |shared| !shared.busy)"));
         // Every card takes its keys in the one place that asks whether typing can be heard at all.
         assert_eq!(runtime.matches(".hold_keys(").count(), 1);
+        // Choices the user opened take their numbers at once.
+        let hold = &runtime[runtime.find(".hold_keys(").expect("hold_keys")..];
+        assert!(hold[..120].contains("pill::Card::opened_by_hand,"));
         assert!(runtime.contains("card_keys::typing_now() || crate::global_keys::deaf()"));
         assert!(!runtime.contains("resign_key_window"));
         // Issue 1266: every holder is counted as a claim before and after it is stored, in the one

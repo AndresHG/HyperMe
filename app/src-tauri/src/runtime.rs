@@ -2847,6 +2847,7 @@ fn hold_card_keys_if(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) -> bool
         }
         let state = shared.card.hold_keys(
             keys_of,
+            pill::Card::opened_by_hand,
             // An input method composing counts as typing: click to confirm. So does not knowing
             // whether the user types.
             || card_keys::typing_now() || crate::global_keys::deaf() || !input_is_ascii(),

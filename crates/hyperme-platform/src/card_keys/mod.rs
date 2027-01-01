@@ -2,7 +2,8 @@
 //! taking focus (docs/UX.md, rule 2). Decided by the owner on 29 November 2026, "Keys until you
 //! type": the card holds its keys when it appears; the moment the user types anything else in
 //! their app, it lets go of them and is confirmed by click, so a stray ↵ mid-typing cannot fire a
-//! card. In a card's first half second a ↵ is the app's too ([`LOOK_FIRST`]; owner, 31 December 2026).
+//! card. In a card's first half second a ↵ or a number is the app's too ([`LOOK_FIRST`]; owner,
+//! 31 December 2026, for ↵).
 //!
 //! [`KeyGate`] is the rule, tested here on every platform. [`CardKeyTap`] is what holds the keys:
 //! on macOS an active Quartz event tap that exists only while a card holds its keys (no tap at
@@ -29,8 +30,8 @@ pub const TYPING_GRACE: Duration = Duration::from_millis(500);
 /// which sees every key-down, writes it.
 static LAST_KEY_DOWN_MS: AtomicU64 = AtomicU64::new(0);
 
-/// How long a card on screen takes no ↵: one pressed so soon was meant for the app in front, and
-/// reaches it ([`KeyGate::enter_from`]; owner, 31 December 2026).
+/// How long a card on screen takes no ↵ and no number: one pressed so soon was meant for the app in
+/// front, and reaches it ([`KeyGate::answers_from`]; owner, 31 December 2026, for ↵).
 pub const LOOK_FIRST: Duration = Duration::from_millis(500);
 
 /// A key the user pressed has reached the hotkey listener since HyperMe started.
@@ -131,11 +132,12 @@ impl CardKey {
         matches!(self, CardKey::Up | CardKey::Down)
     }
 
-    /// ↵ with or without ⌘ or ⇧: what sends or ends a line in the app in front.
-    fn is_enter(self) -> bool {
+    /// A key that answers the card and is as likely meant for the app in front: ↵ with or without ⌘ or
+    /// ⇧, which sends or ends a line there, and a bare number, which is typed there.
+    fn is_answer(self) -> bool {
         matches!(
             self,
-            CardKey::Return | CardKey::CmdReturn | CardKey::ShiftReturn
+            CardKey::Return | CardKey::CmdReturn | CardKey::ShiftReturn | CardKey::Digit(_)
         )
     }
 }
@@ -243,8 +245,8 @@ pub struct KeyGate {
     /// A declared key taken only while its flag is set, read at each key-down (the native
     /// panel's ⇧↵, only with a mail row selected). Unset, it is typing like any other key.
     only_while: Option<(CardKey, &'static AtomicBool)>,
-    /// Until this moment a ↵ is the app's in front ([`KeyGate::enter_from`]).
-    enter_from: Option<Instant>,
+    /// Until this moment a ↵ or a number is the app's in front ([`KeyGate::answers_from`]).
+    answers_from: Option<Instant>,
     /// Keys pressed since the card appeared: a key already down before (an Enter still
     /// repeating) never counts.
     down: HashSet<u16>,
@@ -258,7 +260,7 @@ impl KeyGate {
         KeyGate {
             keys: keys.to_vec(),
             only_while: None,
-            enter_from: None,
+            answers_from: None,
             down: HashSet::new(),
             released: typing || keys.is_empty(),
         }
@@ -272,15 +274,15 @@ impl KeyGate {
         self
     }
 
-    /// Takes ↵, ⌘↵ and ⇧↵ only from `moment` on: one pressed before it was meant for the app in front,
-    /// so it reaches it and, as typing, lets go of the keys.
-    pub fn enter_from(mut self, moment: Instant) -> KeyGate {
-        self.enter_from = Some(moment);
+    /// Takes ↵, ⌘↵, ⇧↵ and the numbers only from `moment` on: one pressed before it was meant for the
+    /// app in front, so it reaches it and, as typing, lets go of the keys.
+    pub fn answers_from(mut self, moment: Instant) -> KeyGate {
+        self.answers_from = Some(moment);
         self
     }
 
     fn too_soon(&self, key: CardKey) -> bool {
-        key.is_enter() && self.enter_from.is_some_and(|from| Instant::now() < from)
+        key.is_answer() && self.answers_from.is_some_and(|from| Instant::now() < from)
     }
 
     fn wanted(&self, key: CardKey) -> bool {
@@ -481,12 +483,13 @@ impl<T: CardKeyTap> CardKeys<T> {
     }
 
     /// [`CardKeys::card_shown`], with one of `keys` taken only while its flag is set
-    /// ([`KeyGate::only_while`]), or ↵ only from a moment on ([`KeyGate::enter_from`]).
+    /// ([`KeyGate::only_while`]), or ↵ and the numbers only from a moment on
+    /// ([`KeyGate::answers_from`]).
     pub fn card_shown_when(
         &mut self,
         keys: &[CardKey],
         only_while: Option<(CardKey, &'static AtomicBool)>,
-        enter_from: Option<Instant>,
+        answers_from: Option<Instant>,
         typing: bool,
         secure: bool,
         sink: Sink,
@@ -503,8 +506,8 @@ impl<T: CardKeyTap> CardKeys<T> {
         if let Some((key, flag)) = only_while {
             gate = gate.only_while(key, flag);
         }
-        if let Some(moment) = enter_from {
-            gate = gate.enter_from(moment);
+        if let Some(moment) = answers_from {
+            gate = gate.answers_from(moment);
         }
         if gate.released() {
             return KeysState::Click;
@@ -592,11 +595,13 @@ impl<C, T: CardKeyTap> CardSlot<C, T> {
     /// card taken before this call may have been replaced, and its keys would answer the card
     /// that replaced it. `keys_of` gives a card's keys; `typing` and `secure` are asked only when
     /// there are keys to hold; `sink` is made for the serial the held card's events carry.
-    /// No card takes a ↵ in its first half second ([`LOOK_FIRST`]).
+    /// No card takes a ↵ or a number in its first half second ([`LOOK_FIRST`]), unless `asked` says
+    /// that the user opened what it shows with the card's own key or a click: they look at it already.
     /// `None` when the card on screen holds no keys, or there is none: any tap goes.
     pub fn hold_keys(
         &mut self,
         keys_of: impl FnOnce(&C) -> Vec<CardKey>,
+        asked: impl FnOnce(&C) -> bool,
         typing: impl FnOnce() -> bool,
         secure: impl FnOnce() -> bool,
         sink: impl FnOnce(u64) -> Sink,
@@ -609,9 +614,10 @@ impl<C, T: CardKeyTap> CardSlot<C, T> {
         let sink = sink(self.keys.next_serial());
         let (typing, secure) = (typing(), secure());
         let from = *self.held_at.get_or_insert_with(Instant::now) + LOOK_FIRST;
+        let from = (!self.card.as_ref().is_some_and(asked)).then_some(from);
         Some(
             self.keys
-                .card_shown_when(&keys, None, Some(from), typing, secure, sink),
+                .card_shown_when(&keys, None, from, typing, secure, sink),
         )
     }
 
@@ -792,7 +798,7 @@ mod tests {
         );
     }
 
-    /// The rule of a card's first half second (owner, 31 December 2026): any ↵ at 0.3 s is the app's,
+    /// The rule of a card's first half second (owner, 31 December 2026, for ↵): any ↵ at 0.3 s is the app's,
     /// its release too, and lets go of the keys; one at 0.6 s is the card's. Esc and ⌘Z are the card's
     /// from the start.
     #[test]
@@ -806,7 +812,7 @@ mod tests {
         ];
         let after = |ms| {
             let came = Instant::now() - Duration::from_millis(ms);
-            KeyGate::new(&keys, false).enter_from(came + LOOK_FIRST)
+            KeyGate::new(&keys, false).answers_from(came + LOOK_FIRST)
         };
         for modifiers in [NONE, CMD, SHIFT] {
             for enter in [code::RETURN, code::KEYPAD_ENTER] {
@@ -827,12 +833,61 @@ mod tests {
         }
     }
 
+    /// The same for the numbers a card offers, 0 to 9: one at 0.3 s is typed in the app in front, and so
+    /// is the next; one at 0.6 s picks.
+    #[test]
+    fn a_number_of_the_first_half_second_is_the_apps() {
+        let numbers: Vec<_> = (0..=9).map(CardKey::Digit).collect();
+        for n in 0..=9u8 {
+            let key = match n {
+                0 => code::ZERO,
+                n => code::DIGITS[usize::from(n) - 1],
+            };
+            let after = |ms| {
+                let came = Instant::now() - Duration::from_millis(ms);
+                KeyGate::new(&numbers, false).answers_from(came + LOOK_FIRST)
+            };
+            let mut early = after(300);
+            assert_eq!(early.on(down(key, NONE)), Verdict::Release, "{n}");
+            assert_eq!(early.on(KeyIn::Up { code: key }), Verdict::Pass);
+            assert_eq!(early.on(down(key, NONE)), Verdict::Pass, "let go");
+            let taken = Verdict::Take(CardKey::Digit(n));
+            assert_eq!(after(600).on(down(key, NONE)), taken);
+        }
+    }
+
+    /// The choices of Later, opened by the user's own ⌘K or click, take their numbers at once, as in
+    /// 0.4.0 (coordinator, 1 January 2027); a card that came up otherwise does not.
+    #[test]
+    fn choices_the_user_opened_take_their_numbers_at_once() {
+        let numbers = [CardKey::Digit(1), CardKey::Digit(2)];
+        let tap = FakeTap::default();
+        let gates = tap.gates.clone();
+        let mut slot: CardSlot<bool, FakeTap> = CardSlot::new(tap);
+        for asked in [false, true] {
+            slot.show(asked, false);
+            slot.hold_keys(
+                |_| numbers.to_vec(),
+                |asked| *asked,
+                || false,
+                || false,
+                |_| sink(),
+            );
+        }
+        let mut gates = gates.lock().unwrap();
+        assert_eq!(gates[0].on(down(18, NONE)), Verdict::Release);
+        assert_eq!(
+            gates[1].on(down(18, NONE)),
+            Verdict::Take(CardKey::Digit(1))
+        );
+    }
+
     /// An ↵ held since before the card still counts for nothing in the first half second, and does not
     /// take the card's keys from it: the next press, later, answers.
     #[test]
     fn an_enter_held_since_before_leaves_the_card_its_keys() {
         let mut gate =
-            KeyGate::new(&ANSWER, false).enter_from(Instant::now() + Duration::from_millis(40));
+            KeyGate::new(&ANSWER, false).answers_from(Instant::now() + Duration::from_millis(40));
         assert_eq!(gate.on(repeat(code::RETURN)), Verdict::Pass);
         assert_eq!(gate.on(KeyIn::Up { code: code::RETURN }), Verdict::Pass);
         std::thread::sleep(Duration::from_millis(50));
@@ -853,7 +908,13 @@ mod tests {
         let mut slot: CardSlot<&str, FakeTap> = CardSlot::new(tap);
         let mut hold = |card, update| {
             slot.show(card, update);
-            slot.hold_keys(|_| ANSWER.to_vec(), || false, || false, |_| sink());
+            slot.hold_keys(
+                |_| ANSWER.to_vec(),
+                |_| false,
+                || false,
+                || false,
+                |_| sink(),
+            );
             std::thread::sleep(Duration::from_millis(5));
         };
         let before = Instant::now();
@@ -861,7 +922,12 @@ mod tests {
         let after = Instant::now();
         hold("ticket", true);
         hold("event", false);
-        let from: Vec<_> = gates.lock().unwrap().iter().map(|g| g.enter_from).collect();
+        let from: Vec<_> = gates
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|g| g.answers_from)
+            .collect();
         assert_eq!(from[0], None, "the sheet");
         let first = from[1].unwrap();
         assert!(first >= before + LOOK_FIRST && first <= after + LOOK_FIRST);
@@ -1070,6 +1136,7 @@ mod tests {
         let mut serial = 0;
         let state = slot.hold_keys(
             keys_of,
+            |_| false,
             || false,
             || false,
             |s| {
@@ -1086,7 +1153,7 @@ mod tests {
         assert!(slot.is_current(serial), "under the command card's serial");
         slot.clear();
         assert_eq!(
-            slot.hold_keys(keys_of, || false, || false, |_| sink()),
+            slot.hold_keys(keys_of, |_| false, || false, || false, |_| sink()),
             None
         );
         assert_eq!(live.load(Ordering::SeqCst), 0, "no card, no tap");

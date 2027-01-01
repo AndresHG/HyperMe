@@ -1967,6 +1967,12 @@ expect 1 "early Enter: a card that never takes Enter is red" early_enter_verdict
 expect 1 "early Enter: no later card is red" early_enter_verdict "280 click 1 0" 1 ""
 expect 1 "early Enter: one sent too late is not green" early_enter_verdict "430 added 0 1" 1 "1240 added 0 1"
 expect 1 "early Enter: no card at all is not green" early_enter_verdict "" "" ""
+expect 0 "early number: the app's at first, the card's later" early_number_verdict "280 click 1" "1240 chosen 0"
+expect 1 "early number: a choice made by it is red" early_number_verdict "280 chosen 0" "1240 chosen 0"
+expect 1 "early number: one that nobody got is red" early_number_verdict "280 click 0" "1240 chosen 0"
+expect 1 "early number: a card that never takes it is red" early_number_verdict "280 click 1" "1240 click 1"
+expect 1 "early number: no later card is red" early_number_verdict "280 click 1" ""
+expect 1 "early number: one sent too late is not green" early_number_verdict "430 chosen 0" "1240 chosen 0"
 
 s5_case 0 "1293 AC-4: each stray ↵ reached the fixture and the card's own did not" meetcard meeting_return_verdict
 s5_case 3 "1293 AC-4: an app that did not start is not measured" meetcard meeting_return_verdict 'rm started'
@@ -3602,6 +3608,7 @@ verdict_for() {
     first_key_goes_to_the_app) echo first_key_verdict ;;
     meeting_card_takes_no_stray_return) echo meeting_return_verdict ;;
     early_enter_goes_to_the_app) echo early_enter_verdict ;;
+    early_number_goes_to_the_app) echo early_number_verdict ;;
     nothing_recorded_before_yes) echo nothing_before_yes_verdict ;;
     each_side_in_its_own_file) echo own_file_verdict ;;
     dictation_inside_a_meeting) echo dictation_inside_verdict ;;
