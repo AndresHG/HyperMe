@@ -10,7 +10,7 @@ use time::{OffsetDateTime, UtcDateTime};
 
 use super::everywhere::{self, Found, Item, Open, Shown};
 use super::stopped::Stop;
-use super::{LOG, Plan, WAITING};
+use super::{LOG, Plan, TEMPORARY, WAITING, left_by};
 use crate::history::ThreadId;
 use crate::knowledge_page::{Held, Now, not_there, turn};
 use crate::knowledge_store::{Disk, KnowledgeStore};
@@ -234,11 +234,13 @@ pub fn yes(app: &impl App, held: &mut Held, number: u32, ticked: &[usize]) -> Re
         // Read again and not supposed.
         let learned = learned::one(folder, fact).ok().map(|row| row.is_some());
         let pages = still_on(folder, fact);
-        Ok(Ok((done, learned, pages)))
+        // Last, since that may cut the log itself.
+        let left = left_by(folder, &shown.plan);
+        Ok(Ok((done, learned, pages, left)))
     });
     let done = done.and_then(|done| done.ok_or_else(not_there));
     let done = done.map_err(|why| No::because(why.to_string()))?;
-    let (done, learned, pages) = match done {
+    let (done, learned, pages, stays) = match done {
         Ok(done) => done,
         Err(why) => {
             held.card = Some(card);
@@ -289,7 +291,7 @@ pub fn yes(app: &impl App, held: &mut Held, number: u32, ticked: &[usize]) -> Re
             still.push(part);
         }
     };
-    for stay in &shown.plan.stays {
+    for stay in &stays {
         add(place(&stay.place, "The"), None);
     }
     for stay in &shown.stays {
@@ -346,7 +348,7 @@ fn still_on<D: Disk>(folder: &mut KnowledgeStore<D>, fact: &str) -> Result<Vec<P
 /// A place in the folder: a page by its name, or one of ours.
 fn place(place: &str, begins: &str) -> String {
     match place {
-        LOG | WAITING => place.to_owned(),
+        LOG | WAITING | TEMPORARY => place.to_owned(),
         page => format!("{begins} page of {page}"),
     }
 }

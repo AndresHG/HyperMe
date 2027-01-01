@@ -89,6 +89,7 @@ impl std::fmt::Debug for Stay {
 
 const LOG: &str = "HyperMe's own log";
 const WAITING: &str = "Waiting for your yes";
+const TEMPORARY: &str = "A temporary file of HyperMe's that could not be removed";
 
 /// All that is known of a fact: what it said in each version, and where that came from.
 #[derive(Default)]
@@ -190,6 +191,27 @@ fn as_it_was(now: Result<Plan, Stop>, plan: &Plan) -> Result<(), Stop> {
         Ok(_) | Err(Stop::Changing) => Err(Stop::Changed),
         Err(other) => Err(other),
     }
+}
+
+/// What stays of what `plan` forgot, after the yes: what waits as the card said it, and the folder as it is
+/// now. When that cannot be read, all as the card said it, and the log too.
+fn left_by<D: Disk>(store: &KnowledgeStore<D>, plan: &Plan) -> Vec<Stay> {
+    let now = passes::after(store, &plan.seek);
+    let (mut all, now) = match now {
+        Ok(now) => {
+            let waits = plan.stays.iter().filter(|stay| stay.place == WAITING);
+            (waits.cloned().collect(), now)
+        }
+        Err(_) => {
+            let log = Stay {
+                place: LOG.to_owned(),
+                words: "It cannot be read".to_owned(),
+            };
+            (plan.stays.clone(), vec![log])
+        }
+    };
+    all.extend(now);
+    all
 }
 
 /// Erases what `plan` has, which was compared just before.

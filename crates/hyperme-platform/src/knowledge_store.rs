@@ -181,6 +181,13 @@ impl Disk for OnDisk {
     }
 }
 
+/// A line of the log.
+pub(crate) enum Entry {
+    Change(Box<Change>),
+    /// The pages that a change could not write.
+    Left(Vec<String>),
+}
+
 /// A hash of some bytes, to know them again.
 pub(crate) type Print = [u8; 32];
 
@@ -419,8 +426,17 @@ impl<D: Disk> KnowledgeStore<D> {
 
     /// Removes the temporary files a crash left: they hold the user's words.
     fn sweep(&self) -> Result<(), StoreError> {
+        for path in self.leftovers()? {
+            let _ = std::fs::remove_file(path);
+        }
+        Ok(())
+    }
+
+    /// The temporary files of ours that are still there.
+    pub(crate) fn leftovers(&self) -> Result<Vec<PathBuf>, StoreError> {
         let mut dirs = vec![self.root.clone()];
         dirs.extend(FOLDERS.iter().chain([&OWN]).map(|f| self.root.join(f)));
+        let mut all = Vec::new();
         for dir in dirs.iter().filter(|d| is_real_dir(d)) {
             for entry in std::fs::read_dir(dir).map_err(StoreError::Disk)?.flatten() {
                 let name = entry.file_name();
@@ -429,11 +445,11 @@ impl<D: Disk> KnowledgeStore<D> {
                 };
                 // The folder itself holds one file of ours; the rest there is the user's.
                 if *dir != self.root || of == ME {
-                    let _ = std::fs::remove_file(entry.path());
+                    all.push(entry.path());
                 }
             }
         }
-        Ok(())
+        Ok(all)
     }
 
     /// The log's last change, when it is not marked done.
@@ -533,12 +549,30 @@ impl<D: Disk> KnowledgeStore<D> {
         &self,
         mut each: impl FnMut(Change),
     ) -> Result<Print, StoreError> {
+        self.each_entry_printed(|entry| {
+            if let Entry::Change(change) = entry {
+                each(*change);
+            }
+        })
+    }
+
+    /// The same, with the lines that say which pages could not be written.
+    pub(crate) fn each_entry_printed(
+        &self,
+        mut each: impl FnMut(Entry),
+    ) -> Result<Print, StoreError> {
         let mut hash = Sha256::new();
         self.each_line(
             |line| hash.update(line),
             |_, mut entry| {
                 if entry.get("change").is_some() {
-                    each(serde_json::from_value(entry["change"].take())?);
+                    each(Entry::Change(serde_json::from_value(
+                        entry["change"].take(),
+                    )?));
+                } else if let Some(left) = entry.get_mut("left") {
+                    each(Entry::Left(
+                        serde_json::from_value(left.take()).unwrap_or_default(),
+                    ));
                 }
                 Ok(())
             },

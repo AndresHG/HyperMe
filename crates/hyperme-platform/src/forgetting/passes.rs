@@ -11,9 +11,9 @@ use hyperme_core::knowledge::forget::{Came, FORGOTTEN, Forgot, Mark, Words};
 use hyperme_core::knowledge::page::{self, Section};
 
 use super::stopped::Way;
-use super::{Known, LOG, Moment, Plan, Stay, Stop, WAITING, broken, one_line, stay};
+use super::{Known, LOG, Moment, Plan, Stay, Stop, TEMPORARY, WAITING, broken, one_line, stay};
 use crate::intake_store::IntakeStore;
-use crate::knowledge_store::{Disk, KnowledgeStore, Print, print_of};
+use crate::knowledge_store::{Disk, Entry, KnowledgeStore, Print, StoreError, print_of};
 use crate::learned;
 use crate::remembering::file;
 
@@ -74,7 +74,10 @@ impl Look {
         store: &KnowledgeStore<D>,
         each: impl FnMut(Change),
     ) -> Result<(), Stop> {
-        let print = store.each_change_printed(each);
+        self.same_log(store.each_change_printed(each))
+    }
+
+    fn same_log(&self, print: Result<Print, StoreError>) -> Result<(), Stop> {
         let same = print.is_ok_and(|print| print == self.log);
         if same { Ok(()) } else { Err(Stop::Changing) }
     }
@@ -296,7 +299,7 @@ pub(super) fn look<D: Disk>(
     let asked: HashSet<&str> = others.iter().map(String::as_str).collect();
     let mut on_page = HashMap::<String, String>::new();
     look.each_page(store, |seen, text| {
-        stay(&mut stays, &seen.name, words.lines(&forgot.without(text)));
+        on_a_page(&mut stays, &words, &seen.name, &forgot.without(text));
         for (id, placed) in page::known(text) {
             if asked.contains(id.as_str())
                 && !on_page.contains_key(&id)
@@ -309,28 +312,34 @@ pub(super) fn look<D: Disk>(
 
     between(9);
     let (mut in_log, mut wrong) = (HashMap::<String, String>::new(), None);
-    look.each_change(store, |change| {
-        for edit in &change.edits {
-            let id = &edit.edit.fact;
-            if asked.contains(id.as_str()) && !on_page.contains_key(id) {
-                let lines = edit.edit.from.iter().chain(&edit.edit.to);
-                if let Some(last) = lines.filter_map(|p| Fact::read(&p.line)).last() {
-                    in_log.insert(id.clone(), shown(&last.words));
+    let print = store.each_entry_printed(|entry| {
+        let entry = match entry {
+            Entry::Change(change) => {
+                for edit in &change.edits {
+                    let id = &edit.edit.fact;
+                    if asked.contains(id.as_str()) && !on_page.contains_key(id) {
+                        let lines = edit.edit.from.iter().chain(&edit.edit.to);
+                        if let Some(last) = lines.filter_map(|p| Fact::read(&p.line)).next_back() {
+                            in_log.insert(id.clone(), shown(&last.words));
+                        }
+                    }
                 }
+                Entry::Change(forgot.cut(&change).map_or(change, Box::new))
             }
+            left @ Entry::Left(_) => left,
+        };
+        if let Err(error) = in_the_log(&mut stays, &words, &entry) {
+            wrong = Some(error);
         }
-        let left = forgot.cut(&change);
-        match serde_json::to_value(left.as_ref().unwrap_or(&change)) {
-            Ok(left) => stay(&mut stays, LOG, words.lines_of(&left)),
-            Err(error) => wrong = Some(error),
-        }
-    })?;
+    });
+    look.same_log(print)?;
     if let Some(error) = wrong {
         return Err(broken(error));
     }
 
     between(10);
     look.same_pages(store)?;
+    temporary(&mut stays, store)?;
     let of = |id: &String| on_page.get(id).or_else(|| in_log.get(id)).cloned();
     let mut sources: Vec<String> = others.iter().map(|id| of(id).unwrap_or_default()).collect();
     sources.extend(waiting);
@@ -376,4 +385,56 @@ fn has(words: &Words, known: &Known, detail: &Detail) -> (bool, bool) {
         words.are_in(&detail.said) || known.is_passage(&detail.said, source),
         source.is_some_and(|s| words.are_in(&s.title)),
     )
+}
+
+/// What of a page has the words, its name too.
+fn on_a_page(stays: &mut Vec<Stay>, words: &Words, name: &str, text: &str) {
+    stay(stays, name, words.lines(name));
+    stay(stays, name, words.lines(text));
+}
+
+fn in_the_log(stays: &mut Vec<Stay>, words: &Words, entry: &Entry) -> serde_json::Result<()> {
+    let lines = match entry {
+        Entry::Change(change) => words.lines_of(&serde_json::to_value(change)?),
+        Entry::Left(pages) => pages.iter().flat_map(|p| words.lines(&file(p))).collect(),
+    };
+    stay(stays, LOG, lines);
+    Ok(())
+}
+
+/// Nobody can say what is in a temporary file that could not be removed.
+fn temporary<D: Disk>(stays: &mut Vec<Stay>, store: &KnowledgeStore<D>) -> Result<(), StoreError> {
+    if !store.leftovers()?.is_empty() {
+        stay(
+            stays,
+            TEMPORARY,
+            vec!["It may have these words.".to_owned()],
+        );
+    }
+    Ok(())
+}
+
+/// What of the folder has the words after the erasing. Somebody may have written there since it was last
+/// compared: the answer is of the folder as it is now. An error when its log or its list of pages cannot be
+/// read.
+pub(super) fn after<D: Disk>(
+    store: &KnowledgeStore<D>,
+    words: &Words,
+) -> Result<Vec<Stay>, StoreError> {
+    let mut stays = Vec::new();
+    for path in store.pages()? {
+        let name = file(&path);
+        match store.read(&path) {
+            Ok(text) => on_a_page(&mut stays, words, &name, &text),
+            Err(_) => stay(&mut stays, &name, vec!["It cannot be read".to_owned()]),
+        }
+    }
+    let mut wrong = false;
+    store.each_entry_printed(|entry| wrong |= in_the_log(&mut stays, words, &entry).is_err())?;
+    temporary(&mut stays, store)?;
+    if wrong {
+        Err(StoreError::BrokenLog)
+    } else {
+        Ok(stays)
+    }
 }
