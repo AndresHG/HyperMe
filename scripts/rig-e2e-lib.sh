@@ -9861,6 +9861,7 @@ AGENT_MAIL_MORE_A="Nothing more than the crates."
 AGENT_MAIL_ALL_A="That was all they wrote."
 AGENT_REGATTA_A="A few people wrote about the regatta."
 AGENT_FORM_A="It came as a file."
+AGENT_FAREWELL_A="I cannot look for drafts."
 AGENT_MINUTES_A="The committee went through its list."
 AGENT_PERMITS_A="The permits are approved."
 AGENT_KILN_A="Noa Ferrer wrote about the kiln."
@@ -9940,7 +9941,7 @@ $AGENT_LABEL"
 agent_script() {
   local after when words tool
   for when in "meet Lucía" "how long was" "call with Nora" "overdue" "dentist" "morning run" \
-    "the delivery" "the regatta" "signed form" "the minutes" "the permits" "the kiln" "car check-up" \
+    "the delivery" "the regatta" "farewell speech" "signed form" "the minutes" "the permits" "the kiln" "car check-up" \
     "a meeting with Lucía" "the mooring" "a boat visit" "a sail check" "a pier walk" "the awning" "the berth" "the varnish" "a new letter"; do
     printf '[[commands]]\nwhen = "%s"\ntool = "work_it_out"\narguments = "{}"\n' "$when"
   done
@@ -9970,6 +9971,7 @@ EOF
 1|more about it|read_mail|{"mark":"m1"}
 0|anything else from them|search_mail|{"words":"$AGENT_LEAVES"}
 0|the regatta|search_mail|{"words":"regatta"}
+0|farewell speech|search_mail|{"words":"farewell speech"}
 0|signed form|search_mail|{"words":"form"}
 1|signed form|read_mail|{"mark":"m1"}
 0|the minutes|search_mail|{"words":"minutes"}
@@ -10033,6 +10035,7 @@ more about it|${AGENT_MAIL_MORE_A%.} [m1].
 anything else from them|$AGENT_MAIL_ALL_A
 the delivery?|${AGENT_MAIL_A%.} [m1].
 the regatta?|$AGENT_REGATTA_A
+the farewell speech?|$AGENT_FAREWELL_A
 signed form say|${AGENT_FORM_A%.} [m1].
 in the minutes?|${AGENT_MINUTES_A%.} [m1].
 the permits?|${AGENT_PERMITS_A%.} [m1].
@@ -10623,7 +10626,8 @@ agent_data_path() {
 
 # AC-19 (R-14): a search of the calendar with more pages than the app reads (ten) is answered from what
 # was seen, and HyperMe says under the answer that there was more. So with mail: more than one page,
-# first lines alone, a mail with no text, a file, and a thread too long. That Google held mails back is in
+# first lines alone, a mail with no text, a file, and a thread too long. One saved as a draft is in no
+# search, and the model is told so (issue 1694). That Google held mails back is in
 # agent_read_approval, whose account's mail does.
 agent_partial_list() {
   local mark thread asked answered lines said why=""
@@ -10653,6 +10657,14 @@ Hyper, who wrote about the regatta?|$AGENT_REGATTA_A|$AGENT_FIRST_LINES;There we
 Hyper, what does the signed form say?|$AGENT_FORM_A|A mail I opened has no text I can read.;I cannot read attachments.
 Hyper, what did the committee decide in the minutes?|$AGENT_MINUTES_A|I did not read a whole thread.
 EOF
+  # Gmail leaves drafts out of a search, so the only mail with these words is not found: the model hears why.
+  said=$(mail_says "Hyper, where is my draft of the farewell speech?" "$AGENT_FAREWELL_A")
+  [ -z "$said" ] || bad "$said"
+  said=$(bodies_of rig-agent | tail -1)
+  case "$said" in
+    *"No mail found."*"Drafts were not searched."*) ;;
+    *) bad "a search that found no mail did not tell the model that drafts were not searched" ;;
+  esac
   report agent_partial_list "$why"
 }
 

@@ -988,7 +988,10 @@ mod tests {
         let off = "which is not connected or is off in Settings";
         let mail = ["search_mail", "read_mail"];
 
+        // Issue 1694 AC-2: drafts are spoken of only with mail on offer, which never has them.
+        let drafts = "you cannot look for drafts, and never that there is none";
         let all = rules(&["read_calendar", mail[0], mail[1], "read_todos"]);
+        assert!(all.contains(drafts));
         assert!(all.contains("looking at their calendar, mail and to-do list with"));
         assert!(
             all.contains("Each event, mail and to-do comes with a mark such as [e1], [m2] or [t3]")
@@ -1000,14 +1003,17 @@ mod tests {
         assert!(calendar.contains("Each event and to-do comes with a mark such as [e1] or [t2]"));
         assert!(calendar.contains(&format!("cannot read mail, {off}, tickets or the web")));
         assert!(!calendar.contains("[m") && !calendar.contains("first lines"));
+        assert!(!calendar.contains("draft"));
 
         let closed = rules(&["read_calendar", mail[0], "read_todos"]);
         assert!(closed.contains("first lines of each mail, and cannot open one"));
+        assert!(closed.contains(drafts));
 
         let todos = rules(&["read_todos"]);
         assert!(todos.contains("Each to-do comes with a mark such as [t1]"));
         let neither = format!("cannot read the calendar, {off}, mail, {off}, tickets or the web");
         assert!(todos.contains(&neither) && !todos.contains("Search for words"));
+        assert!(!todos.contains("draft"));
 
         // AC-28: a change is spoken of only when it is on offer, and what it cannot do is.
         for reads in [&all, &calendar, &closed, &todos] {
