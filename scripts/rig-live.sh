@@ -2888,35 +2888,38 @@ early_click=""
 late=""
 early_one=""
 late_one=""
-# card_rises <key's selector> <words>: asks for that and prints when its card first said its keys (Unix ms,
-# the page's own clock), or nothing. Looked for without a pause, since half a second is all there is.
+# card_rises <key's selector> <words> [title]: asks for that, or with no words presses the dictation key, and
+# prints when its card, the one with that title, first said its keys (Unix ms, the page's own clock), or
+# nothing. Looked for without a pause, since half a second is all there is.
 card_rises() {
-  local at
+  local at until
   clear_pill
   js pill "window.__risen = 0;
-    const look = () => { if (!window.__risen && document.querySelector('$1')) window.__risen = Date.now(); };
+    const look = () => { if (!window.__risen && document.querySelector('$1') && document.getElementById('card').textContent.includes('${3:-}')) window.__risen = Date.now(); };
     window.__look?.disconnect();
     window.__look = new MutationObserver(look);
     window.__look.observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true});
     return true" > /dev/null
-  invoke event sheet_ask "{\"thread\":null,\"text\":\"$2\"}"
-  for _ in $(seq 1 400); do
+  if [ -n "$2" ]; then invoke event sheet_ask "{\"thread\":null,\"text\":\"$2\"}"; else rig_post /rig/press > /dev/null; fi
+  until=$((SECONDS + 20))
+  while [ "$SECONDS" -lt "$until" ]; do
     at=$(js pill "return window.__risen || 0")
     if [ "${at:-0}" != 0 ]; then echo "$at"; return; fi
   done
 }
-# event_return <wait s>: that card, the wait and a real Return: how long after the card's keys the Return went
+# event_return <wait s> [words] [title]: the card of an event, the wait and a real Return: how long after the card's keys the Return went
 # down at the latest (ms), what the card says then, the Returns the fixture got and the events the calendar got.
 event_return() {
   local risen sent before from says=other
   before=$(google_writes)
   from=$(wc -l < "$flog")
-  risen=$(card_rises "#card button.main kbd" "Hyper, put the offsite on my calendar tomorrow at one")
+  risen=$(card_rises "#card button.main kbd" "${2-Hyper, put the offsite on my calendar tomorrow at one}" "${3:-}")
   if [ -z "$risen" ]; then say "#   early-enter: no card with its keys: $(pill_text)" >&2; return; fi
   sleep "$1"
   "$gesture" key return hid
   sent=$(($(now_ms) - 120)) # The helper ends 120 ms after its key-down, at the least.
   sleep 2
+  if [ "$1" != 0 ]; then until_n 10 page_has pill "Added" || true; fi
   if page_has pill "Click to confirm"; then says=click; elif page_has pill "Added"; then says=added; fi
   echo "$((sent - risen)) $says $(tail -n +$((from + 1)) "$flog" | grep -c '^keydown code=36$') $(($(google_writes) - before))"
 }
@@ -3879,13 +3882,16 @@ seed = \"$root/rig/google/agent.toml\"
 [[google.accounts]]
 label = \"$AGENT_LABEL\"
 features = [\"calendar\"]"
-# The event of the last press, on the day agent_script gives it, as Google is to be told of it.
+# The event of the last presses, on the day agent_script gives it, as Google is to be told of it.
 boat_day=$(seed_day $((AGENT_CAR_AT + 86400)) "$(date +%s)" %F)
 boat_event=$(event_of "$AGENT_BOAT" "${boat_day}T12:00:00" "${boat_day}T12:30:00" "$AGENT_LABEL")
 agent_typed=""
 agent_entered=""
 agent_quiet=""
-agent_event=""
+agent_early=""
+agent_click=""
+agent_late=""
+agent_told=""
 # A real click on the agent's card's "Paste as text".
 click_words() {
   local point
@@ -3946,30 +3952,8 @@ car_return() {
   fi
   clear_pill
 }
-# event_return: an event asked for by voice, no key pressed since, and a real Return on its card once it has
-# been up for longer than its first half second: what the card said of its keys, the events Google was told
-# of before the Return, the Returns the fixture got, the events told of after it, and those of them that are
-# the card's.
-event_return() {
-  local mark early from keys=none
-  clear_pill
-  front > /dev/null
-  mark=$(record_count)
-  rig_post /rig/press > "$agent_live/press-event.json"
-  if until_n 40 event_card "$AGENT_BOAT" "$AGENT_LABEL"; then
-    sleep 2
-    if page_has pill "Click to confirm"; then keys=click; elif keys_shown; then keys=held; fi
-    early=$(event_writes "$mark" | grep -c . || true)
-    from=$(wc -l < "$flog")
-    "$gesture" key return hid
-    until_n 15 page_has pill "Added to your calendar" || say "#   run 2l: no done card for the event: $(pill_text)" >&2
-    sleep 1
-    echo "$keys $early $(returns_since "$from") $(event_writes "$mark" | grep -c . || true) $(event_writes "$mark" | grep -cxF "$boat_event" || true)"
-  else
-    say "#   run 2l: no card for the event: $(pill_text)" >&2
-  fi
-  clear_pill
-}
+# told_since <n>: the events Google was told of since then, and those of them that are the card's.
+told_since() { echo "$(event_writes "$1" | grep -c . || true) $(event_writes "$1" | grep -cxF "$boat_event" || true)"; }
 card_height() { js pill "const c = document.getElementById('card'); return c && !c.hidden ? Math.round(c.getBoundingClientRect().height) : 0"; }
 agent_up=0
 esc_turn=""
@@ -4120,8 +4104,33 @@ if [ "$agent_up" = 1 ] && HYPERME_NO_WALKTHROUGH=1 start_app run2l-agent "$agent
   agent_typed=$(car_return left)
   agent_entered=$(car_return return)
   agent_quiet=$(car_return none)
-  # AC-24: a real Return on the card of an event.
-  agent_event=$(event_return)
+  # AC-24: a real Return in the first half second of an event's card, a real click on that same card, and a
+  # Return later than that on another. One sent too late is asked again, as in early-enter.
+  for _ in 1 2 3 4 5 6; do
+    front > /dev/null
+    sleep 1
+    agent_mark=$(record_count)
+    agent_early=$(event_return 0 "" "$AGENT_BOAT")
+    if [ -n "$agent_early" ] && [ "${agent_early%% *}" -le "$EARLY_ENTER_MS" ]; then break; fi
+    say "#   run 2l: the early Return was not in time: '$agent_early'"
+  done
+  agent_told=$(told_since "$agent_mark")
+  if point=$(page_point "document.querySelector('#card button.main')"); then
+    # shellcheck disable=SC2086 # the point's "x y"
+    "$gesture" click $point
+    until_n 15 page_has pill "Added to your calendar" || say "#   run 2l: no done card after the click: $(pill_text)"
+    sleep 1
+    agent_told="$agent_told $(told_since "$agent_mark")"
+    agent_click=$(($(event_writes "$agent_mark" | grep -c . || true)))
+  else
+    missed_click "run 2l: no point for the event's button"
+  fi
+  front > /dev/null
+  sleep 1
+  agent_mark=$(record_count)
+  agent_late=$(event_return 1 "" "$AGENT_BOAT")
+  agent_told="$agent_told $(told_since "$agent_mark")"
+  clear_pill
 else
   printf 'agent_card_rose -\nagent_card_grew -\nagent_card_left -\n' >> "$expect"
   if [ "$agent_up" = 1 ]; then say "#   run 2l: the rig build's driver did not answer in 60 s after the restart"; fi
@@ -4135,7 +4144,7 @@ report_check agent_esc_cancels agent_esc_verdict "$esc_turn" "$esc_before" "$esc
 report_check agent_words_pasted agent_words_verdict "$agent_live/words.txt" "$words_said" "$words_turn" "$words_before" "$words_after" "rig-live words" "$words_clip"
 report_check agent_words_placed agent_words_placed_verdict "$agent_live/placed.txt" "$placed_words" "$placed_card" "$(secure_of placed)" "$placed_clip"
 report_check agent_card_after_typing agent_typing_verdict "$agent_typed" "$agent_entered" "$agent_quiet"
-report_check agent_event_takes_return agent_event_verdict "$agent_event"
+report_check agent_event_takes_return agent_event_verdict "$agent_early" "$agent_click" "$agent_late" "$agent_told"
 fx "clear"
 expect=$expect_before
 

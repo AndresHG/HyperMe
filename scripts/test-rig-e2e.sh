@@ -2849,6 +2849,16 @@ if [ "$agent_said" = "15 73 22" ] && [ "$presses" = 14 ]; then
 else
   fail "the agent's start has its calls, its words and a transcript for each press: $agent_said, $presses"
 fi
+# The second start has one transcript, "yes": with another press before it, the word said to the card would
+# be another.
+two_presses=$(for t in $(sed -n 's/^ *\(agent_event_waits_for_enter.*\)) echo agenttwo ;;$/\1/p' "$root/scripts/rig-e2e-lib.sh" | tr -d '|'); do
+  sed -n "/^$t()/,/^}/p" "$root/scripts/rig-e2e-lib.sh"
+done | grep -cE '! say_(next|over)')
+if [ "$two_presses" = 1 ] && grep -qF 'agenttwo ]; then echo '"'"'transcripts = ["yes"]'"'" "$root/scripts/rig-e2e.sh"; then
+  pass "the agent's second start says yes, once"
+else
+  fail "the agent's second start says yes, once: $two_presses presses"
+fi
 # A reply's words are looked for in the whole request: words that the agent's tools or rules hold too
 # would give that answer to every question.
 agent_words=$(

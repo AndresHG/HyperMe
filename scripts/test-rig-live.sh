@@ -3593,12 +3593,25 @@ expect 1 "922 AC-24: a Return while the agent works, wrong card, is red" agent_t
 expect 1 "922 R-33: a Return that did not reach the app is red" agent_typing_verdict "click 0 1 0" "click 0 1 0" "held 0 0 1"
 expect 1 "922 AC-24: a card that never takes Return is red" agent_typing_verdict "click 0 1 0" "click 1 1 0" "click 0 1 0"
 expect 1 "922 AC-24: a card never seen is red" agent_typing_verdict "" "" ""
-expect 0 "922 AC-24: a Return on an event's card that adds the card's event, once, is green" agent_event_verdict "held 0 0 1 1"
-expect 1 "922 AC-24: an event added before the Return is red" agent_event_verdict "held 1 0 1 1"
-expect 1 "922 AC-24: another event than the card's is red" agent_event_verdict "held 0 0 1 0"
-expect 1 "922 AC-24: an event added twice is red" agent_event_verdict "held 0 0 2 2"
-expect 1 "922 AC-24: a Return on an event's card that goes to the app is red" agent_event_verdict "click 0 1 0 0"
-expect 1 "922 AC-24: an event's card never seen is red" agent_event_verdict ""
+expect 0 "922 AC-24: an early Return is the app's, a click adds the event, a later Return adds another card's" agent_event_verdict "280 click 1 0" 1 "1240 added 0 1" "0 0 1 1 1 1"
+expect 1 "922 AC-24: an early Return that confirms is red" agent_event_verdict "280 added 0 1" 1 "1240 added 0 1" "0 0 1 1 1 1"
+expect 1 "922 AC-24: a later Return that does nothing is red" agent_event_verdict "280 click 1 0" 1 "1240 other 0 0" "0 0 1 1 0 0"
+expect 1 "922 AC-24: a later Return that goes to the app is red" agent_event_verdict "280 click 1 0" 1 "1240 click 1 0" "0 0 1 1 0 0"
+expect 1 "922 AC-24: an early Return that nobody got is red" agent_event_verdict "280 click 0 0" 1 "1240 added 0 1" "0 0 1 1 1 1"
+expect 1 "922 AC-24: an early Return that the app got twice is red" agent_event_verdict "280 click 2 0" 1 "1240 added 0 1" "0 0 1 1 1 1"
+expect 1 "922 AC-24: an event added before the click is red" agent_event_verdict "280 click 1 0" 1 "1240 added 0 1" "1 1 1 1 1 1"
+expect 1 "922 AC-24: another event than the card's is red" agent_event_verdict "280 click 1 0" 1 "1240 added 0 1" "0 0 1 0 1 1"
+expect 1 "922 AC-24: another event than the later card's is red" agent_event_verdict "280 click 1 0" 1 "1240 added 0 1" "0 0 1 1 1 0"
+expect 1 "922 AC-24: an event added twice is red" agent_event_verdict "280 click 1 0" 2 "1240 added 0 1" "0 0 2 2 1 1"
+expect 1 "922 AC-24: an early Return sent too late is not green" agent_event_verdict "430 added 0 1" 1 "1240 added 0 1" "0 0 1 1 1 1"
+expect 1 "922 AC-24: an event's card never seen is not green" agent_event_verdict "" "" "" ""
+late_status=0
+(setup && agent_event_verdict "430 added 0 1" 1 "1240 added 0 1" "0 0 1 1 1 1") > /dev/null 2>&1 || late_status=$?
+if [ "$late_status" = 3 ]; then
+  pass "922 AC-24: an early Return sent too late is not measured"
+else
+  fail "922 AC-24: an early Return sent too late is not measured (status $late_status)"
+fi
 
 # rig-live.sh writes no bare `ok`: every listed check comes from report_check with its own
 # verdict (the one this file tests for it), once. A listed check missing here is refused too.

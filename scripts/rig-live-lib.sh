@@ -2864,13 +2864,17 @@ agent_typing_verdict() {
   return "$bad"
 }
 
-# Spec 922 AC-24: a real Return on the card of an event, as event_return says it: the card had its keys,
-# Google was told of nothing before, no Return reached the fixture, and then of one event, the card's.
+# agent_event_verdict <early> <click> <late> <told>: spec 922 AC-24, a real Return on the card of an event the
+# agent worked out. The first three are early_enter_verdict's. told: the events Google was told of, and those of
+# them that are the card's, up to the click, after it, and after the later Return on another card.
 agent_event_verdict() {
-  if [ "$1" != "held 0 0 1 1" ]; then
-    echo "\"$1\", not a card with its keys, nothing told to Google before the Return, no Return for the app, and then one event, the card's"
-    return 1
+  local bad=0
+  early_enter_verdict "$1" "$2" "$3" || bad=$?
+  if [ "$bad" != 3 ] && [ "$4" != "0 0 1 1 1 1" ]; then
+    echo "Google was told of '$4', not of nothing before the click, then the card's event once, and once more on the other card"
+    bad=1
   fi
+  return "$bad"
 }
 
 # AC-30: the field holds the dictated text exactly <dictations> times (each landed once, none

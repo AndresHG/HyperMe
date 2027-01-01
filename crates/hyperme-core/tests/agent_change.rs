@@ -519,8 +519,9 @@ fn a_follow_up_keeps_the_calendar_and_no_false_you_said() {
     }
 }
 
-/// AC-24a (R-32a): with the hour the user said taken, the event is in the gap after it, said to be Hyper's
-/// choice, and the hour they said is beside it.
+/// AC-24a (R-32a): with the hour the user said taken, the event is in the gap the model gives after it, said
+/// to be Hyper's choice, and the hour they said is beside it. That the hour is taken is only what was read:
+/// the card's lines do not depend on it.
 #[tokio::test]
 async fn a_gap_after_a_taken_hour_shows_the_hour_he_said() {
     let seen = found(json!({
