@@ -1807,8 +1807,8 @@ async fn put_back_on_a_full_disk() {
     assert_eq!(files(&mac.0.home.0.join("kb")), before);
 }
 
-/// "Not this one", or this other one: its link on the fact of both pages.
-fn relinked(mac: &Mac, to: Option<&str>) -> Did {
+/// "Not this one", or this other one: the link to Acme of the fact of both pages.
+fn relinked(mac: &Mac, held: &mut Held, to: Option<&str>) -> Did {
     let link = Do::Link {
         said: "Acme".into(),
         was: Some("acme".into()),
@@ -1816,7 +1816,7 @@ fn relinked(mac: &Mac, to: Option<&str>) -> Did {
     };
     mac.later(MINUTE);
     let one = learned(mac, SIGNS);
-    let did = act(mac, &mut Held::default(), &seen(&one), &link).unwrap();
+    let did = act(mac, held, &seen(&one), &link).unwrap();
     assert_eq!(did.what, What::Done);
     did
 }
@@ -1834,15 +1834,8 @@ async fn a_link_taken_back_has_its_reason() {
     };
     let first = why(&mac);
     assert!(first.is_some());
-    let other = Do::Link {
-        said: "Acme".into(),
-        was: Some("acme".into()),
-        to: Some("globex".into()),
-    };
     let mut held = Held::default();
-    mac.later(MINUTE);
-    let one = learned(&mac, SIGNS);
-    let did = act(&mac, &mut held, &seen(&one), &other).unwrap();
+    let did = relinked(&mac, &mut held, Some("globex"));
     mac.later(MINUTE);
     take_back(&mac, &mut held, did.undo.unwrap()).unwrap();
     assert_eq!(why(&mac), first);
@@ -1853,7 +1846,7 @@ async fn a_link_taken_back_has_its_reason() {
 async fn gone_keeps_when_it_came() {
     let mac = knows_two().await;
     let came = learned(&mac, SIGNS).row;
-    relinked(&mac, None);
+    relinked(&mac, &mut Held::default(), None);
     cut(&mac, ANA, "signs the offer");
     let one = learned(&mac, SIGNS).row;
     assert_eq!(one.state, State::Deleted);
