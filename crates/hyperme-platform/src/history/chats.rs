@@ -8,7 +8,10 @@
 
 use std::path::PathBuf;
 
+use hyperme_core::agent::access::Stored;
+use hyperme_core::agent::label::{Label, Mark, Used};
 use hyperme_core::config::{self, Retention};
+use hyperme_core::outgoing::{OTHERS, SEARCHES};
 use hyperme_core::traits::{DictationId, Error};
 use rusqlite::{Connection, params};
 
@@ -16,6 +19,8 @@ use super::{DAY_MS, FAILED_KEPT_MS, HEADER_BYTES, SqliteHistory, error, fold, wa
 
 pub type ThreadId = i64;
 pub type TurnId = i64;
+/// One card waiting on a chat. Never used again while HyperMe runs, unlike the ids of a deleted chat.
+pub type HoldId = u64;
 
 /// Chat's own retention (spec 271, R-19, CH-5): defaults match dictation history's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +89,8 @@ pub struct Thread {
     pub title: Option<String>,
     /// Tied to a mail thread (spec 381): Chat shows it as plain text (R-27).
     pub mail: bool,
+    /// The agent's (spec 922, R-22): plain text too (R-30).
+    pub agent: bool,
 }
 
 /// The mail thread a Chat thread is tied to, because it started from its summary (spec 381,
@@ -109,6 +116,27 @@ pub struct Turn {
     /// The model that answered, for Switch model (R-12).
     pub model: Option<String>,
     pub has_audio: bool,
+    /// What an answer of the agent's used (spec 922, R-21); empty for any other.
+    pub used: Vec<Used>,
+    /// What HyperMe says under an answer of the agent's, such as an account it could not read:
+    /// shown with it, and never sent to a model with it (spec 922, R-14).
+    pub note: Option<String>,
+}
+
+impl Turn {
+    /// The answer as it shows, HyperMe's own note under it.
+    pub fn shown_answer(&self) -> Option<String> {
+        let answer = self.answer.as_ref()?;
+        Some(with_note(answer, self.note.as_deref()))
+    }
+}
+
+/// `answer` with `note` under it.
+pub fn with_note(answer: &str, note: Option<&str>) -> String {
+    match note {
+        Some(note) => format!("{answer}\n\n{note}"),
+        None => answer.to_owned(),
+    }
 }
 
 pub(super) fn create(db: &Connection) -> Result<(), Error> {
@@ -134,38 +162,48 @@ pub(super) fn create(db: &Connection) -> Result<(), Error> {
         CREATE INDEX IF NOT EXISTS chat_turns_thread ON chat_turns (thread_id, id);",
     )
     .map_err(|e| error(format!("creating the chat tables: {e}")))?;
-    // Spec 381 slice 5: a thread tied to a mail thread (R-22) and when it goes (R-31). Additive,
-    // so tables made before them get them; old rows stay `NULL`.
-    for (column, kind) in [
-        ("title", "TEXT"),
-        ("mail_account", "TEXT"),
-        ("mail_thread", "TEXT"),
-        ("expires_ms", "INTEGER"),
+    // Spec 381 slice 5: a thread tied to a mail thread (R-22) and when it goes (R-31). Spec 922,
+    // R-22: the agent's mark, the label and the accounts read, what an answer used and its note;
+    // R-19: how many words not his have left, which, the accounts that gave text, and the searches made.
+    // Additive, so tables made before them get them; old rows stay `NULL`.
+    for (table, column, kind) in [
+        ("chat_threads", "title", "TEXT"),
+        ("chat_threads", "mail_account", "TEXT"),
+        ("chat_threads", "mail_thread", "TEXT"),
+        ("chat_threads", "expires_ms", "INTEGER"),
+        ("chat_threads", "agent", "INTEGER"),
+        ("chat_threads", "label", "TEXT"),
+        ("chat_threads", "sources", "TEXT"),
+        ("chat_threads", "others", "INTEGER"),
+        ("chat_threads", "left_words", "TEXT"),
+        ("chat_threads", "gave", "TEXT"),
+        ("chat_threads", "searches", "INTEGER"),
+        ("chat_turns", "used", "TEXT"),
+        ("chat_turns", "note", "TEXT"),
     ] {
         let has: bool = db
             .query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('chat_threads') WHERE name = ?1",
-                [column],
+                "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2",
+                [table, column],
                 |r| r.get::<_, i64>(0),
             )
             .map_err(|e| error(format!("creating the chat tables: {e}")))?
             > 0;
         if !has {
-            db.execute_batch(&format!(
-                "ALTER TABLE chat_threads ADD COLUMN {column} {kind}"
-            ))
-            .map_err(|e| error(format!("creating the chat tables: {e}")))?;
+            db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))
+                .map_err(|e| error(format!("creating the chat tables: {e}")))?;
         }
     }
     Ok(())
 }
 
-const TURN_COLUMNS: &str = "id, asked_ms, question, answer, state, message, model, audio_bytes";
+const TURN_COLUMNS: &str =
+    "id, asked_ms, question, answer, state, message, model, audio_bytes, used, note";
 
 const THREAD_SELECT: &str = "SELECT t.id, t.started_ms, t.updated_ms,
         (SELECT question FROM chat_turns WHERE thread_id = t.id ORDER BY id LIMIT 1),
         (SELECT COUNT(*) FROM chat_turns WHERE thread_id = t.id),
-        t.title, t.mail_thread IS NOT NULL
+        t.title, t.mail_thread IS NOT NULL, t.agent IS 1
      FROM chat_threads t";
 
 /// A row of [`THREAD_SELECT`] as a [`Thread`].
@@ -178,6 +216,7 @@ fn thread_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Thread> {
         turns: r.get::<_, i64>(4)? as usize,
         title: r.get(5)?,
         mail: r.get(6)?,
+        agent: r.get(7)?,
     })
 }
 
@@ -320,6 +359,18 @@ impl SqliteHistory {
         self.cleanup()
     }
 
+    /// A question still being answered in an earlier run was cut off by a crash or a quit: it
+    /// failed, and stays to be asked again (R-24).
+    pub(super) fn recover_turns(&mut self) -> Result<(), Error> {
+        let now = (self.now)();
+        Self::sql(self.db.execute(
+            "UPDATE chat_turns SET state = 'failed', finished_ms = ?1,
+             message = 'HyperMe stopped while answering' WHERE state = 'asking'",
+            params![now],
+        ))?;
+        Ok(())
+    }
+
     /// The answer failed or passed its deadline (R-24): the question and the failure stay, and
     /// the audio stays for Retry.
     pub fn turn_failed(&mut self, turn: TurnId, message: &str) -> Result<(), Error> {
@@ -358,10 +409,78 @@ impl SqliteHistory {
         if self.open_thread == Some(thread) {
             self.open_thread = None;
         }
-        if self.chat.keep {
+        if self.chat.keep || self.holds(thread) {
             return Ok(());
         }
         self.delete_thread(thread)
+    }
+
+    /// Holds the chat of the agent's `turn` while the card of the change it prepared waits (spec 922,
+    /// R-22). `None` when the turn is gone: then there is nothing to show a card for.
+    pub fn hold_chat(&mut self, thread: ThreadId, turn: TurnId) -> Result<Option<HoldId>, Error> {
+        let found = self.ids(
+            "SELECT t.thread_id FROM chat_turns t JOIN chat_threads c ON c.id = t.thread_id
+             WHERE t.id = ?1 AND t.state = 'answered' AND c.agent = 1",
+            turn,
+        )?;
+        if found != [thread] {
+            return Ok(None);
+        }
+        self.last_hold += 1;
+        self.held.insert(self.last_hold, (thread, turn));
+        Ok(Some(self.last_hold))
+    }
+
+    /// Whether the chat held as `hold` was not deleted since. The ids of a deleted one may be another's by
+    /// now, so they are not looked for.
+    pub fn still_holds(&self, hold: HoldId) -> bool {
+        self.held.contains_key(&hold)
+    }
+
+    fn holds(&self, thread: ThreadId) -> bool {
+        self.held.values().any(|(held, _)| *held == thread)
+    }
+
+    /// Puts `said`, how its change ended, in place of what the turn of `hold` says. Nothing when its chat
+    /// was deleted, or Regenerate took the turn.
+    pub fn say_ended(&mut self, hold: HoldId, said: &str) -> Result<(), Error> {
+        let Some((thread, turn)) = self.held.get(&hold) else {
+            return Ok(());
+        };
+        Self::sql(self.db.execute(
+            "UPDATE chat_turns SET answer = ?3 WHERE id = ?1 AND thread_id = ?2",
+            params![turn, thread, said],
+        ))?;
+        Ok(())
+    }
+
+    /// Puts `note` under the newest answer of the chat of `hold`, once, when the turn that would say how its
+    /// change ended is gone: Regenerate took it meanwhile.
+    pub fn note_ended(&mut self, hold: HoldId, note: &str) -> Result<(), Error> {
+        let Some((thread, turn)) = self.held.get(&hold) else {
+            return Ok(());
+        };
+        let noted = self.db.execute(
+            "UPDATE chat_turns SET note = coalesce(note || char(10, 10), '') || ?3
+             WHERE id = (SELECT max(id) FROM chat_turns WHERE thread_id = ?2 AND state = 'answered')
+             AND ?1 NOT IN (SELECT id FROM chat_turns WHERE thread_id = ?2) AND ifnull(instr(note, ?3), 0) = 0",
+            params![turn, thread, note],
+        );
+        Self::sql(noted).map(|_| ())
+    }
+
+    /// [`say_ended`](Self::say_ended), with the card gone for good: whether or not that could be written,
+    /// nothing holds the chat for it any more. With Keep chats off, the chat goes with the last card of it,
+    /// or when its answer card closes, if that is still open.
+    pub fn let_go(&mut self, hold: HoldId, said: &str) -> Result<(), Error> {
+        let said = self.say_ended(hold, said);
+        let Some((thread, _)) = self.held.remove(&hold) else {
+            return said;
+        };
+        if self.chat.keep || self.holds(thread) || self.open_thread == Some(thread) {
+            return said;
+        }
+        said.and(self.delete_thread(thread))
     }
 
     /// Ties `thread` to the mail thread `mail` it summarises, titled with the sender and
@@ -398,9 +517,222 @@ impl SqliteHistory {
         }
     }
 
-    /// The account was disconnected: its mail threads in Chat go now (spec 381, R-31).
-    pub fn delete_mail_threads(&mut self, account: &str) -> Result<(), Error> {
-        let threads: Vec<ThreadId> = {
+    /// Makes `thread` the agent's (spec 922, R-22), before anything is read in it: clean, with no
+    /// account read, no text given and no word of its own sent (R-19).
+    pub fn mark_agent(&mut self, thread: ThreadId) -> Result<(), Error> {
+        let changed = Self::sql(self.db.execute(
+            "UPDATE chat_threads SET agent = 1, label = ?2, sources = '[]', others = 0,
+                 left_words = '[]', gave = '[]', searches = 0
+             WHERE id = ?1",
+            params![thread, Label::Clean.as_str()],
+        ))?;
+        if changed == 0 {
+            return Err(error(format!("no thread {thread}")));
+        }
+        Ok(())
+    }
+
+    /// What the agent's `thread` has sent and holds (spec 922, R-19): the words he did not say, the
+    /// searches and the accounts that gave text, each `None` when it cannot be told, which counts as all
+    /// it may send; and every question.
+    pub fn stored(&self, thread: ThreadId) -> Result<Stored, Error> {
+        type Row = (Option<i64>, Option<String>, Option<i64>, Option<String>);
+        let found = self.db.query_row(
+            "SELECT others, left_words, searches, gave FROM chat_threads
+             WHERE id = ?1 AND agent = 1",
+            params![thread],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        );
+        let (others, words, searches, gave): Row = match found {
+            Err(rusqlite::Error::QueryReturnedNoRows) => Row::default(),
+            found => Self::sql(found)?,
+        };
+        let list = |json: Option<String>| -> Option<Vec<String>> {
+            json.and_then(|json| serde_json::from_str(&json).ok())
+        };
+        Ok(Stored {
+            words: list(words).filter(|words| others == Some(words.len() as i64)),
+            searches: searches.and_then(|made| usize::try_from(made).ok()),
+            questions: self.questions(thread)?,
+            gave: list(gave),
+        })
+    }
+
+    /// Forgets the words that left each of the agent's chats where `gone` says so of one of them (spec 12,
+    /// R-19). What left can then not be told, so that chat sends no more words of its own; no count changes.
+    pub fn forget_left_words(&mut self, gone: impl Fn(&str) -> bool) -> Result<(), Error> {
+        let mut chats = Self::sql(self.db.prepare(
+            "SELECT id, left_words FROM chat_threads WHERE left_words IS NOT NULL AND left_words <> '[]'",
+        ))?;
+        let chats = Self::sql(chats.query_map([], |r| Ok((r.get(0)?, r.get(1)?))))?
+            .collect::<Result<Vec<(ThreadId, String)>, _>>();
+        for (thread, words) in Self::sql(chats)? {
+            let kept: Option<Vec<String>> = serde_json::from_str(&words).ok();
+            if kept.is_none_or(|kept| kept.iter().any(|word| gone(word))) {
+                Self::sql(self.db.execute(
+                    "UPDATE chat_threads SET left_words = NULL WHERE id = ?1",
+                    params![thread],
+                ))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Counts a search, and its `new` words as sent, before it is (spec 922, R-19). `saw`: those that had
+    /// left when they were checked. False, and nothing changes, when others have left since, or when the
+    /// words or the search are more than a chat may send in its life. No count is ever lowered.
+    pub fn reserve_words(
+        &mut self,
+        thread: ThreadId,
+        saw: &[String],
+        new: &[String],
+    ) -> Result<bool, Error> {
+        let json = |words: &[String]| {
+            serde_json::to_string(words).map_err(|e| error(format!("the words: {e}")))
+        };
+        // One statement, so that two answers of one chat never count from the same words.
+        let changed = Self::sql(self.db.execute(
+            "UPDATE chat_threads SET searches = searches + 1, others = others + ?2,
+                 left_words = CASE WHEN ?2 = 0 THEN left_words ELSE ?3 END
+             WHERE id = ?1 AND agent = 1 AND searches < ?6
+                 AND (?2 = 0 OR (others + ?2 <= ?4 AND left_words = ?5))",
+            params![
+                thread,
+                new.len() as i64,
+                json(&[saw, new].concat())?,
+                OTHERS as i64,
+                json(saw)?,
+                SEARCHES as i64,
+            ],
+        ))?;
+        Ok(changed == 1)
+    }
+
+    /// Every question of `thread`, oldest first, whatever became of its answer.
+    pub fn questions(&self, thread: ThreadId) -> Result<Vec<String>, Error> {
+        let mut query = Self::sql(
+            self.db
+                .prepare("SELECT question FROM chat_turns WHERE thread_id = ?1 ORDER BY id"),
+        )?;
+        let rows = Self::sql(query.query_map(params![thread], |r| r.get(0)))?;
+        Self::sql(rows.collect())
+    }
+
+    /// Something of `source` is about to be read in the agent's `thread` (spec 922, R-22): it is
+    /// private from here on, and `source` is one of its accounts; accounts that are not known stay so.
+    /// `from_mail`: it goes [`MAIL_KEPT_MS`] after the first such read. Refused in the same statement when
+    /// an account of it was signed in again ([`signed_in_again`](Self::signed_in_again)): an answer may
+    /// have been under way.
+    pub fn read_from(
+        &mut self,
+        thread: ThreadId,
+        source: &str,
+        from_mail: bool,
+    ) -> Result<(), Error> {
+        let goes = from_mail.then(|| (self.now)() + MAIL_KEPT_MS);
+        let changed = Self::sql(self.db.execute(
+            "UPDATE chat_threads SET label = ?2, expires_ms = COALESCE(expires_ms, ?4),
+                 sources = CASE
+                     WHEN NOT json_valid(sources) THEN sources
+                     WHEN EXISTS (SELECT 1 FROM json_each(sources) WHERE value = ?3) THEN sources
+                     ELSE json_insert(sources, '$[#]', ?3)
+                 END
+             WHERE id = ?1 AND agent = 1 AND COALESCE(sources, '') NOT LIKE '%#earlier\"%'",
+            params![thread, Label::Private.as_str(), source, goes],
+        ))?;
+        if changed == 0 {
+            return Err(error(format!("nothing can be read in thread {thread}")));
+        }
+        Ok(())
+    }
+
+    /// Text of `source` is about to reach the model in the agent's `thread` (spec 922, R-19). A list that
+    /// is not known stays so.
+    pub fn gave(&mut self, thread: ThreadId, source: &str) -> Result<(), Error> {
+        let changed = Self::sql(self.db.execute(
+            "UPDATE chat_threads SET gave = CASE
+                 WHEN NOT json_valid(gave) THEN gave
+                 WHEN EXISTS (SELECT 1 FROM json_each(gave) WHERE value = ?2) THEN gave
+                 ELSE json_insert(gave, '$[#]', ?2)
+             END WHERE id = ?1 AND agent = 1",
+            params![thread, source],
+        ))?;
+        if changed == 0 {
+            return Err(error(format!("thread {thread} is not the agent's")));
+        }
+        Ok(())
+    }
+
+    /// Whose `thread` is and what it holds (spec 922, R-22). A thread from before the mark, like
+    /// one that is not there, is not the agent's, is private, and its accounts are not known.
+    pub fn mark(&self, thread: ThreadId) -> Result<Mark, Error> {
+        let found = self.db.query_row(
+            "SELECT agent, label, sources FROM chat_threads WHERE id = ?1",
+            params![thread],
+            |r| {
+                Ok(Mark {
+                    agent: r.get::<_, Option<bool>>(0)?.unwrap_or(false),
+                    label: Label::stored(r.get::<_, Option<String>>(1)?.as_deref()),
+                    sources: r
+                        .get::<_, Option<String>>(2)?
+                        .and_then(|json| serde_json::from_str(&json).ok()),
+                })
+            },
+        );
+        match found {
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(Mark {
+                agent: false,
+                label: Label::Private,
+                sources: None,
+            }),
+            found => Self::sql(found),
+        }
+    }
+
+    /// The agent's answer arrived, with the items it used and HyperMe's `note` (spec 922, R-14,
+    /// R-21): as [`answered`](Self::answered).
+    pub fn agent_answered(
+        &mut self,
+        turn: TurnId,
+        answer: &str,
+        model: &str,
+        used: &[Used],
+        note: Option<&str>,
+    ) -> Result<(), Error> {
+        let used = serde_json::to_string(used).map_err(|e| error(format!("the items: {e}")))?;
+        // A deleted turn's id may be another's by now: never written into a thread not the agent's.
+        let changed = Self::sql(self.db.execute(
+            "UPDATE chat_turns SET used = ?2, note = ?3 WHERE id = ?1
+             AND thread_id IN (SELECT id FROM chat_threads WHERE agent = 1)",
+            params![turn, used, note],
+        ))?;
+        if changed == 0 {
+            return Err(error(format!("turn {turn} is not the agent's")));
+        }
+        self.answered(turn, answer, Some(model))
+    }
+
+    /// `account` is being signed in again, perhaps to another one under the same name (spec 922,
+    /// R-19): each of the agent's threads that read it also holds `<account>#earlier` from here on.
+    /// That is never an account in use, so such a thread is not gone on with
+    /// ([`Mark::read_only_from`]); it keeps the account's own entry, for a disconnect.
+    pub fn signed_in_again(&mut self, account: &str) -> Result<(), Error> {
+        Self::sql(self.db.execute(
+            "UPDATE chat_threads SET sources = json_insert(sources, '$[#]', ?2)
+             WHERE agent = 1 AND CASE WHEN json_valid(sources) THEN
+                 EXISTS (SELECT 1 FROM json_each(sources) WHERE value = ?1)
+                 AND NOT EXISTS (SELECT 1 FROM json_each(sources) WHERE value = ?2)
+             ELSE 0 END",
+            params![account, format!("{account}#earlier")],
+        ))?;
+        Ok(())
+    }
+
+    /// The account was disconnected: its mail threads in Chat go now (spec 381, R-31), and the
+    /// agent's threads that read it or a to-do that came from it (spec 922, R-22), one whose accounts are
+    /// not known included.
+    pub fn delete_account_threads(&mut self, account: &str) -> Result<(), Error> {
+        let mut threads: Vec<ThreadId> = {
             let mut query = Self::sql(
                 self.db
                     .prepare("SELECT id FROM chat_threads WHERE mail_account = ?1"),
@@ -408,6 +740,13 @@ impl SqliteHistory {
             let rows = Self::sql(query.query_map(params![account], |r| r.get(0)))?;
             Self::sql(rows.collect())?
         };
+        for thread in self.ids("SELECT id FROM chat_threads WHERE agent = ?1", 1)? {
+            let sources = self.mark(thread)?.sources;
+            let its = |s: &String| s.strip_prefix("#todos:").unwrap_or(s) == account;
+            if sources.is_none_or(|sources| sources.iter().any(its)) {
+                threads.push(thread);
+            }
+        }
         for thread in threads {
             self.delete_thread(thread)?;
         }
@@ -436,6 +775,11 @@ impl SqliteHistory {
                 message: r.get(5)?,
                 model: r.get(6)?,
                 has_audio: r.get::<_, i64>(7)? as u64 > HEADER_BYTES,
+                used: r
+                    .get::<_, Option<String>>(8)?
+                    .and_then(|json| serde_json::from_str(&json).ok())
+                    .unwrap_or_default(),
+                note: r.get(9)?,
             })
         }))?;
         let turns: Vec<Turn> = Self::sql(rows.collect())?;
@@ -471,13 +815,7 @@ impl SqliteHistory {
             let text: String = self
                 .turns(thread.id)?
                 .iter()
-                .map(|t| {
-                    format!(
-                        "{} {} ",
-                        t.question,
-                        t.answer.as_deref().unwrap_or_default()
-                    )
-                })
+                .map(|t| format!("{} {} ", t.question, t.shown_answer().unwrap_or_default()))
                 .collect();
             let text = fold(&text);
             Ok(words.iter().all(|w| text.contains(w)))
@@ -530,7 +868,9 @@ impl SqliteHistory {
             "DELETE FROM chat_turns WHERE thread_id = ?1",
             params![thread],
         )?;
-        self.take_away("DELETE FROM chat_threads WHERE id = ?1", params![thread])
+        self.take_away("DELETE FROM chat_threads WHERE id = ?1", params![thread])?;
+        self.held.retain(|_, (held, _)| *held != thread);
+        Ok(())
     }
 
     /// Takes one turn back with its audio, for Regenerate (R-12); a thread left with no turn
@@ -591,7 +931,7 @@ impl SqliteHistory {
     }
 
     /// Chat's part of the cleanup: Keep chats off leaves no thread but the one whose card is
-    /// open, Chat's days apply, and with history off answered
+    /// open and those held for the card of a change, Chat's days apply, and with history off answered
     /// questions keep no audio and failed ones keep it 24 hours, as dictations do.
     pub(super) fn cleanup_chats(&mut self, now: i64) -> Result<(), Error> {
         if !self.chat.keep {
@@ -599,6 +939,9 @@ impl SqliteHistory {
                 "SELECT id FROM chat_threads WHERE id != ?1",
                 self.open_thread.unwrap_or(-1),
             )? {
+                if self.holds(thread) {
+                    continue;
+                }
                 self.delete_thread(thread)?;
             }
         } else if let Retention::Days(days) = self.chat.retention {

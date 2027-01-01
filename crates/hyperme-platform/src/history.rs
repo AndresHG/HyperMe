@@ -18,7 +18,10 @@ mod commands;
 mod holding;
 mod usage;
 
-pub use chats::{ChatSettings, MAIL_KEPT_MS, MailRef, Thread, ThreadId, Turn, TurnId, TurnState};
+pub use chats::{
+    ChatSettings, HoldId, MAIL_KEPT_MS, MailRef, Thread, ThreadId, Turn, TurnId, TurnState,
+    with_note,
+};
 pub use commands::{CommandGroup, CommandOutcome, CommandRow, NewCommand, UndoEnd, UndoTake};
 pub use hyperme_core::usage::UsageDay;
 pub use usage::DictationUsage;
@@ -174,6 +177,11 @@ pub struct SqliteHistory {
     chat: ChatSettings,
     /// The thread whose answer card is open, which Keep chats off still keeps until it closes.
     open_thread: Option<ThreadId>,
+    /// The agent's turns with a card not answered yet, by the number of the hold, which Keep chats off
+    /// still keeps until the card ends (spec 922, R-22).
+    held: HashMap<HoldId, (ThreadId, TurnId)>,
+    /// The last [`HoldId`] given.
+    last_hold: HoldId,
     /// Open audio files of dictations still recording.
     writers: HashMap<DictationId, File>,
     now: Box<dyn Fn() -> i64 + Send>,
@@ -296,6 +304,8 @@ impl SqliteHistory {
             settings,
             chat,
             open_thread: None,
+            held: HashMap::new(),
+            last_hold: 0,
             writers: HashMap::new(),
             now: Box::new(now),
             zone: Box::new(usage::Utc),
@@ -308,6 +318,7 @@ impl SqliteHistory {
         // What an earlier run left there.
         store.words_went();
         store.recover()?;
+        store.recover_turns()?;
         if !store.settings.enabled {
             // No Undo outlives a quit (#1486), so a cancelled dictation left by one goes now.
             for id in store.ids(

@@ -237,9 +237,10 @@ impl<A: App> Allows for Asked<'_, A> {
     }
 }
 
-/// Mail stays out, and so does what the user does not keep.
+/// Mail stays out, and so does what the user does not keep. The agent's chats too: they may hold mail
+/// and calendar, and what they may teach is not decided (spec 922, R-50).
 fn may_read(history: &SqliteHistory, thread: &Thread) -> bool {
-    history.keeps_chats() && !thread.mail
+    history.keeps_chats() && !thread.mail && !thread.agent
 }
 
 /// A deleted chat's number is given to another, so it is not enough.

@@ -5,6 +5,7 @@ mod kb_home;
 
 use std::cell::RefCell;
 
+use hyperme_core::agent::label::Used;
 use hyperme_core::config::Retention;
 use hyperme_core::knowledge::remember::Told;
 use hyperme_core::samples::{SampleFacts, Samples};
@@ -672,6 +673,71 @@ async fn a_half_written_file_is_named() {
     std::fs::create_dir(dir.join("theirs.tmp")).unwrap();
     let shown = all.look(&fact);
     assert!(shown.stays.iter().any(|s| s.words == recording));
+}
+
+/// An answer of the agent's that has the words only in what it used, or in HyperMe's note under it, is
+/// shown with them.
+#[tokio::test]
+async fn what_is_under_an_answer() {
+    let mut all = All::new();
+    let (fact, ..) = all.remembers(HEARD, FACT);
+    let history = &mut all.history;
+    let used = Used {
+        source: "google:personal".to_owned(),
+        id: "e1".to_owned(),
+        title: format!("Ana {FACT}"),
+        when: "Tue 8 Dec, 13:00–14:00".to_owned(),
+        starts: "Tue 8 Dec, 13:00".to_owned(),
+        page: None,
+    };
+    let turns = [(&[used][..], None), (&[], Some(FACT))].map(|(used, note)| {
+        let (thread, turn) = history.ask(None, "And today?", None).unwrap();
+        history.mark_agent(thread).unwrap();
+        let answered = history.agent_answered(turn, "Nothing.", "m", used, note);
+        answered.unwrap();
+        turn
+    });
+    let shown = all.look(&fact);
+    for turn in turns {
+        let of = |found: &&Found| found.item == Item::Question(turn);
+        let found = shown.may_go.iter().find(of).unwrap();
+        assert!(found.all.contains(FACT) && !found.all.contains("e1"));
+    }
+}
+
+/// The words an agent's chat sent are kept one by one: a chat that sent one of these keeps none, and sends
+/// no more, its searches counted as before; another chat keeps its own.
+#[tokio::test]
+async fn the_words_a_chat_sent() {
+    let mut all = All::new();
+    let heard = "remember that Ana Ruiz took the crimson velo";
+    let (fact, ..) = all.remembers(heard, FACT);
+    let words = |some: &[&str]| -> Vec<String> { some.iter().map(|&w| w.to_owned()).collect() };
+    // One of the fact, one only in what was said, and one of neither.
+    let [sent, said, other] = [["Bicycle"], ["crimson"], ["umbrella"]].map(|word| {
+        let history = &mut all.history;
+        let (thread, _) = history
+            .ask_answered(None, "And today?", None, "No.")
+            .unwrap();
+        history.mark_agent(thread).unwrap();
+        assert!(history.reserve_words(thread, &[], &words(&word)).unwrap());
+        thread
+    });
+    let shown = all.look(&fact);
+    all.forget(&shown, &[]).unwrap();
+    let history = &mut all.history;
+    for chat in [sent, said] {
+        let left = history.stored(chat).unwrap();
+        assert_eq!((left.words, left.searches), (None, Some(1)));
+    }
+    let more = words(&["lamp"]);
+    for saw in [words(&[]), words(&["Bicycle"])] {
+        assert!(!history.reserve_words(sent, &saw, &more).unwrap());
+    }
+    assert_eq!(
+        history.stored(other).unwrap().words,
+        Some(words(&["umbrella"]))
+    );
 }
 
 /// One question of a chat goes alone: the others stay, and so does the chat's title, which is named.

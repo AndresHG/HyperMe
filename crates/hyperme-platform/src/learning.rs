@@ -414,7 +414,7 @@ async fn answer(
             answer.get_or_insert(arguments);
         }
         // Without its counts, a provider's words on what was used say nothing.
-        Event::Usage { input, output } if input > 0 => used = Some((input, output)),
+        Event::Usage { input, output, .. } if input > 0 => used = Some((input, output)),
         _ => {}
     };
     let done = model.stream(&request, &mut on_event).await;

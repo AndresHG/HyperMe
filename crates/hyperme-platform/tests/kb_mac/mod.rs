@@ -152,6 +152,8 @@ impl LanguageModel for Mac {
         }
         on_event(Event::Usage {
             input: 1000,
+            cached: 0,
+            cache_written: 0,
             output: 100,
         });
         let about = json!({"said": "Ana Ruiz", "whole": "Ana Ruiz", "other": ""});

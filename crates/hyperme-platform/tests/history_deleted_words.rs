@@ -183,7 +183,7 @@ fn one_by_hand() {
     let (chat, _) = desk.history.ask(None, "about the boat", None).unwrap();
     desk.history.tie_mail(chat, &mail, "The boat").unwrap();
     desk.deletes("about the boat", |d| {
-        d.history.delete_mail_threads("google:example").unwrap();
+        d.history.delete_account_threads("google:example").unwrap();
     });
 
     let id = desk.command("buy a lantern");

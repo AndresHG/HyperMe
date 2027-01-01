@@ -61,7 +61,7 @@ async fn only_what_the_user_asked() {
     let titled = |bytes: &Vec<u8>| String::from_utf8_lossy(bytes).contains(r#""title":"Chat""#);
     assert!(kept.values().any(titled));
 
-    // With the switch off, begun before it, tied to a mail, or not kept.
+    // With the switch off, begun before it, tied to a mail, the agent's, or not kept.
     let off = self::mac();
     off.asks(LEADS);
     *off.0.on.lock().unwrap() = None;
@@ -75,10 +75,13 @@ async fn only_what_the_user_asked() {
         thread: "t1".into(),
     };
     mail.chats(|h| h.tie_mail(chat, &tied, "Ana Ruiz: the offer"));
+    let agent = self::mac();
+    let (chat, _) = agent.asks(LEADS);
+    agent.chats(|h| h.mark_agent(chat));
     let unkept = self::mac();
     unkept.asks(LEADS);
     unkept.keep_chats(false);
-    for mac in [off, old, mail, unkept] {
+    for mac in [off, old, mail, agent, unkept] {
         assert_eq!(look(&mac).await, Ok(None));
         assert!(mac.asked().is_empty() && mac.waiting().is_empty());
     }
