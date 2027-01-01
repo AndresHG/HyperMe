@@ -63,6 +63,8 @@ struct Desk {
     /// What the cards and panels that are open say.
     says: Mutex<Vec<String>>,
     stopped: AtomicU32,
+    /// What somebody else does in the folder once, just before the other places are open.
+    meanwhile: Mutex<Option<fn(&Desk)>>,
 }
 
 impl Zone for Desk {
@@ -99,6 +101,10 @@ impl questions::App for Desk {
 impl Open for Desk {
     fn places<T>(&self, work: impl FnOnce(&mut Places<'_>) -> T) -> Result<T, String> {
         self.opened.fetch_add(1, Relaxed);
+        let does = self.meanwhile.lock().unwrap().take();
+        if let Some(does) = does {
+            does(self);
+        }
         // Whoever is at the folder comes first (R-131).
         assert!(self.mac.0.turn.try_lock().is_err());
         assert!(self.mac.0.history.try_lock().is_ok());
@@ -177,6 +183,7 @@ fn desk() -> Desk {
         erased: Mutex::default(),
         says: Mutex::default(),
         stopped: AtomicU32::new(0),
+        meanwhile: Mutex::default(),
         mac,
     }
 }
@@ -832,5 +839,96 @@ async fn history_is_free() {
             "{what}: median {middle:?}, 90th {most:?}, longest {:?}",
             took[RUNS - 1]
         );
+    }
+}
+
+fn parts_of(end: End) -> Vec<Part> {
+    match end {
+        End::Still { parts, .. } => parts,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// AC-8, R-18: a page named with the words, and the name of such a page in the log's list of what could not
+/// be written, are said to stay, before the yes and after it.
+#[tokio::test]
+async fn a_name_with_the_words() {
+    let desk = desk();
+    let mut held = Held::default();
+    let (fact, _) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+    let page = "---\nid: who\ntype: context\n---\n# Who\n";
+    std::fs::write(desk.path(&format!("contexts/Ana {FACT}.md")), page).unwrap();
+    desk.add(
+        ".hyperme/log.jsonl",
+        "{\"done\":\"c0\",\"left\":[\"contexts/Who runs the support team now.md\"]}\n",
+    );
+    let card = card::open(&desk, &mut held, &fact).unwrap();
+    let named = format!("Ana {FACT}");
+    assert_eq!(
+        part(&card.stays, &format!("On the page of {named}")).words,
+        [&*named]
+    );
+    let log = part(&card.stays, "HyperMe's own log");
+    assert_eq!(log.words, ["Who runs the support team now"]);
+    let parts = parts_of(card::yes(&desk, &mut held, card.number, &[]).unwrap());
+    part(&parts, &format!("The page of {named}"));
+    part(&parts, "HyperMe's own log");
+}
+
+/// AC-8, R-18: words that come to a page or to the log after the last look and before the erasing are said
+/// to stay, and so is a page that cannot be read by then.
+#[tokio::test]
+async fn words_that_come_during_the_yes() {
+    type Comes = fn(&Desk);
+    let all: [(&str, Comes); 3] = [
+        ("The page of Acme", |desk| {
+            desk.add(ACME, "\nAna runs the support team, they say\n");
+        }),
+        ("HyperMe's own log", |desk| {
+            let said = json!({ "fact": "another001", "said": format!("Ana {FACT}") });
+            let change = json!({ "change": { "id": "c9", "at": "2026", "details": [said] } });
+            desk.add(
+                ".hyperme/log.jsonl",
+                &format!("{change}\n{{\"done\":\"c9\",\"left\":[]}}\n"),
+            );
+        }),
+        ("The page of New", |desk| {
+            std::fs::write(desk.path("people/New.md"), b"\xff\xfe").unwrap();
+        }),
+    ];
+    for (what, comes) in all {
+        let desk = desk();
+        let mut held = Held::default();
+        let (fact, _) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+        let card = card::open(&desk, &mut held, &fact).unwrap();
+        assert!(!whats(&card.stays).contains(&what.replace("The", "On the").as_str()));
+        *desk.meanwhile.lock().unwrap() = Some(comes);
+        let end = card::yes(&desk, &mut held, card.number, &[]).unwrap();
+        let said = match &end {
+            End::Still { parts, .. } | End::NotAll { pages: parts, .. } => whats(parts),
+            _ => Vec::new(),
+        };
+        assert!(said.contains(&what), "{what}: {end:?}");
+    }
+}
+
+/// AC-8, R-18: a temporary file that a stop left and that cannot be removed may have the words, so it is never
+/// "Forgotten" with one there, wherever it is.
+#[tokio::test]
+async fn a_temporary_file_that_stays() {
+    for left in [
+        ".hyperme/.log.jsonl.abcdefghij.tmp",
+        "people/.Ana Ruiz.md.abcdefghij.tmp",
+    ] {
+        let desk = desk();
+        let mut held = Held::default();
+        let (fact, _) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+        // A folder is not removed as a file is.
+        std::fs::create_dir(desk.path(left)).unwrap();
+        let card = card::open(&desk, &mut held, &fact).unwrap();
+        let what = "A temporary file of HyperMe's that could not be removed";
+        assert_eq!(part(&card.stays, what).words, ["It may have these words."]);
+        let parts = parts_of(card::yes(&desk, &mut held, card.number, &[]).unwrap());
+        part(&parts, what);
     }
 }
