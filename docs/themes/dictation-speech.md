@@ -60,6 +60,12 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
 - One key; "Hyper" in the first words routes to commands (owner, 26 and 27 November 2026, PRD Q-3).
 - History keeps audio and text on the Mac, 30 days or unlimited, so a dropped connection never
   loses a dictation (owner, 26 November 2026).
+- What is deleted from History leaves its file and its write-ahead log about a second later, on a thread
+  and a connection of its own (`deleted_words.rs`, `EmptiesLog`), so a dictation does not wait for it;
+  while the file is in use it tries again, and it runs once at each start. A new function of
+  `history.rs` or `history/` that takes words away uses `take_away` or calls `words_went`, or they
+  stay in the log. Costs: [28 December 2026](../results/2026-12-28-history-log.md). History has no
+  rebuild, so the limit of [#1438](https://github.com/AndresHG/HyperMe/issues/1438) holds for it too.
 - Speechmatics stays the speech provider (30 November 2026,
   [research](../research/2026-11-30-speech-providers.md)); long dictations are still open.
 - AssemblyAI (streaming, with the word list) becomes a speech provider the user can select; the
@@ -145,6 +151,13 @@ how Hyper shows that it is listening ([hyper-panel-look.md](hyper-panel-look.md)
   failed session stop the microphone as soon as the loop runs and end the recording only when nothing
   waits. The
   level meter gets a copy from the engine and never stands between the microphone and the queue.
+- A tap is judged by when the key went up, not by when the engine's loop reads it (spec 25, R-5),
+  and the double-tap window counts from there. The release comes as `KeyUpAt`, with macOS's stamp on
+  it, as the press's `PressedAt`. A stamp 5 s old or more is on another clock and is not believed: the
+  press then counts from the engine's start, and the release from when the listener read it.
+  A second press stamped inside the window but read after the tap ended starts a new recording, which
+  is hands-free from there. What was said before it was read is lost. One stamped after the window but
+  taken with the late release goes back to a hold, so letting go ends it.
 - The choice of microphone is one pure function, `hyperme_core::microphones::choose` (next to
   `pick`); the platform answers its questions through the `Inputs` trait. A start decides from
   the cached kind of each input and never asks the system for one (spec 671); kinds are learnt at

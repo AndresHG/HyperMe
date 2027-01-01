@@ -1,0 +1,13 @@
+
+# Invented connector accounts (T-8, #930): no sign-in, no token, only the settings an update
+# must keep.
+[[connectors.accounts]]
+connector = "google"
+label = "work"
+features = ["calendar"]
+
+[[connectors.accounts]]
+connector = "github"
+label = "personal"
+default_repo = "example/notes"
+repos = ["example/site"]

@@ -2477,7 +2477,7 @@ export type HintView_Serialize = {
 /**  Home's attention dot, on or off (R-22). */
 export type HomeAttention = boolean;
 
-/**  A Home block (or `today`, or `today-redrawn`) was on screen, sent by the page (R-21, R-22). */
+/**  A Home block (or `today`, `today-redrawn` or `today-again`) was on screen, sent by the page (R-21, R-22). */
 export type HomeBlockViewed = string;
 
 /**  The history changed: a dictation was added, retried or deleted. */

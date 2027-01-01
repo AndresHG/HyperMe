@@ -51,6 +51,16 @@ pub fn listens_now() -> bool {
     permit_now().is_some()
 }
 
+/// Whether HyperMe cannot tell that the user types elsewhere, so its cards take clicks only
+/// ([`card_keys::deaf`]). A copy that listens to no key holds none either ([`KeysSwitch`]), and its
+/// card says that itself.
+///
+/// [`card_keys::deaf`]: hyperme_platform::card_keys::deaf
+pub fn deaf() -> bool {
+    use hyperme_platform::{card_keys, permissions};
+    listens_now() && card_keys::deaf(card_keys::heard(), permissions::input_monitoring)
+}
+
 /// A listener of keys pressed in other apps, kept for the life of the app. Only [`listen`] makes
 /// one, and nothing outside this file can reach the platform's listener inside.
 #[derive(Debug)]

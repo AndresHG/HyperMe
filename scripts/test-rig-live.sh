@@ -1957,6 +1957,17 @@ s5_case 1 "AC-9: an Esc that reached the fixture is red" focus panel_focus_stays
 s5_case 1 "AC-9: no log of the fixture's keys is red" focus panel_focus_stays_verdict 'rm keys.txt'
 s5_case 1 "AC-9: no state line before is red" focus panel_focus_stays_verdict ': > before.state'
 
+expect 0 "early Enter: the app's at first, a click adds it, the card's later" early_enter_verdict "280 click 1 0" 1 "1240 added 0 1"
+expect 1 "early Enter: an event added by it is red" early_enter_verdict "280 added 0 1" 1 "1240 added 0 1"
+expect 1 "early Enter: one that nobody got is red" early_enter_verdict "280 click 0 0" 1 "1240 added 0 1"
+expect 1 "early Enter: a card that keeps its keys after it is red" early_enter_verdict "280 other 1 0" 1 "1240 added 0 1"
+expect 1 "early Enter: a card that a click does not confirm is red" early_enter_verdict "280 click 1 0" 0 "1240 added 0 1"
+expect 1 "early Enter: a card never clicked is red" early_enter_verdict "280 click 1 0" "" "1240 added 0 1"
+expect 1 "early Enter: a card that never takes Enter is red" early_enter_verdict "280 click 1 0" 1 "1240 click 1 0"
+expect 1 "early Enter: no later card is red" early_enter_verdict "280 click 1 0" 1 ""
+expect 1 "early Enter: one sent too late is not green" early_enter_verdict "430 added 0 1" 1 "1240 added 0 1"
+expect 1 "early Enter: no card at all is not green" early_enter_verdict "" "" ""
+
 s5_case 0 "1293 AC-4: each stray ↵ reached the fixture and the card's own did not" meetcard meeting_return_verdict
 s5_case 3 "1293 AC-4: an app that did not start is not measured" meetcard meeting_return_verdict 'rm started'
 for n in typed dictated returned; do
@@ -3590,6 +3601,7 @@ verdict_for() {
     panel_keys_release) echo panel_keys_release_verdict ;;
     first_key_goes_to_the_app) echo first_key_verdict ;;
     meeting_card_takes_no_stray_return) echo meeting_return_verdict ;;
+    early_enter_goes_to_the_app) echo early_enter_verdict ;;
     nothing_recorded_before_yes) echo nothing_before_yes_verdict ;;
     each_side_in_its_own_file) echo own_file_verdict ;;
     dictation_inside_a_meeting) echo dictation_inside_verdict ;;

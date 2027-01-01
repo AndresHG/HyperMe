@@ -37,6 +37,9 @@ EARS form. "The app" is HyperMe running on macOS.
   input level.
 - R-5. If the hotkey is held for less than the minimum hold time (default 250 ms), the app shall
   cancel the dictation, paste nothing, and close the speech session.
+  The hold ends when the key goes up, however late the app reads it. A second press made inside the
+  double-tap window locks recording also when the app reads it late, up to 5 s;
+  one made after it never does.
 - R-6. If the user presses Esc while recording or processing, the app shall cancel the dictation
   and paste nothing. Once recording has ended and until the paste begins, the app shall keep the
   audio, say "Cancelled · Undo" in the pill for 3 s, and on a click there give the dictation back

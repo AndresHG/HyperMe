@@ -322,7 +322,9 @@ impl SqliteHistory {
         Self::sql(self.db.execute_batch(&format!(
             "DELETE FROM usage_day; DELETE FROM usage_app;
              INSERT OR IGNORE INTO usage_meta (key, value) VALUES ('{FILLED}', '1');"
-        )))
+        )))?;
+        self.words_went();
+        Ok(())
     }
 
     /// **Clear history** (R-3): every dictation, every chat and the totals.
