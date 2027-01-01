@@ -424,17 +424,26 @@ fn the_same_plan() {
     assert!(plans > 40 && stops > 20, "{plans} plans, {stops} stops");
 }
 
-/// The same, written down: it stays when the old way is gone. `HYPERME_UPDATE_PLANS=1` writes it anew.
+/// The same, written down: it stays when the old way is gone. Of each other folder, the plans that are
+/// not as in the first. `HYPERME_UPDATE_PLANS=1` writes it anew.
 #[test]
 fn the_plans_as_written() {
     let mut all = String::new();
-    for fact in FACTS {
-        let home = hard();
-        let plan = match look(&mut home.folder(), &mut home.waits(), fact, NOW) {
-            Ok(plan) => serde_json::to_string_pretty(&whole(&plan)).unwrap(),
-            Err(stop) => stop.to_string(),
-        };
-        writeln!(all, "# {fact}\n{plan}\n").unwrap();
+    let mut first = BTreeMap::new();
+    for (name, differs) in FOLDERS {
+        writeln!(all, "## {name}\n").unwrap();
+        for fact in FACTS {
+            let home = hard();
+            differs(&home);
+            let plan = match look(&mut home.folder(), &mut home.waits(), fact, NOW) {
+                Ok(plan) => serde_json::to_string_pretty(&whole(&plan)).unwrap(),
+                Err(stop) => stop.to_string(),
+            };
+            if first.get(fact) != Some(&plan) {
+                writeln!(all, "# {fact}\n{plan}\n").unwrap();
+            }
+            first.entry(fact).or_insert(plan);
+        }
     }
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/forgetting/plans.txt");
     if std::env::var_os("HYPERME_UPDATE_PLANS").is_some() {
@@ -445,6 +454,26 @@ fn the_plans_as_written() {
         all == written.replace("\r\n", "\n"),
         "not as in plans.txt:\n{all}"
     );
+}
+
+/// R-18: after the yes, a page that cannot be read is said, and with a log that cannot be read all that the
+/// card said, and the log: never nothing.
+#[test]
+fn what_cannot_be_read_after_the_yes() {
+    let home = hard();
+    let plan = look(&mut home.folder(), &mut home.waits(), "twopages00", NOW).unwrap();
+    home.write("people/New.md", b"\xff\xfe");
+    let unread = |place: &str| Stay {
+        place: place.to_owned(),
+        words: "It cannot be read".to_owned(),
+    };
+    let (stays, away) = left_by(&home.folder(), &plan);
+    assert!(stays.contains(&unread("New")));
+    assert_eq!(away, Vec::<String>::new());
+    home.change(LOG_FILE, |log| format!("{{\"change\":1}}\n{log}"));
+    let (stays, _) = left_by(&home.folder(), &plan);
+    assert!(stays.contains(&unread(LOG)));
+    assert!(plan.stays.iter().all(|stay| stays.contains(stay)));
 }
 
 /// What somebody else may do to the folder while it is looked at.

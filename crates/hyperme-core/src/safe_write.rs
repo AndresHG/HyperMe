@@ -30,11 +30,7 @@ pub fn replace_with(
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let folder = folder_of(path);
     let mut temp = temporary(folder, &name)?;
-    let mut to = BufWriter::new(temp.as_file_mut());
-    write(&mut to)?;
-    // What is still in memory too: a disk that fills up here is an error, not a shorter file.
-    to.flush()?;
-    drop(to);
+    write_all_of(temp.as_file_mut(), write)?;
     if let Ok(old) = std::fs::metadata(path) {
         // Best effort: some belong to the system and cannot be set, and some disks have none.
         #[cfg(unix)]
@@ -53,6 +49,14 @@ pub fn replace_with(
     temp.persist(path)?;
     sync_folder(folder)?;
     Ok(true)
+}
+
+/// What `write` writes, to the last byte.
+fn write_all_of(to: impl Write, write: &mut dyn FnMut(&mut dyn Write) -> Result<()>) -> Result<()> {
+    let mut to = BufWriter::new(to);
+    write(&mut to)?;
+    // What is still in memory too: a disk that fills up here is an error, not a shorter file.
+    to.flush()
 }
 
 /// A new name in a folder is on disk only once the folder is; Windows has no such step.
@@ -140,8 +144,24 @@ mod tests {
         assert_eq!(names(&dir), ["page.md"]);
     }
 
-    /// Spec 12, R-18: a write that fails halfway, in what it writes or in the last of it, leaves what was
-    /// there and no temporary file.
+    /// Spec 12, R-18: a disk that is full only when what is still in memory reaches it is an error, or a
+    /// shorter file would take the place of the whole one.
+    #[test]
+    fn the_last_of_a_write_can_fail_too() {
+        struct Full;
+        impl Write for Full {
+            fn write(&mut self, _: &[u8]) -> Result<usize> {
+                Err(std::io::ErrorKind::StorageFull.into())
+            }
+            fn flush(&mut self) -> Result<()> {
+                Ok(())
+            }
+        }
+        let done = write_all_of(Full, &mut |to| to.write_all(b"less than the buffer"));
+        assert_eq!(done.unwrap_err().kind(), std::io::ErrorKind::StorageFull);
+    }
+
+    /// Spec 12, R-18: a write that fails halfway leaves what was there and no temporary file.
     #[test]
     fn a_write_in_pieces_is_whole_or_not_at_all() {
         let dir = dir("pieces");

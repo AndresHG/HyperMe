@@ -1,3 +1,5 @@
+## as it is
+
 # twopages00
 {
   "also_on": [
@@ -833,5 +835,1041 @@ This is not there any more as it was shown
 Not forgotten: Broken has it, and cannot be written: its header is broken
 
 # nothing000
+This is not there any more as it was shown
+
+## a page that cannot be read
+
+# twopages00
+Not forgotten: Lee cannot be read
+
+# again00002
+Not forgotten: Lee cannot be read
+
+# again00001
+Not forgotten: Lee cannot be read
+
+# again20002
+Not forgotten: Lee cannot be read
+
+# again20001
+Not forgotten: Lee cannot be read
+
+# againlive2
+Not forgotten: Lee cannot be read
+
+# againlive1
+Not forgotten: Lee cannot be read
+
+# copyaway00
+Not forgotten: Lee cannot be read
+
+# away000000
+Not forgotten: Lee cannot be read
+
+# gone000000
+Not forgotten: Lee cannot be read
+
+# merged0000
+Not forgotten: Lee cannot be read
+
+# short00000
+Not forgotten: Lee cannot be read
+
+# nofact0000
+Not forgotten: Lee cannot be read
+
+# told000000
+Not forgotten: Lee cannot be read
+
+# quotes0000
+Not forgotten: Lee cannot be read
+
+# twiceinlog
+Not forgotten: Lee cannot be read
+
+# onlylog000
+Not forgotten: Lee cannot be read
+
+# nothing000
+Not forgotten: Lee cannot be read
+
+## without the broken page
+
+# twopages00
+{
+  "also_on": [
+    [
+      "Acme",
+      "Ana Ruiz signs the Acme offer"
+    ]
+  ],
+  "before": 0,
+  "cut": [
+    [
+      "w2",
+      {
+        "against": null,
+        "ends": null,
+        "from": {
+          "day": "2026-03-03",
+          "id": "mail1",
+          "kind": "mail",
+          "piece": "1",
+          "read": "r-mail1",
+          "title": "The offer"
+        },
+        "home": "ana",
+        "matters": 2,
+        "quote": "(forgotten)",
+        "told": {
+          "about": null,
+          "fact": {
+            "dates": null,
+            "due": null,
+            "id": "",
+            "kind": null,
+            "private": false,
+            "source": null,
+            "told": false,
+            "words": "brings the pen"
+          },
+          "names": [],
+          "search": []
+        },
+        "waits": [
+          "Private"
+        ]
+      }
+    ],
+    [
+      "w3",
+      {
+        "against": null,
+        "ends": null,
+        "from": {
+          "day": "2026-03-03",
+          "id": "mail21",
+          "kind": "mail",
+          "piece": "1",
+          "read": "r-mail21",
+          "title": "(forgotten)"
+        },
+        "home": "bea",
+        "matters": 2,
+        "quote": "twice",
+        "told": {
+          "about": null,
+          "fact": {
+            "dates": null,
+            "due": null,
+            "id": "",
+            "kind": null,
+            "private": false,
+            "source": null,
+            "told": false,
+            "words": "says it twice"
+          },
+          "names": [],
+          "search": []
+        },
+        "waits": [
+          "Private"
+        ]
+      }
+    ]
+  ],
+  "forgot": {
+    "fact": "twopages00",
+    "lines": [
+      {
+        "line": "1f82636d4c76783cf89624525c8c282ddb6bdda81037c9ca39355017ae064922",
+        "page": "acme"
+      },
+      {
+        "line": "aa9a0397d43c797931544f576ca21a1c73b91b390da3b9e91681336df255270d",
+        "page": "ana"
+      }
+    ],
+    "said": [
+      {
+        "change": "c1",
+        "fact": "quotes0000"
+      },
+      {
+        "change": "c2",
+        "fact": "notes00000"
+      },
+      {
+        "change": "c9",
+        "fact": "twiceinlog"
+      },
+      {
+        "change": "c9",
+        "fact": "onlylog000"
+      },
+      {
+        "change": "c9",
+        "fact": "broken0000"
+      },
+      {
+        "change": "c9",
+        "fact": "twiceinlog"
+      }
+    ],
+    "titles": [
+      {
+        "change": "c2",
+        "fact": "hidden0000"
+      },
+      {
+        "change": "c9",
+        "fact": "twiceinlog"
+      }
+    ]
+  },
+  "gone": false,
+  "heard": [],
+  "missing": [
+    "Away"
+  ],
+  "page": "Ana Ruiz",
+  "refused": [
+    "w0"
+  ],
+  "seek": "Words(3)",
+  "short": false,
+  "sources": [
+    "pays for it on Monday",
+    "likes long walks outside",
+    "plays the old piano",
+    "says it twice",
+    "",
+    "brings the pen"
+  ],
+  "stays": [
+    [
+      "Waiting for your yes",
+      "signs the Acme offer"
+    ],
+    [
+      "Waiting for your yes",
+      "One that cannot be read"
+    ],
+    [
+      "Bea Lin",
+      "signs the acme offer"
+    ],
+    [
+      "HyperMe's own log",
+      "Ana signs the Acme offer"
+    ],
+    [
+      "HyperMe's own log",
+      "signs the acme offer"
+    ],
+    [
+      "HyperMe's own log",
+      "signs the Acme offer"
+    ],
+    [
+      "HyperMe's own log",
+      "They say that Ana signs the Acme offer."
+    ],
+    [
+      "HyperMe's own log",
+      "He signs the Acme offer, they say."
+    ]
+  ],
+  "struck": [
+    {
+      "page": "ana",
+      "words": "047e078ecfd65eb7e6111e41b779f0bff94d7366873b35ed90dfe8444b63d221"
+    },
+    {
+      "page": "ana",
+      "words": "2925d82106d983c56009f98783dc5e46cac6ec7e5dd1c5b1cc6fd6e5cefff4b8"
+    }
+  ],
+  "waiting": 1,
+  "words": "signs the Acme offer"
+}
+
+# inbroken00
+{
+  "also_on": [],
+  "before": 0,
+  "cut": [],
+  "forgot": {
+    "fact": "inbroken00",
+    "lines": [
+      {
+        "line": "cb5c3a05aa52e209c55b50ebc24865c3766449d89923b16b4a5c5e18aaf58153",
+        "page": "ana"
+      }
+    ]
+  },
+  "gone": false,
+  "heard": [],
+  "missing": [],
+  "page": "Ana Ruiz",
+  "refused": [],
+  "seek": "Words(1)",
+  "short": true,
+  "sources": [],
+  "stays": [
+    [
+      "Waiting for your yes",
+      "One that cannot be read"
+    ]
+  ],
+  "struck": [
+    {
+      "page": "ana",
+      "words": "a47729b4eaf6a89edd6975f5c0ccca1f5a4961e0cc9134be138f43a9ee1e9398"
+    }
+  ],
+  "waiting": 0,
+  "words": "keeps bees at home"
+}
+
+# away000000
+{
+  "also_on": [],
+  "before": 0,
+  "cut": [],
+  "forgot": {
+    "fact": "away000000",
+    "lines": []
+  },
+  "gone": true,
+  "heard": [],
+  "missing": [
+    "Away"
+  ],
+  "page": "Away",
+  "refused": [],
+  "seek": "Words(2)",
+  "short": false,
+  "sources": [],
+  "stays": [
+    [
+      "Waiting for your yes",
+      "One that cannot be read"
+    ]
+  ],
+  "struck": [
+    {
+      "page": "away",
+      "words": "172be0710a9d6729ea6f2df0b00da94b437ef4781074f07bd70ea244cf6e5abd"
+    }
+  ],
+  "waiting": 0,
+  "words": "lives by the sea"
+}
+
+# twiceinlog
+{
+  "also_on": [],
+  "before": 0,
+  "cut": [],
+  "forgot": {
+    "fact": "twiceinlog",
+    "lines": [
+      {
+        "line": "50d056b37cfe78352807b834f18ecff8e67571ad7fff5d27fbb4737d7610114d",
+        "page": "bea"
+      }
+    ],
+    "said": [
+      {
+        "change": "c2",
+        "fact": "notes00000"
+      }
+    ]
+  },
+  "gone": false,
+  "heard": [],
+  "missing": [],
+  "page": "Bea Lin",
+  "refused": [
+    "w3"
+  ],
+  "seek": "Words(4)",
+  "short": false,
+  "sources": [
+    "plays the old piano"
+  ],
+  "stays": [
+    [
+      "Waiting for your yes",
+      "One that cannot be read"
+    ],
+    [
+      "HyperMe's own log",
+      "Ana signs the Acme offer"
+    ],
+    [
+      "HyperMe's own log",
+      "They say that Ana signs the Acme offer."
+    ]
+  ],
+  "struck": [
+    {
+      "page": "bea",
+      "words": "29be7604b8ec596c3ecc97fff2fa0fb45aa29242cbfd8e150c296c121fc91bab"
+    }
+  ],
+  "waiting": 1,
+  "words": "says it twice"
+}
+
+# broken0000
+This is not there any more as it was shown
+
+## two pages with one id
+
+# twopages00
+{
+  "also_on": [
+    [
+      "Acme",
+      "Ana Ruiz signs the Acme offer"
+    ],
+    [
+      "Ana copy",
+      "signs the Acme offer"
+    ]
+  ],
+  "before": 0,
+  "cut": [
+    [
+      "w2",
+      {
+        "against": null,
+        "ends": null,
+        "from": {
+          "day": "2026-03-03",
+          "id": "mail1",
+          "kind": "mail",
+          "piece": "1",
+          "read": "r-mail1",
+          "title": "The offer"
+        },
+        "home": "ana",
+        "matters": 2,
+        "quote": "(forgotten)",
+        "told": {
+          "about": null,
+          "fact": {
+            "dates": null,
+            "due": null,
+            "id": "",
+            "kind": null,
+            "private": false,
+            "source": null,
+            "told": false,
+            "words": "brings the pen"
+          },
+          "names": [],
+          "search": []
+        },
+        "waits": [
+          "Private"
+        ]
+      }
+    ],
+    [
+      "w3",
+      {
+        "against": null,
+        "ends": null,
+        "from": {
+          "day": "2026-03-03",
+          "id": "mail21",
+          "kind": "mail",
+          "piece": "1",
+          "read": "r-mail21",
+          "title": "(forgotten)"
+        },
+        "home": "bea",
+        "matters": 2,
+        "quote": "twice",
+        "told": {
+          "about": null,
+          "fact": {
+            "dates": null,
+            "due": null,
+            "id": "",
+            "kind": null,
+            "private": false,
+            "source": null,
+            "told": false,
+            "words": "says it twice"
+          },
+          "names": [],
+          "search": []
+        },
+        "waits": [
+          "Private"
+        ]
+      }
+    ]
+  ],
+  "forgot": {
+    "fact": "twopages00",
+    "lines": [
+      {
+        "line": "1f82636d4c76783cf89624525c8c282ddb6bdda81037c9ca39355017ae064922",
+        "page": "acme"
+      },
+      {
+        "line": "aa9a0397d43c797931544f576ca21a1c73b91b390da3b9e91681336df255270d",
+        "page": "ana"
+      },
+      {
+        "line": "aa9a0397d43c797931544f576ca21a1c73b91b390da3b9e91681336df255270d",
+        "page": "ana"
+      }
+    ],
+    "said": [
+      {
+        "change": "c1",
+        "fact": "quotes0000"
+      },
+      {
+        "change": "c2",
+        "fact": "notes00000"
+      },
+      {
+        "change": "c9",
+        "fact": "twiceinlog"
+      },
+      {
+        "change": "c9",
+        "fact": "onlylog000"
+      },
+      {
+        "change": "c9",
+        "fact": "broken0000"
+      },
+      {
+        "change": "c9",
+        "fact": "twiceinlog"
+      }
+    ],
+    "titles": [
+      {
+        "change": "c2",
+        "fact": "hidden0000"
+      },
+      {
+        "change": "c9",
+        "fact": "twiceinlog"
+      }
+    ]
+  },
+  "gone": false,
+  "heard": [],
+  "missing": [
+    "Away"
+  ],
+  "page": "Ana Ruiz",
+  "refused": [
+    "w0"
+  ],
+  "seek": "Words(3)",
+  "short": false,
+  "sources": [
+    "pays for it on Monday",
+    "likes long walks outside",
+    "plays the old piano",
+    "says it twice",
+    "",
+    "asks who it is",
+    "brings the pen"
+  ],
+  "stays": [
+    [
+      "Waiting for your yes",
+      "signs the Acme offer"
+    ],
+    [
+      "Waiting for your yes",
+      "One that cannot be read"
+    ],
+    [
+      "Bea Lin",
+      "signs the acme offer"
+    ],
+    [
+      "Broken",
+      "Ana signs the Acme offer."
+    ],
+    [
+      "HyperMe's own log",
+      "Ana signs the Acme offer"
+    ],
+    [
+      "HyperMe's own log",
+      "signs the acme offer"
+    ],
+    [
+      "HyperMe's own log",
+      "signs the Acme offer"
+    ],
+    [
+      "HyperMe's own log",
+      "They say that Ana signs the Acme offer."
+    ],
+    [
+      "HyperMe's own log",
+      "He signs the Acme offer, they say."
+    ]
+  ],
+  "struck": [
+    {
+      "page": "ana",
+      "words": "047e078ecfd65eb7e6111e41b779f0bff94d7366873b35ed90dfe8444b63d221"
+    },
+    {
+      "page": "ana",
+      "words": "2925d82106d983c56009f98783dc5e46cac6ec7e5dd1c5b1cc6fd6e5cefff4b8"
+    }
+  ],
+  "waiting": 1,
+  "words": "signs the Acme offer"
+}
+
+# again00002
+{
+  "also_on": [
+    [
+      "Ana copy",
+      "wants the blue room"
+    ]
+  ],
+  "before": 1,
+  "cut": [],
+  "forgot": {
+    "before": [
+      "again00001"
+    ],
+    "fact": "again00002",
+    "lines": [
+      {
+        "line": "75d8e8b398f14a6b1cbc725f19d8b79f3d02939159955026c4594e97fdde6516",
+        "page": "ana"
+      },
+      {
+        "line": "75d8e8b398f14a6b1cbc725f19d8b79f3d02939159955026c4594e97fdde6516",
+        "page": "ana"
+      }
+    ]
+  },
+  "gone": false,
+  "heard": [],
+  "missing": [],
+  "page": "Ana Ruiz",
+  "refused": [],
+  "seek": "Words(3)",
+  "short": false,
+  "sources": [],
+  "stays": [
+    [
+      "Waiting for your yes",
+      "One that cannot be read"
+    ],
+    [
+      "Bea Lin",
+      "the ÁCME offer. He wants the blue room."
+    ]
+  ],
+  "struck": [
+    {
+      "page": "ana",
+      "words": "107127d45e2e055272489dbfa834089acf19084c360c2cd9679456bc70a77e24"
+    }
+  ],
+  "waiting": 0,
+  "words": "wants the blue room"
+}
+
+# again20002
+{
+  "also_on": [
+    [
+      "Ana copy",
+      "reads about deep rivers"
+    ]
+  ],
+  "before": 0,
+  "cut": [],
+  "forgot": {
+    "fact": "again20002",
+    "lines": [
+      {
+        "line": "bb7246a2f09b9afd7715087743210f2385f457defa16811e81bc5fb12822d1a1",
+        "page": "ana"
+      },
+      {
+        "line": "bb7246a2f09b9afd7715087743210f2385f457defa16811e81bc5fb12822d1a1",
+        "page": "ana"
+      }
+    ]
+  },
+  "gone": false,
+  "heard": [],
+  "missing": [],
+  "page": "Ana Ruiz",
+  "refused": [],
+  "seek": "Words(1)",
+  "short": true,
+  "sources": [],
+  "stays": [
+    [
+      "Waiting for your yes",
+      "One that cannot be read"
+    ],
+    [
+      "HyperMe's own log",
+      "reads about deep rivers"
+    ],
+    [
+      "HyperMe's own log",
+      "Ana Ruiz reads about deep rivers"
+    ]
+  ],
+  "struck": [
+    {
+      "page": "ana",
+      "words": "d62b7f23cc67e330c05896e89c04268465618cf51423c90cf2c62d39a3dd79d8"
+    }
+  ],
+  "waiting": 0,
+  "words": "reads about deep rivers"
+}
+
+# againlive2
+{
+  "also_on": [
+    [
+      "Ana copy",
+      "grows tall green plants"
+    ]
+  ],
+  "before": 0,
+  "cut": [],
+  "forgot": {
+    "fact": "againlive2",
+    "lines": [
+      {
+        "line": "9d9eeb01cef0354a0a0760b55aaf02c4e03996bba2651b413cceadf12dc6f559",
+        "page": "ana"
+      },
+      {
+        "line": "9d9eeb01cef0354a0a0760b55aaf02c4e03996bba2651b413cceadf12dc6f559",
+        "page": "ana"
+      }
+    ]
+  },
+  "gone": false,
+  "heard": [],
+  "missing": [],
+  "page": "Ana Ruiz",
+  "refused": [],
+  "seek": "Words(1)",
+  "short": true,
+  "sources": [],
+  "stays": [
+    [
+      "Waiting for your yes",
+      "One that cannot be read"
+    ],
+    [
+      "Ana Ruiz",
+      "grows tall green plants"
+    ],
+    [
+      "Ana copy",
+      "grows tall green plants"
+    ],
+    [
+      "HyperMe's own log",
+      "grows tall green plants"
+    ]
+  ],
+  "struck": [
+    {
+      "page": "ana",
+      "words": "2c6964edaa4ad77527c32e070f84076013604b9acbf4b5f9bc6149bfe9042a5f"
+    }
+  ],
+  "waiting": 0,
+  "words": "grows tall green plants"
+}
+
+# againlive1
+{
+  "also_on": [
+    [
+      "Ana copy",
+      "grows tall green plants"
+    ]
+  ],
+  "before": 0,
+  "cut": [],
+  "forgot": {
+    "fact": "againlive1",
+    "lines": [
+      {
+        "line": "d94cb3a2851d899688d2a34843463f020dc802f7bceb3292c90fe42053e6b1ed",
+        "page": "ana"
+      },
+      {
+        "line": "d94cb3a2851d899688d2a34843463f020dc802f7bceb3292c90fe42053e6b1ed",
+        "page": "ana"
+      }
+    ]
+  },
+  "gone": false,
+  "heard": [],
+  "missing": [],
+  "page": "Ana Ruiz",
+  "refused": [],
+  "seek": "Words(1)",
+  "short": true,
+  "sources": [],
+  "stays": [
+    [
+      "Waiting for your yes",
+      "One that cannot be read"
+    ],
+    [
+      "Ana Ruiz",
+      "grows tall green plants"
+    ],
+    [
+      "Ana copy",
+      "grows tall green plants"
+    ],
+    [
+      "HyperMe's own log",
+      "grows tall green plants"
+    ]
+  ],
+  "struck": [
+    {
+      "page": "ana",
+      "words": "2c6964edaa4ad77527c32e070f84076013604b9acbf4b5f9bc6149bfe9042a5f"
+    }
+  ],
+  "waiting": 0,
+  "words": "grows tall green plants"
+}
+
+# copyaway00
+{
+  "also_on": [
+    [
+      "Ana copy",
+      "knows the way home"
+    ]
+  ],
+  "before": 0,
+  "cut": [],
+  "forgot": {
+    "fact": "copyaway00",
+    "lines": [
+      {
+        "line": "08ec9adc1dd8818dc075294d24b61c48478da9b3386a55b245e38e578cf5143b",
+        "page": "ana"
+      },
+      {
+        "line": "08ec9adc1dd8818dc075294d24b61c48478da9b3386a55b245e38e578cf5143b",
+        "page": "ana"
+      }
+    ]
+  },
+  "gone": false,
+  "heard": [],
+  "missing": [
+    "Away"
+  ],
+  "page": "Ana Ruiz",
+  "refused": [],
+  "seek": "Words(2)",
+  "short": true,
+  "sources": [],
+  "stays": [
+    [
+      "Waiting for your yes",
+      "One that cannot be read"
+    ]
+  ],
+  "struck": [
+    {
+      "page": "ana",
+      "words": "9311c28aca27b20533bdc180f90484d825b989db14c64eacf0012eae4e203b8d"
+    },
+    {
+      "page": "ana",
+      "words": "da3ecda6404af6098d6f2f62b16b5e63cb80b7e28cec8373e26f6e7199e00660"
+    }
+  ],
+  "waiting": 0,
+  "words": "knows the way home"
+}
+
+# merged0000
+{
+  "also_on": [
+    [
+      "Ana copy",
+      "moved with the merge"
+    ]
+  ],
+  "before": 0,
+  "cut": [],
+  "forgot": {
+    "fact": "merged0000",
+    "lines": [
+      {
+        "line": "02a87a822fb57866d5de733f2c58f664d2e4f6db9efed1bd814cff2d27b0b7ec",
+        "page": "ana"
+      },
+      {
+        "line": "02a87a822fb57866d5de733f2c58f664d2e4f6db9efed1bd814cff2d27b0b7ec",
+        "page": "ana"
+      }
+    ]
+  },
+  "gone": false,
+  "heard": [],
+  "missing": [],
+  "page": "Ana Ruiz",
+  "refused": [],
+  "seek": "Words(1)",
+  "short": true,
+  "sources": [],
+  "stays": [
+    [
+      "Waiting for your yes",
+      "One that cannot be read"
+    ]
+  ],
+  "struck": [
+    {
+      "page": "ana",
+      "words": "d8168586f52b8cef21224a0566269b83157250cab7ef8a6eda731fa86cdd00c5"
+    }
+  ],
+  "waiting": 0,
+  "words": "moved with the merge"
+}
+
+# short00000
+{
+  "also_on": [
+    [
+      "Ana copy",
+      "is calm"
+    ]
+  ],
+  "before": 0,
+  "cut": [],
+  "forgot": {
+    "fact": "short00000",
+    "lines": [
+      {
+        "line": "57008521123bf5d7eff564f2d92ee49023785740a7db5c1fb436c2da7711ffb7",
+        "page": "ana"
+      },
+      {
+        "line": "57008521123bf5d7eff564f2d92ee49023785740a7db5c1fb436c2da7711ffb7",
+        "page": "ana"
+      }
+    ]
+  },
+  "gone": false,
+  "heard": [],
+  "missing": [],
+  "page": "Ana Ruiz",
+  "refused": [],
+  "seek": "Words(0)",
+  "short": true,
+  "sources": [],
+  "stays": [
+    [
+      "Waiting for your yes",
+      "One that cannot be read"
+    ]
+  ],
+  "struck": [
+    {
+      "page": "ana",
+      "words": "80c8eabe884b4c5c62b56b5ecc482956894da7c436f15c0d887f7355f24acebb"
+    }
+  ],
+  "waiting": 0,
+  "words": "is calm"
+}
+
+# told000000
+{
+  "also_on": [
+    [
+      "Ana copy",
+      "has a red bicycle"
+    ]
+  ],
+  "before": 0,
+  "cut": [],
+  "forgot": {
+    "fact": "told000000",
+    "lines": [
+      {
+        "line": "18b4a5fdaf3260dec4cabe1143745f4dc9aebfe644821e76d888c5ade263390b",
+        "page": "ana"
+      },
+      {
+        "line": "18b4a5fdaf3260dec4cabe1143745f4dc9aebfe644821e76d888c5ade263390b",
+        "page": "ana"
+      }
+    ]
+  },
+  "gone": false,
+  "heard": [
+    "remember that Ana has a red bicycle"
+  ],
+  "missing": [],
+  "page": "Ana Ruiz",
+  "refused": [],
+  "seek": "Words(2)",
+  "short": false,
+  "sources": [],
+  "stays": [
+    [
+      "Waiting for your yes",
+      "One that cannot be read"
+    ]
+  ],
+  "struck": [
+    {
+      "page": "ana",
+      "words": "322c4f48de767705f7f860822c0e02b98983ec12d072c4d9b46d3532e8f213ba"
+    }
+  ],
+  "waiting": 0,
+  "words": "has a red bicycle"
+}
+
+## a log cut short
+
+## another Mac's
+
+# gone000000
+This is not there any more as it was shown
+
+# nofact0000
 This is not there any more as it was shown
 

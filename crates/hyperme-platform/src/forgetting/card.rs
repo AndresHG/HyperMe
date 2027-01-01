@@ -235,12 +235,19 @@ pub fn yes(app: &impl App, held: &mut Held, number: u32, ticked: &[usize]) -> Re
         let learned = learned::one(folder, fact).ok().map(|row| row.is_some());
         let pages = still_on(folder, fact);
         // Last, since that may cut the log itself.
-        let left = left_by(folder, &shown.plan);
+        let whole =
+            matches!((&done, &pages), (Ok(left), Ok(on)) if left.is_empty() && on.is_empty());
+        let left = if whole {
+            left_by(folder, &shown.plan)
+        } else {
+            // A page still has the fact, and is said as that: the card's answer stays.
+            (shown.plan.stays.clone(), Vec::new())
+        };
         Ok(Ok((done, learned, pages, left)))
     });
     let done = done.and_then(|done| done.ok_or_else(not_there));
     let done = done.map_err(|why| No::because(why.to_string()))?;
-    let (done, learned, pages, stays) = match done {
+    let (done, learned, pages, (stays, away)) = match done {
         Ok(done) => done,
         Err(why) => {
             held.card = Some(card);
@@ -297,7 +304,7 @@ pub fn yes(app: &impl App, held: &mut Held, number: u32, ticked: &[usize]) -> Re
     for stay in &shown.stays {
         add(stay.place.clone(), None);
     }
-    for page in &shown.plan.missing {
+    for page in shown.plan.missing.iter().chain(&away) {
         add(format!("The page of {page}, if it comes back"), None);
     }
     if let Some(source) = &about.source {

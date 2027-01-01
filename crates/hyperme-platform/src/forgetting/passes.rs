@@ -414,20 +414,21 @@ fn temporary<D: Disk>(stays: &mut Vec<Stay>, store: &KnowledgeStore<D>) -> Resul
     Ok(())
 }
 
-/// What of the folder has the words after the erasing. Somebody may have written there since it was last
+/// What of the folder has the words after the erasing, and the names of its pages. Somebody may have written there since it was last
 /// compared: the answer is of the folder as it is now. An error when its log or its list of pages cannot be
 /// read.
 pub(super) fn after<D: Disk>(
     store: &KnowledgeStore<D>,
     words: &Words,
-) -> Result<Vec<Stay>, StoreError> {
-    let mut stays = Vec::new();
+) -> Result<(Vec<Stay>, Vec<String>), StoreError> {
+    let (mut stays, mut pages) = (Vec::new(), Vec::new());
     for path in store.pages()? {
         let name = file(&path);
         match store.read(&path) {
             Ok(text) => on_a_page(&mut stays, words, &name, &text),
             Err(_) => stay(&mut stays, &name, vec!["It cannot be read".to_owned()]),
         }
+        pages.push(name);
     }
     let mut wrong = false;
     store.each_entry_printed(|entry| wrong |= in_the_log(&mut stays, words, &entry).is_err())?;
@@ -435,6 +436,6 @@ pub(super) fn after<D: Disk>(
     if wrong {
         Err(StoreError::BrokenLog)
     } else {
-        Ok(stays)
+        Ok((stays, pages))
     }
 }

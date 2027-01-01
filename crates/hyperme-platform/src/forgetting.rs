@@ -193,25 +193,30 @@ fn as_it_was(now: Result<Plan, Stop>, plan: &Plan) -> Result<(), Stop> {
     }
 }
 
-/// What stays of what `plan` forgot, after the yes: what waits as the card said it, and the folder as it is
-/// now. When that cannot be read, all as the card said it, and the log too.
-fn left_by<D: Disk>(store: &KnowledgeStore<D>, plan: &Plan) -> Vec<Stay> {
+/// What stays of what `plan` forgot, after a yes that ended: what waits as the card said it, and the folder as
+/// it is now. When that cannot be read, all as the card said it, and the log too. With it, the pages that had
+/// the words and have left the folder since: they may come back.
+fn left_by<D: Disk>(store: &KnowledgeStore<D>, plan: &Plan) -> (Vec<Stay>, Vec<String>) {
     let now = passes::after(store, &plan.seek);
-    let (mut all, now) = match now {
-        Ok(now) => {
+    let (mut all, now, away) = match now {
+        Ok((now, there)) => {
             let waits = plan.stays.iter().filter(|stay| stay.place == WAITING);
-            (waits.cloned().collect(), now)
+            let home = Some(&plan.page).filter(|_| !plan.gone);
+            let had = plan.stays.iter().chain(&plan.also_on).map(|s| &s.place);
+            let pages = had.filter(|place| ![LOG, WAITING, TEMPORARY].contains(&place.as_str()));
+            let away = home.into_iter().chain(pages).filter(|p| !there.contains(p));
+            (waits.cloned().collect(), now, away.cloned().collect())
         }
         Err(_) => {
             let log = Stay {
                 place: LOG.to_owned(),
                 words: "It cannot be read".to_owned(),
             };
-            (plan.stays.clone(), vec![log])
+            (plan.stays.clone(), vec![log], Vec::new())
         }
     };
     all.extend(now);
-    all
+    (all, away)
 }
 
 /// Erases what `plan` has, which was compared just before.
