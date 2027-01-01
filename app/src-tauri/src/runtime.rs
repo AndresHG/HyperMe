@@ -6855,6 +6855,7 @@ mod tests {
             ..since
         };
         assert_eq!(if_heard(since, || false), unknown);
+        assert_eq!(if_heard(unknown, || true), unknown);
     }
 
     /// Spec 1049 AC-8, R-14a (5.4, 5.6): the ⋯ menu lets go of the panel keys and holds them

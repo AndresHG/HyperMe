@@ -1670,6 +1670,7 @@ mod tests {
         let hotkey = include_str!("../../../crates/hyperme-platform/src/hotkey/macos.rs");
         assert_eq!(hotkey.matches("note_key_down(user_data)").count(), 2);
         assert_eq!(runtime.matches("card_keys::key_downs()").count(), 1);
+        assert_eq!(runtime.matches(", input_monitoring)").count(), 2);
         for news in [
             "(NSWindowDidBecomeKeyNotification, Ours::Window, true)",
             "(NSWindowDidResignKeyNotification, Ours::Window, false)",
