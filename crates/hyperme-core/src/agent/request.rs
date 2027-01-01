@@ -383,12 +383,12 @@ fn reply(
     }
     if unsent.contact {
         notes.push(if es {
-            "He dejado una búsqueda sin hacer: tenía que ver con una dirección o un número. Escribe en un solo \
-             mensaje todo lo que deba buscar, con las direcciones y los números completos."
+            "He dejado una búsqueda sin hacer: tenía que ver con una dirección, un número o una palabra con un \
+             punto dentro. Escribe en un solo mensaje todo lo que deba buscar, sin cortar nada."
                 .to_owned()
         } else {
-            "I left out one search: it had to do with an address or a number. Write all I should look for \
-             in one message, addresses and numbers whole."
+            "I left out one search: it had to do with an address, a number or a word with a dot in \
+             it. Write all I should look for in one message, with nothing cut."
                 .to_owned()
         });
     }
@@ -397,13 +397,14 @@ fn reply(
         // The example is always this one, and what it says to write is searched for there.
         notes.push(if es {
             format!(
-                "He dejado una búsqueda sin hacer en: {names}. Después de una respuesta, ahí solo busco \
-                 palabras que escribas o días a menos de un año de hoy. Prueba con «Busca Nora Quay»."
+                "He dejado una búsqueda sin hacer en: {names}. Después de una respuesta, ahí solo uso \
+                 palabras tuyas. Escribe los días a más de un año así: 2024-03-05. Prueba \
+                 con «Busca Nora Quay»."
             )
         } else {
             format!(
-                "I left out one search in: {names}. After an answer, I look there only for words you write, \
-                 or days within a year of today. Try “Search for Nora Quay”."
+                "I left out one search in: {names}. After an answer, I use only your words there. \
+                 Write days over a year away like 2024-03-05. Try “Search for Nora Quay”."
             )
         });
     }
@@ -942,10 +943,10 @@ mod tests {
                 "I have reached the limit of words of my own that I can search for in this chat. \
                  Say all the words to look for in one message.",
                 "I have reached the limit of searches of this chat. Start a new one to search for more.",
-                "I left out one search: it had to do with an address or a number. Write all I should look for \
-                 in one message, addresses and numbers whole.",
-                "I left out one search in: studio. After an answer, I look there only for words you write, \
-                 or days within a year of today. Try “Search for Nora Quay”.",
+                "I left out one search: it had to do with an address, a number or a word with a dot in \
+                 it. Write all I should look for in one message, with nothing cut.",
+                "I left out one search in: studio. After an answer, I use only your words there. \
+                 Write days over a year away like 2024-03-05. Try “Search for Nora Quay”.",
                 "I left out one search. Tell me in your own words what to look for.",
                 "I did not search in: work.",
             ]
@@ -956,10 +957,11 @@ mod tests {
                 "He llegado al límite de palabras mías que puedo buscar en este chat. Dime en un \
                  solo mensaje todas las palabras que busco.",
                 "He llegado al límite de búsquedas de este chat. Empieza uno nuevo para buscar más.",
-                "He dejado una búsqueda sin hacer: tenía que ver con una dirección o un número. Escribe en un solo \
-                 mensaje todo lo que deba buscar, con las direcciones y los números completos.",
-                "He dejado una búsqueda sin hacer en: studio. Después de una respuesta, ahí solo busco \
-                 palabras que escribas o días a menos de un año de hoy. Prueba con «Busca Nora Quay».",
+                "He dejado una búsqueda sin hacer: tenía que ver con una dirección, un número o una palabra con un \
+                 punto dentro. Escribe en un solo mensaje todo lo que deba buscar, sin cortar nada.",
+                "He dejado una búsqueda sin hacer en: studio. Después de una respuesta, ahí solo uso \
+                 palabras tuyas. Escribe los días a más de un año así: 2024-03-05. Prueba \
+                 con «Busca Nora Quay».",
                 "He dejado una búsqueda sin hacer. Dime con tus palabras qué busco.",
                 "No he buscado en: work.",
             ]
