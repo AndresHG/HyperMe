@@ -378,12 +378,12 @@ Tests named here do not exist yet. `e2e::` runs the app in the rig; `live::` run
 
 **The gate of 0.5** (slices C, S, 1 to 3, 6 and 7; changed on 30 December 2026): these green, and a week of his use with no change he did not approve.
 
-- AC-1 to AC-5, AC-6 to AC-9, AC-11 to AC-16, AC-14a, AC-17a, AC-18 to AC-20, AC-22 to AC-24a, AC-26 to AC-29 and AC-41, whole.
-- AC-10 with the wording that ships in 0.5, against the marks as the owner accepted them (D-9), with "Paste as text" (AC-18a) for what the agent takes by mistake.
-- AC-40. Its test, that a marked model has a record, comes with the change that gives the first mark; none has it now.
-- AC-44 as the two paid checks of slice 3 need it: they ask only Claude, only on Anthropic's own API, and refuse any other before a key is read. The rest of AC-44 belongs to a comparison of several models, which 0.5 does not make.
-- AC-17 and AC-21 with a second account; AC-25 without its repository.
-- AC-42 and AC-43. They were listed with slice 9, but they measure what 0.5 ships.
+- Whole: AC-1 to AC-5, AC-6 to AC-9, AC-11 to AC-16, AC-14a, AC-17a, AC-18 to AC-20, AC-22 to AC-24a, AC-26 to AC-29 and AC-41.
+- With the wording that ships in 0.5: AC-10, against the marks as the owner accepted them (D-9), with "Paste as text" (AC-18a) for what the agent takes by mistake.
+- For a marked model: AC-40. Its test, that a marked model has a record, comes with the change that gives the first mark; none has it now.
+- In part: AC-44, as the two paid checks of slice 3 need it: they ask only Claude, only on Anthropic's own API, and refuse any other before a key is read. The rest of AC-44 belongs to a comparison of several models, which 0.5 does not make.
+- With a second account: AC-17 and AC-21; AC-25 without its repository.
+- Measured: AC-42 and AC-43. They were listed with slice 9, but they measure what 0.5 ships.
 
 **The gate of 0.5.1:** AC-5a, AC-30 to AC-39, and the parts left of AC-10, AC-17, AC-21 and AC-25, each with the slice that proves it, and every criterion of 0.5 still green. Reading attachments and P bring their own.
 
