@@ -333,6 +333,26 @@ final class DictationPillTests: XCTestCase {
         XCTAssertEqual(try first(look.capsule, "visorFree.bounds.size").sizeValue, .zero)
     }
 
+    /// #1435: a press that came after the double tap's window takes hands-free back at once, before it opened:
+    /// the pill is a held one again, with no change left running and no buttons, and ends as one.
+    func testHandsFreeTakenBackAtOnce() throws {
+        let controller = makeController()
+        let pill = try XCTUnwrap(controller.pill)
+        controller.apply(.activity(.listening, pill: held))
+        controller.apply(.activity(.handsFree, pill: free))
+        controller.apply(.activity(.listening, pill: held))
+        XCTAssertFalse(pill.view.look.handsFree)
+        XCTAssertEqual(pill.view.look.capsule.bounds.size, held.size)
+        let left = layerTree(pill.view.look).flatMap { $0.animationKeys() ?? [] }
+        XCTAssertFalse(left.contains { $0.hasPrefix("visorFree") }, "nothing of its opening goes on")
+        events = []
+        click(pill, cancel)
+        XCTAssertEqual(kinds, [.click], "no buttons")
+        controller.apply(.activity(.idle))
+        let goes = try XCTUnwrap(pill.goes).fireDate.timeIntervalSinceNow
+        XCTAssertEqual(goes, VisorChange.duration, accuracy: 0.05, "the window does not stay as after hands-free")
+    }
+
     /// #1435 AC-4: ✕ and ✓ take a press at their final place with their change just begun.
     func testButtonsActFromTheFirstFrame() throws {
         for (point, kind) in [(cancel, BubbleEventKind.cancel), (finish, .finish)] {
