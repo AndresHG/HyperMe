@@ -2272,53 +2272,75 @@ async fn a_day_only_the_calendar_knows_is_dropped() {
     assert!(kept.is_empty(), "{kept:#?}");
 }
 
-/// Spec 922, AC-24a (R-32a): with nothing in the words to count "the day before" from, a reminder asks when.
-/// What only the selected text says is not in the words.
+/// Spec 922, AC-24a (R-32a): with nothing in the words to count "the day before" or "an hour before" from, a
+/// reminder asks when, also when its hour is said apart or its day was given as a deadline. What only the
+/// selected text says is not in the words.
 #[tokio::test]
 async fn a_reminder_counted_from_a_day_nobody_said_asks_when() {
-    for (said, title, words) in [
-        (
-            "see when the car's check-up is and remind me the day before",
-            "Car's check-up",
-            "the day before",
-        ),
-        (
-            "recuérdame esto el día antes",
-            "La función del colegio",
-            "el día antes",
-        ),
-    ] {
-        let fields = json!({"remind": words, "remind_iso": "2026-12-10"});
-        let (task, questions) = one_added(said, title, &fields).await;
-        assert_eq!(task.remind, None, "{said}");
-        assert!(
-            matches!(questions[..], [Question::When { past: false, .. }]),
-            "{said}: {questions:?}"
-        );
-    }
-}
-
-/// Spec 922, AC-24a (R-32a): the same with no "remind me", and for the day a to-do must be done by.
-#[tokio::test]
-async fn a_day_counted_from_one_nobody_said_is_no_date() {
     let mut kept = Vec::new();
     for (said, fields) in [
         (
-            "add buy oil for the day before the trip",
+            "see when the car's check-up is and remind me the day before",
+            json!({"remind": "the day before", "remind_iso": "2026-12-10"}),
+        ),
+        (
+            "recuérdame esto el día antes",
+            json!({"remind": "el día antes", "remind_iso": "2026-12-10"}),
+        ),
+        (
+            "remind me of the trip the day before at 9",
+            json!({"remind": "at 9", "remind_iso": "2026-12-10T09:00"}),
+        ),
+        ("remind me of the trip the day before at 9", json!({})),
+        (
+            "recuérdame la reunión una hora antes",
+            json!({"remind": "una hora antes", "remind_iso": "2026-12-10T16:00"}),
+        ),
+        (
+            "remind me of the meeting 10 minutes before",
+            json!({"remind": "10 minutes before", "remind_iso": "2026-12-10T16:50"}),
+        ),
+        (
+            "recuérdame comprar aceite para el día antes del viaje",
+            json!({"due": "el día antes del viaje", "due_iso": "2026-12-10"}),
+        ),
+    ] {
+        let (task, questions) = one_added(said, "Lo del viaje", &fields).await;
+        let asks = matches!(questions[..], [Question::When { past: false, .. }]);
+        if !asks || (task.day, task.due, task.remind) != (None, None, None) {
+            kept.push(format!("{said} {fields}: {task:?} {questions:?}"));
+        }
+    }
+    assert!(kept.is_empty(), "{kept:#?}");
+}
+
+/// Spec 922, AC-24a (R-32a): the same with no "remind me", wherever the model puts the day, and with an hour
+/// said beside it: an hour of no known day is no date.
+#[tokio::test]
+async fn a_day_counted_from_one_nobody_said_is_no_date() {
+    let plain = "add buy oil for the day before the trip";
+    let at_nine = "add buy oil the day before the trip at 9";
+    let mut kept = Vec::new();
+    for (said, fields) in [
+        (
+            plain,
             json!({"day": "the day before", "day_iso": "2026-12-10"}),
         ),
         (
-            "add buy oil for the day before the trip",
+            plain,
             json!({"due": "the day before the trip", "due_iso": "2026-12-10"}),
         ),
         (
-            "add buy oil for the day before the trip",
+            plain,
             json!({"remind": "the day before the trip", "remind_iso": "2026-12-10"}),
         ),
         (
-            "remind me tomorrow to buy oil by the day before the trip",
-            json!({"remind": "tomorrow", "remind_iso": "2026-11-27",
-                   "due": "by the day before the trip", "due_iso": "2026-12-10"}),
+            at_nine,
+            json!({"day": "the day before the trip", "day_iso": "2026-12-10", "remind": "at 9"}),
+        ),
+        (
+            at_nine,
+            json!({"due": "at 9", "due_iso": "2026-12-10T09:00"}),
         ),
     ] {
         let (task, _) = one_added(said, "Buy oil", &fields).await;
@@ -2333,36 +2355,64 @@ async fn a_day_counted_from_one_nobody_said_is_no_date() {
 /// and its date stands.
 #[tokio::test]
 async fn a_day_counted_from_one_that_was_said_is_kept() {
-    let nine = |day: Date| Some(day.with_time(time!(9:00)));
     for (said, words, iso, day) in [
         (
-            "the check-up is on 11 December, remind me the day before",
-            "the day before",
+            "remind me the day before 11 December to buy oil",
+            "the day before 11 December",
             "2026-12-10",
             date!(2026 - 12 - 10),
         ),
         (
-            "la revisión es el 11 de diciembre, recuérdamelo el día antes",
-            "el día antes",
+            "recuérdame el día antes del 11 de diciembre comprar aceite",
+            "el día antes del 11 de diciembre",
             "2026-12-10",
             date!(2026 - 12 - 10),
         ),
         (
-            "the check-up is on Tuesday, remind me the day before",
-            "the day before",
+            "recuérdame el día antes del martes comprar aceite",
+            "el día antes del martes",
             "2026-11-30",
             date!(2026 - 11 - 30),
         ),
     ] {
         let fields = json!({"remind": words, "remind_iso": iso});
-        let (task, questions) = one_added(said, "Car's check-up", &fields).await;
+        let (task, questions) = one_added(said, "Buy oil", &fields).await;
         assert!(questions.is_empty(), "{said}: {questions:?}");
-        assert_eq!(task.remind.map(|r| r.local_in(&Utc)), nine(day), "{said}");
+        let nine = Some(day.with_time(time!(9:00)));
+        assert_eq!(task.remind.map(|r| r.local_in(&Utc)), nine, "{said}");
     }
-    let said = "the trip is on 11 December, add buy oil for the day before";
-    let fields = json!({"day": "the day before", "day_iso": "2026-12-10"});
-    let (task, _) = one_added(said, "Buy oil", &fields).await;
-    assert_eq!(task.day, Some(date!(2026 - 12 - 10)), "{said}");
+    for (said, words) in [
+        (
+            "the trip is on 11 December, add buy oil for the day before",
+            "the day before",
+        ),
+        (
+            "el viaje es el 11, añade comprar aceite para el día antes",
+            "el día antes",
+        ),
+        (
+            "the trip is in two weeks, add buy oil for the day before",
+            "the day before",
+        ),
+    ] {
+        let fields = json!({"day": words, "day_iso": "2026-12-10"});
+        let (task, _) = one_added(said, "Buy oil", &fields).await;
+        assert_eq!(task.day, Some(date!(2026 - 12 - 10)), "{said}");
+    }
+}
+
+/// Spec 1291, R-43 (`every_time_in_a_reminder_is_accounted_for`): a day said beside the reminder's own words
+/// is a time left over, so the reminder asks rather than choose.
+#[tokio::test]
+async fn a_day_said_apart_from_the_reminder_asks_when() {
+    let said = "the check-up is on 11 December, remind me the day before";
+    let fields = json!({"remind": "the day before", "remind_iso": "2026-12-10"});
+    let (task, questions) = one_added(said, "Car's check-up", &fields).await;
+    assert_eq!(task.remind, None);
+    assert!(
+        matches!(questions[..], [Question::When { .. }]),
+        "{questions:?}"
+    );
 }
 
 /// The one to-do that `said` adds, called `title` with the model's `fields`, and what its card asks.
