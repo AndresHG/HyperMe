@@ -27,8 +27,10 @@ patterns are borrowed from the best Mac apps, not from any single app.
    first half second an ↵ (with ⌘ or ⇧ too) goes to the app you are in and the card then takes a
    click; Esc and Undo are the card's from the start (owner, 31 December 2026). In that
    half second a number the card offers goes to the app too (coordinator, 1 January 2027), except in
-   choices you opened yourself with Later. *Known limitation:* a number typed later, while the card
-   still holds its keys, is the card's. Without Input Monitoring, and with no key of yours heard yet, HyperMe cannot tell that you are typing, so its
+   choices you opened yourself with Later. Only a card that is new to you has that half second: one your own
+   key or click draws again (another project on a deep task's start card, or an alert after Back, unless its ↵ changed meanwhile) takes ↵ and its
+   numbers at once. *Known limitation:* a number typed later, while the card
+   still holds its keys, is the card's, and so is an ↵ right after it on a deep task's start card. Without Input Monitoring, and with no key of yours heard yet, HyperMe cannot tell that you are typing, so its
    cards take clicks only. A key already
    held when it appears does not count; nothing is taken while secure input is on, and a card lets
    go when you click into a password field or switch to another app, and while an input method

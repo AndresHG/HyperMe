@@ -1787,6 +1787,43 @@ real_esc_verdict() {
   if [ "$got" != 1 ]; then echo "the app in front received '$got' Esc, not 1"; return 1; fi
 }
 
+# R-4a: a real 2 on the start card chooses the second project, and a real ↵ right after it, inside half a
+# second, is that same card's: the run starts there. Prints why not.
+deep_start_enter_after_a_project() {
+  local why mark at took="" file="${data_dir:-$work/data}/config.toml" dir="$work/$deep_place"
+  mark=$(record_count)
+  mkdir -p "$dir/second"
+  deep_projects "$file" "$(deep_project Sample "$dir/project"), $(deep_project Handbook "$dir/second")"
+  deep_turns "[$deep_reply]"
+  why=$(deep_card "Runs in your Claude Code")
+  if [ -z "$why" ]; then
+    front
+    sleep 1
+    # The ↵ waits for the card to name the second project; too late for one, the first project again.
+    for _ in 1 2 3 4 5 6; do
+      "$gesture" key 1 hid
+      sleep 1
+      at=$(now_ms)
+      "$gesture" key 2 hid
+      for _ in 1 2 3 4 5; do if page_has pill "Deep task · Handbook"; then break; fi; done
+      if [ $(($(now_ms) - at)) -gt $((EARLY_ENTER_MS - 100)) ]; then continue; fi
+      "$gesture" key return hid
+      took=$(($(now_ms) - at - 120)) # The helper ends 120 ms after its key-down, at the least.
+      break
+    done
+    if [ -z "$took" ] || [ "$took" -gt "$EARLY_ENTER_MS" ]; then
+      why="not measured: no ↵ within $EARLY_ENTER_MS ms of the 2 (${took:-never in time})"
+    elif ! until_n 30 deep_landed; then
+      why="a ↵ right after the 2 started nothing: $(pill_text)"
+    elif ! tail -1 "$(deep_agent)/started" | grep -q "/second\""; then
+      why="the run was not in the second project's folder"
+    fi
+  fi
+  [ -n "$why" ] || why=$(deep_unsaved "$mark")
+  deep_projects "$file" "$(deep_project Sample "$dir/project")"
+  echo "$why"
+}
+
 # Spec 507-check-it, in the same start as the real Esc. Each prints why it failed (deep_live_verdict).
 #
 # AC-12a: Add folder… opens macOS's own panel; a folder's path typed there with real keys ("/" asks for a

@@ -3103,6 +3103,7 @@ features = [\"gmail\", \"gmail.drafts\", \"calendar\"]"; then
     esc_check deep_draft_esc_after_another_card_leaves_the_run
     esc_check deep_ask_esc_key_answers_only_the_ask
     esc_check deep_ask_during_a_dictation_leaves_its_esc
+    esc_check deep_start_enter_after_a_project
     # Spec 507-check-it, on the same Claude Code.
     esc_check deep_folder_panel
     esc_check dictation_during_a_check
@@ -3119,6 +3120,7 @@ report_check deep_draft_esc_after_a_dictation_leaves_the_run real_esc_verdict "$
 report_check deep_draft_esc_after_another_card_leaves_the_run real_esc_verdict "$ask_keys/deep_draft_esc_after_another_card_leaves_the_run"
 report_check deep_ask_esc_key_answers_only_the_ask real_esc_verdict "$ask_keys/deep_ask_esc_key_answers_only_the_ask"
 report_check deep_ask_during_a_dictation_leaves_its_esc real_esc_verdict "$ask_keys/deep_ask_during_a_dictation_leaves_its_esc"
+report_check deep_start_enter_after_a_project deep_live_verdict "$ask_keys/deep_start_enter_after_a_project"
 report_check deep_folder_panel deep_live_verdict "$ask_keys/deep_folder_panel"
 report_check dictation_during_a_check deep_dictation_verdict "$ask_keys/dictation_during_a_check"
 

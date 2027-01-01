@@ -2141,6 +2141,9 @@ pub(crate) fn say_alert(app: &AppHandle, alerts: &crate::tasks::Alerts) -> Optio
         // The user opened or closed the choices with a click while dictating: drawn all the same.
         by_click = conditions.busy && on.choices().is_empty() != new.choices().is_empty();
         keep_keys = by_click || pill::alert_keeps_keys(on, new, holding);
+        if let Some(up) = &up {
+            up.goes_on_as(&mut want, on, new);
+        }
     }
     let own = pill::OwnCard::moments(want);
     match show_card_as(app, card, keep_keys, by_click, Some(own), same, |_| {}) {
@@ -2845,9 +2848,10 @@ fn hold_card_keys_if(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) -> bool
         if let Some(view) = started {
             shared.card.show(pill::Card::Command(view), true);
         }
+        let by_hand = (shared.card.card()).is_some_and(|card| card.by_hand(alert_up(&shared)));
         let state = shared.card.hold_keys(
             keys_of,
-            pill::Card::opened_by_hand,
+            |_| by_hand,
             // An input method composing counts as typing: click to confirm. So does not knowing
             // whether the user types.
             || card_keys::typing_now() || crate::global_keys::deaf() || !input_is_ascii(),
@@ -3767,7 +3771,7 @@ fn later_choices(app: &AppHandle, serial: Option<u64>, named: Option<&[i64]>, op
         if open && up.later(named).is_empty() {
             return;
         }
-        up.choosing = open.then(Instant::now);
+        up.choose(open, Instant::now());
         shared.card_touched = Instant::now();
     }
     // The key that asked was the card's: it is no reason for the new keys to start released.
@@ -4172,6 +4176,9 @@ fn arm_command_card(
             }
             return;
         }
+        // The same card only while it is there to be drawn again: one that waits, or that takes another
+        // card's place, is new when it shows.
+        view.by_hand &= !undo && pill::same_choices(shared.card.card(), &view);
         if undo {
             // #1583: nor does an earlier command's card take the place of Undo; it shows once the
             // notice is over ([`command_after_undo`]). A newer one takes this one's place.

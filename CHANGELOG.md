@@ -43,7 +43,7 @@ All notable changes to HyperMe are recorded here. The format follows
   comes after (#1293).
 - An Enter meant for the app you are typing in no longer answers a card that has just come up. In a
   card's first half second Enter, or the number of one of its choices, goes to that app, and you then
-  answer the card with a click. Without Input Monitoring, cards take clicks only.
+  answer the card with a click. A card that your own key draws again takes its keys at once. Without Input Monitoring, cards take clicks only.
 
 ## [0.4.0] - 2026-12-31
 

@@ -123,6 +123,16 @@ fn the_start_card_lists_the_projects() {
         (Some(1), "Deep task · One")
     );
     let card = Card::Command(card);
+    // Once the user chose a project on it, ↵ is the card's at once; not when it has just come.
+    let picked = told.clone().picked(2);
+    assert!(crate::pill::same_choices(Some(&card), &picked));
+    let other = Card::Command(stopped_view());
+    assert!(
+        ![None, Some(&other)]
+            .map(|on| crate::pill::same_choices(on, &picked))
+            .contains(&true)
+    );
+    assert!(!card.by_hand(None) && Card::Command(picked).by_hand(None));
     assert_eq!(card.answer(CardKey::Digit(2), 0), Some(CardAnswer::Pick(2)));
     assert_eq!(card.answer(CardKey::Digit(4), 0), None);
     assert_eq!(

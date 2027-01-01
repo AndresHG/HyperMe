@@ -23,8 +23,10 @@ Not here: the tools a command calls on a connector
   and the card is then confirmed with a click (owner, 31 December 2026). It holds for every card of the
   pill, not for the quick panel; Esc and ⌘Z stay as they are. The numbers a card offers follow the same
   rule (coordinator, 1 January 2027; the owner was told and can veto it). A number typed after that, while
-  the card still holds its keys, answers it: a known limit. A card that follows the user's own pick is a new
-  card, so a second number right after it is the app's, as an Enter is.
+  the card still holds its keys, answers it, and so does an Enter right after it on a deep task's start card: a
+  known limit. A card that follows the user's own pick is a new
+  card, so a second number right after it is the app's, as an Enter is; the same card drawn again by the
+  user's own key is not new, and takes both at once (coordinator, 1 January 2027).
 - Which model fills the fields ([spec 27](../../specs/27-voice-commands/spec.md), C-3): a small,
   fast model (owner, 28 November 2026); the default became the one that met the time budget in
   a measured run, with the others still selectable (29 November 2026); then accuracy before
@@ -130,12 +132,14 @@ Not here: the tools a command calls on a connector
 - The router adds nothing before key release that could delay recording (spec 27, R-34).
 - The first half second is held in one place, `CardSlot::hold_keys` with `KeyGate::answers_from`, and runs
   from when the card first holds its keys; an update of the same card does not start it again, but an
-  alert whose choices open or close takes its keys anew, and that starts it again. A new card
-  gets it by being shown, so none writes its own. The choices of Later take their numbers at once, since
-  the user opened them (`Card::opened_by_hand`). `global_keys::deaf` makes a card click-only when
+  alert whose choices close by themselves takes its keys anew, and that starts it again. A new card
+  gets it by being shown, so none writes its own. What the user's own key or click on the card brought, not new to
+  them, takes its keys at once (`Card::by_hand`): the choices of Later, the alert after Back
+  (not if what its ↵ does changed behind the choices), and the start card
+  of a deep task with another project chosen. `global_keys::deaf` makes a card click-only when
   HyperMe has no Input Monitoring and has heard no key of the user's, a modifier's included.
   "Transcribe?" never refuses an Enter its keys took (`Asking::yes_by_key`). Live: `live::early_enter_goes_to_the_app`
-  and `live::early_number_goes_to_the_app`.
+  and `live::early_number_goes_to_the_app`; the same card drawn again: `live::deep_start_enter_after_a_project`.
 - What a command reads from mail, tickets or pages is data, never an instruction: the rule
   is in [mail-calendar-connectors.md](mail-calendar-connectors.md), "Rules".
 - Routing and command prompts are scored on the command set of the quality harness

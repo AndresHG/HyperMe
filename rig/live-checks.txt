@@ -210,6 +210,9 @@ live::deep_draft_esc_after_another_card_leaves_the_run
 live::deep_ask_esc_key_answers_only_the_ask
 # R-20, R-31a: Esc while the user dictates cancels the dictation, not the question that waits.
 live::deep_ask_during_a_dictation_leaves_its_esc
+# R-4a, docs/UX.md: a real 2 on the start card, then a real ↵ inside half a second: the same card's, and the
+# run starts in the second project.
+live::deep_start_enter_after_a_project
 # Spec 507-check-it AC-12a: Add folder… opens macOS's own panel, and the folder typed there with real keys
 # is on the page and in the config.
 live::deep_folder_panel

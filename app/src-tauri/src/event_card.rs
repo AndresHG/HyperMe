@@ -77,6 +77,7 @@ fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> CommandView {
         chosen: None,
         more: None,
         write: None,
+        by_hand: false,
     }
 }
 

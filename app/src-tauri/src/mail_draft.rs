@@ -736,6 +736,7 @@ pub(crate) fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> Com
         chosen: None,
         more: None,
         write: None,
+        by_hand: false,
     }
 }
 

@@ -210,8 +210,7 @@ async fn start(app: &AppHandle, quick: Quick, told: Told, said: Said, again: boo
 pub fn pick(step: Step, said: Said, n: u8) -> Next {
     match step {
         Step::Start(quick, mut told) => {
-            told.pick(n);
-            let view = told.view();
+            let view = told.picked(n);
             (deep(Step::Start(quick, told), said), view)
         }
         step => step.into_quick().back(said),

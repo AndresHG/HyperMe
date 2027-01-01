@@ -201,6 +201,7 @@ pub fn choose_view(choices: &[Choice]) -> CommandView {
         chosen: None,
         more: None,
         write: None,
+        by_hand: false,
     }
 }
 

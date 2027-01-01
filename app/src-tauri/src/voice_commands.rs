@@ -2593,6 +2593,7 @@ fn notice(title: &str, line: &str) -> CommandView {
         chosen: None,
         more: None,
         write: None,
+        by_hand: false,
     }
 }
 
@@ -2669,6 +2670,7 @@ fn unclear(command: Command, said: Said) -> (Step, CommandView) {
         chosen: None,
         more: None,
         write: None,
+        by_hand: false,
     };
     (Step::Unclear { command, said }, view)
 }
@@ -2708,6 +2710,7 @@ pub(crate) fn done_card(title: &str, lines: Vec<String>) -> CommandView {
         chosen: None,
         more: None,
         write: None,
+        by_hand: false,
     }
 }
 
@@ -2733,6 +2736,7 @@ fn confirm_card(plan: &Plan, open: &[Task]) -> CommandView {
         chosen: None,
         more: None,
         write: None,
+        by_hand: false,
     }
 }
 
@@ -2775,6 +2779,7 @@ fn ticket_card(plan: &TicketPlan, said: &Said) -> CommandView {
         chosen: None,
         more: None,
         write: None,
+        by_hand: false,
     }
 }
 
@@ -2834,6 +2839,7 @@ fn choose_card(plan: &Plan, said_by: &Said) -> CommandView {
         chosen: None,
         more: None,
         write: None,
+        by_hand: false,
     }
 }
 

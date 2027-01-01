@@ -3637,7 +3637,7 @@ verdict_for() {
     quitting_puts_the_clipboard_back) echo quit_restores_clipboard_verdict ;;
     ask_card_keys) echo ask_keys_verdict ;;
     deep_draft_esc_* | deep_ask_esc_* | deep_ask_during_a_dictation_leaves_its_esc) echo real_esc_verdict ;;
-    deep_folder_panel) echo deep_live_verdict ;;
+    deep_folder_panel | deep_start_enter_after_a_project) echo deep_live_verdict ;;
     dictation_during_a_check) echo deep_dictation_verdict ;;
     ending_pastes_nothing) echo ending_pastes_nothing_verdict ;;
     history_flick_keeps_place) echo flick_verdict ;;
