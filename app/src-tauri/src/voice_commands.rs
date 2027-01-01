@@ -4715,6 +4715,7 @@ pub(crate) mod tests {
             account: "google:work".to_owned(),
             thread: "t9".to_owned(),
             messages: vec!["Any news from Nora?".to_owned(), "Tell her yes".to_owned()],
+            sender: Default::default(),
         };
         let (step, _) = prepared_card(change::Made::Reply(Box::new(reply)), prepared_by(false));
         assert!(step.runs_first(), "nothing is written yet");

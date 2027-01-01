@@ -265,6 +265,7 @@ pub fn chat_target(
             second: last_draft(in_mail.thread, &in_mail.mail).is_some_and(|d| d.saved),
             earlier,
             agent: false,
+            sender: None,
         }),
     }
 }
@@ -997,6 +998,7 @@ mod tests {
                 account: alex().account,
                 thread: thread.to_owned(),
                 messages: vec!["Tell Alex yes".to_owned()],
+                sender: Default::default(),
             };
             Target::of_agent(reply, 9_010).chat.unwrap().second
         };

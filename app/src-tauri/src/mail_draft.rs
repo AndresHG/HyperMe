@@ -49,6 +49,8 @@ pub struct ChatDraft {
     /// The agent prepared it (spec 922, slice 7): the model gets the thread and `words`, and nothing
     /// else of the chat.
     pub agent: bool,
+    /// Who wrote the mail the agent prepared it for, for the card alone (spec 922, R-33): no request holds it.
+    pub sender: Option<Mailbox>,
 }
 
 impl std::fmt::Debug for ChatDraft {
@@ -79,8 +81,38 @@ impl Target {
             second: last.is_some_and(|last| last.saved),
             earlier: Vec::new(),
             agent: true,
+            sender: Some(reply.sender),
         });
         target
+    }
+
+    fn sender(&self) -> Option<&Mailbox> {
+        self.chat.as_ref()?.sender.as_ref()
+    }
+
+    /// What the draft is written from, besides its thread: of a chat, the user's words, the turns before
+    /// them and the last draft (spec 381 R-15, R-24), and never who the card says wrote the mail.
+    #[cfg(any(target_os = "macos", test))]
+    fn inputs<'a>(
+        &'a self,
+        cached: &'a [hyperme_core::sync::MailMeta],
+        fallback_subject: &'a str,
+        today: time::Date,
+        last_draft: Option<&'a str>,
+    ) -> draft::Inputs<'a> {
+        let chat = self.chat.as_ref();
+        draft::Inputs {
+            thread: &self.thread,
+            fallback_subject,
+            cached,
+            today,
+            about: draft::AboutUser {
+                email_style: draft::EMAIL_STYLE,
+            },
+            words: chat.map(|chat| chat.words.as_str()),
+            earlier: chat.map(|chat| chat.earlier.as_slice()).unwrap_or_default(),
+            last_draft,
+        }
     }
 }
 
@@ -896,7 +928,7 @@ pub fn card_view(
         note: agents.map(|_| USES_ONLY.to_owned()),
         whole: agents.is_some(),
         ..notice(
-            &title.unwrap_or_else(|| title_of(&card.fields.to, &card.thread)),
+            &title.unwrap_or_else(|| title_of(&card.fields.to, &card.thread, card.target.sender())),
             vec![],
             Some(&preview.enter),
         )
@@ -910,6 +942,7 @@ fn guess(card: &DraftCard, chat: &ChatDraft, address: &str) -> Option<String> {
     let replies = replies.flat_map(|header| Mailbox::parse_list(header));
     let name = mailboxes(address, &card.thread)
         .chain(replies.filter(|m| is(m, address)))
+        .chain(listed(address, card.target.sender()))
         .find_map(|m| m.name.as_deref().and_then(draft::shown_name));
     let shown = name.as_deref().unwrap_or_default();
     let named = hyperme_core::agent::change::is_named(&chat.said, shown, address);
@@ -940,9 +973,13 @@ pub const NO_REPLY_LINE: &str = "This mail needs no reply";
 
 /// The draft panel when the model answered that the mail needs no reply (#654): the title the
 /// reply would have had (#652), the one line, no Save, and Close; nothing is written to Gmail.
-pub fn no_reply_view(fields: &ReplyFields, thread: &[ThreadMessage]) -> CommandView {
+pub fn no_reply_view(
+    fields: &ReplyFields,
+    thread: &[ThreadMessage],
+    sender: Option<&Mailbox>,
+) -> CommandView {
     notice(
-        &title_of(&fields.to, thread),
+        &title_of(&fields.to, thread, sender),
         vec![NO_REPLY_LINE.to_owned()],
         None,
     )
@@ -950,9 +987,9 @@ pub fn no_reply_view(fields: &ReplyFields, thread: &[ThreadMessage]) -> CommandV
 
 /// The preview's title (#652): "Reply to" whom the reply goes to, the thread's latest sender who
 /// is in To, else the first in To (never a sender outside To, who may be the user), by the
-/// name the thread gives that address or the address before the @. "New draft" with no thread
-/// or an empty To.
-fn title_of(to: &[String], thread: &[ThreadMessage]) -> String {
+/// name the thread gives that address, the one its `sender` was found with, or the address before
+/// the @. "New draft" with no thread or an empty To.
+fn title_of(to: &[String], thread: &[ThreadMessage], sender: Option<&Mailbox>) -> String {
     if thread.is_empty() || to.is_empty() {
         return "New draft".to_owned();
     }
@@ -963,6 +1000,7 @@ fn title_of(to: &[String], thread: &[ThreadMessage]) -> String {
         .find_map(|m| to.iter().find(|t| is(&m, t)))
         .unwrap_or(&to[0]);
     let name = mailboxes(address, thread)
+        .chain(listed(address, sender))
         .find_map(|m| m.name.as_deref().and_then(draft::shown_name))
         .unwrap_or_else(|| address.split('@').next().unwrap_or(address).to_owned());
     format!("Reply to {name}")
@@ -984,6 +1022,11 @@ fn mailboxes<'a>(
         .flat_map(|m| std::iter::once(&m.sender).chain(&m.to).chain(&m.cc))
         .map(|header| Mailbox::parse(header))
         .filter(move |m| is(m, address))
+}
+
+/// `sender` when it is who has `address`: a thread read may give addresses alone.
+fn listed(address: &str, sender: Option<&Mailbox>) -> Option<Mailbox> {
+    sender.filter(|sender| is(sender, address)).cloned()
 }
 
 /// What the user said or typed in the Chat thread the draft was asked in (R-19).
@@ -1042,7 +1085,7 @@ pub fn read_first_view(account: &str) -> CommandView {
 mod app {
     use super::*;
     use hyperme_core::actions::Gate;
-    use hyperme_core::mail::draft::{AboutUser, Answer, Inputs, PrepareError, Refusal};
+    use hyperme_core::mail::draft::{Answer, PrepareError, Refusal};
     use hyperme_core::sync::MailStore;
     use hyperme_providers::mcp::ConnectorError;
 
@@ -1253,7 +1296,8 @@ mod app {
                 },
             )) => {
                 // #654: nothing to save; the command ends and the panel says so, with Close.
-                ended(app, said, End::Done, no_reply_view(&fields, &thread))
+                let view = no_reply_view(&fields, &thread, target.sender());
+                ended(app, said, End::Done, view)
             }
             Ok((
                 connector,
@@ -1358,32 +1402,13 @@ mod app {
             task.reasoning.as_deref(),
         );
         let (cached, fallback, today) = cached(app, target);
-        let inputs = Inputs {
-            thread: &target.thread,
-            fallback_subject: &fallback,
-            cached: &cached,
-            today,
-            about: AboutUser {
-                email_style: draft::EMAIL_STYLE,
-            },
-            words: None,
-            earlier: &[],
-            last_draft: None,
-        };
         // Asked in Chat (spec 381 R-15, R-24): the follow-up as the user's words, the earlier
         // turns and the last draft as data.
         let last = target.chat.as_ref().filter(|c| !c.agent).and_then(|c| {
             crate::mail_summary::last_draft(c.thread, &crate::mail_summary::mail_of(target))
         });
-        let inputs = match &target.chat {
-            Some(chat) => Inputs {
-                words: Some(&chat.words),
-                earlier: &chat.earlier,
-                last_draft: last.as_ref().map(|l| l.text.as_str()),
-                ..inputs
-            },
-            None => inputs,
-        };
+        let last = last.as_ref().map(|l| l.text.as_str());
+        let inputs = target.inputs(&cached, &fallback, today, last);
         // Drafts switched off for this account while it is written stop it at its next step
         // (issue 639): no more mail is read and nothing more goes to the model.
         let account = &target.account;
@@ -1966,6 +1991,7 @@ mod tests {
                     account: "google:personal".to_owned(),
                     thread: "t9".to_owned(),
                     messages: vec![said.to_owned()],
+                    sender: Mailbox::default(),
                 },
                 3,
             );
@@ -2039,9 +2065,132 @@ mod tests {
             second: false,
             earlier: Vec::new(),
             agent: true,
+            sender: None,
         });
         let view = offered(card_view(&agents, google, &account()), &agents, &config);
         assert_eq!(view.second, None);
+    }
+
+    /// A reply to `nora@example.com` the agent prepared after `said`, whose thread gives addresses alone;
+    /// `sender` is who the search said wrote it.
+    fn agents_reply(said: &str, sender: Mailbox) -> DraftCard {
+        let mut card = card(&["nora@example.com"], false, "Yes, Friday works.");
+        card.thread[0].sender = "nora@example.com".to_owned();
+        let reply = hyperme_core::agent::change::Reply {
+            account: "google:personal".to_owned(),
+            thread: "t9".to_owned(),
+            messages: vec![said.to_owned()],
+            sender,
+        };
+        card.target = Target::of_agent(reply, 3);
+        card
+    }
+
+    fn mailbox(name: &str, address: &str) -> Mailbox {
+        Mailbox {
+            name: Some(name.to_owned()).filter(|name| !name.is_empty()),
+            address: Some(address.to_owned()),
+        }
+    }
+
+    /// Spec 922 AC-26, R-33: when the thread gives the address alone, the card of the agent's draft names its
+    /// sender as the search that found the mail did, with the address beside the name; the thread's own name
+    /// goes first. A name that is missing, holds an address or is another address's is not used.
+    #[test]
+    fn the_agents_draft_names_who_the_search_named() {
+        let google = cs::registry(None, &Connectors::default()).unwrap();
+        let google = google.get("google").unwrap();
+        let guess = "Hyper's guess: Nora Vidal, nora@example.com";
+        let alone = "Hyper's guess: nora@example.com";
+        for (sender, title, line) in [
+            (
+                mailbox("Nora Vidal", "Nora@example.com"),
+                "Nora Vidal",
+                guess,
+            ),
+            (mailbox("", "nora@example.com"), "nora", alone),
+            (
+                mailbox("Nora, n@example.net", "nora@example.com"),
+                "nora",
+                alone,
+            ),
+            (mailbox("Nora Vidal", "pier@example.net"), "nora", alone),
+        ] {
+            let mut card = agents_reply("Tell Nora yes", sender.clone());
+            let view = card_view(&card, google, &account());
+            assert_eq!(view.title, format!("Reply to {title}"), "{sender:?}");
+            let draft = view.draft.unwrap();
+            assert_eq!(draft.to, "nora@example.com");
+            assert_eq!(draft.guesses, [line], "{sender:?}");
+            let none = no_reply_view(&card.fields, &card.thread, card.target.sender());
+            assert_eq!(none.title, format!("Reply to {title}"), "{sender:?}");
+
+            card.thread[0].sender = "N. Vidal <nora@example.com>".to_owned();
+            let view = card_view(&card, google, &account());
+            assert_eq!(view.title, "Reply to N. Vidal");
+        }
+    }
+
+    /// Spec 922 R-33: the card shows the address the reply goes to in full, in To, whoever the user named and
+    /// whatever name the mail came with. Who the user named in full is no guess of Hyper's.
+    #[test]
+    fn the_agents_draft_shows_the_address_in_full() {
+        let google = cs::registry(None, &Connectors::default()).unwrap();
+        let google = google.get("google").unwrap();
+        let address = "nora.vidal.of.the.harbour.office@a-long-name-for-a-domain.example.com";
+        let guess = format!("Hyper's guess: Nora Vidal, {address}");
+        for (said, guesses) in [
+            ("Tell Nora yes", vec![guess]),
+            ("Tell Nora Vidal yes", vec![]),
+        ] {
+            let mut card = agents_reply(said, mailbox("Nora Vidal", address));
+            card.fields.to = vec![address.to_owned()];
+            card.thread[0].sender = address.to_owned();
+            let view = card_view(&card, google, &account());
+            assert_eq!(view.title, "Reply to Nora Vidal");
+            let draft = view.draft.unwrap();
+            assert_eq!(draft.to, address, "{said}");
+            assert_eq!(draft.guesses, guesses, "{said}");
+        }
+    }
+
+    /// Spec 922 AC-29, R-33: the name on the card is for the card alone: what the email model is asked is the
+    /// same with it and without.
+    #[test]
+    fn the_email_model_is_asked_the_same_with_a_name_and_without() {
+        use hyperme_core::mail::MailParts;
+        let asked = |sender: Mailbox| {
+            let card = agents_reply("Tell them Friday is fine", sender);
+            let today = time::macros::date!(2027 - 01 - 04);
+            let inputs = card.target.inputs(&[], "The form", today, None);
+            let ask = draft::DraftAsk {
+                parts: MailParts {
+                    messages: &card.thread,
+                    words: inputs.words,
+                    earlier: inputs.earlier,
+                    last_draft: inputs.last_draft,
+                },
+                account_name: None,
+                today: inputs.today,
+                about: inputs.about,
+            };
+            // Each request marks its texts with a tag of its own: only that, where it stands, is evened out.
+            let request = format!("{inputs:?} {:?}", draft::request(&ask));
+            let (_, tag) = request.split_once("</untrusted_mail_").unwrap();
+            let tag = tag.split('>').next().unwrap().to_owned();
+            let places = ["untrusted_mail_", "user_words_"].map(|mark| format!("{mark}{tag}>"));
+            let found = places
+                .each_ref()
+                .map(|place| request.matches(place).count());
+            assert_eq!((tag.len(), found), (8, [4, 4]), "{request}");
+            assert_eq!(request.matches(&tag).count(), 8, "{request}");
+            places.iter().fold(request, |request, place| {
+                request.replace(place, &place.replace(&tag, "tag"))
+            })
+        };
+        let named = asked(mailbox("Nora Vidal", "nora@example.com"));
+        assert_eq!(named, asked(mailbox("", "nora@example.com")));
+        assert!(named.contains("Friday is fine") && !named.contains("Vidal"));
     }
 
     /// #652 AC-1, AC-2: a reply's title names who it goes to (the latest sender in To, else the
@@ -2296,7 +2445,7 @@ mod tests {
     #[test]
     fn issue654_ac1_no_reply_state_says_so_with_close_only() {
         let reply = card(&["alex@example.test"], false, "");
-        let view = no_reply_view(&reply.fields, &reply.thread);
+        let view = no_reply_view(&reply.fields, &reply.thread, None);
         assert_eq!(view.title, "Reply to Alex");
         assert_eq!(view.lines, [NO_REPLY_LINE]);
         assert!(view.main.is_none() && view.draft.is_none() && view.second.is_none());
@@ -2305,7 +2454,7 @@ mod tests {
         assert_eq!(view.tone, crate::pill::Tone::Plain);
         let empty = card(&[], false, "");
         assert_eq!(
-            no_reply_view(&empty.fields, &empty.thread).title,
+            no_reply_view(&empty.fields, &empty.thread, None).title,
             "New draft"
         );
     }

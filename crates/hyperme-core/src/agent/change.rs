@@ -27,6 +27,7 @@ use crate::config::Connectors;
 use crate::lang::{self, Lang};
 use crate::mail::draft::shown_name;
 use crate::outgoing;
+use crate::people::Mailbox;
 use crate::registry::Registry;
 use crate::schedule::Zone;
 use crate::sync::EventStore;
@@ -280,6 +281,9 @@ pub struct Reply {
     pub thread: String,
     /// Every message of the chat, the one being answered last.
     pub messages: Vec<String>,
+    /// Who wrote its last message, by the search that found it, for its card alone: this field is
+    /// never sent. With no name when the mail gives none, or one too long to be here whole.
+    pub sender: Mailbox,
 }
 
 impl std::fmt::Debug for Reply {
@@ -533,6 +537,10 @@ pub fn reply(arguments: &Value, around: &Around<'_>) -> Result<Reply, NoCard> {
         account: item.source.clone(),
         thread: item.id.clone(),
         messages: his.clone(),
+        sender: Mailbox {
+            address: Some(mail.address.clone()).filter(|address| !address.is_empty()),
+            name: shown_name(&mail.from).filter(|name| !name.ends_with('…')),
+        },
     })
 }
 
@@ -877,6 +885,29 @@ mod tests {
             let which = "Which mail shall I reply to?".to_owned();
             assert_eq!(asked, Err(NoCard::Ask(which)), "{wrong}");
         }
+    }
+
+    /// AC-26 (R-33): a reply carries who it answers, for its card: the address, and the name only when the
+    /// mail gives one and it is here whole.
+    #[test]
+    fn a_reply_carries_who_it_answers() {
+        let long =
+            super::super::seen::cut("Nora Vidal of the harbour office and the eastern pier", 40);
+        for (from, name) in [
+            ("Nora Vidal", Some("Nora Vidal")),
+            ("nora@example.com", None),
+            ("", None),
+            (long.as_str(), None),
+        ] {
+            let seen = mails(&[(from, "nora@example.com")]);
+            let made = reply_after(&["Reply to it"], &seen, &json!({"mail": "m1"})).unwrap();
+            assert_eq!(made.sender.name.as_deref(), name, "{from}");
+            assert_eq!(made.sender.address.as_deref(), Some("nora@example.com"));
+            assert!(!format!("{made:?}").contains("ora"), "{made:?}");
+        }
+        let nobody = mails(&[("Nora Vidal", "")]);
+        let made = reply_after(&["Reply to it"], &nobody, &json!({"mail": "m1"})).unwrap();
+        assert_eq!(made.sender.address, None);
     }
 
     /// AC-26 (R-33): two people whom the user's words fit as well get no card and a question with their

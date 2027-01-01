@@ -933,6 +933,8 @@ async fn a_reply_is_offered_only_where_a_draft_would_work() {
             ("google:work", "t-1")
         );
         assert_eq!(reply.messages, [asked]);
+        assert_eq!(reply.sender.address.as_deref(), Some("lucia@example.test"));
+        assert_eq!(reply.sender.name.as_deref(), Some("Lucía Prado"));
     }
 }
 
