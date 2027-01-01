@@ -766,6 +766,8 @@ Each verdict takes the look the app says at start; without that line it is not m
 of `live::black_pill_second_click` must be at most 350 ms apart and Reduce motion must have taken, or
 it is not measured. `live::black_pill_cut_short` presses Fn and Escape from one program (`gesture cut`), which writes when it
 posted each on the sampler's clock: red is then told apart from an Escape that came late.
+Its `way-back.txt` says where the time from Escape to the pill's going went, from two marks only the rig build has
+(`RIG_MARKS` in the Swift package); it decides nothing.
 `live::bubble_countdown` reads whichever window draws the dictation.
 A hand start without the soak (`--no-soak`) ends its report `# exit 0` when every check it ran
 is ok: soak, idle and budgets stay `# SKIP` (not run, never passed) and do not turn the exit line

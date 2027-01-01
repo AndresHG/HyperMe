@@ -3522,7 +3522,12 @@ delay_ms = 120
 text = \"$cleaned\""
 motion_was=$(rw motion 2> /dev/null) || motion_was=full
 ask_motion full
-if HYPERME_NO_WALKTHROUGH=1 start_app black-pill "$pill_scenario" && until_n 30 bubble_up; then
+# marks.txt: when the app turned the pill back and took its window away (pill_way_back). Swift only adds to
+# a file that is there. A build without the marks is not started: its checks are not measured.
+: > "$pills/marks.txt"
+if ! pill_marks_in "$binary"; then
+  say "#   run 2i: not measured: this rig build does not hold the pill's two marks"
+elif HYPERME_NO_WALKTHROUGH=1 HYPERME_PERF_LOG="$pills/marks.txt" start_app black-pill "$pill_scenario" && until_n 30 bubble_up; then
   look=$(dictation_look "$work/app-black-pill.out")
   pill_pid=$pid
   sleep "$SETTLED_S" # #1221
@@ -3568,6 +3573,9 @@ if HYPERME_NO_WALKTHROUGH=1 start_app black-pill "$pill_scenario" && until_n 30 
   until_n 10 three_traced || say "#   run 2i: the three cuts not all traced in 10 s"
   # The newest three: the trace of the held dictation before them may be written after `traced` was read.
   sql "SELECT outcome FROM trace WHERE kind = 'dictation' AND id > ${traced:-0} ORDER BY id DESC LIMIT 3" > "$d/outcomes.txt" 2>&1 || true
+  cp "$pills/marks.txt" "$d/marks.txt" 2> /dev/null
+  pill_way_back "$d" > "$d/way-back.txt"
+  while IFS= read -r line; do say "#   the pill's way back: $line"; done < "$d/way-back.txt"
   pill_ended "$d/after.tsv"
   sleep 1
   hyper_colours "$d" after

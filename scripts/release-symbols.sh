@@ -71,6 +71,13 @@ if [ "$1" != "-" ]; then
     echo "The release binary holds the rig's route loop/holds, which stops a meeting's loop, or cannot be read." >&2
     exit 1
   fi
+  # #1435: the rig's marks of the dictation pill, which are Swift's: no symbol, only their names.
+  named=0
+  grep -aEq 'pill turned back|pill window gone' "$1" || named=$?
+  if [ "$named" -ne 1 ]; then
+    echo "The release binary holds the rig's marks of the dictation pill, or cannot be read." >&2
+    exit 1
+  fi
 fi
 found=$(grep -Ec "$rig" "$symbols" || true)
 if [ "$found" -ne 0 ]; then

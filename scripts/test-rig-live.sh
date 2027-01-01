@@ -1402,8 +1402,8 @@ expect 1 "1293 AC-5: one that says nothing is not closed" sign_is_closed ''
 # hide what the soak and idle are there to see.
 motion_put_back() { # <rig-live.sh>
   # shellcheck disable=SC2016 # the script's own words
-  [ "$(grep -xE 'motion_was=.*rw motion.*|ask_motion (full|reduced)|motion_was=""|if HYPERME_NO_WALKTHROUGH=1 start_app black-pill.*|  if start_app run3 .*' "$1" \
-    | sed -E 's/^motion_was=""/none/; s/^motion_was=.*/was/; s/^ *if .*/start/; s/^ask_motion //' | tr '\n' ' ')" = "none was full start reduced start full start " ] \
+  [ "$(grep -xE 'motion_was=.*rw motion.*|ask_motion (full|reduced)|motion_was=""|(el)?if HYPERME_NO_WALKTHROUGH=1 (HYPERME_PERF_LOG=[^ ]+ )?start_app black-pill.*|  if start_app run3 .*' "$1" \
+    | sed -E 's/^motion_was=""/none/; s/^motion_was=.*/was/; s/^ *(el)?if .*/start/; s/^ask_motion //' | tr '\n' ' ')" = "none was full start reduced start full start " ] \
     && sed -n '/^stop_all() {$/,/^}$/p' "$1" | grep -qx '  \[ -n "$motion_was" \] && ask_motion "$motion_was"'
 }
 expect 0 "1364 AC-5: full motion is asked for, and what was there comes back" motion_put_back "$root/scripts/rig-live.sh"
@@ -3926,6 +3926,51 @@ status_is 0 "1435 AC-3: 10 ms off is near enough" changed good_short 'sed -i.old
 # The six pills of run 53128107231, which had no times of its Escapes.
 status_is 3 "1435 AC-3: run 53128107231 stays not measured" changed good_short 'rm cuts.txt; short_frames 1086 1453 2969 3351 4853 5254' black cut_short
 status_is 3 "1435 AC-3: Hyper not captured is not measured" changed good_short 'rm hyper-after.txt' black cut_short
+# Where the time went: the three cuts of short_cuts 60 100 140 (Escape at 6060, 8100 and 10140 on the
+# uptime clock), each with its turn back so long after Escape and its window off so long after that.
+way_back() { # <turn back> <window off>…, three pairs
+  local escape=6060
+  printf 'press\t6000000000\n' > marks.txt
+  while [ $# -gt 0 ]; do
+    printf 'pill turned back\t%s000000\npill window gone\t%s000000\n' "$((escape + $1))" "$((escape + $1 + $2))" >> marks.txt
+    escape=$((escape + 2040)); shift 2
+  done
+}
+# Gone at 6387, 8426 and 10440, as in run 53142919165.
+late_short() { good_short; (cd "$bp" && short_frames 1039 1371 3030 3410 5022 5424); }
+went() { [ "$(pill_way_back "$bp" | tail -1)" = "$1" ] || { pill_way_back "$bp"; return 1; }; }
+for case in \
+  "a|way_back 140 180 140 180 115 180|a late turn back" \
+  "b|way_back 5 315 5 315 5 290|a window that stays" \
+  "c|way_back 5 185 5 185 5 185|a window gone that is still listed" \
+  "mixed|way_back 65 245 65 245 60 240|both halves" \
+  "mixed|way_back 140 180 5 315 5 290|one cut of each" \
+  "b|way_back 5 240 5 240 5 180; short_frames 1039 1290 3030 3330 5022 5310|60 ms in two cuts is enough" \
+  "no delay|way_back 5 239 5 239 5 239; short_frames 1039 1290 3030 3330 5022 5370|59 is not" \
+  "no delay|way_back 5 240 5 180 5 180; short_frames 1039 1290 3030 3270 5022 5310|nor is one cut" \
+  "not measured|way_back 5 315 5 315|a cut without marks" \
+  "not measured|way_back 5 315 5 315 5 290; sed -i.old '/window gone/d' marks.txt|no window off" \
+  "not measured|way_back 5 315 5 315 5 290; sed -i.old 2p marks.txt|a mark twice" \
+  "not measured|way_back -10 315 5 315 5 290|a turn back before Escape" \
+  "not measured|way_back 5 315 5 315 5 290; short_frames 1039 1371 3030 3410|a pill that never came" \
+  "not measured: a file is missing|rm -f marks.txt|no marks"; do
+  IFS='|' read -r said change name <<< "$case"
+  expect 0 "#1435: where the time went, $name: $said" changed late_short "$change" went "$said"
+done
+printf 'x\0pill turned back\0pill window gone\0' > "$scratch/with-marks"
+printf 'x\0pill turned back\0' > "$scratch/one-mark"
+expect 0 "#1435: a build with the pill's marks is started" pill_marks_in "$scratch/with-marks"
+expect 1 "#1435: one with a single mark is not" pill_marks_in "$scratch/one-mark"
+# The app adds to the marks' file and may never make it, and only a build that holds them is started.
+marks_begun() { # <rig-live.sh>
+  awk '/^: > "\$pills\/marks.txt"$/ { made = 1 } /^if ! pill_marks_in "\$binary"; then$/ { asked = made }
+       /^elif .*HYPERME_PERF_LOG="\$pills\/marks.txt" start_app black-pill / { ok = asked } END { exit !ok }' "$1"
+}
+expect 0 "#1435: the marks' file is there before the app, and the build is asked for them" marks_begun "$here/scripts/rig-live.sh"
+for broken in '/^: > .*marks.txt"$/d' 's/^if ! pill_marks_in .*/if false; then/'; do
+  sed "$broken" "$here/scripts/rig-live.sh" > "$scratch/marks.sh"
+  expect 1 "#1435: a start without that is caught ($broken)" marks_begun "$scratch/marks.sh"
+done
 # Once `gesture cut` has Fn down nothing ends it before Fn is let go. Read from the source, as above.
 lets_fn_go() { # <swift file>
   awk '/^case "cut":/ { on = 1; next } /^(case|default)/ { on = 0 } !on || /^[[:space:]]*\/\// { next }

@@ -2618,6 +2618,56 @@ pill_cut_short_verdict() {
   return "$bad"
 }
 
+# #1435: a rig build that holds the pill's two marks, which pill_way_back reads.
+pill_marks_in() { # <binary>
+  grep -aq 'pill turned back' "$1" && grep -aq 'pill window gone' "$1"
+}
+
+# #1435: where the time from Escape to the pill's going went, in the three cuts of pill_cut_short_verdict.
+# It decides nothing there. marks.txt has the rig build's two marks: "pill turned back" as `end()`
+# begins, "pill window gone" once `go()` has taken the window off. In ms, each part's delay is
+#   a  from Escape to the turn back: macOS bringing the key and the app acting on it, not told apart;
+#   b  from the turn back to the window off, less the 180 of the way back;
+#   c  from the window off to the first sample without the pill.
+# A part carries the delay of a cut with 60 ms or more: half the least seen, 120 (run 53142919165).
+# In the last line `a`, `b` or `c` is the part that carried it alone in two cuts or more, with no other
+# part carrying any; "mixed" when more than one part did; "no delay" when none did in two cuts or more.
+# Not measured unless each of the three cuts has its Escape, one of each mark after it, in order, and a
+# pill that was seen and went.
+pill_way_back() { # <dir>
+  awk -F'\t' '
+    FILENAME ~ /cuts.txt$/ { if ($1 == "fn down") down[++cuts] = $2; else if ($1 == "escape") escape[cuts] = $2; next }
+    FILENAME ~ /marks.txt$/ {
+      if ($1 == "pill turned back") { back[++backs] = $2 / 1e6 } else if ($1 == "pill window gone") { off[++offs] = $2 / 1e6 }
+      next
+    }
+    /^# uptime / { split($0, u, " "); base = u[3]; next }
+    /^#/ || NF < 9 { next }
+    $6 == "-" { if (up) went[++wents] = base + $1; up = 0; next }
+    { up = 1 }
+    # The one time of `at` in this cut: after its Fn, before the next.
+    function one(at, n, i,   j, found, count) {
+      for (j = 1; j <= n; j++) if (at[j] >= down[i] && (i == cuts || at[j] < down[i + 1])) { found = at[j]; count++ }
+      return count == 1 ? found : 0
+    }
+    END {
+      if (cuts != 3 || base == "") { print "not measured: no times of the three cuts, or no clock of the sampler"; exit }
+      for (i = 1; i <= cuts; i++) {
+        t = one(back, backs, i); g = one(off, offs, i); w = one(went, wents, i)
+        if (!escape[i] || !t || !g || !w || t < escape[i] || g < t) { print "cut " i ": not measured: a time is missing, twice there or out of order"; lost = 1; continue }
+        a = t - escape[i]; b = g - t - 180; c = w - g
+        printf "cut %d: a %.1f, b %.1f, c %.1f ms (Escape to turn back %.1f, turn back to window off %.1f)\n", i, a, b, c, a, g - t
+        with["a"] += a >= 60; with["b"] += b >= 60; with["c"] += c >= 60
+      }
+      if (lost) { print "not measured"; exit }
+      parts = (with["a"] > 0) + (with["b"] > 0) + (with["c"] > 0)
+      said = "no delay"
+      if (parts > 1) said = "mixed"
+      else for (p in with) if (with[p] >= 2) said = p
+      print said
+    }' "$1/cuts.txt" "$1/marks.txt" "$1/frames.tsv" 2> /dev/null || echo "not measured: a file is missing"
+}
+
 # AC-3: <text>: in finish/ and cancel/ the pill is 140 pt (free.tsv) and still there after a click
 # between its buttons (middle.tsv), which opened nothing; one click on ✓ left exactly <text> in the
 # fixture's emptied field and one done dictation more (done.txt), one on ✕ nothing and none.
