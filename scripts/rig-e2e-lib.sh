@@ -10335,6 +10335,8 @@ agent_first_answer_kept_when_replaced() {
     until_n 15 page_has home "$AGENT_DENTIST_A" || bad "Chat does not show the first answer: $(home_words)"
     used_shown home Dentist || bad "Chat does not show what the first used: $(home_words)"
     gone_home
+  else
+    bad "the first answer is not in Chat: $(turn_of "see the dentist")"
   fi
   clear_pill
   report agent_first_answer_kept_when_replaced "$why"
@@ -10577,6 +10579,8 @@ agent_answers_from_todos() {
       if grep -qF "$part" <<< "$others"; then bad "another model got \"$part\""; fi
       if grep -qF "$part" <<< "$logs"; then bad "the logs hold \"$part\""; fi
     done
+  else
+    bad "the question is not in Chat, so its follow-up was not asked: $(turn_of "overdue")"
   fi
   gone_home
   clear_pill
@@ -11605,8 +11609,9 @@ agent_draft_after_a_new_sign_in() {
 }
 
 # R-19 (slice 6): one of the accounts a chat read is signed in again, through the sheet's own command and
-# the rig browser: a follow-up is refused and says why, and neither the agent's model nor a calendar is
-# asked. That the token goes through `SignInKeyStore` is held by a type (`setup::SignInStore`), not here.
+# the rig browser: a follow-up is refused and says why, and the agent's model, without which nothing is
+# searched, is not asked. The stand-in keeps no search made with the new sign-in. That the token goes
+# through `SignInKeyStore` is held by a type (`setup::SignInStore`), not here.
 agent_chat_after_a_new_sign_in() {
   local mark agent thread searched signed turns why=""
   agent_opened || bad "the switch was not saved"
