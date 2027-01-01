@@ -5484,6 +5484,53 @@ test('knowledge-forget-not-all', async ({ page }) => {
   expect(await asked(page, 'knowledge_reveal')).toHaveLength(1);
 });
 
+// AC-122, R-150, R-151: the new sentences, on the card, after the yes, and when there can be no card.
+test('knowledge-forget-names', async ({ page }) => {
+  await mockKnowledge(page);
+  const named = 'Notes on The launch moves to 20 January';
+  const file = 'A temporary file of HyperMe\'s that could not be removed';
+  const back = `The page of ${named}, if it comes back`;
+  const stays = [
+    { what: `On the page of ${named}`, day: null, words: [named] },
+    { what: file, day: null, words: ['It may have these words.'] },
+  ];
+  const says = { says: 'still', parts: [back, file].map((what) => ({ what, day: null, words: [] })), short: false };
+  await page.addInitScript(([card, says]) => (window.__forget = { card, says }), [forgetCard(1, { choices: [], stays }), says]);
+  await open(page, 'home.html#knowledge');
+  const sheet = page.locator('#forget');
+  await page.locator('.press[data-key="l2"]').click();
+  await page.locator('#knowledge-fact').getByRole('button', { name: 'Forget…' }).click();
+  await expect(sheet.getByRole('heading', { name: 'This stays' })).toBeVisible();
+  for (const { what, words } of stays) await expect(sheet.locator('.part').filter({ hasText: what }).locator('> span')).toHaveText([what, ...words]);
+  await expect(sheet.getByRole('button')).toHaveText(['Cancel', 'Forget']);
+  // "This stays" is near the end of the card.
+  await page.locator('.sheet:has(#forget)').evaluate((s) => (s.scrollTop = s.scrollHeight));
+  await expect(page).toHaveScreenshot('home-forget-names.png');
+  expect(await layoutProblems(page, '.sheet:has(#forget)')).toEqual([]);
+
+  await sheet.getByRole('button', { name: 'Forget', exact: true }).click();
+  await expect(sheet.getByRole('status')).toHaveText('Forgotten from your knowledge');
+  await expect(sheet.getByRole('listitem')).toHaveText([back, file]);
+  await expect(sheet.getByRole('button')).toHaveText(['Done']);
+  await expect(page).toHaveScreenshot('home-forget-names-still.png');
+  expect(await layoutProblems(page, '.sheet:has(#forget)')).toEqual([]);
+});
+
+test('knowledge-forget-changing', async ({ page }) => {
+  await mockKnowledge(page);
+  const why = 'Your knowledge is changing right now. Try again in a moment.';
+  await page.addInitScript((why) => (window.__forget = { card: { says: 'no', why, by_hand: false } }), why);
+  await open(page, 'home.html#knowledge');
+  const sheet = page.locator('#forget');
+  await page.locator('.press[data-key="l2"]').click();
+  await page.locator('#knowledge-fact').getByRole('button', { name: 'Forget…' }).click();
+  await expect(sheet.getByRole('heading')).toHaveText('Not forgotten');
+  await expect(sheet.getByRole('alert')).toHaveText(why);
+  await expect(sheet.getByRole('button')).toHaveText(['Done']);
+  await expect(page).toHaveScreenshot('home-forget-changing.png');
+  expect(await layoutProblems(page, '.sheet:has(#forget)')).toEqual([]);
+});
+
 // The smallest Home, with long words; and an error is said in the open fact, not behind it.
 test('knowledge-small', async ({ page }) => {
   await mockKnowledge(page);

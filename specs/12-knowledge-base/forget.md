@@ -153,4 +153,4 @@ Criteria:
 
 - AC-120. On a folder of 10,000 facts the card, the yes and the page after it each have under 1,024 KB more in memory at once, for a fact on its page, one that is gone from it and one that was saved before. (R-150) [check: kb_memory]
 - AC-121. On a folder with every hard case, the plan for each of its facts is the one written down, field by field. A folder that changes between any two passes gives the plan of how it ended, or none. (R-150) [check: hyperme-platform, forgetting::tests]
-- AC-122. Each of the three places of R-151 is named, and the sheet does not say "Forgotten" alone while one has the words. (R-151) [check: kb_forget_card::a_name_with_the_words, words_that_come_during_the_yes, a_temporary_file_that_stays]
+- AC-122. Each of the three places of R-151 is named, and the sheet does not say "Forgotten" alone while one has the words. (R-151) [check: kb_forget_card::a_name_with_the_words, words_that_come_during_the_yes, a_temporary_file_that_stays, pages::knowledge-forget-names, pages::knowledge-forget-changing]
