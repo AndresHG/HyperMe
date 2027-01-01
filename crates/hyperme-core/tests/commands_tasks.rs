@@ -2249,10 +2249,11 @@ async fn remember_comes_back_as_remind_me_does() {
 }
 
 /// Spec 922, AC-24a (R-32a): a day the user did not say, which only a look at the calendar could give, is
-/// no date of the ready command's to-do, wherever the model puts it.
+/// no date of the ready command's to-do, wherever the model puts it. All that kept one are named at once.
 #[tokio::test]
 async fn a_day_only_the_calendar_knows_is_dropped() {
     let said = "see when the car's check-up is and remind me the day before";
+    let mut kept = Vec::new();
     for fields in [
         json!({"day_iso": "2026-12-10"}),
         json!({"day": "10 December", "day_iso": "2026-12-10"}),
@@ -2260,18 +2261,115 @@ async fn a_day_only_the_calendar_knows_is_dropped() {
         json!({"due": "the day before", "due_iso": "2026-12-10"}),
         json!({"remind": "the day before", "remind_iso": "2026-12-10"}),
     ] {
-        let mut item = fields.clone();
-        item["title"] = json!("Car's check-up");
-        let store = MemoryTaskStore::default();
-        let plan = plan(&store, said, "add_tasks", json!({"tasks": [item]})).await;
-        let Change::Add(tasks) = plan.unwrap().change else {
-            panic!("{fields}");
-        };
-        let task = &tasks[0];
-        assert_eq!(
-            (task.day, task.due, task.remind),
-            (None, None, None),
-            "{fields}"
+        let (task, _) = one_added(said, "Car's check-up", &fields).await;
+        if (task.day, task.due, task.remind) != (None, None, None) {
+            kept.push(format!(
+                "{fields}: {:?} {:?} {:?}",
+                task.day, task.due, task.remind
+            ));
+        }
+    }
+    assert!(kept.is_empty(), "{kept:#?}");
+}
+
+/// Spec 922, AC-24a (R-32a): with nothing in the words to count "the day before" from, a reminder asks when.
+/// What only the selected text says is not in the words.
+#[tokio::test]
+async fn a_reminder_counted_from_a_day_nobody_said_asks_when() {
+    for (said, title, words) in [
+        (
+            "see when the car's check-up is and remind me the day before",
+            "Car's check-up",
+            "the day before",
+        ),
+        (
+            "recuérdame esto el día antes",
+            "La función del colegio",
+            "el día antes",
+        ),
+    ] {
+        let fields = json!({"remind": words, "remind_iso": "2026-12-10"});
+        let (task, questions) = one_added(said, title, &fields).await;
+        assert_eq!(task.remind, None, "{said}");
+        assert!(
+            matches!(questions[..], [Question::When { past: false, .. }]),
+            "{said}: {questions:?}"
         );
     }
+}
+
+/// Spec 922, AC-24a (R-32a): the same with no "remind me", and for the day a to-do must be done by.
+#[tokio::test]
+async fn a_day_counted_from_one_nobody_said_is_no_date() {
+    let mut kept = Vec::new();
+    for (said, fields) in [
+        (
+            "add buy oil for the day before the trip",
+            json!({"day": "the day before", "day_iso": "2026-12-10"}),
+        ),
+        (
+            "add buy oil for the day before the trip",
+            json!({"due": "the day before the trip", "due_iso": "2026-12-10"}),
+        ),
+        (
+            "remind me tomorrow to buy oil by the day before the trip",
+            json!({"remind": "tomorrow", "remind_iso": "2026-11-27",
+                   "due": "by the day before the trip", "due_iso": "2026-12-10"}),
+        ),
+    ] {
+        let (task, _) = one_added(said, "Buy oil", &fields).await;
+        if (task.day, task.due) != (None, None) {
+            kept.push(format!("{said} {fields}: {:?} {:?}", task.day, task.due));
+        }
+    }
+    assert!(kept.is_empty(), "{kept:#?}");
+}
+
+/// Spec 27 R-11, spec 1291 R-43: the day it is counted from is in the words, so the model can count it
+/// and its date stands.
+#[tokio::test]
+async fn a_day_counted_from_one_that_was_said_is_kept() {
+    let nine = |day: Date| Some(day.with_time(time!(9:00)));
+    for (said, words, iso, day) in [
+        (
+            "the check-up is on 11 December, remind me the day before",
+            "the day before",
+            "2026-12-10",
+            date!(2026 - 12 - 10),
+        ),
+        (
+            "la revisión es el 11 de diciembre, recuérdamelo el día antes",
+            "el día antes",
+            "2026-12-10",
+            date!(2026 - 12 - 10),
+        ),
+        (
+            "the check-up is on Tuesday, remind me the day before",
+            "the day before",
+            "2026-11-30",
+            date!(2026 - 11 - 30),
+        ),
+    ] {
+        let fields = json!({"remind": words, "remind_iso": iso});
+        let (task, questions) = one_added(said, "Car's check-up", &fields).await;
+        assert!(questions.is_empty(), "{said}: {questions:?}");
+        assert_eq!(task.remind.map(|r| r.local_in(&Utc)), nine(day), "{said}");
+    }
+    let said = "the trip is on 11 December, add buy oil for the day before";
+    let fields = json!({"day": "the day before", "day_iso": "2026-12-10"});
+    let (task, _) = one_added(said, "Buy oil", &fields).await;
+    assert_eq!(task.day, Some(date!(2026 - 12 - 10)), "{said}");
+}
+
+/// The one to-do that `said` adds, called `title` with the model's `fields`, and what its card asks.
+async fn one_added(said: &str, title: &str, fields: &Value) -> (AddTask, Vec<Question>) {
+    let mut item = fields.clone();
+    item["title"] = json!(title);
+    let store = MemoryTaskStore::default();
+    let tasks = json!({"tasks": [item]});
+    let plan = plan(&store, said, "add_tasks", tasks).await.unwrap();
+    let Change::Add(mut tasks) = plan.change else {
+        panic!("{said} {fields}");
+    };
+    (tasks.remove(0), plan.questions)
 }
