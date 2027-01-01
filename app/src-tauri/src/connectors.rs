@@ -2396,6 +2396,22 @@ mod tests {
         }
     }
 
+    /// R-10a: a sign-in that is taken back is read from the keychain, to be revoked, and removed from it.
+    #[test]
+    fn a_sign_in_taken_back_leaves_the_keychain() {
+        let keychain = Arc::new(MemorySecretStore::default());
+        let store = SignInKeyStore {
+            keychain: keychain.clone(),
+            account: "google:work".to_owned(),
+            agent: true,
+            close_chats: Box::new(|| Ok(())),
+        };
+        store.set("google:work", "new").unwrap();
+        assert_eq!(store.get("google:work").unwrap().as_deref(), Some("new"));
+        store.delete("google:work").unwrap();
+        assert_eq!(keychain.get("google:work").unwrap(), None);
+    }
+
     /// Spec 922, R-19: a chat begun while the token was being saved may have read the old account, so
     /// its chats are closed again once no client keeps the old token, whether or not the settings can
     /// be saved then. Google's alone: the agent reads no other.
