@@ -506,7 +506,7 @@
       <h2>Where it comes from</h2>
       <p><q>{fact.said}</q></p>
       <p class="meta">
-        {fact.source ? `${fact.source.kind === 'chat' ? 'You, in Chat' : from(fact.source)}, ${dayOf(fact.source.day)}` : `You told Hyper, ${dayLabel(fact.at_ms).toLowerCase()} at ${timeFormat.format(fact.at_ms)}`}{#if fact.chat}&nbsp;· <a href="#chat/{fact.chat}">Open the chat</a>{/if}
+        {fact.source ? `${fact.source.kind === 'chat' ? 'You, in Chat' : from(fact.source)}, ${dayOf(fact.source.day)}` : `You told Hyper, ${dayLabel(fact.at_ms).replace(/^(Today|Yesterday)$/, (day) => day.toLowerCase())} at ${timeFormat.format(fact.at_ms)}`}{#if fact.chat}&nbsp;· <a href="#chat/{fact.chat}">Open the chat</a>{/if}
       </p>
       {#if fact.replaced}
         <h2>It replaced</h2>
@@ -616,6 +616,7 @@
   .name.to { justify-content: flex-start; }
   .name.to :global(button) { color: var(--color-accent-text); }
   .acts { display: grid; grid-template-columns: 96px 1fr; gap: var(--space-2) var(--space-3); align-items: center; }
+  .acts > .red { display: grid; }
   .forget { margin-right: auto; }
   .red > :global(.button:not(:disabled)) { color: var(--color-red-text); }
   .foot { display: flex; justify-content: flex-end; margin-top: var(--space-4); }
