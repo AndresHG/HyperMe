@@ -509,7 +509,7 @@ async fn says_it_is_part() {
 /// Issue 1694 AC-2: the search of mail says of itself that it finds no drafts.
 #[test]
 fn the_search_says_that_it_finds_no_drafts() {
-    let connector = google(&Connectors::default());
+    let connector = google();
     let (_, search, _) = reads_of(&connector).unwrap();
     let said = &search.description;
     assert!(said.contains("Drafts cannot be looked for"), "{said}");
