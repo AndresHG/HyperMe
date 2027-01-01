@@ -487,9 +487,16 @@ async fn what_a_stop_left() {
         let end = card::yes(&desk, &mut held, card.number, &[]).unwrap();
         let still = open(&desk.mac).unwrap().not_gone;
         mode(&desk.path("people"), 0o700);
-        let End::NotAll { pages, again, .. } = end else {
+        let End::NotAll {
+            pages,
+            again,
+            still: also,
+        } = end
+        else {
             panic!("the page could not be written");
         };
+        // Its own line there is said once, and the log was rightly not cut.
+        assert!(whats(&also).is_empty(), "{also:?}");
         assert_eq!(whats(&pages), ["The page of Ana Ruiz"]);
         assert_eq!((&*pages[0].words, again), (&[FACT.to_owned()][..], true));
         assert_eq!(still.len(), 1);
@@ -909,6 +916,32 @@ async fn words_that_come_during_the_yes() {
             _ => Vec::new(),
         };
         assert!(said.contains(&what), "{what}: {end:?}");
+    }
+}
+
+/// AC-8, R-18: a page with the words, the user's own or a copy of the fact, that leaves the folder after the
+/// last look is said too: it may come back with them.
+#[tokio::test]
+async fn a_page_that_leaves_during_the_yes() {
+    for copy in [false, true] {
+        let desk = desk();
+        let mut held = Held::default();
+        let (fact, _) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+        if copy {
+            let ana = std::fs::read_to_string(desk.path(ANA)).unwrap();
+            let line = ana.lines().find(|line| line.contains(FACT)).unwrap();
+            desk.add(ACME, &format!("\n### From other pages\n\n{line}\n"));
+        } else {
+            desk.add(ACME, "\nAna runs the support team, they say\n");
+        }
+        let card = card::open(&desk, &mut held, &fact).unwrap();
+        let said = if copy { &card.goes } else { &card.stays };
+        part(said, "On the page of Acme");
+        *desk.meanwhile.lock().unwrap() = Some(|desk| {
+            std::fs::remove_file(desk.path(ACME)).unwrap();
+        });
+        let parts = parts_of(card::yes(&desk, &mut held, card.number, &[]).unwrap());
+        part(&parts, "The page of Acme, if it comes back");
     }
 }
 
