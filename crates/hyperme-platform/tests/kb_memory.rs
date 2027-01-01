@@ -61,13 +61,15 @@ static COUNTED: Counted = Counted;
 /// Held by the test that counts.
 static ONE: Mutex<()> = Mutex::new(());
 
-/// The most at once over what there was before, in KB.
+/// The most at once over what there was before, in KB. It says the time too, which no test holds.
 fn most<T>(what: &str, work: impl FnOnce() -> T) -> (usize, T) {
     let before = LIVE.load(Relaxed);
     MOST.store(before, Relaxed);
+    let start = std::time::Instant::now();
     let made = work();
+    let took = start.elapsed().as_millis();
     let most = (MOST.load(Relaxed) - before) / 1024;
-    println!("{what}: {most} KB at once");
+    println!("{what}: {most} KB at once, {took} ms");
     (most, made)
 }
 
