@@ -549,3 +549,74 @@ fn the_last_line_of_the_log() {
     let store = world.store();
     assert!(read(&HashSet::new(), &store, &mut world.folder(), ("", 50)).is_err());
 }
+
+/// The folder is the user's too, and may change between the two looks: words, place and page come from
+/// the second, and what is not there any more is no row.
+#[test]
+fn an_edit_between_the_two_looks() {
+    let mut world = World::new("between");
+    world.comes(
+        ["one", "two", "three", "four"]
+            .map(|name| came(name, "x"))
+            .into(),
+    );
+    world.person("Ana", &(line("one", "sings") + &line("two", "dances")), "");
+    world.person("Ben", &line("three", "paints"), "");
+    world.person("Cleo", &line("four", "cooks"), "");
+    let folder = world.folder();
+    let look = First::look(&folder, "").unwrap_or_else(|_| panic!());
+
+    world.person("Ana", &line("one", "sings in a choir"), "");
+    world.write(
+        "people/Ben.md",
+        "Somebody",
+        "person",
+        &line("three", "paints"),
+        "",
+    );
+    world.person("Cleo", "", &line("four", "cooked"));
+    let found = look
+        .reading
+        .rows(&folder, 50, &look.settled)
+        .unwrap_or_else(|_| panic!())
+        .unwrap();
+    let rows: Vec<_> = found
+        .rows
+        .iter()
+        .map(|row| (row.words.as_str(), row.state))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("cooked", State::Past),
+            ("sings in a choir", State::Current)
+        ]
+    );
+    // What was there in the first look is not said to be forgotten.
+    assert!(look.reading.has(&id("two")));
+}
+
+/// The places of the first look are good only for the log it read.
+#[test]
+fn another_log_between_the_two_looks() {
+    let mut world = World::new("moved");
+    for name in ["one", "two"] {
+        world.comes(vec![came(name, &format!("{name} as it was said"))]);
+    }
+    world.person("Ana", &(line("one", "sings") + &line("two", "dances")), "");
+    let folder = world.folder();
+    let look = First::look(&folder, "").unwrap_or_else(|_| panic!());
+    let rows = || {
+        look.reading
+            .rows(&folder, 50, &look.settled)
+            .unwrap_or_else(|_| panic!())
+    };
+    assert_eq!(rows().unwrap().rows.len(), 2);
+
+    let log = world.page(".hyperme/log.jsonl");
+    // Shorter, as after a Forget; then with the same length and another fact in that place.
+    std::fs::write(&log, world.log.replace("one as it was said", "(forgotten)")).unwrap();
+    assert!(rows().is_none());
+    std::fs::write(&log, world.log.replace(&id("two"), &id("six"))).unwrap();
+    assert!(rows().is_none());
+}

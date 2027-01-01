@@ -127,7 +127,7 @@ pub(super) fn read<D: Disk>(
     let kept = store.kept()?;
     let unread = store.unreadable()? + now.unread().len();
     let rows = list(folder)?;
-    let settled = folder.both()?;
+    let settled = folder.both_before()?;
     let missing = missing(folder, &now)?;
     let not_gone = not_gone.into_iter().map(|one| Still {
         again: rows.iter().any(|row| row.fact == one.fact),
@@ -184,12 +184,45 @@ fn missing<D: Disk>(folder: &KnowledgeStore<D>, now: &Folder) -> Result<Vec<Stri
         }
         gone.extend(change.gone_pages.iter().filter_map(|gone| id(&gone.text)));
     })?;
-    let here = now.ids();
+    let ids = |base: &Base<'_>| base.pages.iter().map(|page| page.id.to_owned()).collect();
+    let here: HashSet<String> = now.with(&HashSet::new(), &[], ids);
     let missing = seen.into_iter().filter(|(id, path)| {
-        !here.contains(id.as_str()) && !gone.contains(id) && !now.unread().contains(path)
+        !here.contains(id) && !gone.contains(id) && !now.unread().contains(path)
     });
     let mut names: Vec<_> = missing.map(|(_, path)| file(&path)).collect();
     names.sort();
     names.dedup();
     Ok(names)
+}
+
+/// Those that do not agree and are both current, unless the user keeps both.
+fn disagree(rows: &[Row], settled: &HashSet<[String; 2]>, base: &Base<'_>) -> Vec<[Side; 2]> {
+    let side = |id: &str| {
+        let row = rows.iter().find(|row| row.fact == id);
+        base.pages.iter().find_map(|page| {
+            let fact = page.current().into_iter().find(|f| f.id == id)?;
+            let name = base.known.iter().find(|k| k.id == page.id);
+            Some(Side {
+                seen: Seen {
+                    fact: id.to_owned(),
+                    words: shown(&fact.words),
+                    page: Some(page.id.to_owned()),
+                    ends: None,
+                    against: None,
+                },
+                page: name.map(|k| k.name.clone()).unwrap_or_default(),
+                dates: fact.dates,
+                told: fact.told,
+                said: row.map(|row| row.said.clone()).unwrap_or_default(),
+                source: row.and_then(|row| row.source.clone()),
+            })
+        })
+    };
+    let two = |row: &Row| {
+        let (other, _) = row.against.as_ref()?;
+        let two = pair(&row.fact, other);
+        (!settled.contains(&two)).then_some(())?;
+        Some([side(&row.fact)?, side(other)?])
+    };
+    rows.iter().filter_map(two).collect()
 }

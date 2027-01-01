@@ -9,7 +9,7 @@ impl<D: Disk> KnowledgeStore<D> {
         // Each Forget, with the pages it left, and every fact the log still has words of.
         let (mut forgets, mut worded) =
             (Vec::<(String, Forgot, Vec<String>)>::new(), HashSet::new());
-        self.each_logged(|mut entry| {
+        self.each_logged(|_, mut entry| {
             if let Some(id) = entry["done"].as_str()
                 && let Some((_, _, left)) = forgets.iter_mut().find(|(change, _, _)| change == id)
             {
@@ -81,5 +81,23 @@ impl<D: Disk> KnowledgeStore<D> {
         let mut seen = HashSet::new();
         all.retain(|one| seen.insert((one.fact.clone(), one.path.clone())));
         Ok(all)
+    }
+
+    /// The pairs that do not agree and that the user keeps, each in the order of their ids (R-108).
+    pub(crate) fn both_before(&self) -> Result<HashSet<[String; 2]>, StoreError> {
+        let mut all = Vec::new();
+        self.each_change(|change| {
+            if change.undoes.is_some() || change.both.is_some() {
+                all.push((change.id, change.undoes, change.both));
+            }
+        })?;
+        let (mut both, mut undone) = (HashSet::new(), HashSet::new());
+        for (id, undoes, pair) in all.into_iter().rev() {
+            if !undone.contains(&id) {
+                undone.extend(undoes);
+                both.extend(pair);
+            }
+        }
+        Ok(both)
     }
 }

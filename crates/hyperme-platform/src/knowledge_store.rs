@@ -429,46 +429,72 @@ impl<D: Disk> KnowledgeStore<D> {
         Ok(struck)
     }
 
-    /// The pairs that do not agree and that the user keeps, each in the order of their ids (R-108).
-    pub fn both(&self) -> Result<HashSet<[String; 2]>, StoreError> {
-        let mut all = Vec::new();
-        self.each_change(|change| {
-            if change.undoes.is_some() || change.both.is_some() {
-                all.push((change.id, change.undoes, change.both));
-            }
-        })?;
-        let (mut both, mut undone) = (HashSet::new(), HashSet::new());
-        for (id, undoes, pair) in all.into_iter().rev() {
-            if !undone.contains(&id) {
-                undone.extend(undoes);
-                both.extend(pair);
-            }
-        }
-        Ok(both)
-    }
-
     /// Every change in the log, oldest first, one line in memory at a time.
     pub(crate) fn each_change(&self, mut each: impl FnMut(Change)) -> Result<(), StoreError> {
-        self.each_logged(|mut entry| {
+        self.each_change_at(|_, change| each(change))
+    }
+
+    /// The same, each with the place where its line starts, for [`Self::changes_at`].
+    pub(crate) fn each_change_at(
+        &self,
+        mut each: impl FnMut(u64, Change),
+    ) -> Result<(), StoreError> {
+        self.each_logged(|at, mut entry| {
             if entry.get("change").is_some() {
-                each(serde_json::from_value(entry["change"].take())?);
+                each(at, serde_json::from_value(entry["change"].take())?);
             }
             Ok(())
         })
     }
 
-    /// Each line of the log. An error of `each` says that it cannot be read.
+    /// The changes at these places. `false` when one of them has none: the log is not as it was.
+    pub(crate) fn changes_at(
+        &self,
+        places: &[u64],
+        mut each: impl FnMut(Change),
+    ) -> Result<bool, StoreError> {
+        let Some(path) = self.own_file(LOG)? else {
+            return Ok(places.is_empty());
+        };
+        let file = std::fs::File::open(path).map_err(StoreError::Disk)?;
+        let (mut file, mut line) = (BufReader::new(file), Vec::new());
+        for at in places {
+            line.clear();
+            file.seek(SeekFrom::Start(*at))
+                .and_then(|_| file.read_until(b'\n', &mut line))
+                .map_err(StoreError::Disk)?;
+            let entry = serde_json::from_slice::<Value>(&line).ok();
+            let change = entry.and_then(|mut entry| entry.get_mut("change").map(Value::take));
+            let Some(Ok(change)) = change.map(serde_json::from_value) else {
+                return Ok(false);
+            };
+            each(change);
+        }
+        Ok(true)
+    }
+
+    /// Each line of the log, with the place where it starts. An error of `each` says that it cannot be
+    /// read.
     fn each_logged(
         &self,
-        mut each: impl FnMut(Value) -> serde_json::Result<()>,
+        mut each: impl FnMut(u64, Value) -> serde_json::Result<()>,
     ) -> Result<(), StoreError> {
         let Some(path) = self.own_file(LOG)? else {
             return Ok(());
         };
         let file = std::fs::File::open(path).map_err(StoreError::Disk)?;
-        let mut cut = false;
-        for line in BufReader::new(file).split(b'\n') {
-            let line = line.map_err(StoreError::Disk)?;
+        let (mut file, mut line) = (BufReader::new(file), Vec::new());
+        let (mut next, mut cut) = (0, false);
+        loop {
+            line.clear();
+            let read = file
+                .read_until(b'\n', &mut line)
+                .map_err(StoreError::Disk)?;
+            if read == 0 {
+                return Ok(());
+            }
+            let at = next;
+            next += read as u64;
             if line.trim_ascii().is_empty() {
                 continue;
             }
@@ -480,9 +506,8 @@ impl<D: Disk> KnowledgeStore<D> {
                 cut = true;
                 continue;
             };
-            each(entry).map_err(|_| StoreError::BrokenLog)?;
+            each(at, entry).map_err(|_| StoreError::BrokenLog)?;
         }
-        Ok(())
     }
 
     /// The names a link can have, one page in memory at a time.
@@ -602,46 +627,35 @@ impl<D: Disk> KnowledgeStore<D> {
     /// What was forgotten and may still be read here (R-128). When no page has a fact any more and
     /// all can be read, as after the user took its last line away by hand, the log is cut now.
     pub(crate) fn not_gone(&mut self) -> Result<Vec<NotGone>, StoreError> {
-        // Each Forget, with the pages it left, and every fact the log still has words of.
-        let (mut forgets, mut worded) =
-            (Vec::<(String, Forgot, Vec<String>)>::new(), HashSet::new());
-        self.each_logged(|mut entry| {
+        // Each Forget, with the pages it left and what is found of it.
+        let mut forgets = Vec::<(String, Forgot, Vec<String>, Vec<NotGone>)>::new();
+        self.each_logged(|_, mut entry| {
             if let Some(id) = entry["done"].as_str()
-                && let Some((_, _, left)) = forgets.iter_mut().find(|(change, _, _)| change == id)
+                && let Some((_, _, left, _)) =
+                    forgets.iter_mut().find(|(change, _, _, _)| change == id)
             {
                 *left = serde_json::from_value(entry["left"].take()).unwrap_or_default();
             }
-            if entry.get("change").is_none() {
-                return Ok(());
+            if entry.get("change").is_some() {
+                let change: Change = serde_json::from_value(entry["change"].take())?;
+                let forgot = change.forgot;
+                forgets.extend(forgot.map(|forgot| (change.id, forgot, Vec::new(), Vec::new())));
             }
-            let change: Change = serde_json::from_value(entry["change"].take())?;
-            for edit in change.edits {
-                if edit.edit.from.is_some() || edit.edit.to.is_some() {
-                    worded.insert(edit.edit.fact);
-                }
-            }
-            worded.extend(change.details.into_iter().map(|detail| detail.fact));
-            forgets.extend(change.forgot.map(|forgot| (change.id, forgot, Vec::new())));
             Ok(())
         })?;
         if forgets.is_empty() {
             return Ok(Vec::new());
         }
-        let (mut texts, mut unread) = (Vec::new(), Vec::new());
+        let mut unread = Vec::new();
         for path in self.pages()? {
-            match self.read(&path) {
-                Ok(text) => texts.push((path, text)),
-                Err(_) => unread.push(path),
-            }
-        }
-        let mut all = Vec::new();
-        for (_, forgot, left) in &forgets {
-            let ids = || forgot.before.iter().chain([&forgot.fact]);
-            let mut there = Vec::new();
-            for (path, text) in &texts {
-                let has = |id: &&String| text.contains(id.as_str()) && page::names_fact(text, id);
-                if ids().any(|id| has(&id)) {
-                    let known = page::known(text).into_iter();
+            let Ok(text) = self.read(&path) else {
+                unread.push(path);
+                continue;
+            };
+            for (_, forgot, _, there) in &mut forgets {
+                let has = |id: &String| text.contains(id.as_str()) && page::names_fact(&text, id);
+                if has(&forgot.fact) || forgot.before.iter().any(has) {
+                    let known = page::known(&text).into_iter();
                     let lines = known.filter(|(id, _)| forgot.has(id));
                     let words = lines.map(|(_, placed)| {
                         Fact::read(&placed.line).map_or(placed.line, |fact| fact.words)
@@ -654,18 +668,37 @@ impl<D: Disk> KnowledgeStore<D> {
                     });
                 }
             }
-            for path in left.iter().filter(|path| unread.contains(path)) {
+        }
+        // Of those that are on no page, the ones the log still has words of.
+        let mut worded = HashSet::new();
+        let only_log = |(_, _, left, there): &&(_, _, Vec<String>, Vec<_>)| {
+            there.is_empty() && !left.iter().any(|path| unread.contains(path))
+        };
+        let looked: Vec<&Forgot> = forgets.iter().filter(only_log).map(|one| &one.1).collect();
+        if !looked.is_empty() {
+            self.each_change(|change| {
+                let of = |fact: &str| looked.iter().any(|forgot| forgot.has(fact));
+                let edits = change.edits.into_iter().map(|edit| edit.edit);
+                let edits = edits.filter(|edit| edit.from.is_some() || edit.to.is_some());
+                let details = change.details.into_iter().map(|detail| detail.fact);
+                let facts = edits.map(|edit| edit.fact).chain(details);
+                worded.extend(facts.filter(|fact| of(fact)));
+            })?;
+        }
+        let mut all = Vec::new();
+        for (_, forgot, left, mut there) in forgets {
+            for path in left.into_iter().filter(|path| unread.contains(path)) {
                 there.push(NotGone {
                     fact: forgot.fact.clone(),
-                    path: Some(path.clone()),
+                    path: Some(path),
                     words: Vec::new(),
                 });
             }
-            if there.is_empty() && ids().any(|id| worded.contains(id)) {
-                let cut = unread.is_empty() && self.writable()? && self.cut_log(forgot).is_ok();
+            if there.is_empty() && worded.iter().any(|id: &String| forgot.has(id)) {
+                let cut = unread.is_empty() && self.writable()? && self.cut_log(&forgot).is_ok();
                 if !cut {
                     there.push(NotGone {
-                        fact: forgot.fact.clone(),
+                        fact: forgot.fact,
                         path: None,
                         words: Vec::new(),
                     });
@@ -1230,6 +1263,32 @@ impl<D: Disk> KnowledgeStore<D> {
                 .map(Some)
                 .map_err(|_| StoreError::BrokenLog);
         }
+    }
+}
+
+/// The pairs that do not agree and that the user keeps, each in the order of their ids (R-108), from every
+/// change of the log in its order.
+#[derive(Default)]
+pub(crate) struct Both(Vec<(String, Option<String>, Option<[String; 2]>)>);
+
+impl Both {
+    pub(crate) fn take(&mut self, change: &Change) {
+        if change.undoes.is_some() || change.both.is_some() {
+            let (undoes, both) = (change.undoes.clone(), change.both.clone());
+            self.0.push((change.id.clone(), undoes, both));
+        }
+    }
+
+    pub(crate) fn settled(self) -> HashSet<[String; 2]> {
+        // The last first: an undo that was itself undone takes nothing back.
+        let (mut both, mut undone) = (HashSet::new(), HashSet::new());
+        for (id, undoes, pair) in self.0.into_iter().rev() {
+            if !undone.contains(&id) {
+                undone.extend(undoes);
+                both.extend(pair);
+            }
+        }
+        both
     }
 }
 

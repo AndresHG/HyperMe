@@ -179,6 +179,15 @@ pub(crate) struct Folder {
 
 impl Folder {
     pub(crate) fn read<D: Disk>(store: &KnowledgeStore<D>) -> Result<Self, StoreError> {
+        Self::read_some(store, |_, _, _| true)
+    }
+
+    /// Every name, and the text of those pages that `keep` says, by id, path and text: of the others one
+    /// at a time is in memory.
+    pub(crate) fn read_some<D: Disk>(
+        store: &KnowledgeStore<D>,
+        mut keep: impl FnMut(&str, &str, &str) -> bool,
+    ) -> Result<Self, StoreError> {
         let mut folder = Self {
             pages: Vec::new(),
             unread: Vec::new(),
@@ -190,7 +199,11 @@ impl Folder {
             folder.files.add(&path, text.as_deref());
             folder.known.extend(Known::of(&path, text.as_deref()));
             match text.and_then(|t| page::header(&t).ok().map(|h| (t, h))) {
-                Some((text, header)) => folder.pages.push((header.id, path, text)),
+                Some((text, header)) => {
+                    if keep(&header.id, &path, &text) {
+                        folder.pages.push((header.id, path, text));
+                    }
+                }
                 None => folder.unread.push(path),
             }
         }
@@ -218,9 +231,22 @@ impl Folder {
         &self.unread
     }
 
-    /// The ids of those that can.
-    pub(crate) fn ids(&self) -> HashSet<&str> {
-        self.pages.iter().map(|(id, _, _)| id.as_str()).collect()
+    pub(crate) fn known(&self) -> &[Known] {
+        &self.known
+    }
+
+    pub(crate) fn files(&self) -> &Names {
+        &self.files
+    }
+
+    /// A page that [`Self::read_some`] did not keep.
+    pub(crate) fn put(&mut self, id: &str, path: &str, text: String) {
+        self.pages.push((id.to_owned(), path.to_owned(), text));
+    }
+
+    /// The names stay.
+    pub(crate) fn drop_texts(&mut self) {
+        self.pages.clear();
     }
 
     /// Whether some page is this fact's home.
