@@ -550,7 +550,9 @@ its answers.
 
 - R-29. The answer card shall always show **Open in Chat ⌘O** in place of today's "More in Chat
   ⌘O", whatever the answer's length; ⌘O opens that thread (by its id) in Home → Chat. The thread
-  is also the sheet's Chat tab until a newer one exists. This amends spec 271 R-2 and AC-2 (the
+  is also the sheet's Chat tab until a newer one exists. Amended by spec 922, R-13a: beside a note
+  such as "Copied, not pasted" the button does not show ⌘O, which still works, so that the note is
+  read whole (a default, not shown to the owner yet). This amends spec 271 R-2 and AC-2 (the
   button only past four lines) once this spec is approved; spec 271 itself is not edited (specs
   README).
 

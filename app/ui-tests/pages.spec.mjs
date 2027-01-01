@@ -5771,6 +5771,7 @@ test('pill-chat-answer-keys', async ({ page }) => {
   await expect(more).toHaveText('Open in Chat');
   await expect(names).toHaveText(['Copy↵', 'Paste⌘↵', 'Closeesc']);
   expect(await note.evaluate((el) => el.scrollWidth > el.clientWidth + 1)).toBe(false);
+  await expect(page).toHaveScreenshot('pill-chat-answer-note.png');
 
   await emitKeys('click');
   await show({ text: whole, done: true });
@@ -5868,7 +5869,8 @@ test('pill-agent-answer', async ({ page }) => {
 });
 
 // Spec 922: the lines under an answer that say a search was left out are read whole on the card,
-// in English and in Spanish. The words are request.rs's own, for an account called "studio".
+// in English and in Spanish. The words are request.rs's own, for an account called "studio" and for one
+// with the longest name there can be, 20 letters (connector_setup.rs).
 test('pill-agent-left-out', async ({ page }) => {
   const card = (over) => ({ kind: 'answer', thread: 7, title: '', text: '', done: true, failed: null, note: null, working: false, added: [], turn: 0, used: [], by_agent: true, ...over });
   const fits = () => page.evaluate(() => document.querySelector('#card').getBoundingClientRect().bottom <= window.innerHeight + 0.5
@@ -5878,21 +5880,26 @@ test('pill-agent-left-out', async ({ page }) => {
   const lines = [
     ['words-en', en, 'I left out one search in: studio. After an answer, I use only your words there. Write days over a year away like 2024-03-05. Try “Search for Nora Quay”.'],
     ['words-es', es, 'He dejado una búsqueda sin hacer en: studio. Después de una respuesta, ahí solo uso palabras tuyas. Escribe los días a más de un año así: 2024-03-05. Prueba con «Busca Nora Quay».'],
+    ['long-name-en', en, 'I left out one search in: nora-quay-and-family. After an answer, I use only your words there. Write days over a year away like 2024-03-05. Try “Search for Nora Quay”.'],
+    ['long-name-es', es, 'He dejado una búsqueda sin hacer en: nora-quay-and-family. Después de una respuesta, ahí solo uso palabras tuyas. Escribe los días a más de un año así: 2024-03-05. Prueba con «Busca Nora Quay».'],
     ['address-en', en, 'I left out one search: it had to do with an address, a number or a word with a digit, a dot or @ in it. Write all I should look for in one message, with nothing cut.'],
     ['address-es', es, 'He dejado una búsqueda sin hacer: tenía que ver con una dirección, un número o una palabra con cifras, punto o @. Escribe en un solo mensaje todo lo que deba buscar, sin cortar nada.'],
   ];
-  // 206, four rows for each added line (pill.rs counts 46 letters a row: 152, 179, 165 and 182
-  // letters), the heading and one used row (pill.rs `Card::size`): 206 + (4 + 1 + 1) × 20 = 326.
-  await open(page, 'pill.html', { width: 360, height: 206 + 6 * 20 });
+  // As pill.rs `Card::size` counts it: 206, 20 for each 46 letters of the line begun, then 20 for the
+  // heading and 20 for the one used row: 326, and 346 for the longest, the long name in Spanish.
+  const height = (line) => 206 + (Math.ceil([...line].length / 46) + 2) * 20;
+  expect(lines.map(([, , line]) => height(line))).toEqual([326, 326, 326, 346, 326, 326]);
+  await open(page, 'pill.html', { width: 360, height: 326 });
   const added = page.locator('#card .added');
   for (const [name, answer, line] of lines) {
+    await page.setViewportSize({ width: 360, height: height(line) });
     await page.evaluate((c) => window.__mockEmit('card', c), card({ ...answer, added: [line], used: [{ title: 'Lunch with Nora Quay', ...usedWhen.days, opens: true }] }));
     await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
     await expect(added).toHaveText(line);
     await expect(page.locator('#card .keys button')).toHaveText(['Copy↵', 'Paste⌘↵', 'Closeesc']);
     expect(await fits(), name).toBe(true);
     expect(await layoutProblems(page), name).toEqual([]);
-    if (name === 'words-es') {
+    if (name.endsWith('-es') && line.includes('«')) {
       const rows = await added.evaluate((el, words) => {
         const node = [...el.childNodes].find((n) => n.nodeType === 3 && n.textContent.includes(words));
         const range = document.createRange();
