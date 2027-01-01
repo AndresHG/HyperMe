@@ -386,9 +386,9 @@ fn reply(
     }
     if unsent.refused {
         notes.push(if es {
-            "No he hecho una búsqueda. Dime con tus palabras qué busco.".to_owned()
+            "He dejado una búsqueda sin hacer. Dime con tus palabras qué busco.".to_owned()
         } else {
-            "I did not make one search. Tell me in your own words what to look for.".to_owned()
+            "I left out one search. Tell me in your own words what to look for.".to_owned()
         });
     }
     if !unsent.left_out.is_empty() {
@@ -915,7 +915,7 @@ mod tests {
                 "I have reached the limit of searches of this chat. Start a new one to search for more.",
                 "I did not search for an address or phone number you had not written. Write it whole \
                  and I will look for it.",
-                "I did not make one search. Tell me in your own words what to look for.",
+                "I left out one search. Tell me in your own words what to look for.",
                 "I did not search in: work.",
             ]
         );
@@ -927,7 +927,7 @@ mod tests {
                 "He llegado al límite de búsquedas de este chat. Empieza uno nuevo para buscar más.",
                 "No he buscado una dirección o un teléfono que tú no habías escrito. Escríbelo entero \
                  y lo busco.",
-                "No he hecho una búsqueda. Dime con tus palabras qué busco.",
+                "He dejado una búsqueda sin hacer. Dime con tus palabras qué busco.",
                 "No he buscado en: work.",
             ]
         );

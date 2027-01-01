@@ -258,7 +258,7 @@ Under the answer, in its language, stored apart and never sent to a model. Each 
 | --- | --- | --- |
 | The limit | I have reached the limit of words of my own that I can search for in this chat. Say all the words to look for in one message. | He llegado al límite de palabras mías que puedo buscar en este chat. Dime en un solo mensaje todas las palabras que busco. |
 | Ten searches (A2) | I have reached the limit of searches of this chat. Start a new one to search for more. | He llegado al límite de búsquedas de este chat. Empieza uno nuevo para buscar más. |
-| Any other no of the check | I did not make one search. Tell me in your own words what to look for. | No he hecho una búsqueda. Dime con tus palabras qué busco. |
+| Any other no of the check | I left out one search. Tell me in your own words what to look for. | He dejado una búsqueda sin hacer. Dime con tus palabras qué busco. |
 | An address or a phone in parts (A2) | I did not search for an address or phone number you had not written. Write it whole and I will look for it. | No he buscado una dirección o un teléfono que tú no habías escrito. Escríbelo entero y lo busco. |
 | An account left out | I did not search in: work. | No he buscado en: work. |
 | More to-dos (A2) | You have more to-dos than I saw. | Tienes más tareas de las que he visto. |

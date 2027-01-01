@@ -1446,7 +1446,7 @@ async fn with_two_accounts_his_yes_holds_for_the_one_that_answered() {
         assert_eq!(searched(&went), [("personal", asked), ("studio", vec![])]);
         let note = note(&went.reply).unwrap();
         assert_eq!(note == "I did not search in: studio.", goes, "{note}");
-        assert_eq!(note.starts_with("I did not make one search."), !goes);
+        assert_eq!(note.starts_with("I left out one search."), !goes);
     }
 }
 
