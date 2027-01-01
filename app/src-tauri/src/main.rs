@@ -308,6 +308,9 @@ fn main() {
         .setup(move |app| {
             #[cfg(target_os = "macos")]
             specta.mount_events(app);
+            // Spec 922 R-33: before any window or listener of ours.
+            #[cfg(target_os = "macos")]
+            hyperme_platform::hotkey::macos::follow_the_keyboard();
             // Spec 975 R-16: the rig's `/rig/marks` reads the app through its handle, kept here
             // under a scenario only (the stand-ins start before Tauri does).
             #[cfg(all(target_os = "macos", feature = "rig"))]
@@ -1662,6 +1665,27 @@ mod tests {
         assert!(runtime.contains("view.by_hand &= !undo && pill::same_choices("));
         assert!(runtime.contains("up.goes_on_as(&mut want, on, new);"));
         assert!(runtime.contains("card_keys::typing_now() || crate::global_keys::deaf()"));
+        // The agent's card asks for a key heard in another app, so the app says from its start
+        // when it has the keyboard itself.
+        let hotkey = include_str!("../../../crates/hyperme-platform/src/hotkey/macos.rs");
+        assert_eq!(hotkey.matches("note_key_down(user_data)").count(), 2);
+        assert_eq!(runtime.matches("card_keys::key_downs()").count(), 1);
+        for news in [
+            "(NSWindowDidBecomeKeyNotification, Ours::Window, true)",
+            "(NSWindowDidResignKeyNotification, Ours::Window, false)",
+            "(NSApplicationDidBecomeActiveNotification, Ours::App, true)",
+            "(NSApplicationDidResignActiveNotification, Ours::App, false)",
+            "(NSMenuDidBeginTrackingNotification, Ours::Menu, true)",
+            "(NSMenuDidEndTrackingNotification, Ours::Menu, false)",
+        ] {
+            assert!(hotkey.contains(news), "{news}");
+        }
+        let main = include_str!("main.rs");
+        let setup = &main[main.find(".setup(move |app| {").expect("the setup")..];
+        let setup = &setup[..setup.find("home::init(").expect("Home's")];
+        assert!(
+            setup.contains("            hyperme_platform::hotkey::macos::follow_the_keyboard();\n")
+        );
         assert!(!runtime.contains("resign_key_window"));
         // Issue 1266: every holder is counted as a claim before and after it is stored, in the one
         // place that stores one, and the native box asks before it takes the keyboard.

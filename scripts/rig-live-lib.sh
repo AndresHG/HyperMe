@@ -2846,9 +2846,18 @@ agent_words_placed_verdict() {
 
 # Spec 922 AC-24, R-33: the card of a change after a real arrow pressed while the agent worked, after a
 # Return, then after no key: what the card said of its keys (`click` or `held`), how many Returns reached the
-# fixture before it came and how many after, and how many to-dos came.
+# fixture before it came and how many after, and how many to-dos came. <home>: the same in a start of its own,
+# with no key but one typed in Home before the request. <back>: the same there, after a key typed in the fixture.
 agent_typing_verdict() {
-  local typed=$1 entered=$2 quiet=$3 bad=0
+  local typed=$1 entered=$2 quiet=$3 home=${4-} back=${5-} bad=0
+  if [ "$home" != "click 0 1 0" ]; then
+    echo "after a key in Home alone: \"$home\", not a card to click, a Return for the app and no to-do"
+    bad=1
+  fi
+  if [ "$back" != "held 0 0 1" ]; then
+    echo "after a key in another app once Home had closed: \"$back\", not a card with its keys, no Return for the app and one to-do"
+    bad=1
+  fi
   if [ "$typed" != "click 0 1 0" ]; then
     echo "after a key: \"$typed\", not a card to click, a Return for the app and no to-do"
     bad=1
