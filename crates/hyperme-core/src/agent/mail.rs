@@ -53,9 +53,9 @@ pub fn reads_of(connector: &Connector) -> Option<(&Pull, Tool, Tool)> {
         &connector.id,
         &pull.tool,
         SEARCH_MAIL,
-        "Searches the user's mail: received, sent and archived. Give words, from, or both; only \
-the mails that match all of it are found. Each comes with a mark, its date, sender, subject and \
-first lines; read_mail opens one. With no period, mail of any date is searched. words and from \
+        "Searches the user's mail: received, sent and archived. Drafts cannot be looked for. \
+Give words, from, or both; only the mails that match all of it are found. Each comes with a mark, its \
+date, sender, subject and first lines; read_mail opens one. With no period, mail of any date is searched. words and from \
 have 100 characters at most between them.",
         json!({
             "type": "object",
@@ -385,11 +385,12 @@ impl<C: ToolCaller + Sync> Mail<'_, C> {
         found.mail.more |= more;
         found.mail.held_back |= held_back;
         drop(found);
+        // Google leaves drafts out of every search, so they are never in what was seen.
         let mut pieces = vec![Piece::Ours(match (list.is_empty(), more || held_back) {
-            (true, false) => "No mail found.\n",
+            (true, false) => "No mail found. Drafts were not searched.\n",
             (true, true) => {
                 "The search gave no mail, but not all of it was seen: do not say that there is \
-                 none.\n"
+                 none. Drafts were not searched.\n"
             }
             (false, _) => "Mails:\n",
         })];

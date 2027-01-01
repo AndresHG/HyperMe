@@ -157,6 +157,9 @@ give its period when there is one. ";
 const OF_MAIL: &str = "A search of mail shows only the first lines of each mail: open a mail before you \
 say what it says. ";
 const OF_CLOSED_MAIL: &str = "You see only the first lines of each mail, and cannot open one. ";
+const OF_DRAFTS: &str = "No search finds a mail the user saved as a draft: when they ask for one, or whether \
+they wrote something that you did not find, say that you cannot look for drafts, and never that there is \
+none. ";
 const OF_SEARCHES: &str = "Search for words the user wrote in this chat, names and nouns alone, and for as \
 few others as you can: only three others may go in a whole chat, and a single letter or figure is one of \
 them. In one search, use words from one message of theirs: those of another count as others, and a number \
@@ -240,6 +243,7 @@ fn messages(request: &Request<'_>, offered: &[&str]) -> Vec<Message> {
         (calendar, OF_CALENDAR),
         (mail && has(READ_MAIL), OF_MAIL),
         (mail && !has(READ_MAIL), OF_CLOSED_MAIL),
+        (mail, OF_DRAFTS),
         (calendar || mail, OF_SEARCHES),
     ];
     let how: String = how.iter().filter(|how| how.0).map(|how| how.1).collect();
