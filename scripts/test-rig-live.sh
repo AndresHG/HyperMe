@@ -2224,6 +2224,18 @@ only_starts() ( # <names> <start>
 )
 expect 0 "#1630: the start of a named check is made" only_starts "black_pill_held bubble_countdown" black-pill-reduced
 expect 0 "spec 922: the start that gives the agent its model is made for its checks" only_starts "agent_words_pasted" run2l
+# A start of the agent's run that no name asks for would be skipped in a run by name, and its half not seen.
+agent_starts_named() { # <rig-live.sh>
+  local s t starts=" "
+  for t in $(live_names "$here/rig/live-checks.txt" | grep '^agent_') agent_card_picture; do starts="$starts$(live_starts_of "$t") "; done
+  # shellcheck disable=SC2013 # a start's name is one word
+  for s in $(grep -oE 'start_app run2l[a-z0-9-]*' "$1" | sed 's/start_app //'); do
+    [[ "$starts" == *" $s "* ]] || { echo "no name asks for the start '$s'"; return 1; }
+  done
+}
+expect 0 "spec 922: every start of the agent's run is made for a name" agent_starts_named "$here/scripts/rig-live.sh"
+echo "start_app run2l-other scenario" > "$scratch/other-start.sh"
+expect 1 "spec 922: a start of the agent's run that no name asks for is caught" agent_starts_named "$scratch/other-start.sh"
 expect 0 "#1630: run 1 is always made" only_starts "bubble_countdown" run1
 expect 1 "#1630: another start is not" only_starts "bubble_countdown" ask-box
 expect 1 "#1630: nor one whose name begins alike" only_starts "bubble_countdown" count
