@@ -199,7 +199,7 @@ fn left_by<D: Disk>(store: &KnowledgeStore<D>, plan: &Plan) -> (Vec<Stay>, Vec<S
     let (mut all, now, away) = match now {
         Ok((now, there)) => {
             let waits = plan.stays.iter().filter(|stay| stay.place == WAITING);
-            let home = Some(&plan.page).filter(|_| !plan.gone);
+            let home = (!plan.gone).then_some(&plan.page);
             let had = plan.stays.iter().chain(&plan.also_on).map(|s| &s.place);
             let pages = had.filter(|place| ![LOG, WAITING, TEMPORARY].contains(&place.as_str()));
             let away = home.into_iter().chain(pages).filter(|p| !there.contains(p));
