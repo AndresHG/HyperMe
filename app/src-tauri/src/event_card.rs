@@ -12,6 +12,7 @@
 use hyperme_core::commands::event::{Clashes, EventPlan};
 use hyperme_providers::actions::EVENT_MAY_HAVE_BEEN_ADDED;
 
+use crate::agent::{ACCOUNT_CHANGED, Ended, ended_by};
 use crate::pill::{CommandStep, CommandView};
 use crate::voice_commands::{End, Said};
 
@@ -74,10 +75,19 @@ fn notice(title: &str, lines: Vec<String>, main: Option<&str>) -> CommandView {
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        whole: false,
         chosen: None,
         more: None,
         write: None,
         by_hand: false,
+    }
+}
+
+/// A line of a card. One with no value is its label alone.
+pub(crate) fn card_line((label, value): &(String, String)) -> String {
+    match value.as_str() {
+        "" => label.clone(),
+        value => format!("{label}: {value}"),
     }
 }
 
@@ -86,7 +96,7 @@ fn plan_lines(preview: &hyperme_core::actions::Preview, clashes: &Clashes) -> Ve
     preview
         .lines
         .iter()
-        .map(|(label, value)| format!("{label}: {value}"))
+        .map(card_line)
         .chain(clashes.lines())
         .collect()
 }
@@ -104,8 +114,8 @@ pub fn card_view(plan: &EventPlan, words_unkept: bool) -> CommandView {
     }
 }
 
-/// A retry's card (R-30): the same preview, first saying the event may already be there, in the
-/// attention colour. Nothing is written before ↵.
+/// A retry's card (R-30), and the agent's after an event that may have been added: the same preview, first
+/// saying the event may already be there, in the attention colour. Nothing is written before ↵.
 pub fn retried(mut view: CommandView) -> CommandView {
     view.lines.insert(0, MAY_ALREADY_BE_THERE.to_owned());
     view.attention = Some(0);
@@ -241,7 +251,7 @@ pub fn card_for(
 #[cfg(target_os = "macos")]
 mod app {
     use super::*;
-    use hyperme_core::commands::event::{self, EventError};
+    use hyperme_core::commands::event::{self, Asked, EventError};
     use hyperme_core::scheduler::Clock;
     use hyperme_core::sync::{Event, EventStore};
     use hyperme_platform::presence::MacClock;
@@ -296,15 +306,14 @@ mod app {
             };
             event::plan(
                 &args,
-                &words,
+                Asked::Words(&words),
                 &registry,
                 &connectors,
                 MacClock.now(),
-                &MacClock,
+                (&MacClock, &hyperme_platform::presence::zone_name()),
                 cache,
                 &rules,
             )
-            .map(|plan| plan.in_zone(&hyperme_platform::presence::zone_name()))
         })
         .await
         .unwrap_or_else(|_| {
@@ -327,13 +336,8 @@ mod app {
 
     /// The step of a card whose clash line still waits for the read, for its fill-in.
     pub fn checking(step: &crate::voice_commands::Step) -> Option<EventPlan> {
-        match step {
-            crate::voice_commands::Step::Event {
-                step: Step::Card(plan),
-                ..
-            } if plan.clashes == Clashes::Checking => Some((**plan).clone()),
-            _ => None,
-        }
+        let plan = step.event()?;
+        (plan.clashes == Clashes::Checking).then(|| plan.clone())
     }
 
     /// Settles a card's "Checking for clashes…" with one read of that day on the plan's own
@@ -369,9 +373,13 @@ mod app {
                 // Issue #745: a list tool not set to Read in Settings is not called.
                 hyperme_core::sync::allowed_pull(connector, pull)?;
                 let server = connector.server(&pull.server)?;
-                let remote =
-                    crate::tasks::remote_server_for(connector, server, &plan.account, &store)
-                        .ok()??;
+                let remote = crate::tasks::remote_server_for(
+                    connector,
+                    server,
+                    plan.preview.account(),
+                    &store,
+                )
+                .ok()??;
                 let caller = McpCaller::new(vec![remote], vec![pull.tool.clone()]);
                 Some((caller, registry))
             })
@@ -419,9 +427,16 @@ mod app {
         mut said: Said,
     ) -> (crate::voice_commands::Step, CommandView) {
         use hyperme_providers::actions::{EventEnd, Pressed, WRITE_LIMIT, run_event};
-        said.field = Some(plan.preview.title.clone());
+        let by = said.agent.clone();
+        // The agent's keeps what its card said.
+        if by.is_none() {
+            said.field = Some(plan.preview.title.clone());
+        }
         let not_added = |app: &AppHandle, mut said: Said, view: CommandView, why: &str| {
             said.steps.push(format!("Not added: {why}"));
+            if let Some(prepared) = &mut said.agent {
+                prepared.ended = view.lines.first().map(|line| ended_by(line));
+            }
             ended_failed(app, &said, view)
         };
         // A card can outlive a switch: the tool turned off since it showed does nothing.
@@ -437,18 +452,25 @@ mod app {
                 .connectors
                 .accounts
                 .iter()
-                .find(|a| a.id() == plan.account && a.enabled)
+                .find(|a| a.id() == plan.preview.account() && a.enabled)
                 .cloned()
-                .ok_or_else(|| format!("{} is no longer connected", plan.label))?;
+                .ok_or_else(|| format!("{} is no longer connected", plan.preview.label()))?;
             let registry = crate::tasks::connector_registry(app)?;
-            let server =
-                crate::tasks::account_server(app, &plan.connector, &plan.server, &plan.account)?;
+            let server = crate::tasks::account_server(
+                app,
+                &plan.connector,
+                &plan.server,
+                plan.preview.account(),
+            )?;
             Ok::<_, String>((entry, registry, server))
         })();
         let (entry, registry, server) = match place {
             Ok(place) => place,
             Err(why) => {
-                let line = format!("Nothing was added: {why}");
+                let line = match by {
+                    Some(_) => ACCOUNT_CHANGED.to_owned(),
+                    None => format!("Nothing was added: {why}"),
+                };
                 return not_added(app, said, not_added_view(&line), "not connected");
             }
         };
@@ -462,11 +484,19 @@ mod app {
         };
         crate::runtime::show_command_notice(app, adding_view());
         // Asked again right before the write goes (issue 639): the account still on and its
-        // gate unchanged.
+        // gate unchanged; and for the agent's, its chat and the time too.
         let still = {
             let (app, plan) = (app.clone(), plan.clone());
             std::sync::Arc::new(move || {
-                crate::voice_commands::still_asks(&app, &plan.account, &plan.connector, &plan.tool)
+                if let Some(by) = &by {
+                    crate::agent::may_write(&app, by, plan.preview.account(), Some(&plan))?;
+                }
+                crate::voice_commands::still_asks(
+                    &app,
+                    plan.preview.account(),
+                    &plan.connector,
+                    &plan.tool,
+                )
             })
         };
         let end = run_event(
@@ -484,7 +514,10 @@ mod app {
                 let link = event.as_ref().and_then(event::open_link);
                 said.steps.push("Added after ↵".to_owned());
                 said.link.clone_from(&link);
-                said.account = Some(plan.account.clone());
+                said.account = Some(plan.preview.account().to_owned());
+                if let Some(prepared) = &mut said.agent {
+                    prepared.ended = Some(Ended::Added);
+                }
                 crate::voice_commands::finished(app, &said);
                 crate::voice_commands::ended(app, End::Confirmed, &said, None);
                 if let Some(event) = event {
@@ -495,7 +528,7 @@ mod app {
                         step: Step::Added(link.clone()),
                         said: None,
                     },
-                    added_view(&plan.label, link.as_deref()),
+                    added_view(plan.preview.label(), link.as_deref()),
                 )
             }
             Ok(EventEnd::Dropped) => {
@@ -509,14 +542,18 @@ mod app {
             // R-31: no session could open, so nothing was sent: the offline card, with Copy.
             Err(hyperme_providers::actions::ActionError::Connector(
                 hyperme_providers::mcp::ConnectorError::Unreachable(_),
-            )) => {
+            )) if said.agent.is_none() => {
                 tracing::warn!("event write: unreachable");
                 said.steps
                     .push("Offline: the event was not added".to_owned());
                 offline(said)
             }
             Err(error) => {
-                let (view, kind) = on_error(&error, &plan.label);
+                let (mut view, kind) = on_error(&error, plan.preview.label());
+                if kind == "unreachable" {
+                    // The agent's: there are no words of the user's to copy.
+                    view = not_added_view("No connection");
+                }
                 tracing::warn!("event write: {kind}");
                 not_added(app, said, view, kind)
             }
@@ -528,7 +565,7 @@ mod app {
     fn put_in_cache(app: &AppHandle, plan: &EventPlan, event: serde_json::Value) {
         let (app, account, connector, server) = (
             app.clone(),
-            plan.account.clone(),
+            plan.preview.account().to_owned(),
             plan.connector.clone(),
             plan.server.clone(),
         );
@@ -563,44 +600,65 @@ mod app {
 pub use app::{checking, main, planned, spawn_clashes};
 
 #[cfg(test)]
+pub(crate) use tests::preview_for;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use hyperme_core::actions::Preview;
-    use hyperme_core::commands::event::{Clash, EventError, EventTime};
-    use hyperme_providers::actions::ActionError;
+    use hyperme_core::commands::event::{Clash, EventError};
+    use hyperme_providers::actions::{ActionError, DRAFT_MAY_HAVE_SAVED};
     use hyperme_providers::mcp::ConnectorError;
     use serde_json::json;
-    use time::{Date, Month, PrimitiveDateTime, Time};
+    use time::Time;
+
+    /// A card's preview for a test, made as the app makes it; `account`: `google:personal`.
+    pub(crate) fn preview_for(account: &str, tool: &str, args: &serde_json::Value) -> Preview {
+        use hyperme_core::connector_settings::{self as cs, AccountEntry};
+        let (connector, label) = account.split_once(':').unwrap();
+        let entry = AccountEntry {
+            connector: connector.to_owned(),
+            label: label.to_owned(),
+            enabled: true,
+            features: Vec::new(),
+            default_repo: None,
+            repos: Vec::new(),
+            default_destination: None,
+            destinations: Vec::new(),
+            granted_scopes: None,
+            default_events: false,
+        };
+        let registry = cs::registry(None, &Default::default()).unwrap();
+        hyperme_core::actions::preview(registry.get(connector).unwrap(), &entry, tool, args)
+    }
 
     fn preview() -> Preview {
-        Preview {
-            title: "New event in Google · personal".to_owned(),
-            lines: vec![
-                ("What".to_owned(), "Lunch with Sam".to_owned()),
-                ("When".to_owned(), "Thu 3 Dec, 13:00–13:30".to_owned()),
-                ("Calendar".to_owned(), "personal".to_owned()),
-            ],
-            enter: "Add to calendar".to_owned(),
-        }
+        let args = json!({"summary": "Lunch with Sam", "startTime": "2026-12-03T13:00:00",
+                          "endTime": "2026-12-03T13:30:00", "notificationLevel": "NONE"});
+        let mut preview = preview_for("google:personal", "create_event", &args);
+        preview.lines[1].1 = "Thu 3 Dec, 13:00–13:30".to_owned();
+        let calendar = ("Calendar".to_owned(), "personal".to_owned());
+        preview.lines.push(calendar);
+        preview
     }
 
     fn plan(clashes: Clashes) -> EventPlan {
-        let day = Date::from_calendar_date(2026, Month::December, 3).unwrap();
-        let at = |h, m| PrimitiveDateTime::new(day, Time::from_hms(h, m, 0).unwrap());
         EventPlan {
-            account: "google:personal".to_owned(),
-            label: "personal".to_owned(),
             connector: "google".to_owned(),
             server: "calendar".to_owned(),
             tool: "create_event".to_owned(),
-            arguments: json!({"summary": "Lunch with Sam", "notificationLevel": "NONE"}),
             preview: preview(),
-            when: EventTime::Timed {
-                start: at(13, 0),
-                end: at(13, 30),
-            },
             clashes,
         }
+    }
+
+    /// Spec 232, R-25: a line with no value is its label alone.
+    #[test]
+    fn a_line_with_no_value_has_no_colon() {
+        let mut plan = plan(Clashes::Found(Vec::new()));
+        let day = "Hyper worked out this day. Check it.";
+        plan.preview.lines.push((day.to_owned(), String::new()));
+        assert!(card_view(&plan, false).lines.contains(&day.to_owned()));
     }
 
     /// AC-15, R-27: the card shows the event's fields, every clash and ↵ "Add to calendar";
@@ -702,6 +760,70 @@ mod tests {
         assert_eq!(kind, "server");
     }
 
+    /// Spec 922 R-22 (slice 7, decision 10): Chat says how the agent's event ended: with no answer in time it
+    /// never says that nothing was added, and the reason is the card's.
+    #[test]
+    fn chat_says_how_the_agents_event_ended() {
+        let on_the_card = "No se ha añadido nada. El motivo está en la tarjeta.";
+        for (error, en, es) in [
+            (
+                ActionError::TimedOut(EVENT_MAY_HAVE_BEEN_ADDED.to_owned()),
+                "It may have been added: check your calendar.",
+                "Puede que se haya añadido: mira tu calendario.",
+            ),
+            (
+                ActionError::Refused(ACCOUNT_CHANGED.to_owned()),
+                "Nothing was added: this account changed since you asked.",
+                "No se ha añadido nada: esta cuenta ha cambiado desde que lo pediste.",
+            ),
+            (
+                ActionError::Refused("That time has already passed".to_owned()),
+                "Nothing was added: that time has already passed.",
+                on_the_card,
+            ),
+            (
+                ActionError::Refused("Google is not connected".to_owned()),
+                "Nothing was added: Google is not connected.",
+                on_the_card,
+            ),
+            (
+                ActionError::Connector(ConnectorError::Server("Lunch with Sam: bad".to_owned())),
+                "Nothing was added: it was refused by Google.",
+                on_the_card,
+            ),
+            // The lines of a draft's card, whose errors come as they are.
+            (
+                ActionError::Refused(DRAFT_MAY_HAVE_SAVED.to_owned()),
+                "It may have been added: check your Drafts.",
+                "Puede que se haya añadido: mira tus borradores.",
+            ),
+            (
+                ActionError::Refused("Gmail refused the draft; nothing was saved".to_owned()),
+                "Nothing was added: Gmail refused the draft.",
+                on_the_card,
+            ),
+            (
+                ActionError::Refused("Drafts are off for work: nothing was saved".to_owned()),
+                "Nothing was added: drafts are off for work.",
+                on_the_card,
+            ),
+        ] {
+            let (view, _) = on_error(&error, "personal");
+            for (spanish, said) in [(false, en), (true, es)] {
+                let ended = crate::agent::Prepared {
+                    thread: 3,
+                    turn: 7,
+                    hold: 0,
+                    since: Default::default(),
+                    spanish,
+                    shown: None,
+                    ended: Some(ended_by(&view.lines[0])),
+                };
+                assert_eq!(ended.sentence(), said);
+            }
+        }
+    }
+
     /// R-29: the done card says where, how to undo, and offers Open only with the event's page;
     /// it stays until it is answered (not the 5-second ⌘Z card).
     #[test]
@@ -743,6 +865,7 @@ mod tests {
             account: None,
             again: None,
             alive: crate::voice_commands::Alive::default(),
+            agent: None,
         }
     }
 
@@ -796,7 +919,7 @@ mod tests {
     fn a_refused_plan_has_no_enter() {
         let mut shown = preview();
         shown.lines[1].1 = "Say a time".to_owned();
-        let view = refused_view(&EventError::NoTime(shown));
+        let view = refused_view(&EventError::NoTime(Box::new(shown)));
         assert_eq!(view.main, None);
         assert!(view.lines.contains(&"When: Say a time".to_owned()));
         let view = refused_view(&EventError::NoDefault);

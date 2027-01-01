@@ -5,6 +5,8 @@
 //! providers and devices to it and shows its states in the pill and the menu.
 
 #[cfg(target_os = "macos")]
+mod agent;
+#[cfg(target_os = "macos")]
 mod approvals;
 // Spec 391, slice 4: the quick sheet's ask box.
 #[cfg(target_os = "macos")]
@@ -40,6 +42,8 @@ mod forget_card;
 // Pure and tested everywhere; only the macOS app uses them until Linux and Windows follow.
 #[cfg(any(target_os = "macos", test))]
 mod geometry;
+#[cfg(target_os = "macos")]
+mod his_words;
 #[cfg(any(target_os = "macos", test))]
 mod home;
 // The one way the app listens to keys pressed in other apps (T-1 AC-3).
@@ -1397,6 +1401,7 @@ mod tests {
             "card_later_pick(",
             "answer_copy(",
             "answer_paste(",
+            "answer_paste_words(",
             "answer_open(",
             "answer_regenerate(",
         ] {

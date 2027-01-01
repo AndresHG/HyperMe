@@ -1,5 +1,6 @@
 use std::sync::Mutex;
 
+use hyperme_core::people::Mailbox;
 use hyperme_core::scheduler::{Job, JobKind, JobStatus, JobStore, Runner};
 use hyperme_core::sync::{Event, EventStore};
 use hyperme_core::tasks::{DayRules, NewTask, Source, TaskStore};
@@ -3362,6 +3363,47 @@ fn issue902_the_day_answer_and_chat_see_every_todo_of_today() {
     let listed = tomorrow["days"][0]["tasks"].to_string();
     assert!(listed.contains("Planned tomorrow"), "{listed}");
     assert!(!listed.contains("Typed to-do"), "{listed}");
+}
+
+/// Spec 271, R-15 (owner, 30 December 2026: "Sí, solo nombres"): what Chat's model gets of a day in the
+/// calendar's store names a meeting's guests, and holds no address, the organiser's included.
+#[test]
+fn chat_gets_the_guests_names_and_never_an_address() {
+    let at = local(FRI, 9, 15);
+    let store = store("271-guests");
+    let person = |address: &str, name: Option<&str>| Mailbox {
+        address: Some(address.to_owned()),
+        name: name.map(str::to_owned),
+    };
+    let start = local(FRI, 10, 0);
+    let event = Event {
+        account: "google:personal".into(),
+        id: "e1".into(),
+        calendar: None,
+        title: "Design review".into(),
+        start,
+        end: start + SignedDuration::minutes(30),
+        all_day: false,
+        url: None,
+        status: None,
+        organizer: Some(person("host@example.test", Some("Host Person"))),
+        attendees: vec![
+            person("guest@example.test", Some("Guest Person")),
+            person("second@example.test", None),
+        ],
+        popups: None,
+        response: None,
+        kind: None,
+    };
+    let (from, to) = (at - SignedDuration::days(1), at + SignedDuration::days(7));
+    EventStore::replace(&*store, "google:personal", from, to, &[event]).unwrap();
+    let (clock, rules) = (FixedClock(at), DayRules::default());
+    let sent = block_on(day_context_in(&store, &clock, &rules, at, "today")).unwrap();
+    assert!(sent.contains(">Guest Person; 1 not named<"), "{sent}");
+    assert!(
+        !sent.contains('@') && !sent.contains("Host Person"),
+        "{sent}"
+    );
 }
 
 /// Spec 1049 AC-7 (the header's date, frames A and C): today ends at the next day's start, in

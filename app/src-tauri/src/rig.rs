@@ -247,10 +247,29 @@ pub fn selection() -> Option<std::sync::Arc<dyn hyperme_core::traits::Selection>
 /// One tool call the stand-in answers (#1027): to a request that offers `tool` and whose last
 /// user message holds `when`, a call of `tool` with `arguments` (a JSON object, as a model
 /// writes it). A request no scripted call fits gets the cleanup words, as before.
+/// Spec 922: a model that calls tools in turn asks once more after each round. `after` is how many
+/// tool results the request must hold since that message, so one question gets a call, then
+/// another, then the words; left out, the call answers whatever the request holds.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScriptedCall {
     pub when: String,
+    pub tool: String,
+    pub arguments: String,
+    #[serde(default)]
+    pub after: Option<usize>,
+    /// Words the model writes in the same reply as the call (spec 922, AC-23).
+    #[serde(default)]
+    pub text: Option<String>,
+    /// More calls of the same reply, after this one (spec 922, AC-27).
+    #[serde(default)]
+    pub with: Vec<WithCall>,
+}
+
+/// One of [`ScriptedCall::with`]: its tool need not be offered, as a model may call one that is not.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WithCall {
     pub tool: String,
     pub arguments: String,
 }
@@ -601,6 +620,15 @@ fn panels_key_state(state: &str) -> Option<u8> {
     }
 }
 
+/// Spec 922, R-33: the rig says that HyperMe hears the keys of other apps
+/// (`POST /rig/hears-keys/<on|off>`), where no key listener runs.
+static HEARS_KEYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the rig says that the keys are heard ([`HEARS_KEYS`]).
+pub fn hears_keys() -> bool {
+    HEARS_KEYS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// #1266: how long the next paste holds the app's main thread, in ms (`POST /rig/hold-main/<ms>`),
 /// taken by the paste that does ([`hold_main_now`]); 0 for not at all.
 static HOLD_MAIN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -685,6 +713,24 @@ fn hold_while(hold: &std::sync::atomic::AtomicU8, most: Duration) {
 /// dictation fails with its audio kept, and Retry, after the fault is cleared, succeeds.
 static SPEECH_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Spec 922: while on, a model's request that holds a tool's result for its question is counted and
+/// then waits for its answer (`POST /rig/hold/answers`, `/rig/hold/off`), so a test acts while a
+/// request is under way, however fast or slow the runner is.
+static HOLD_ANSWERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The longest an answer is held, so a test that failed before it let go never hangs a run.
+const HOLD_ANSWERS_MAX: Duration = Duration::from_secs(30);
+
+/// Returns once [`HOLD_ANSWERS`] is off, or after [`HOLD_ANSWERS_MAX`].
+async fn answers_let_go() {
+    let limit = tokio::time::Instant::now() + HOLD_ANSWERS_MAX;
+    while HOLD_ANSWERS.load(std::sync::atomic::Ordering::SeqCst)
+        && tokio::time::Instant::now() < limit
+    {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 /// #1486: while on, the speech stand-in keeps a forced end of utterance waiting
 /// (`POST /rig/speech-hold/on`, `/off`), so a test can press Esc while the words are on their way.
 static SPEECH_HOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -707,8 +753,14 @@ const SPEECH_PACE_MAX_MS: u64 = 5_000;
 /// the cleanup stand-in's port. `None` for any other request.
 ///
 /// - `POST /rig/google/reply/<thread>`: a new reply on that seeded thread (spec 1049 AC-8).
+/// - `POST /rig/hold/<searches|answers|off>` (spec 922): the calendar's searches wait
+///   ([`google::hold_searches`]), or a model's answers to what a tool found do ([`HOLD_ANSWERS`]);
+///   `off` lets go of both. 202, `{"hold": …}`; 409, with null, for searches with no Google
+///   stand-in.
 /// - `POST /rig/panels-key/<native|pill|off>`: the rig says that panel is key in place of
 ///   AppKit, or AppKit answers again ([`PANELS_KEY`], issue 561). 202, `{"panels_key": …}`.
+/// - `POST /rig/hears-keys/<on|off>` (spec 922, R-33): `on` says that the keys of other apps are heard,
+///   and that one just was ([`HEARS_KEYS`]). 202, `{"hears_keys": …}`.
 /// - `POST /rig/hold-main/<ms>` (#1266): the next paste holds the app's main thread that long, once
 ///   ([`hold_main_now`]). 202, `{"hold_main_ms": <ms>}`; 400 for no whole number up to 5000.
 /// - `POST /rig/hold-loop/<ms>` (#1485): the next block of a dictation's sound holds the recording
@@ -865,6 +917,21 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
     {
         PANELS_KEY.store(n, std::sync::atomic::Ordering::SeqCst);
         return Some(("202 Accepted", json!({"panels_key": state}).to_string()));
+    }
+    // Spec 922, R-33: whether the keys are heard ([`HEARS_KEYS`]).
+    if let Some(on) =
+        line.strip_prefix("POST /rig/hears-keys/")
+            .and_then(|rest| match rest.split(' ').next() {
+                Some("on") => Some(true),
+                Some("off") => Some(false),
+                _ => None,
+            })
+    {
+        if on {
+            hyperme_platform::card_keys::note_key_down();
+        }
+        HEARS_KEYS.store(on, std::sync::atomic::Ordering::SeqCst);
+        return Some(("202 Accepted", json!({"hears_keys": on}).to_string()));
     }
     // #1266: the next paste holds the main thread ([`hold_main_now`]).
     if let Some(ms) = line
@@ -1055,6 +1122,23 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             status,
             json!({"event": event, "start": start, "accounts": accounts}).to_string(),
         ));
+    }
+    if let Some(what) = line
+        .strip_prefix("POST /rig/hold/")
+        .and_then(|rest| rest.split(' ').next())
+        .filter(|what| ["searches", "answers", "off"].contains(what))
+    {
+        let mut held = true;
+        match what {
+            "searches" => held = google::hold_searches(),
+            "answers" => HOLD_ANSWERS.store(true, std::sync::atomic::Ordering::SeqCst),
+            _ => {
+                HOLD_ANSWERS.store(false, std::sync::atomic::Ordering::SeqCst);
+                google::release_searches();
+            }
+        }
+        let status = if held { "202 Accepted" } else { "409 Conflict" };
+        return Some((status, json!({"hold": held.then_some(what)}).to_string()));
     }
     // Issue #1138: someone at GitHub opens a closed issue again (`github::reopen`), seen at the
     // app's next pull. 202 when the stand-in's seed held it closed; 404 otherwise.
@@ -2056,11 +2140,17 @@ mod stand_ins {
             )
         } else if let Some(call) = scripted(&request) {
             count(&request, port);
-            let (name, arguments) = (&call.tool, &call.arguments);
+            let with = call.with.iter().map(|c| (&c.tool, &c.arguments));
+            let calls: Vec<Value> = std::iter::once((&call.tool, &call.arguments))
+                .chain(with)
+                .enumerate()
+                .map(|(at, (name, arguments))| {
+                    json!({"index": at, "id": format!("rig-call-{at}"), "type": "function",
+                           "function": {"name": name, "arguments": arguments}})
+                })
+                .collect();
             if streamed(&request) {
-                let calls = json!([{"index": 0, "id": "rig-call", "type": "function",
-                                    "function": {"name": name, "arguments": arguments}}]);
-                let chunk = json!({"choices": [{"index": 0, "delta": {"tool_calls": calls}}]});
+                let chunk = json!({"choices": [{"index": 0, "delta": {"content": call.text, "tool_calls": calls}}]});
                 let end =
                     json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]});
                 (
@@ -2068,11 +2158,9 @@ mod stand_ins {
                     format!("data: {chunk}\n\ndata: {end}\n\ndata: [DONE]\n\n"),
                 )
             } else {
-                let calls = json!([{"id": "rig-call", "type": "function",
-                                    "function": {"name": name, "arguments": arguments}}]);
                 (
                     "application/json",
-                    json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": null, "tool_calls": calls}, "finish_reason": "tool_calls"}]})
+                    json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": call.text, "tool_calls": calls}, "finish_reason": "tool_calls"}]})
                         .to_string(),
                 )
             }
@@ -2131,6 +2219,9 @@ mod stand_ins {
                 )
             }
         };
+        if holds_a_result(&request) {
+            super::answers_let_go().await;
+        }
         let response = format!(
             "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
             body.len()
@@ -2219,7 +2310,8 @@ mod stand_ins {
     }
 
     /// The scenario's scripted call for a request (#1027): the first whose tool the request offers
-    /// and whose words its last user message holds.
+    /// and whose words its last user message holds, with as many tool results after it as the call
+    /// waits for ([`super::ScriptedCall::after`]).
     fn scripted(request: &str) -> Option<&'static super::ScriptedCall> {
         let body = body(request)?;
         let offered: Vec<&str> = body["tools"]
@@ -2227,17 +2319,25 @@ mod stand_ins {
             .iter()
             .filter_map(|t| t["function"]["name"].as_str())
             .collect();
-        let said = body["messages"]
-            .as_array()?
-            .iter()
-            .rev()
-            .find(|m| m["role"] == "user")?["content"]
-            .as_str()?
-            .to_owned();
-        super::scenario()?
-            .commands
-            .iter()
-            .find(|c| offered.contains(&c.tool.as_str()) && said.contains(&c.when))
+        let (said, results) = asked(&body)?;
+        super::scenario()?.commands.iter().find(|c| {
+            offered.contains(&c.tool.as_str())
+                && said.contains(&c.when)
+                && c.after.is_none_or(|after| after == results)
+        })
+    }
+
+    /// The last user message of a request, and how many tool results follow it.
+    fn asked(body: &Value) -> Option<(&str, usize)> {
+        let messages = body["messages"].as_array()?;
+        let at = messages.iter().rposition(|m| m["role"] == "user")?;
+        let after = messages[at..].iter().filter(|m| m["role"] == "tool");
+        Some((messages[at]["content"].as_str()?, after.count()))
+    }
+
+    /// Whether the request holds what a tool found for its question ([`super::HOLD_ANSWERS`]).
+    fn holds_a_result(request: &str) -> bool {
+        body(request).is_some_and(|body| asked(&body).is_some_and(|(_, results)| results > 0))
     }
 
     /// Whether the request's JSON body asks for a stream.
@@ -2821,6 +2921,9 @@ hold_ms = 1600
             when: "call the bank".to_owned(),
             tool: "add_tasks".to_owned(),
             arguments: r#"{"tasks":[{"title":"call the bank"}]}"#.to_owned(),
+            after: None,
+            text: None,
+            with: Vec::new(),
         }];
         let words = scenario.cleanup.clone();
         let _forced = forced::scenario(scenario);
@@ -2965,6 +3068,100 @@ reasoning = ["off"]
                 .map(|h| h["hit"].as_str().unwrap())
                 .collect();
             assert_eq!(here, ["rig-said-test", "models"], "{hits}");
+        });
+    }
+
+    /// Spec 922: one question gets a call, then another once the first has its result, then the
+    /// words; a new question starts the count again, and a call with no `after` answers as before.
+    #[test]
+    fn scripted_calls_come_in_turn_then_the_words() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut scenario = scenario_in("/a".into(), "/b".into());
+        let call = |when: &str, n: u32, after: Option<usize>| ScriptedCall {
+            when: when.to_owned(),
+            tool: "look".to_owned(),
+            arguments: format!(r#"{{"n":{n}}}"#),
+            after,
+            text: Some(format!("words {n}")),
+            with: vec![WithCall {
+                tool: "note".to_owned(),
+                arguments: "{}".to_owned(),
+            }],
+        };
+        scenario.commands = vec![
+            call("the harbour", 1, Some(0)),
+            call("the harbour", 2, Some(1)),
+            call("the tide", 3, None),
+        ];
+        let words = scenario.cleanup.clone();
+        let _forced = forced::scenario(scenario);
+        runtime.block_on(async {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let text = words.text.clone();
+            tokio::spawn(stand_ins::serve_cleanup(listener, words));
+            // What the stand-in answers to `asked` once it holds `results`: its call, or words.
+            let answer = async |asked: &str, results: usize| {
+                let mut messages = vec![
+                    serde_json::json!({"role": "user", "content": "earlier"}),
+                    serde_json::json!({"role": "tool", "content": "an earlier result"}),
+                    serde_json::json!({"role": "user", "content": asked}),
+                ];
+                for _ in 0..results {
+                    messages.push(serde_json::json!({"role": "assistant", "content": null}));
+                    messages.push(serde_json::json!({"role": "tool", "content": "found"}));
+                }
+                let body = serde_json::json!({"model": "rig-turns-test", "messages": messages,
+                    "tools": [{"type": "function", "function": {"name": "look"}}]})
+                .to_string();
+                let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                    .await
+                    .unwrap();
+                let request = format!(
+                    "POST /v1/chat/completions HTTP/1.1\r\ncontent-length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                tcp.write_all(request.as_bytes()).await.unwrap();
+                let mut got = String::new();
+                tcp.read_to_string(&mut got).await.unwrap();
+                let got: serde_json::Value =
+                    serde_json::from_str(got.split_once("\r\n\r\n").unwrap().1).unwrap();
+                let message = &got["choices"][0]["message"];
+                if message["tool_calls"].is_array() {
+                    let words = message["content"].as_str().unwrap();
+                    assert!(words.starts_with("words "), "beside the call: {words}");
+                    let second = &message["tool_calls"][1];
+                    assert_eq!(second["function"]["name"], "note");
+                    assert_ne!(second["id"], message["tool_calls"][0]["id"]);
+                }
+                message["tool_calls"][0]["function"]["arguments"]
+                    .as_str()
+                    .or(message["content"].as_str())
+                    .unwrap()
+                    .to_owned()
+            };
+            assert_eq!(answer("the harbour", 0).await, r#"{"n":1}"#);
+            assert_eq!(answer("the harbour", 1).await, r#"{"n":2}"#);
+            assert_eq!(answer("the harbour", 2).await, text);
+            assert_eq!(answer("the tide", 0).await, r#"{"n":3}"#);
+            assert_eq!(answer("the tide", 1).await, r#"{"n":3}"#);
+            // Held, only what comes after a tool's result waits, until the test lets go.
+            let hold = |what: &str| {
+                let line = format!("POST /rig/hold/{what} HTTP/1.1\r\n\r\n");
+                panel_request(&line, None).map(|(status, _)| status)
+            };
+            assert_eq!(hold("answers"), Some("202 Accepted"));
+            assert_eq!(answer("the harbour", 0).await, r#"{"n":1}"#);
+            let mut held = std::pin::pin!(answer("the harbour", 2));
+            let early = tokio::time::timeout(Duration::from_millis(300), &mut held).await;
+            assert!(early.is_err());
+            assert_eq!(hold("off"), Some("202 Accepted"));
+            assert_eq!(held.await, text);
+            assert_eq!(hold("nothing"), None);
         });
     }
 
