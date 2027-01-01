@@ -1100,6 +1100,42 @@ async fn another_chat_with_the_same_id_sends_nothing() {
     assert!(accounts.asked().is_empty());
 }
 
+/// AC-16 (R-22): what a log holds of a request's reads is the services it read, and no word of a message,
+/// an answer or what was read, nor the account's name, which may be an address.
+#[tokio::test]
+async fn a_log_holds_no_word_of_a_chat() {
+    let registry = registry();
+    let google = registry.get("google").unwrap();
+    let account = ("harbour@example.test", Some("Regatta on Friday\n"));
+    let accounts = Accounts::new(&[account]);
+    let question = "Where is the lantern?";
+    let chat = Chat {
+        sources: Some(vec![format!("google:{}", account.0)]),
+        label: Label::Private,
+        ..asked(&["Who has the anchor?", question])
+    };
+    let sources: [&dyn Source; 1] = [&accounts];
+    let access = access_over(
+        google,
+        &sources,
+        &chat,
+        question,
+        answer("In the boathouse."),
+    );
+    for read in [false, true] {
+        if read {
+            read_all(&access).await;
+            assert!(search(&access, "compass").await.is_ok());
+        }
+        let logged = format!("{access:?}");
+        assert!(logged.starts_with("Access { sources: 1, "), "{logged}");
+        let private = "harbour example regatta friday lantern anchor boathouse compass @";
+        for word in private.split(' ') {
+            assert!(!logged.to_lowercase().contains(word), "{word}: {logged}");
+        }
+    }
+}
+
 /// R-19: a key goes only when he wrote it, in this message or an earlier one. One that an answer holds
 /// does not.
 #[tokio::test]
