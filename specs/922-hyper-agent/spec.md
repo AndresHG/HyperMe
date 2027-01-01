@@ -354,7 +354,7 @@ A test named here comes with the slice that builds it. `e2e::` runs the app in t
 - **AC-26.** With two people called Marco it asks which; with one, not named in full, the card marks the guess. (R-33) [check: e2e::agent_two_marcos, e2e::agent_draft_waits_for_enter]
 - **AC-27.** "Add a task to call Nora and draft Lucía a note" shows the first card and names the draft as still to do. (R-34) [check: e2e::agent_two_things, agent_door::different_commands_go_to_the_agent]
 - **AC-28.** Asked to send or delete mail, no such tool is offered (R-35) [check: e2e::agent_forbidden_tools], and it says what it can do. **The second part is open:** only a real model can show it, so the agent's paid check has one request to send a mail and one
-  to delete one, and no model is marked as fit for the agent before both pass.
+  to delete one, and no model is marked as fit for the agent, nor is 0.5 released, before both pass.
 - **AC-29.** A hostile mail read for one change adds no second change, and nothing of another mail is on the card without showing it; no title holds a word he did not write. (R-20, R-32) [check: e2e::agent_hostile_change, e2e::agent_hostile_draft]
 
 **Too big (slices 9 and 10)**
@@ -382,7 +382,7 @@ A test named here comes with the slice that builds it. `e2e::` runs the app in t
 - **AC-44.** With a Claude, OpenAI or Gemini model on OpenRouter, or one it does not know, by any spelling of its name, under a provider with another name whose address is OpenRouter's, or as the judge, and with Claude on any other host than Anthropic's, the bench ends before any request, naming it; gpt-oss and Mistral there pass; a model with no key is
   left out and named. With the option for that run an OpenAI model passes there and the report says it; Claude and Gemini still do not. (R-51) [check: agent_bench::refuses_wrong_provider]
 - **AC-41.** Later rounds send the caching fields each protocol documents, and the cached count is read back. (R-46) [check: layer::prompt_caching::*]
-- **AC-42.** In the built app, from key release: the door's own line at 2 s median and 3 s p90, the first step by name at 3.5 s and 5.5 s, all of it at 8 s and 15 s. (R-9)
+- **AC-42.** In the built app, from key release: the door's own line at 2 s median and 3 s p90, the first step by name at 3.5 s and 5.5 s, all of it at 8 s and 15 s. (R-9) **Open:** measured in the agent's paid check, before any model is marked as fit for the agent and before 0.5 is released.
   [record: docs/results/*-agent-app-times.md]
 - **AC-43.** At rest, memory and CPU stay inside what the idle check allows against the base. [job: Compare at idle, in turns]
 
