@@ -473,9 +473,9 @@ fn the_reminders_seed_reads() {
 }
 
 /// Spec 1049 AC-7 (Join on the event to come), issue #1154: at any hour a run starts, in any zone,
-/// each seed's event of the day (the panel's holds the meeting link) is the next one to come: no other event is under
-/// way or starts before it. The seed's other event, dated to the run, landed at 15:00 UTC on the
-/// run's day, so from 14:00 to 16:00 UTC Join opened nothing.
+/// each seed's event of the day (the panel's holds the meeting link) is the next one to come: no
+/// other event is under way or starts before it. The seed's other event, dated to the run, landed at
+/// 15:00 UTC on the run's day, so from 14:00 to 16:00 UTC Join opened nothing.
 #[test]
 fn the_event_with_the_link_is_always_the_next() {
     use time::macros::{datetime, offset};
@@ -500,8 +500,8 @@ fn the_event_with_the_link_is_always_the_next() {
             let link = seed.events.iter().find(|e| e.later_today).unwrap();
             for other in seed.events.iter().filter(|e| !e.later_today) {
                 assert!(
-                    at(&other.end) <= now,
-                    "{name} at {now} ({offset}): {} is still to come or under way",
+                    at(&other.end) <= now || at(&other.start) > at(&link.start),
+                    "{name} at {now} ({offset}): {} is under way or comes first",
                     other.id
                 );
             }
