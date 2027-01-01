@@ -686,10 +686,7 @@ fn settings(here: &Here) -> Result<KnowledgeSettings, String> {
     };
     Ok(KnowledgeSettings {
         made: folder.exists(),
-        synced: app
-            .path()
-            .home_dir()
-            .ok()
+        synced: crate::remember_card::home_of(app, &folder)
             .and_then(|home| hyperme_platform::synced::service_of(&folder, &home))
             .map(|service| service.place().to_owned()),
         folder: if crate::install::running_test_copy() || cfg!(feature = "rig") {

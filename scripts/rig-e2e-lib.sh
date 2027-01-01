@@ -103,6 +103,8 @@ tests="$tests learning_is_off learn_from_a_question"
 tests="$tests learning_settings"
 # Spec 12 AC-83: the Knowledge page, on the fact that the test before it left waiting.
 tests="$tests knowledge_page"
+# Spec 12 AC-109: Settings says that the folder is in a synced place, while it is a link into one.
+tests="$tests a_synced_folder"
 # Spec 12 AC-104: a line the user deletes in the files, on a fact that two pages show.
 tests="$tests deleted_by_hand"
 # Spec 12 AC-96 and AC-97: Forget, on a fact of its own that was told, asked about and dictated.
@@ -2208,6 +2210,32 @@ knowledge_page() {
   fi
   gone_home
   report knowledge_page "$why"
+}
+
+# AC-109, R-144: nothing is said of the usual folder; moved to a service's place, with a link where it was,
+# its row in Settings names the service.
+a_synced_folder() {
+  local why="" data="${data_dir:-$work/data}" warns="This folder is in Dropbox, so your facts may be copied there"
+  if ! open_home home || ! until_n 10 learn_place; then
+    why="Settings' Knowledge page did not open: $(js home 'return document.body.innerText.slice(0, 300)')"
+  elif page_has home "This folder is in"; then
+    why="it warns of the usual folder"
+  elif ! mkdir "$data/Dropbox" || ! mv "$data/Knowledge" "$data/Dropbox/Notes" || ! ln -s "$data/Dropbox/Notes" "$data/Knowledge"; then
+    why="the folder could not be moved"
+  fi
+  if [ -z "$why" ]; then
+    gone_home
+    if ! open_home home || ! until_n 10 learn_place || ! until_n 10 page_has home "$warns"; then
+      why="no warning with the folder in Dropbox: $(js home 'return document.querySelector("#knowledge")?.innerText.slice(0, 300)')"
+    fi
+    shot home settings-knowledge-synced
+  fi
+  if [ -d "$data/Dropbox/Notes" ]; then
+    rm -f "$data/Knowledge" && mv "$data/Dropbox/Notes" "$data/Knowledge" && rmdir "$data/Dropbox" \
+      || why="$why; the folder is not back where it was"
+  fi
+  gone_home
+  report a_synced_folder "$why"
 }
 
 # gone_press <words of the button>: presses it on the row of the fact whose line is gone.
@@ -13988,7 +14016,8 @@ start_of() {
     a_saved_key_keeps_its_works_line) echo keysave ;;
     remember_not_in_their_folder | remember_unknown_name | remember_a_fact | remember_something_private | \
       remember_something_to_do | remember_the_other_way) echo knowledge ;;
-    learning_is_off | learn_from_a_question | learning_settings | knowledge_page | deleted_by_hand | forget_everywhere | \
+    learning_is_off | learn_from_a_question | learning_settings | knowledge_page | a_synced_folder | \
+      deleted_by_hand | forget_everywhere | \
       forget_a_to_do_that_speaks) echo knowledge ;;
     privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
     a_spoken_command_reaches_only_the_commands_host | the_commands_model_is_set_under_advanced) echo auto ;;

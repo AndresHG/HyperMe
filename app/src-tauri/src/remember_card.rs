@@ -433,6 +433,16 @@ pub fn places(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
     Ok((root, data.join("knowledge-writer")))
 }
 
+/// The home folder in which the services' places are looked for. The rig's is the one its folder is in, so
+/// that no test makes a folder in the home of who runs it.
+pub fn home_of(app: &AppHandle, folder: &Path) -> Option<PathBuf> {
+    if cfg!(feature = "rig") {
+        folder.parent().map(Path::to_path_buf)
+    } else {
+        app.path().home_dir().ok()
+    }
+}
+
 /// Held by whatever is at the folder: a card's step, or learning before and after its request.
 pub static TURN: Mutex<()> = Mutex::new(());
 

@@ -4843,7 +4843,7 @@ test('knowledge-settings-synced', async ({ page }) => {
   await openKnowledgeSettings(page);
   const row = page.locator('#knowledge .row').first();
   await expect(row).toContainText(
-    "This folder is in iCloud Drive, so your facts may be copied there, private ones and HyperMe's log included. Anyone or any app with access to that account can read them.",
+    "This folder is in iCloud Drive, so your facts may be copied there, private ones and HyperMe’s log included. Anyone or any app with access to that account can read them.",
   );
   await expect(page).toHaveScreenshot('settings-knowledge-synced.png');
   expect(await layoutProblems(page, '.settings')).toEqual([]);

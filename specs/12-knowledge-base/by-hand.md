@@ -49,7 +49,7 @@ as today; the rest of R-16 stays in #1686.
 - R-144. When the folder is in a place that a service syncs, the row **Folder** in Settings → Knowledge says: "This folder is in
   iCloud Drive, so your facts may be copied there, private ones and HyperMe's log included. Anyone or any app with access to that account can read them." The same
   with Dropbox, Google Drive, OneDrive or Box, and "This folder is in a place that a cloud service syncs, so…" for another one in the folder macOS has for them. Where it does not know, it says
-  nothing; it never says that the folder is not synced. The folder is always `~/HyperMe`, so this is for who made it, or a folder above it, a link.
+  nothing; it never says that the folder is not synced. Desktop and Documents are in iCloud Drive when the user has them there. The folder is always `~/HyperMe`, so this is for who made it, or a folder above it, a link.
 
 **Why the log is not cut by itself.** A line can go by a slip in an editor, or when a service keeps an older copy. Words cut from the log
 cannot come back, and they may also be in chats and dictations, which only Forget's card shows. For the same reason there is Put back.
@@ -136,7 +136,7 @@ An id for a typed line, other pages that still show a line as it was before it w
 - AC-111. The line is put back by hand between the look and the write, and during a stop: it stays, on the other pages too. Put back on a page that cannot
   be written: the row stays, its words can be forgotten, and a second press works once it can. (R-141) [check: kb_deleted::put_back_meanwhile, kb_deleted::changed_over_a_stop, kb_deleted::put_back_beside_their_own_words, kb_deleted::undo_cannot_write, kb_deleted::forgotten_after_it_could_not_be_put_back]
 - AC-109. A folder that is a link into iCloud Drive, and into each service's own place, shows the warning with its name; the usual folder
-  shows none. (R-144) [check: kb_page::a_synced_folder, pages::knowledge-settings-synced]
+  shows none. (R-144) [check: kb_page::a_synced_folder, pages::knowledge-settings-synced, e2e::a_synced_folder]
 - AC-110. The look takes under 100 ms with 10,000 facts in 300 pages and nothing gone, and under 5 s with 200 lines gone at once, on a hosted runner; "Hyper, remember …" said meanwhile waits and is done. [record: docs/results]
 
 ## 6. Prior art and reuse

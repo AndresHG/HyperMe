@@ -1360,6 +1360,20 @@ fn a_synced_folder() {
         assert_eq!(says(), Some(said), "{place}");
         std::fs::remove_file(&folder).unwrap();
     }
+    // "Documents" is in iCloud only with its link there, whichever way the folder comes to it.
+    std::fs::create_dir_all(at("Documents/Notes")).unwrap();
+    let cloud = "Library/Mobile Documents/com~apple~CloudDocs/Documents";
+    for on in [false, true] {
+        if on {
+            std::os::unix::fs::symlink(at("Documents"), at(cloud)).unwrap();
+            std::os::unix::fs::symlink(at(cloud).join("Notes"), &folder).unwrap();
+            assert_eq!(says(), Some("iCloud Drive"));
+            std::fs::remove_file(&folder).unwrap();
+        }
+        std::os::unix::fs::symlink(at("Documents/Notes"), &folder).unwrap();
+        assert_eq!(says(), on.then_some("iCloud Drive"));
+        std::fs::remove_file(&folder).unwrap();
+    }
     // The old place of Dropbox is a link to the new one.
     std::fs::remove_dir_all(at("Dropbox")).unwrap();
     std::os::unix::fs::symlink(at("Library/CloudStorage/Dropbox"), at("Dropbox")).unwrap();

@@ -40,12 +40,23 @@ const NAMED: [(&str, Service); 5] = [
 /// The service that has `folder`, which may not be there yet, by where it really is: it, or a folder above
 /// it, may be a link.
 pub fn service_of(folder: &Path, home: &Path) -> Option<Service> {
+    let name = folder.file_name()?;
     let folder = real(folder)?;
+    // The usual one, with no link: nothing else is looked at.
+    if folder == real(home)?.join(name) {
+        return None;
+    }
     let of = |place: &str| {
         let place = real(&home.join(place))?;
         folder.strip_prefix(place).ok().map(Path::to_path_buf)
     };
-    if of("Library/Mobile Documents").is_some() {
+    // With "Desktop & Documents" on, these two are links out of iCloud's folder, to where they always were.
+    let icloud = [
+        "Library/Mobile Documents",
+        "Library/Mobile Documents/com~apple~CloudDocs/Desktop",
+        "Library/Mobile Documents/com~apple~CloudDocs/Documents",
+    ];
+    if icloud.iter().any(|place| of(place).is_some()) {
         return Some(Service::ICloud);
     }
     if let Some(within) = of("Library/CloudStorage") {
