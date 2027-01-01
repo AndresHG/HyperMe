@@ -2202,6 +2202,21 @@ expect 0 "#1630: checks are run by their names" ask_only "bubble_countdown each_
 expect 1 "#1630: a name that is on no list is refused" ask_only "bubble_countdown not_a_check"
 expect 1 "#1630: a check that stands on no start of its own is refused" ask_only "soak"
 expect 0 "spec 922: the agent's checks are run by their names" ask_only "$(live_names "$here/rig/live-checks.txt" | grep '^agent_' | tr '\n' ' ')"
+expect 0 "a picture is asked for by name beside a check" ask_only "bubble_countdown agent_card_picture"
+expect 1 "a picture with no check beside it is refused" ask_only "agent_card_picture"
+expect 1 "a picture twice is refused" ask_only "bubble_countdown agent_card_picture agent_card_picture"
+# A picture stands on no list, so no report waits for it.
+picture_asked() ( # <names> : taken, with its start, and not among the checks
+  live_ask_only "$here/rig/live-checks.txt" "$scratch/only.txt" "$1" > /dev/null \
+    && picture_wanted agent_card_picture && start_wanted run2l-picture && ! grep -q picture "$scratch/only.txt"
+)
+expect 0 "a picture asked for is taken" picture_asked "bubble_countdown agent_card_picture"
+expect 1 "a run of other checks takes no picture" picture_asked "bubble_countdown"
+expect 1 "a whole night takes no picture" picture_wanted agent_card_picture
+picture_in_part() ( live_ask_part "$here/rig/live-checks.txt" desk "$scratch/part.txt" "$scratch/part-awaiting.txt" > /dev/null; picture_wanted agent_card_picture )
+expect 1 "a part of the night takes no picture" picture_in_part
+# shellcheck disable=SC2016 # the script's own words
+expect 0 "the picture's start asks first" grep -qxF 'if [ "$agent_up" = 1 ] && picture_wanted agent_card_picture; then' "$root/scripts/rig-live.sh"
 expect 1 "#1630: a name twice is refused" ask_only "bubble_countdown bubble_countdown"
 expect 1 "#1630: no name at all is refused" ask_only " "
 only_starts() ( # <names> <start>

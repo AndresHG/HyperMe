@@ -4153,7 +4153,7 @@ expect=$expect_before
 # --- Run 2l: pictures of the answer card beside Hyper ---------------------------------------------
 
 # To be looked at, and read by no check: look/agent-card/rest.png with the card and Hyper at rest, and
-# dictating.png while the dictation key is held. A start of its own after the run's checks, so that
+# dictating.png while the dictation key is held. Only when asked for by name (agent_card_picture). A start of its own after the run's checks, so that
 # its two presses have their words: the question, then a dictation.
 pair="$work/look/agent-card"
 pair_scenario=$(printf '%s\n' "$agent_scenario" \
@@ -4212,7 +4212,7 @@ pair_pictures() {
   fx "clear"
   clear_pill
 }
-if [ "$agent_up" = 1 ] && start_wanted run2l-picture; then
+if [ "$agent_up" = 1 ] && picture_wanted agent_card_picture; then
   if HYPERME_NO_WALKTHROUGH=1 start_app run2l-picture "$pair_scenario"; then
     mkdir -p "$pair"
     sleep "$SETTLED_S" # #1221

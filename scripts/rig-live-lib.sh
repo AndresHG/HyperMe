@@ -3295,22 +3295,27 @@ live_starts_of() {
     nothing_recorded_before_yes | each_side_in_its_own_file | dictation_inside_a_meeting | stops_after_hang_up | killed_while_recording) echo real-streams real-streams-killed ;;
     lost_sound_comes_back) echo real-freeze ;;
     agent_card_keeps_focus | agent_esc_cancels | agent_words_pasted | agent_words_placed | agent_card_after_typing | agent_event_takes_return) echo run2l run2l-agent ;;
+    agent_card_picture) echo run2l run2l-picture ;;
     *) return 1 ;;
   esac
 }
+# Pictures for a person to look at, which no check reads: asked for by name beside a check, and never taken
+# by a night, by its retry or by a run of a part.
+LIVE_PICTURES=" agent_card_picture "
+picture_wanted() { [[ "$LIVE_PICTURES" == *" $1 "* && "$live_only" == *" $1 "* ]]; }
 # live_ask_only <list> <new list> <names>: writes the list of a run of these checks; fails, saying which, for a
 # name that is on no list, that cannot be run by its name, or that comes twice, and with no name at all.
 live_ask_only() {
   local t seen=" "
   : > "$2"
   for t in $3; do
-    live_names "$1" | grep -qx "$t" || { echo "'$t' is not a check of $1"; return 1; }
+    [[ "$LIVE_PICTURES" == *" $t "* ]] || live_names "$1" | grep -qx "$t" || { echo "'$t' is not a check of $1"; return 1; }
     live_starts_of "$t" > /dev/null || { echo "'$t' cannot be run by its name (live_starts_of)"; return 1; }
     case "$seen" in *" $t "*) echo "'$t' twice"; return 1 ;; esac
     seen="$seen$t "
-    echo "live::$t" >> "$2"
+    [[ "$LIVE_PICTURES" == *" $t "* ]] || echo "live::$t" >> "$2"
   done
-  [ "$seen" != " " ] || { echo "no check was named"; return 1; }
+  [ -s "$2" ] || { echo "no check was named"; return 1; }
   live_only=$seen
 }
 # The night's two parts, each on a Mac of its own, so that each has room for its own retry (design 9.3).
