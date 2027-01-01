@@ -2179,7 +2179,8 @@ pub fn with_note(view: &AnswerView, note: &str) -> Card {
     })
 }
 
-/// The same answer card as the agent's (spec 922, R-13a).
+/// The same answer card as the agent's (spec 922, R-13a). Only `chats.rs` asks for it, which is the Mac's.
+#[cfg(target_os = "macos")]
 pub fn by_agent(card: Card) -> Card {
     match card {
         Card::Answer(view) => Card::Answer(AnswerView {
