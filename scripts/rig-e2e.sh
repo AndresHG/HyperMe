@@ -170,7 +170,7 @@ finish() {
 # (agent_script), and its calendar and mail are rig/google/agent.toml (agent_seeds); a test that reads a step holds the
 # calendar or the model until it has (hold_back, let_go). `agenttwo` is the same with a second
 # account, with other mail (rig/google/agent-studio.toml) that asks for an OK before a thread is
-# opened, and no press.
+# opened, and no press. `agentslow` is `agent` with a Gmail that takes its time and then fails, and no press.
 # Every start scripts the two add_tasks calls of #1027.
 scenario() {
   local dir="$work" text="$cleaned" said="remind me to water the plants on friday" delay=120 lead label hour
@@ -212,7 +212,7 @@ scenario() {
   fi
   mkdir -p "$dir"
   if [ "$1" = deep ] || [ "$1" = deepred ]; then deep_set_up "$dir" "$(dirname "$binary")"; fi
-  case "$1" in agent | agenttwo) agent_seeds "$root/rig/google" "$dir" ;; esac
+  case "$1" in agent | agenttwo | agentslow) agent_seeds "$root/rig/google" "$dir" ;; esac
   if [ "$1" = deepred ]; then
     red_folders "$dir"
     red_seed "$root/rig/google/two-threads.toml" > "$dir/seed.toml"
@@ -294,7 +294,7 @@ scenario() {
       printf '[[cleanup.replies]]\nsystem_has = "%s"\ntext = "%s"\n' "$english_rule" "$english_answer"
       printf '[[cleanup.replies]]\nsystem_has = "%s"\ntext = "%s"\n' "$spanish_rule" "$spanish_answer"
     fi
-    case "$1" in agent | agenttwo) agent_script ;; esac
+    case "$1" in agent | agenttwo | agentslow) agent_script ;; esac
     if [ "$1" = languages ]; then
       printf '[[keys]]\nat_ms = 110000\nhold_ms = 1600\n'
     fi
@@ -426,7 +426,7 @@ CALLS
     case "$1" in
       panel | panel-twelve | websheet) echo "seed = \"$root/rig/google/panel.toml\"" ;;
       panel-http) echo "seed = \"$root/rig/google/panel-http.toml\"" ;;
-      agent | agenttwo | deepred) echo "seed = \"$dir/seed.toml\"" ;;
+      agent | agenttwo | agentslow | deepred) echo "seed = \"$dir/seed.toml\"" ;;
       calendar) echo "seed = \"$root/rig/google/reminders.toml\"" ;;
       *) echo "seed = \"$root/rig/google/two-threads.toml\"" ;;
     esac
@@ -435,7 +435,7 @@ CALLS
     fi
     # Spec 922 AC-16: `agent`'s account has a name of its own, which no model may get; `agenttwo` has
     # another one too.
-    case "$1" in agent | agenttwo) label=$AGENT_LABEL ;; *) label=rig ;; esac
+    case "$1" in agent | agenttwo | agentslow) label=$AGENT_LABEL ;; *) label=rig ;; esac
     if [ "$1" = agenttwo ]; then
       printf '[[google.accounts]]\nlabel = "%s"\nfeatures = ["gmail", "calendar"]\nseed = "%s"\n' "$AGENT_SECOND" "$dir/studio.toml"
       printf '[[google.scripts]]\ntool = "get_thread"\napproval = 1\naccount = "%s"\n' "$AGENT_SECOND"
@@ -447,7 +447,7 @@ CALLS
       calendar) printf '[[google.accounts]]\nlabel = "rig"\nfeatures = ["calendar"]\n' ;;
       *) printf '[[google.accounts]]\nlabel = "%s"\nfeatures = ["gmail", "gmail.drafts", "calendar"]\n' "$label" ;;
     esac
-    if [ "$1" != main ] && [ "$1" != deep ] && [ "$1" != deepred ]; then
+    if [ "$1" != main ] && [ "$1" != deep ] && [ "$1" != deepred ] && [ "$1" != agentslow ]; then
       printf '[[google.scripts]]\ntool = "create_draft"\napproval = 1\n'
     fi
     # Spec 1049 AC-7: `work`'s calendar waits for an OK; `rig`'s is read as usual.
@@ -460,6 +460,11 @@ CALLS
     if [ "$1" = agent ]; then
       printf '[[google.scripts]]\ntool = "create_event"\ndelay_ms = 5000\n'
       printf '[[google.scripts]]\ntool = "create_event"\nfail = 1\n'
+    fi
+    # Spec 922, R-33: in `agentslow` a mail takes its time to open, and the first two drafts get no answer.
+    if [ "$1" = agentslow ]; then
+      printf '[[google.scripts]]\ntool = "get_thread"\ndelay_ms = 4000\n'
+      printf '[[google.scripts]]\ntool = "create_draft"\nfail = 2\n'
     fi
     if [ "$1" = slow ]; then
       printf '[[google.scripts]]\ntool = "get_thread"\ndelay_ms = 4000\n'
@@ -529,8 +534,8 @@ start_app() {
     history_off_seeded "$data_dir" || { say "#   the failed dictations were not seeded in $data_dir"; return 1; }
     launch "$file" || return 1
   fi
-  # Spec 922 (slice 1c-3): `agent` and `agenttwo`, the same way, get a model that may run the agent.
-  if [ "$1" = agent ] || [ "$1" = agenttwo ]; then
+  # Spec 922 (slice 1c-3): `agent`, `agenttwo` and `agentslow`, the same way, get a model that may run the agent.
+  if [ "$1" = agent ] || [ "$1" = agenttwo ] || [ "$1" = agentslow ]; then
     keep_keychain "$1"
     stop
     agent_config "$data_dir/config.toml" || { say "#   no commands model of the rig's in $data_dir/config.toml"; return 1; }

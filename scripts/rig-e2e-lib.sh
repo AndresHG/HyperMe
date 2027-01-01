@@ -84,7 +84,7 @@ tests="$tests agent_draft_waits_for_enter agent_hostile_draft agent_two_marcos a
 tests="$tests agent_forbidden_tools agent_change_with_keep_chats_off agent_replaced_with_keep_chats_off"
 tests="$tests agent_change_of_a_deleted_chat agent_deleted_chat_stops_its_answer agent_card_waits_for_a_dictation"
 tests="$tests agent_another_card_stays agent_change_that_may_be_there"
-tests="$tests clear_chats_leaves_the_dictations agent_needs_model"
+tests="$tests clear_chats_leaves_the_dictations a_question_over_a_mails_chat_stays_in_it agent_needs_model"
 # Spec 922 (slice 6): the same with the calendar and mail of two accounts, in a start of its own
 # (`agenttwo`), in this order. Once an account is signed in again the stand-in answers its new token 401,
 # and the record of a call so refused has no tool and no account: agent_chat_after_a_new_sign_in comes just
@@ -98,6 +98,9 @@ tests="$tests agent_event_waits_for_enter agent_hostile_change agent_change_afte
 tests="$tests agent_draft_after_a_new_sign_in"
 # The last: it starts the app again, for a token each account knows, and disconnects the second account.
 tests="$tests agent_disconnect_ends_its_chats"
+# R-33: a draft whose mail takes its time to open, and whose saving gets no answer, in a start of its own
+# (`agentslow`).
+tests="$tests agent_draft_ends_with_its_chat agent_draft_may_have_been_saved"
 # Issue #1036: the cleanup model at its limit (429), with a cleanup fallback (`limit`) and without
 # one (`limitraw`), each in a start of its own.
 tests="$tests a_limit_is_cleaned_by_the_fallback a_limit_without_fallback_says_so"
@@ -9828,7 +9831,7 @@ AGENT_LABEL=diary
 AGENT_SECOND=studio
 AGENT_ASK="Hyper, when did I last meet Lucía Prado?"
 # shellcheck disable=SC2034 # read by scripts/rig-e2e.sh, scenario
-AGENT_SPOKEN='["Hyper, when did I last meet Lucía Prado?", "Hyper, when did I last meet Lucía Prado?", "Hyper, what is a leap year?", "Hyper, how deep is the harbour?", "Hyper, when was my last dentist visit?", "Hyper, ask the dentist for another day", "Hyper, when did I see the dentist?", "Hyper, what is a leap year?", "Hyper, which of my to-dos are overdue?", "Hyper, what did Lucía Prado say about the delivery?", "Hyper, what is on today?", "Hyper, see when the car check-up is and remind me the day before at 5", "Hyper, what did Lucía Prado say about the delivery?", "the crates are by the door", "yes", "the crates are by the door", "Hyper, what is a leap year?", "Hyper, sort out the thing with the boxes"]'
+AGENT_SPOKEN='["Hyper, when did I last meet Lucía Prado?", "Hyper, when did I last meet Lucía Prado?", "Hyper, what is a leap year?", "Hyper, how deep is the harbour?", "Hyper, when was my last dentist visit?", "Hyper, ask the dentist for another day", "Hyper, when did I see the dentist?", "Hyper, what is a leap year?", "Hyper, which of my to-dos are overdue?", "Hyper, what did Lucía Prado say about the delivery?", "Hyper, what is on today?", "Hyper, see when the car check-up is and remind me the day before at 5", "Hyper, what did Lucía Prado say about the delivery?", "the crates are by the door", "yes", "the crates are by the door", "Hyper, what is a leap year?", "Hyper, what is a leap year?", "Hyper, sort out the thing with the boxes"]'
 AGENT_STEP="Looking at your calendar: Lucía Prado"
 AGENT_A="You last had lunch with Lucía Prado in October."
 AGENT_BEFORE_A="Nothing earlier than that lunch."
@@ -10465,7 +10468,7 @@ agent_first_answer_kept_when_replaced() {
 # the ask box and on the Chat page, they open Chat and ask neither the router nor the agent; in a
 # mail's thread "make it shorter" is a draft's, and asks neither.
 agent_door_typed() {
-  local thread commands agent ask draft_words=$AGENT_DRAFT why=""
+  local thread commands agent emails ask draft_words=$AGENT_DRAFT why=""
   agent_opened || bad "the switch was not saved"
   thread=$(chat_asks door null "$AGENT_ASK")
   if [ -z "$why" ] && [ "$(turn_of "Lucía Prado")" != "$thread 1 answered:" ]; then
@@ -10501,6 +10504,17 @@ agent_door_typed() {
       bad "in a mail's thread \"make it shorter\" showed no draft: $(answer mail) $(pill_text)"
     elif ! neither_asked; then
       bad "in a mail's thread, the Commands model or the agent's was asked"
+    fi
+  fi
+  clear_pill
+  # Asked again there, the email model gets the draft it is to change (spec 381, R-24).
+  if [ -z "$why" ]; then
+    emails=$(asked_of rig-email)
+    invoke mail_again chat_ask "{\"thread\":$thread,\"text\":\"make it shorter\"}"
+    if ! until_n 20 draft_shown; then
+      bad "asked again in a mail's thread, \"make it shorter\" showed no draft: $(answer mail_again) $(pill_text)"
+    elif ! grep -qF "last draft:" <<< "$(email_got "${emails:-0}")"; then
+      bad "asked again in a mail's thread, the email model did not get the last draft"
     fi
   fi
   clear_pill
@@ -11275,7 +11289,7 @@ thread_read_is() {
 # R-22, R-33: the chat is deleted with its card up. Save then adds nothing, and the card says why. A draft
 # waiting for an OK to read its thread is not written: the email model gets nothing.
 agent_change_of_a_deleted_chat() {
-  local before thread emails why=""
+  local before thread emails mark why=""
   agent_opened || bad "the switch was not saved"
   clear_pill
   before=$(car_todos)
@@ -11297,6 +11311,7 @@ agent_change_of_a_deleted_chat() {
     bad "get_thread was not set to Ask"
   else
     emails=$(asked_of rig-email)
+    mark=$(record_count)
     thread=$(chat_asks deleted_draft null "$AGENT_OFFER_ASK")
     if ! until_n 20 page_has pill "Read this thread?"; then
       bad "no question before the thread is read: $(pill_text), and Chat says: $(last_answer "${thread:-0}")"
@@ -11307,6 +11322,7 @@ agent_change_of_a_deleted_chat() {
       press_pill Read
       until_n 10 page_has pill "Its chat was deleted" || bad "the draft's card does not say why: $(pill_text)"
       [ "$(asked_of rig-email)" = "$emails" ] || bad "the email model was asked for a deleted chat"
+      [[ "$(mail_calls "$mark")" != *get_thread* ]] || bad "the mail was opened for a deleted chat: $(mail_calls "$mark")"
     fi
   fi
   # Back to Read whatever happened, so the next test starts from the shipped switches.
@@ -11481,6 +11497,42 @@ agent_change_that_may_be_there() {
   fi
   clear_pill
   report agent_change_that_may_be_there "$why"
+}
+
+# mail_chat <slot>: a plain question's chat, on its card, tied to the seed's mail as a summary's is (spec 381,
+# R-22). Prints its thread.
+mail_chat() {
+  local thread
+  thread=$(chat_asks "$1" null "What is a leap year?")
+  is_number "$thread" || return 1
+  sqlite3 "${data_dir:-$work/data}/history/history.sqlite3" ".timeout 5000" \
+    "UPDATE chat_threads SET mail_account = 'google:$AGENT_LABEL', mail_thread = 'thread-t1' WHERE id = $thread" > /dev/null 2>&1 || return 1
+  echo "$thread"
+}
+
+# R-2a, R-6; spec 381, R-23: with the switch on, a question said while the card of a mail's chat is up is
+# asked in that chat, and neither the Commands model nor the agent's gets it.
+a_question_over_a_mails_chat_stays_in_it() {
+  local thread commands agent why=""
+  both_answered() { [ "$(turns_of "$thread")" = "answered:|answered:" ]; }
+  agent_opened || bad "the switch was not saved"
+  clear_pill
+  thread=$(mail_chat over_mail) || bad "no chat could be tied to a mail: $(answer over_mail)"
+  until_n 10 page_has pill "$english_answer" || bad "its card is not up: $(pill_text)"
+  commands=$(asked_of rig-commands)
+  agent=$(asked_of rig-agent)
+  # Said whatever came before, so the next test's press gets its own transcript.
+  if ! say_over; then
+    bad "the press was not sent"
+  elif ! until_n 40 both_answered; then
+    bad "the chat's turns: $(turns_of "${thread:-0}")"
+  elif ! is_number "$commands" || [ "$(asked_of rig-commands)" != "$commands" ]; then
+    bad "the spoken question went to the Commands model"
+  elif ! is_number "$agent" || [ "$(asked_of rig-agent)" != "$agent" ]; then
+    bad "the agent's model was asked"
+  fi
+  clear_pill
+  report a_question_over_a_mails_chat_stays_in_it "$why"
 }
 
 # AC-13 (R-7, R-45): the switch on and no model fit for it: [models.agent] taken out while the app
@@ -11991,6 +12043,77 @@ agent_draft_after_a_new_sign_in() {
   if home_is_open; then gone_home; fi
   clear_pill
   report agent_draft_after_a_new_sign_in "$why"
+}
+
+# R-33 (decision 9): the chat is deleted while the mail its draft answers is being opened. The email model gets
+# nothing of it, no draft comes, and the card says why.
+agent_draft_ends_with_its_chat() {
+  local mark emails thread why=""
+  agent_opened || bad "the switch was not saved"
+  clear_pill
+  mark=$(record_count)
+  emails=$(asked_of rig-email)
+  invoke slow_draft sheet_ask "{\"thread\":null,\"text\":$(jq -n --arg t "$AGENT_OFFER_ASK" '$t')}"
+  if ! until_n 20 page_has pill "Writing a draft"; then
+    bad "no draft is being written: $(pill_text)"
+  else
+    # Opening the mail takes 4 s in this start: by now it has begun, and it is not over.
+    sleep 1
+    thread=$(turn_of "the awning")
+    invoke slow_gone chat_delete "{\"thread\":${thread%% *}}"
+    [ "$(answer slow_gone | jq -r 'has("ok")' 2> /dev/null)" = true ] || bad "the chat was not deleted: $(answer slow_gone)"
+    until_n 15 page_has pill "Its chat was deleted" || bad "the card does not say why: $(pill_text)"
+    [ "$(asked_of rig-email)" = "$emails" ] || bad "the email model was asked for a chat deleted while its mail was opened"
+    [[ "$(mail_calls "$mark")" == *get_thread* ]] || bad "the mail was not being opened, so what follows it was not seen: $(mail_calls "$mark")"
+    [ -z "$(create_draft_calls "$mark")" ] || bad "Gmail was told: $(create_draft_calls "$mark")"
+  fi
+  clear_pill
+  report agent_draft_ends_with_its_chat "$why"
+}
+
+# R-33 (decision 10): Gmail's answer to a draft never comes. The card of the agent's says that it may have been
+# saved, and so does Chat; one of a mail's own chat says what it said before. Asked again in the agent's chat,
+# the email model gets that mail and the user's words, and no draft of before.
+agent_draft_may_have_been_saved() {
+  local emails thread draft_words=$draft_words why=""
+  agent_opened || bad "the switch was not saved"
+  clear_pill
+  thread=$(chat_asks cut1 null "$AGENT_OFFER_ASK")
+  if ! is_number "$thread" || ! until_n 30 draft_shown; then
+    bad "no draft: $(pill_text), and Chat says: $(last_answer "${thread:-0}")"
+  else
+    # A click in the card's first half second is no answer (R-33).
+    sleep 1
+    press_pill "$save_label"
+    until_n 15 page_has pill "May have been saved: check Drafts in Gmail" || bad "the card does not say that it may have been saved: $(pill_text)"
+    until_n 5 answer_is "$thread" "It may have been added: check your Drafts." || bad "Chat says: $(last_answer "$thread")"
+    clear_pill
+    emails=$(asked_of rig-email)
+    chat_asks cut2 "$thread" "$AGENT_OFFER_ASK" > /dev/null
+    if ! until_n 30 draft_shown; then
+      bad "asked again, no draft: $(pill_text), and Chat says: $(last_answer "$thread")"
+    elif ! email_got "${emails:-0}" > /dev/null; then
+      bad "asked again, the email model did not get one request: $(asked_of rig-email) after $emails"
+    elif grep -qF "last draft:" <<< "$(email_got "${emails:-0}")"; then
+      bad "asked again, the email model got a draft of before"
+    fi
+  fi
+  clear_pill
+  draft_words=$AGENT_DRAFT
+  if ! thread=$(mail_chat cut3); then
+    bad "no chat could be tied to a mail: $(answer cut3)"
+  else
+    invoke cut4 chat_ask "{\"thread\":$thread,\"text\":\"make it shorter\"}"
+    if ! until_n 30 draft_shown; then
+      bad "in a mail's chat, no draft: $(answer cut4) $(pill_text)"
+    else
+      sleep 1
+      press_pill "$save_label"
+      until_n 15 page_has pill "Draft not saved" || bad "in a mail's chat, the card says: $(pill_text)"
+    fi
+  fi
+  clear_pill
+  report agent_draft_may_have_been_saved "$why"
 }
 
 # R-22; spec 381, R-31: an account disconnected takes its chats with it, those about its mail and the
@@ -16425,13 +16548,14 @@ start_of() {
     agent_door_closed | agent_follow_up_refused_when_off | agent_answers_from_calendar | agent_cancel | agent_paste_as_text) echo agent ;;
     agent_first_answer_kept_when_replaced | agent_door_typed | agent_data_path) echo agent ;;
     agent_partial_list | agent_answers_from_todos | agent_whole_day_question_asks_no_model | agent_needs_model) echo agent ;;
-    clear_chats_leaves_the_dictations) echo agent ;;
+    clear_chats_leaves_the_dictations | a_question_over_a_mails_chat_stays_in_it) echo agent ;;
     agent_answers_from_mail) echo agent ;;
     agent_todo_from_event | agent_no_false_done | agent_change_with_keep_chats_off) echo agent ;;
     agent_draft_waits_for_enter | agent_hostile_draft | agent_two_marcos) echo agent ;;
     agent_two_things | agent_forbidden_tools) echo agent ;;
     agent_draft_after_a_new_sign_in | agent_account_off_stops_its_answer) echo agenttwo ;;
     agent_disconnect_ends_its_chats) echo agenttwo ;;
+    agent_draft_ends_with_its_chat | agent_draft_may_have_been_saved) echo agentslow ;;
     agent_change_of_a_deleted_chat | agent_card_waits_for_a_dictation | agent_another_card_stays) echo agent ;;
     agent_replaced_with_keep_chats_off | agent_deleted_chat_stops_its_answer | agent_change_that_may_be_there) echo agent ;;
     agent_two_accounts | agent_chat_of_an_account_turned_off) echo agenttwo ;;
@@ -16468,8 +16592,8 @@ half_of_start() {
     # And what the longer parts have no room for: two meetings that go wrong, the panel's chat, the
     # hidden bubble and the knowledge base (spec 12).
     deep | meetdisk | chat | hidden | knowledge) echo 4 ;;
-    # The agent's two (spec 922), not timed yet: a slow one must not take the others' tests with it.
-    agent | agenttwo) echo 5 ;;
+    # The agent's three (spec 922), not timed yet: a slow one must not take the others' tests with it.
+    agent | agenttwo | agentslow) echo 5 ;;
     *) return 1 ;;
   esac
 }
