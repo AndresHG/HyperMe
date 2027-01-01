@@ -361,8 +361,8 @@ struct Accounts {
     tool: Tool,
     texts: Vec<(&'static str, Option<&'static str>)>,
     asked: Mutex<Vec<(String, String)>>,
-    /// Each place it was given, as a log would hold it.
-    logged: Mutex<Vec<String>>,
+    /// The `Debug` of each place it was given.
+    debugged: Mutex<Vec<String>>,
 }
 
 impl Accounts {
@@ -371,7 +371,7 @@ impl Accounts {
             tool: tool(PRIVATE),
             texts: texts.to_vec(),
             asked: Mutex::default(),
-            logged: Mutex::default(),
+            debugged: Mutex::default(),
         }
     }
 
@@ -396,7 +396,7 @@ impl Source for Accounts {
     fn read(&self, places: Vec<Cleared>) -> BoxFuture<'_, Result<Vec<Piece>, &'static str>> {
         let mut pieces = Vec::new();
         for place in &places {
-            self.logged.lock().unwrap().push(format!("{place:?}"));
+            self.debugged.lock().unwrap().push(format!("{place:?}"));
             let name = place.source().strip_prefix("google:").unwrap();
             let words = place.arguments()["q"]
                 .as_str()
@@ -1189,10 +1189,11 @@ async fn a_log_holds_no_word_of_a_chat() {
     }
 }
 
-/// AC-16 (R-22): what a log holds of a read's parts is the account or a sentence of ours, and no word of
-/// what was searched for, read or kept of the chat.
+/// AC-16 (R-22): the `Debug` of a read's parts has no word of what was searched for, read or kept of the
+/// chat. Those of `Cleared` and `Piece` do have the account's name, which may be an address: neither may be
+/// written to a log while they do.
 #[tokio::test]
-async fn a_log_of_a_read_holds_no_word_of_it() {
+async fn the_debug_of_a_read_holds_no_word_of_it() {
     let registry = registry();
     let google = registry.get("google").unwrap();
     let (accounts, chat) = (Accounts::new(&[WORK]), Chat::default());
@@ -1200,7 +1201,7 @@ async fn a_log_of_a_read_holds_no_word_of_it() {
     let access = access_over(google, &sources, &chat, LAST, Vec::new());
     assert!(search(&access, "compass").await.is_ok());
     let cleared = r#"Cleared { source: "google:work", .. }"#;
-    assert_eq!(*accounts.logged.lock().unwrap(), [cleared]);
+    assert_eq!(*accounts.debugged.lock().unwrap(), [cleared]);
 
     let read = Piece::Read {
         source: "google:work".to_owned(),
