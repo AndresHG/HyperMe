@@ -600,7 +600,7 @@ The checks of Claude Code (spec 507-check-it) add about 19 tests to `deep`, so `
 part: about 20, 28 and 25 minutes of tests in the first three by that run, and 6 in the fourth before
 those tests, whose time is not measured yet. `rebuildmorning` (#1429 with the morning card
 up, about 3 minutes, not measured yet) went to part 1, the shortest of the first three.
-`agent` and `agenttwo` (0.5, spec 922; 40 tests) are a fifth part, not timed yet: in part 2, already the longest,
+`agent`, `agenttwo` and `agentslow` (0.5, spec 922; 45 tests) are a fifth part, not timed yet: in part 2, already the longest,
 a slow one would take the other tests down with it. It starts one more hosted Mac in every round, of the five the
 repository gets at once. Once timed, they can join part 4 if both fit in about 25 minutes.
 On a green run of 29 December 2026 the four jobs took 28, 35, 30 and 14 minutes. So `meetdisk` (spec 1293,

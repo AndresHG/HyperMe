@@ -100,7 +100,9 @@ tests="$tests agent_draft_after_a_new_sign_in"
 tests="$tests agent_disconnect_ends_its_chats"
 # R-33: a draft whose mail takes its time to open, and whose saving gets no answer, in a start of its own
 # (`agentslow`).
-tests="$tests agent_draft_ends_with_its_chat agent_draft_may_have_been_saved"
+tests="$tests agent_draft_ends_with_its_chat agent_draft_of_an_account_gone agent_draft_may_have_been_saved"
+# AC-16 (spec 232): and an event of these days, which the Mac's own calendar gets at once.
+tests="$tests agent_event_is_in_the_calendar_at_once"
 # Issue #1036: the cleanup model at its limit (429), with a cleanup fallback (`limit`) and without
 # one (`limitraw`), each in a start of its own.
 tests="$tests a_limit_is_cleaned_by_the_fallback a_limit_without_fallback_says_so"
@@ -9894,6 +9896,9 @@ AGENT_CHANGED="This account changed since you asked"
 # of one that may be there.
 AGENT_SAIL_ASK="Hyper, see when I am free for a sail check and have it in my calendar"
 AGENT_SAIL="Sail check"
+# One of these days, so the Mac's own calendar keeps it.
+AGENT_WALK_ASK="Hyper, see when I am free for a pier walk and have it in my calendar"
+AGENT_WALK="Pier walk"
 AGENT_MAY_BE="This event may already be on your calendar"
 AGENT_EVENT_NOTE="An earlier event may have been added: check your calendar."
 AGENT_DRAFT_NOTE="An earlier draft may have been added: check your Drafts."
@@ -9936,7 +9941,7 @@ agent_script() {
   local after when words tool
   for when in "meet Lucía" "how long was" "call with Nora" "overdue" "dentist" "morning run" \
     "the delivery" "the regatta" "signed form" "the minutes" "the permits" "the kiln" "car check-up" \
-    "a meeting with Lucía" "the mooring" "a boat visit" "a sail check" "the awning" "the berth" "the varnish" "a new letter"; do
+    "a meeting with Lucía" "the mooring" "a boat visit" "a sail check" "a pier walk" "the awning" "the berth" "the varnish" "a new letter"; do
     printf '[[commands]]\nwhen = "%s"\ntool = "work_it_out"\narguments = "{}"\n' "$when"
   done
   for when in "leap year" "the boxes"; do
@@ -9997,6 +10002,7 @@ EOF
 0|a new letter|draft_mail|{}
 0|a boat visit|add_event|{"title":"$AGENT_BOAT","start":"$(seed_day $((AGENT_CAR_AT + 86400)) "$(date +%s)" %F)T12:00","calendar":"$AGENT_SECOND"}
 0|a sail check|add_event|{"title":"$AGENT_SAIL","start":"$(seed_day $((AGENT_CAR_AT + 86400)) "$(date +%s)" %F)T12:00"}
+0|a pier walk|add_event|{"title":"$AGENT_WALK","start":"$(seed_day $((1796900000 + 2 * 86400)) "$(date +%s)" %F)T12:00"}
 EOF
   printf "[[commands]]\nwhen = \"overdue\"\ntool = \"read_todos\"\nafter = 0\narguments = '{\"which\":\"open\"}'\n"
   printf "[[commands]]\nwhen = \"tomorrow\"\ntool = \"read_calendar\"\nafter = 0\narguments = '{\"period\":\"tomorrow\"}'\n"
@@ -10507,6 +10513,9 @@ agent_door_typed() {
     fi
   fi
   clear_pill
+  if [ -z "$why" ]; then
+    until_n 5 answer_is "$thread" "Draft dropped" || bad "the mail's chat does not say that the draft was dropped: $(last_answer "$thread")"
+  fi
   # Asked again there, the email model gets the draft it is to change (spec 381, R-24).
   if [ -z "$why" ]; then
     emails=$(asked_of rig-email)
@@ -11873,6 +11882,8 @@ agent_event_waits_for_enter() {
     "Hyper took the day from: \"$AGENT_CAR\""; do
     if ! page_has pill "$line"; then bad "the card does not say \"$line\": $(pill_text)"; fi
   done
+  # Its day is not one the Mac keeps, so the card looks for clashes by itself (spec 232, R-27).
+  until_n 5 eval '! page_has pill "Checking for clashes"' || bad "the card still says that it is checking for clashes: $(pill_text)"
   shot pill agent-event
   sleep 1
   if page_has pill "Paste as text"; then bad "the card offers Paste as text"; fi
@@ -12071,6 +12082,67 @@ agent_draft_ends_with_its_chat() {
   report agent_draft_ends_with_its_chat "$why"
 }
 
+# R-2, R-33: the account is gone from the settings with the draft's card up, here by a hand edit, since
+# turning it off in Settings closes the card. Save then saves nothing. The agent's card says that the account
+# changed; one of a mail's own chat says what it said before.
+agent_draft_of_an_account_gone() {
+  local mark kind thread file line draft_words=$draft_words why=""
+  agent_opened || bad "the switch was not saved"
+  file=$(commands_config)
+  mark=$(record_count)
+  for kind in agent mail; do
+    clear_pill
+    if [ "$kind" = agent ]; then
+      line=$AGENT_CHANGED
+      chat_asks gone1 null "$AGENT_OFFER_ASK" > /dev/null
+    else
+      line="Nothing was saved: $AGENT_LABEL is no longer connected"
+      draft_words=$AGENT_DRAFT
+      thread=$(mail_chat gone2) || bad "no chat could be tied to a mail: $(answer gone2)"
+      invoke gone3 chat_ask "{\"thread\":${thread:-0},\"text\":\"make it shorter\"}"
+    fi
+    if ! until_n 30 draft_shown; then
+      bad "$kind: no draft: $(pill_text)"
+    elif ! cp -p "$file" "$file.kept" || ! sed "s/^label = \"$AGENT_LABEL\"\$/&\\
+enabled = false/" "$file.kept" > "$file.new" || ! grep -qx "enabled = false" "$file.new" || ! mv "$file.new" "$file"; then
+      bad "$kind: the account could not be turned off by hand"
+    else
+      # A click in the card's first half second is no answer (R-33).
+      sleep 1
+      press_pill "$save_label"
+      until_n 15 page_has pill "$line" || bad "$kind: the card does not say \"$line\": $(pill_text)"
+      mv "$file.kept" "$file" || bad "$kind: the settings could not be put back"
+    fi
+  done
+  [ -z "$(create_draft_calls "$mark")" ] || bad "Gmail was told: $(create_draft_calls "$mark")"
+  clear_pill
+  report agent_draft_of_an_account_gone "$why"
+}
+
+# R-33; spec 232, AC-16: an event of these days that the user adds is in the Mac's own calendar at once, with no
+# sync in between.
+agent_event_is_in_the_calendar_at_once() {
+  local mark why=""
+  walk_kept() { [ "$(task_db "SELECT count(*) FROM events WHERE title = '$AGENT_WALK' AND account = 'google:$AGENT_LABEL'")" = 1 ]; }
+  agent_opened || bad "the switch was not saved"
+  clear_pill
+  mark=$(record_count)
+  chat_asks walk null "$AGENT_WALK_ASK" > /dev/null
+  if ! until_n 10 event_card "$AGENT_WALK" "$AGENT_LABEL"; then
+    bad "no card: $(pill_text)"
+  elif walk_kept; then
+    bad "the event is in the Mac's calendar before it was added"
+  else
+    sleep 1
+    press_pill "Add to calendar"
+    until_n 15 page_has pill "Added to your calendar" || bad "no done card: $(pill_text)"
+    until_n 5 walk_kept || bad "the event is not in the Mac's calendar"
+    [ "$(calls_since "$mark" list_events)" = 0 ] || bad "the calendar was read meanwhile, so the event may have come from there"
+  fi
+  clear_pill
+  report agent_event_is_in_the_calendar_at_once "$why"
+}
+
 # R-33 (decision 10): Gmail's answer to a draft never comes. The card of the agent's says that it may have been
 # saved, and so does Chat; one of a mail's own chat says what it said before. Asked again in the agent's chat,
 # the email model gets that mail and the user's words, and no draft of before.
@@ -12110,6 +12182,7 @@ agent_draft_may_have_been_saved() {
       sleep 1
       press_pill "$save_label"
       until_n 15 page_has pill "Draft not saved" || bad "in a mail's chat, the card says: $(pill_text)"
+      page_has pill "could not reach the server" || bad "in a mail's chat, the card does not say why: $(pill_text)"
     fi
   fi
   clear_pill
@@ -16555,7 +16628,8 @@ start_of() {
     agent_two_things | agent_forbidden_tools) echo agent ;;
     agent_draft_after_a_new_sign_in | agent_account_off_stops_its_answer) echo agenttwo ;;
     agent_disconnect_ends_its_chats) echo agenttwo ;;
-    agent_draft_ends_with_its_chat | agent_draft_may_have_been_saved) echo agentslow ;;
+    agent_draft_ends_with_its_chat | agent_draft_may_have_been_saved | agent_draft_of_an_account_gone) echo agentslow ;;
+    agent_event_is_in_the_calendar_at_once) echo agentslow ;;
     agent_change_of_a_deleted_chat | agent_card_waits_for_a_dictation | agent_another_card_stays) echo agent ;;
     agent_replaced_with_keep_chats_off | agent_deleted_chat_stops_its_answer | agent_change_that_may_be_there) echo agent ;;
     agent_two_accounts | agent_chat_of_an_account_turned_off) echo agenttwo ;;
