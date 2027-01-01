@@ -1786,45 +1786,80 @@ mod tests {
         }
     }
 
+    /// Somebody else writes in the log while it is cut: all of it before it is read again, or a line after.
+    struct Meanwhile {
+        before: Option<String>,
+        after: &'static [u8],
+    }
+
+    impl Disk for Meanwhile {
+        fn append(&mut self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+            OnDisk.append(path, bytes)
+        }
+        fn replace(
+            &mut self,
+            path: &Path,
+            bytes: &[u8],
+            still: &dyn Fn() -> bool,
+        ) -> std::io::Result<bool> {
+            OnDisk.replace(path, bytes, still)
+        }
+        fn replace_with(
+            &mut self,
+            path: &Path,
+            write: &mut dyn FnMut(&mut dyn std::io::Write) -> std::io::Result<()>,
+            still: &dyn Fn() -> bool,
+        ) -> std::io::Result<bool> {
+            if let Some(log) = &self.before {
+                std::fs::write(path, log)?;
+            }
+            let after = self.after;
+            let mut and_then = |to: &mut dyn std::io::Write| {
+                write(to)?;
+                OnDisk.append(path, after)
+            };
+            OnDisk.replace_with(path, &mut and_then, still)
+        }
+        fn remove(&mut self, path: &Path, still: &dyn Fn() -> bool) -> std::io::Result<bool> {
+            OnDisk.remove(path, still)
+        }
+    }
+
+    /// The cut is refused, and the log is as the other left it.
+    fn refused(name: &str, log: &str, meanwhile: Meanwhile, now: &str) {
+        let root = folder(name, log).root;
+        let mut store = KnowledgeStore::with_disk(root, "this-mac", meanwhile);
+        let error = store.cut_log(&forgot()).unwrap_err();
+        assert!(matches!(error, StoreError::ChangedMeanwhile(_)), "{error}");
+        let log = std::fs::read_to_string(store.root.join(OWN).join(LOG)).unwrap();
+        assert_eq!(log, now);
+    }
+
     /// R-18: a line that is added to the log while it is written anew is not lost.
     #[test]
     fn a_log_written_to_meanwhile_stays() {
-        struct Meanwhile;
-        impl Disk for Meanwhile {
-            fn append(&mut self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-                OnDisk.append(path, bytes)
-            }
-            fn replace(
-                &mut self,
-                path: &Path,
-                bytes: &[u8],
-                still: &dyn Fn() -> bool,
-            ) -> std::io::Result<bool> {
-                OnDisk.replace(path, bytes, still)
-            }
-            fn replace_with(
-                &mut self,
-                path: &Path,
-                write: &mut dyn FnMut(&mut dyn std::io::Write) -> std::io::Result<()>,
-                still: &dyn Fn() -> bool,
-            ) -> std::io::Result<bool> {
-                let mut and_then = |to: &mut dyn std::io::Write| {
-                    write(to)?;
-                    OnDisk.append(path, b"{}\n")
-                };
-                OnDisk.replace_with(path, &mut and_then, still)
-            }
-            fn remove(&mut self, path: &Path, still: &dyn Fn() -> bool) -> std::io::Result<bool> {
-                OnDisk.remove(path, still)
-            }
-        }
         let log = logged("f1", "c1");
-        let root = folder("meanwhile", &log).root;
-        let mut store = KnowledgeStore::with_disk(root, "this-mac", Meanwhile);
-        let error = store.cut_log(&forgot()).unwrap_err();
-        assert!(matches!(error, StoreError::ChangedMeanwhile(_)), "{error}");
-        let now = std::fs::read_to_string(store.root.join(OWN).join(LOG)).unwrap();
-        assert_eq!(now, log + "{}\n");
+        let meanwhile = Meanwhile {
+            before: None,
+            after: b"{}\n",
+        };
+        refused("after", &log, meanwhile, &format!("{log}{{}}\n"));
+    }
+
+    /// R-18: a log that is another when it is read again is not cut, when only what is before the first line
+    /// to cut has changed and when only that line has. In the first, what came has the fact too, and would
+    /// stay as it is.
+    #[test]
+    fn a_log_changed_before_it_is_read_again_stays() {
+        let log = logged("f2", "c2") + &logged("f1", "c1");
+        for now in [
+            logged("f1", "c2") + &logged("f1", "c1"),
+            logged("f2", "c2") + &logged("f1", "c3"),
+        ] {
+            assert_eq!(now.len(), log.len());
+            let before = Some(now.clone());
+            refused("before", &log, Meanwhile { before, after: b"" }, &now);
+        }
     }
 
     /// AC-1, R-3: a log line the disk did not take is not in the log, so nothing finishes it later.
