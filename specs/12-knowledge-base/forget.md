@@ -60,7 +60,7 @@ Never the words, by their design: the traces, the app's log, the crash notices, 
 
 ## 4. Reuse
 
-`page::apply` takes a line away and `safe_write::replace_if` swaps a file. `fact::fingerprint` marks the words. `recover` finishes what a stop left. Nothing new from outside. A file that was swapped leaves its old blocks on the disk until they are used again, as any deleted file does; the card does not promise more than that. Cost: nothing at rest; one Forget reads every page and the whole log twice, and has the log in memory while it does.
+`page::apply` takes a line away and `safe_write::replace_if` swaps a file. `fact::fingerprint` marks the words. `recover` finishes what a stop left. Nothing new from outside. A file that was swapped leaves its old blocks on the disk until they are used again, as any deleted file does; the card does not promise more than that. Cost: nothing at rest; one Forget reads every page and the whole log several times, with one page or one change in memory at a time (section 8).
 
 ## 5. Acceptance criteria
 
@@ -141,3 +141,16 @@ Its verifier found no failure, and seven things without a test. Four have one no
 - AC-99. While Forget reads 2,000 pages and a full History, a dictation starts within its 50 ms; and Forget, *Correct* and "Paste last dictation" asked for at once all end. The time that History's lock is held is measured on Linux first. (R-131) [check: kb_forget_card::history_is_free; live, with its turn]
 
 **What the reviews changed** (27 December 2026). Architect: CHANGE FIRST, 11 findings, and on a second look the order of the locks, which could have hung the app. Critic: FIX FIRST, 7, and on a second look the words that stayed in the log when the last line was taken away by hand. All are answered above. The first draft showed one line of a long dictation and deleted all of it; let Undo, "Paste last dictation" and a command's late row bring the words back; said "Forgotten" with copies left; hid what was gone after an error; and held History's lock, and so dictation, through the whole search.
+
+## 8. In little memory (1 January 2027, [#1689](https://github.com/AndresHG/hyperme/issues/1689))
+
+The card added 22.5 MB to the app at rest, since the whole folder and its log were in memory. An architect and a critic read the design before the code.
+
+- R-150. **The card, the yes and the page after it read the folder in passes,** with one page or one change of the log in memory. Every pass has to read the same bytes. When one does not, there is no plan, since a plan made of two folders could leave a copy: the card says "Your knowledge is changing right now. Try again in a moment.", and at the yes it is made again (R-126). The log is cut from one file into another, line by line.
+- R-151. **What has the words and cannot be erased is said, in three more places** that the first version did not look at: the name of a page's file, and the names of pages in the log; what comes to a page or to the log while the yes is at work, for which the folder is searched once more after the erasing; and a temporary file of HyperMe's own that a stop left and that cannot be removed: "A temporary file of HyperMe's that could not be removed. It may have these words." Nobody looks inside it. The two new sentences went to the owner as default and veto.
+
+Criteria:
+
+- AC-120. On a folder of 10,000 facts the card, the yes and the page after it each have under 1,024 KB more in memory at once, for a fact on its page, one that is gone from it and one that was saved before. (R-150) [check: kb_memory]
+- AC-121. On a folder with every hard case, the plan for each of its facts is the one written down, field by field. A folder that changes between any two passes gives the plan of how it ended, or none. (R-150) [check: hyperme-platform, forgetting::tests]
+- AC-122. Each of the three places of R-151 is named, and the sheet does not say "Forgotten" alone while one has the words. (R-151) [check: kb_forget_card::a_name_with_the_words, words_that_come_during_the_yes, a_temporary_file_that_stays]
