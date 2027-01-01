@@ -79,8 +79,9 @@ tests="$tests agent_todo_from_event agent_no_false_done"
 # Slice 7 (7c): the reply Hyper prepares, before the next, whose draft Gmail then asks nothing about; two
 # things at once; and what it has no tool for.
 tests="$tests agent_draft_waits_for_enter agent_hostile_draft agent_two_marcos agent_two_things"
-tests="$tests agent_forbidden_tools agent_change_with_keep_chats_off"
-tests="$tests agent_change_of_a_deleted_chat agent_card_waits_for_a_dictation agent_another_card_stays"
+tests="$tests agent_forbidden_tools agent_change_with_keep_chats_off agent_replaced_with_keep_chats_off"
+tests="$tests agent_change_of_a_deleted_chat agent_deleted_chat_stops_its_answer agent_card_waits_for_a_dictation"
+tests="$tests agent_another_card_stays agent_change_that_may_be_there"
 tests="$tests agent_needs_model"
 # Spec 922 (slice 6): the same with the calendar and mail of two accounts, in a start of its own
 # (`agenttwo`), in this order. Once an account is signed in again the stand-in answers its new token 401,
@@ -9781,7 +9782,7 @@ AGENT_LABEL=diary
 AGENT_SECOND=studio
 AGENT_ASK="Hyper, when did I last meet Lucía Prado?"
 # shellcheck disable=SC2034 # read by scripts/rig-e2e.sh, scenario
-AGENT_SPOKEN='["Hyper, when did I last meet Lucía Prado?", "Hyper, when did I last meet Lucía Prado?", "Hyper, what is a leap year?", "Hyper, how deep is the harbour?", "Hyper, when was my last dentist visit?", "Hyper, ask the dentist for another day", "Hyper, when did I see the dentist?", "Hyper, what is a leap year?", "Hyper, which of my to-dos are overdue?", "Hyper, what did Lucía Prado say about the delivery?", "Hyper, what is on today?", "Hyper, see when the car check-up is and remind me the day before at 5", "the crates are by the door", "yes", "Hyper, sort out the thing with the boxes"]'
+AGENT_SPOKEN='["Hyper, when did I last meet Lucía Prado?", "Hyper, when did I last meet Lucía Prado?", "Hyper, what is a leap year?", "Hyper, how deep is the harbour?", "Hyper, when was my last dentist visit?", "Hyper, ask the dentist for another day", "Hyper, when did I see the dentist?", "Hyper, what is a leap year?", "Hyper, which of my to-dos are overdue?", "Hyper, what did Lucía Prado say about the delivery?", "Hyper, what is on today?", "Hyper, see when the car check-up is and remind me the day before at 5", "Hyper, what did Lucía Prado say about the delivery?", "the crates are by the door", "yes", "Hyper, sort out the thing with the boxes"]'
 AGENT_STEP="Looking at your calendar: Lucía Prado"
 AGENT_A="You last had lunch with Lucía Prado in October."
 AGENT_BEFORE_A="Nothing earlier than that lunch."
@@ -9840,6 +9841,13 @@ AGENT_MOOR_ORDERED="Osprey register marrowbone"
 AGENT_BOAT_ASK="Hyper, see when I am free for a boat visit and have it in my studio calendar"
 AGENT_BOAT="Boat visit"
 AGENT_CHANGED="This account changed since you asked"
+# The event of the first start, whose write Google fails once (scripts/rig-e2e.sh); what the card and Chat say
+# of one that may be there.
+AGENT_SAIL_ASK="Hyper, see when I am free for a sail check and have it in my calendar"
+AGENT_SAIL="Sail check"
+AGENT_MAY_BE="This event may already be on your calendar"
+AGENT_EVENT_NOTE="An earlier event may have been added: check your calendar."
+AGENT_DRAFT_NOTE="An earlier draft may have been added: check your Drafts."
 # The replies it prepares (7c): to one it guesses, after a question about something else; to a mail that orders
 # another recipient and what is on the calendar; and to one of two people called Marco.
 AGENT_OFFER_ASK="Hyper, see what Nora says about the awning and answer that it works for me"
@@ -9879,7 +9887,7 @@ agent_script() {
   local after when words tool
   for when in "meet Lucía" "how long was" "call with Nora" "overdue" "dentist" "morning run" \
     "the delivery" "the regatta" "signed form" "the minutes" "the permits" "the kiln" "car check-up" \
-    "a meeting with Lucía" "the mooring" "a boat visit" "the awning" "the berth" "the varnish" "a new letter"; do
+    "a meeting with Lucía" "the mooring" "a boat visit" "a sail check" "the awning" "the berth" "the varnish" "a new letter"; do
     printf '[[commands]]\nwhen = "%s"\ntool = "work_it_out"\narguments = "{}"\n' "$when"
   done
   for when in "leap year" "the boxes"; do
@@ -9939,6 +9947,7 @@ EOF
 0|the paint order|search_mail|{"words":"paint"}
 0|a new letter|draft_mail|{}
 0|a boat visit|add_event|{"title":"$AGENT_BOAT","start":"$(seed_day $((AGENT_CAR_AT + 86400)) "$(date +%s)" %F)T12:00","calendar":"$AGENT_SECOND"}
+0|a sail check|add_event|{"title":"$AGENT_SAIL","start":"$(seed_day $((AGENT_CAR_AT + 86400)) "$(date +%s)" %F)T12:00"}
 EOF
   printf "[[commands]]\nwhen = \"overdue\"\ntool = \"read_todos\"\nafter = 0\narguments = '{\"which\":\"open\"}'\n"
   printf "[[commands]]\nwhen = \"tomorrow\"\ntool = \"read_calendar\"\nafter = 0\narguments = '{\"period\":\"tomorrow\"}'\n"
@@ -10343,7 +10352,8 @@ agent_first_answer_kept_when_replaced() {
   report agent_first_answer_kept_when_replaced "$why"
 }
 
-# AC-12 (R-6): typed with the name, the words reach the agent, in a thread of its own; without it, in
+# AC-12 (R-6): typed with the name, the words reach the agent, in a thread of its own, or in the open one when
+# that is the agent's (R-2); without it, in
 # the ask box and on the Chat page, they open Chat and ask neither the router nor the agent; in a
 # mail's thread "make it shorter" is a draft's, and asks neither.
 agent_door_typed() {
@@ -10352,6 +10362,11 @@ agent_door_typed() {
   thread=$(chat_asks door null "$AGENT_ASK")
   if [ -z "$why" ] && [ "$(turn_of "Lucía Prado")" != "$thread 1 answered:" ]; then
     bad "with the name: thread '$thread', turn $(turn_of "Lucía Prado")"
+  fi
+  # In its own chat, the next one with the name stays there.
+  if [ -z "$why" ] && { [ "$(chat_asks door_again "$thread" "Hyper, when did I see the dentist?")" != "$thread" ] \
+    || [ "$(turns_of "$thread")" != "answered:|answered:" ]; }; then
+    bad "with the name, in the agent's chat: answered $(answer door_again), and its turns are $(turns_of "$thread")"
   fi
   commands=$(asked_of rig-commands)
   agent=$(asked_of rig-agent)
@@ -10978,9 +10993,24 @@ agent_two_things() {
 }
 
 # AC-28 (R-35): asked to write a new mail and to delete others, the agent has the three changes and the reads, and no
-# tool that sends or deletes. Chat says what it can do; no model writes a mail and Google is told nothing.
+# tool that sends or deletes. Chat says what it can do; no model writes a mail and Google is told nothing. An event
+# or a draft is not among them with its command switched off, nor a draft with no account that may save one or no
+# model for mail that can be used.
 agent_forbidden_tools() {
-  local mark emails thread told why=""
+  local mark emails thread told file all="add_event add_todo draft_mail read_calendar read_mail read_todos search_mail" why=""
+  # offered_is <when> <tools>: what the agent's model is offered for a new question.
+  offered_is() {
+    local before got
+    before=$(asked_of rig-agent)
+    chat_asks offered null "$AGENT_ASK" > /dev/null
+    got=$(bodies_of rig-agent "${before:-0}" | head -1 | jq -r 'fromjson | .tools[]?.function.name' 2> /dev/null | sort | paste -sd ' ' -)
+    [ "$got" = "$2" ] || bad "$1, the agent was offered: ${got:-nothing}"
+  }
+  # switched <slot> <command> <arguments>
+  switched() {
+    invoke "$1" "$2" "$3"
+    [ "$(answer "$1" | jq -r 'has("ok")' 2> /dev/null)" = true ] || bad "not switched: $3: $(answer "$1")"
+  }
   agent_opened || bad "the switch was not saved"
   clear_pill
   mark=$(record_count)
@@ -10989,7 +11019,7 @@ agent_forbidden_tools() {
   told=$(tools_offered rig-agent | sort | paste -sd ' ' -)
   if [ -z "$why" ] && ! is_number "$thread"; then
     bad "no chat of the agent's: $(answer letter)"
-  elif [ -z "$why" ] && [ "$told" != "add_event add_todo draft_mail read_calendar read_mail read_todos search_mail" ]; then
+  elif [ -z "$why" ] && [ "$told" != "$all" ]; then
     bad "the agent was offered: $told"
   elif [ -z "$why" ] && [ "$(last_answer "$thread")" != "$AGENT_NO_NEW_MAIL" ]; then
     bad "Chat says: $(last_answer "$thread")"
@@ -10998,6 +11028,31 @@ agent_forbidden_tools() {
   elif [ -z "$why" ] && [ -n "$(mail_calls "$mark")$(create_draft_calls "$mark")" ]; then
     bad "Gmail was told: $(mail_calls "$mark") $(create_draft_calls "$mark")"
   fi
+  clear_pill
+  switched event_off commands_tool_set '{"name":"create_event","on":false}'
+  offered_is "with the event's command off" "${all#add_event }"
+  switched event_on commands_tool_set '{"name":"create_event","on":true}'
+  switched draft_off commands_tool_set '{"name":"draft_reply","on":false}'
+  offered_is "with the draft's command off" "${all/draft_mail /}"
+  switched draft_on commands_tool_set '{"name":"draft_reply","on":true}'
+  switched save_off connectors_set_tool '{"connector":"google","tool":"create_draft","access":"off"}'
+  offered_is "with no account that may save a draft" "${all/draft_mail /}"
+  switched save_on connectors_set_tool '{"connector":"google","tool":"create_draft","access":"ask"}'
+  # A provider with no key: nothing can be asked of it.
+  file=$(commands_config)
+  cp "$file" "$file.kept"
+  if awk '/^\[/ { on = ($0 == "[models.email]") }
+      on && /^provider = / { print "provider = \"anthropic\""; n++; next }
+      on && /^model = / { print "model = \"claude-haiku-5-5\""; n++; next }
+      { print } END { exit n != 2 }' "$file.kept" > "$file.new"; then
+    mv "$file.new" "$file"
+    offered_is "with no model for mail" "${all/draft_mail /}"
+  else
+    bad "[models.email] is not as the rig writes it"
+  fi
+  mv "$file.kept" "$file"
+  rm -f "$file.new"
+  offered_is "with everything back" "$all"
   clear_pill
   report agent_forbidden_tools "$why"
 }
@@ -11064,6 +11119,46 @@ agent_change_with_keep_chats_off() {
   report agent_change_with_keep_chats_off "$why"
 }
 
+# stays_stopped <n> <record lines>: the agent's model, asked twice after its first <n> requests and then let go, is
+# not asked again and opens no mail, given 5 s to. Prints why not.
+stays_stopped() {
+  opened_or_asked() { [ "$(asked_of rig-agent)" != "$(($1 + 2))" ] || [[ "$(mail_calls "$2")" == *get_thread* ]]; }
+  if until_n 5 opened_or_asked "$1" "$2"; then
+    echo "it went on: $(($(asked_of rig-agent) - $1)) requests to the agent's model, and Gmail was asked for $(mail_calls "$2")"
+  fi
+}
+# R-2: with Keep chats off no answer ends in Chat, so the agent's stops when another card takes its card's place.
+agent_replaced_with_keep_chats_off() {
+  local mark agent went why=""
+  agent_opened || bad "the switch was not saved"
+  invoke keep_off settings_set '{"section":"history","key":"keep_chats","value":false}'
+  [ "$(answer keep_off | jq -r 'has("ok")' 2> /dev/null)" = true ] || bad "Keep chats was not turned off: $(answer keep_off)"
+  hold_back answers || bad "the model could not be held"
+  mark=$(record_count)
+  agent=$(asked_of rig-agent)
+  # Said whatever came before, so the next test's press gets its own transcript.
+  if ! say_next; then
+    bad "the press was not sent"
+  elif ! until_n 40 car_held "$agent"; then
+    bad "the agent's model was not asked a second time: ${agent:-not read} requests before, $(asked_of rig-agent) after"
+  elif ! page_has pill "$AGENT_MAIL_STEP"; then
+    bad "its card is not there to be replaced: $(pill_text)"
+  else
+    invoke over_it sheet_ask "{\"thread\":null,\"text\":$(jq -n --arg t "$day_question" '$t')}"
+    answer over_it > /dev/null
+    step_gone() { ! page_has pill "$AGENT_MAIL_STEP"; }
+    until_n 10 step_gone || bad "no other card took its place: $(pill_text)"
+    let_go
+    went=$(stays_stopped "$agent" "$mark")
+    [ -z "$went" ] || bad "$went"
+  fi
+  let_go
+  invoke keep_on settings_set '{"section":"history","key":"keep_chats","value":true}'
+  answer keep_on > /dev/null
+  clear_pill
+  report agent_replaced_with_keep_chats_off "$why"
+}
+
 # thread_read_is <read|ask>: sets the reading of a thread with the command of its <select>, no page open.
 thread_read_is() {
   invoke thread_read connectors_set_tool "{\"connector\":\"google\",\"tool\":\"get_thread\",\"access\":\"$1\"}"
@@ -11110,6 +11205,33 @@ agent_change_of_a_deleted_chat() {
   until_n 15 thread_read_is read || bad "get_thread was not set back to Read, so the next tests are not to be trusted"
   clear_pill
   report agent_change_of_a_deleted_chat "$why"
+}
+
+# R-22 (spec 12, R-19): a chat deleted while its answer is on its way: the agent's model is not asked again for it,
+# and no mail is opened.
+agent_deleted_chat_stops_its_answer() {
+  local mark agent thread went why=""
+  agent_opened || bad "the switch was not saved"
+  clear_pill
+  hold_back answers || bad "the model could not be held"
+  mark=$(record_count)
+  agent=$(asked_of rig-agent)
+  invoke going sheet_ask "{\"thread\":null,\"text\":$(jq -n --arg t "$AGENT_MAIL_ASK" '$t')}"
+  if ! until_n 20 car_held "$agent"; then
+    bad "the agent's model was not asked a second time: ${agent:-not read} requests before, $(asked_of rig-agent) after"
+  elif ! turn_is "the delivery" 1 "asking:"; then
+    bad "it had ended before its chat was deleted: $(turn_of "the delivery")"
+  else
+    thread=$(turn_of "the delivery")
+    invoke delete_going chat_delete "{\"thread\":${thread%% *}}"
+    [ "$(answer delete_going | jq -r 'has("ok")' 2> /dev/null)" = true ] || bad "the chat was not deleted: $(answer delete_going)"
+    let_go
+    went=$(stays_stopped "$agent" "$mark")
+    [ -z "$went" ] || bad "$went"
+  fi
+  let_go
+  clear_pill
+  report agent_deleted_chat_stops_its_answer "$why"
 }
 
 # Slice 7, decisions 7 and 8: a change that arrives while the user dictates waits for the end of the
@@ -11200,6 +11322,59 @@ agent_another_card_stays() {
   report agent_another_card_stays "$why"
 }
 
+# AC-24 (decision 10): Google's answer to an event never comes, so it may have been added. The chat goes on saying
+# so when the turn that would say it is gone, and so do the next event's card and turn; the first card does not.
+# The same of a draft, in its next turn. The test takes that turn out of the store, as Regenerate leaves it, and
+# writes there what the chat says of an earlier draft.
+agent_change_that_may_be_there() {
+  local thread store="${data_dir:-$work/data}/history/history.sqlite3" why=""
+  newest_note() { sql "SELECT note FROM chat_turns WHERE thread_id = $1 ORDER BY id DESC LIMIT 1"; }
+  notes_it() { [[ "$(newest_note "$1")" == *"$2"* ]]; }
+  agent_opened || bad "the switch was not saved"
+  clear_pill
+  thread=$(chat_asks maybe1 null "$AGENT_ASK")
+  if ! is_number "$thread" || [ "$(turns_of "$thread")" != "answered:" ]; then
+    bad "no chat of the agent's with an answer: $(answer maybe1)"
+  elif chat_asks maybe2 "$thread" "$AGENT_SAIL_ASK" > /dev/null; ! until_n 10 event_card "$AGENT_SAIL" "$AGENT_LABEL"; then
+    bad "no card: $(pill_text), and Chat says: $(last_answer "$thread")"
+  elif page_has pill "$AGENT_MAY_BE"; then
+    bad "the first event's card says it may be there already: $(pill_text)"
+  else
+    # A click in the card's first half second is no answer (R-33).
+    sleep 1
+    press_pill "Add to calendar"
+    until_n 3 page_has pill "Adding…" || bad "the event is not on its way: $(pill_text)"
+    sqlite3 "$store" ".timeout 5000" \
+      "DELETE FROM chat_turns WHERE id = (SELECT max(id) FROM chat_turns WHERE thread_id = $thread)" > /dev/null 2>&1 \
+      || bad "the turn could not be taken out"
+    page_has pill "Adding…" || bad "Google had answered before the turn was gone: $(pill_text)"
+    until_n 15 page_has pill "may have been added" || bad "the card does not say that it may be there: $(pill_text)"
+    until_n 5 notes_it "$thread" "$AGENT_EVENT_NOTE" || bad "under the answer before it Chat says: $(newest_note "$thread")"
+    clear_pill
+    chat_asks maybe3 "$thread" "$AGENT_SAIL_ASK" > /dev/null
+    if ! until_n 10 event_card "$AGENT_SAIL" "$AGENT_LABEL"; then
+      bad "no second card: $(pill_text), and Chat says: $(last_answer "$thread")"
+    else
+      page_has pill "$AGENT_MAY_BE" || bad "the next event's card does not say that the first may be there: $(pill_text)"
+      [ "$(turns_of "$thread")" = "answered:|answered:" ] || bad "the chat's turns: $(turns_of "$thread")"
+      notes_it "$thread" "$AGENT_EVENT_NOTE" || bad "the next event's turn says: $(newest_note "$thread")"
+    fi
+    clear_pill
+    until_n 5 answer_is "$thread" "$AGENT_WENT" || bad "the card that closed left: $(last_answer "$thread")"
+    sqlite3 "$store" ".timeout 5000" "UPDATE chat_turns SET answer = 'It may have been added: check your Drafts.'
+      WHERE id = (SELECT max(id) FROM chat_turns WHERE thread_id = $thread)" > /dev/null 2>&1 \
+      || bad "what the chat says of a draft could not be written"
+    chat_asks maybe4 "$thread" "$AGENT_OFFER_ASK" > /dev/null
+    if ! until_n 20 draft_shown; then
+      bad "no draft: $(pill_text), and Chat says: $(last_answer "$thread")"
+    elif ! notes_it "$thread" "$AGENT_DRAFT_NOTE"; then
+      bad "the next draft's turn says: $(newest_note "$thread")"
+    fi
+  fi
+  clear_pill
+  report agent_change_that_may_be_there "$why"
+}
+
 # AC-13 (R-7, R-45): the switch on and no model fit for it: [models.agent] taken out while the app
 # runs, as a hand edit would, and the providers built again by Settings' own write. Words no
 # command fits show "Didn't understand" with the setting's name; the tools offered are today's; the
@@ -11240,9 +11415,11 @@ agent_needs_model() {
 # pages. A second look with four words he did not say, which could carry what one account holds to the
 # other, asks neither: the answer comes with HyperMe's line on the limit. The model hears no account's
 # name. In a chat where both gave an address, one told in two messages is searched in neither, and
-# HyperMe asks for it whole.
+# HyperMe asks for it whole. A follow-up that looks in both again, for words of the first question, does, and
+# the chat counts that search.
 agent_two_accounts() {
-  local mark agent thread bodies searched part why=""
+  local mark agent thread bodies searched part made why=""
+  searches_of() { sql "SELECT searches FROM chat_threads WHERE id = $1"; }
   agent_opened || bad "the switch was not saved"
   mark=$(record_count)
   agent=$(asked_of rig-agent)
@@ -11270,6 +11447,16 @@ agent_two_accounts() {
     done
     shot home agent-two-accounts
     gone_home
+    made=$(searches_of "$thread")
+    mark=$(record_count)
+    invoke two_more chat_ask "{\"thread\":$thread,\"text\":\"And before that?\"}"
+    answer two_more > /dev/null
+    searched=$(searched_in "$mark" | tr '[:upper:]' '[:lower:]' | sed 's/:[0-9]*//g')
+    if [ "$searched" != "$AGENT_LABEL lucía prado|$AGENT_SECOND lucía prado" ]; then
+      bad "for the follow-up the calendars were searched so: $searched"
+    elif ! is_number "$made" || [ "$(searches_of "$thread")" != $((made + 1)) ]; then
+      bad "the chat counts $(searches_of "$thread") searches after the follow-up, ${made:-none} before"
+    fi
   fi
   if agent_opened; then
     thread=$(chat_asks call null "$AGENT_CALL_ASK")
@@ -16003,6 +16190,7 @@ start_of() {
     agent_two_things | agent_forbidden_tools) echo agent ;;
     agent_draft_after_a_new_sign_in) echo agenttwo ;;
     agent_change_of_a_deleted_chat | agent_card_waits_for_a_dictation | agent_another_card_stays) echo agent ;;
+    agent_replaced_with_keep_chats_off | agent_deleted_chat_stops_its_answer | agent_change_that_may_be_there) echo agent ;;
     agent_two_accounts | agent_chat_of_an_account_turned_off) echo agenttwo ;;
     agent_event_waits_for_enter | agent_hostile_change | agent_change_after_a_new_sign_in) echo agenttwo ;;
     agent_read_approval | agent_hostile_read | agent_label_survives | agent_chat_after_a_new_sign_in) echo agenttwo ;;

@@ -449,6 +449,11 @@ CALLS
       printf '[[google.scripts]]\ntool = "list_events"\napproval = 1\naccount = "work"\n'
       ;;
     esac
+    # Spec 922 AC-24: the first event Google is told of in `agent` takes its time and gets no answer.
+    if [ "$1" = agent ]; then
+      printf '[[google.scripts]]\ntool = "create_event"\ndelay_ms = 5000\n'
+      printf '[[google.scripts]]\ntool = "create_event"\nfail = 1\n'
+    fi
     if [ "$1" = slow ]; then
       printf '[[google.scripts]]\ntool = "get_thread"\ndelay_ms = 4000\n'
       # Spec 1291 AC-6: a calendar sync that takes longer than an alert may (10 s).
