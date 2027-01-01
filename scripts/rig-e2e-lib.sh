@@ -14002,14 +14002,14 @@ half_of_start() {
     giveway | countdown | stall | rebuildmorning) echo 1 ;;
     # deepred is the last start, and the run's own end tests go with it.
     rebuild | selected | deepred) echo 2 ;;
-    tabturn | panel-twelve | panel-http | empty | historyoff | dictations | chat) echo 2 ;;
-    idle | size | update | meetings | pause | calendar | hidden) echo 2 ;;
+    tabturn | panel-twelve | panel-http | empty | historyoff | dictations) echo 2 ;;
+    idle | size | update | meetings | pause | calendar) echo 2 ;;
     # The alerts take 24 minutes. They have no Google account, and the end check needs a record of one.
-    # Nor has `knowledge` (spec 12).
-    cards | websheet | knowledge) echo 3 ;;
+    cards | websheet) echo 3 ;;
     # Deep tasks, whose tests of the check of Claude Code (spec 507-check-it) take their time.
-    # And two meetings that go wrong, since this part is the shortest.
-    deep | meetdisk) echo 4 ;;
+    # And what the longer parts have no room for: two meetings that go wrong, the panel's chat, the
+    # hidden bubble and the knowledge base (spec 12).
+    deep | meetdisk | chat | hidden | knowledge) echo 4 ;;
     *) return 1 ;;
   esac
 }
