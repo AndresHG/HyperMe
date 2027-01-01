@@ -86,11 +86,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # GitHub's own diff of the pull request (its base to its head), so a merged pull
-          # request, whose head is already in master, still has its diff.
-          gh pr diff "$PR" > "$RUNNER_TEMP/pr.diff"
-          head=$(gh pr view "$PR" --json headRefOid -q .headRefOid)
+          # Git's own diff from where the pull request leaves its base: GitHub gives none over 20,000
+          # lines. The base is the one GitHub keeps with the pull request, so a merged one, whose
+          # head is already in master, still has its diff; and the lines must be as many as GitHub's.
+          said=$(gh pr view "$PR" --json headRefOid,baseRefOid,additions,deletions \
+            -q '[.headRefOid, .baseRefOid, .additions, .deletions] | join(" ")')
+          read -r head base lines <<< "$said"
           [ "$head" = "$(git rev-parse HEAD)" ] || { echo "checked out $(git rev-parse HEAD), not the head $head" >&2; exit 1; }
+          from=$(git merge-base "$base" HEAD)
+          git diff --no-ext-diff --no-color "$from" HEAD > "$RUNNER_TEMP/pr.diff"
+          got=$(git diff --no-ext-diff --numstat "$from" HEAD | awk '{a += $1; d += $2} END {print a + 0, d + 0}')
+          [ "$got" = "$lines" ] || { echo "the diff adds and deletes $got lines, GitHub says $lines" >&2; exit 1; }
           {
             echo "Pull request #$PR at $head."
             echo "Lines added in .rs files: $(awk '/^\+\+\+ /{rs = ($2 ~ /\.rs$/)} /^\+[^+]/{if (rs) n++} END{print n+0}' "$RUNNER_TEMP/pr.diff")"
