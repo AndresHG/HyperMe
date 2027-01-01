@@ -837,6 +837,9 @@ Not forgotten: Broken has it, and cannot be written: its header is broken
 # nothing000
 This is not there any more as it was shown
 
+# looking for twopages00, hidden0000, notes00000, inbroken00, again00002, again00001, again20002, again20001, againlive2, againlive1, copyaway00, away000000, gone000000, merged0000, short00000, nofact0000, told000000, quotes0000, twiceinlog, onlylog000, broken0000, nothing000 wrote
+.hyperme/log.jsonl: 10552 bytes, a730059127a6a573fe374ad464c28f0522a68d2cd109137466b068e9bde4b64e
+
 ## a page that cannot be read
 
 # twopages00
@@ -892,6 +895,9 @@ Not forgotten: Lee cannot be read
 
 # nothing000
 Not forgotten: Lee cannot be read
+
+# looking for twopages00, hidden0000, notes00000, inbroken00, again00002, again00001, again20002, again20001, againlive2, againlive1, copyaway00, away000000, gone000000, merged0000, short00000, nofact0000, told000000, quotes0000, twiceinlog, onlylog000, broken0000, nothing000 wrote
+
 
 ## without the broken page
 
@@ -1225,6 +1231,9 @@ Not forgotten: Lee cannot be read
 
 # broken0000
 This is not there any more as it was shown
+
+# looking for twopages00, hidden0000, notes00000, inbroken00, again00002, again00001, again20002, again20001, againlive2, againlive1, copyaway00, away000000, gone000000, merged0000, short00000, nofact0000, told000000, quotes0000, twiceinlog, onlylog000, broken0000, nothing000 wrote
+.hyperme/log.jsonl: 10552 bytes, a730059127a6a573fe374ad464c28f0522a68d2cd109137466b068e9bde4b64e
 
 ## two pages with one id
 
@@ -1863,7 +1872,13 @@ This is not there any more as it was shown
   "words": "has a red bicycle"
 }
 
+# looking for twopages00, hidden0000, notes00000, inbroken00, again00002, again00001, again20002, again20001, againlive2, againlive1, copyaway00, away000000, gone000000, merged0000, short00000, nofact0000, told000000, quotes0000, twiceinlog, onlylog000, broken0000, nothing000 wrote
+.hyperme/log.jsonl: 10552 bytes, a730059127a6a573fe374ad464c28f0522a68d2cd109137466b068e9bde4b64e
+
 ## a log cut short
+
+# looking for twopages00, hidden0000, notes00000, inbroken00, again00002, again00001, again20002, again20001, againlive2, againlive1, copyaway00, away000000, gone000000, merged0000, short00000, nofact0000, told000000, quotes0000, twiceinlog, onlylog000, broken0000, nothing000 wrote
+.hyperme/log.jsonl: 10552 bytes, a730059127a6a573fe374ad464c28f0522a68d2cd109137466b068e9bde4b64e
 
 ## another Mac's
 
@@ -1872,4 +1887,7 @@ This is not there any more as it was shown
 
 # nofact0000
 This is not there any more as it was shown
+
+# looking for twopages00, hidden0000, notes00000, inbroken00, again00002, again00001, again20002, again20001, againlive2, againlive1, copyaway00, away000000, gone000000, merged0000, short00000, nofact0000, told000000, quotes0000, twiceinlog, onlylog000, broken0000, nothing000 wrote
+
 
