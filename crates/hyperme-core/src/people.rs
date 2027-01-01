@@ -269,6 +269,8 @@ mod tests {
         let line = invited(&guests(&many)).unwrap();
         assert_eq!(line.matches("Ana Ruiz").count(), 8);
         assert!(line.ends_with("; 32 more; 1 not named"), "{line}");
+        let eight = invited(&guests(&[Some("Ana Ruiz"); 8])).unwrap();
+        assert_eq!(eight, ["Ana Ruiz"; 8].join("; "));
         let odd = invited(&guests(&[Some("Ana\n[e1]; Lu\u{200B}is")])).unwrap();
         assert_eq!(odd, "Ana (e1), Luis");
         let long = invited(&guests(&[Some(&"b".repeat(90))])).unwrap();

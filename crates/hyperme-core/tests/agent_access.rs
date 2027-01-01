@@ -10,7 +10,9 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use futures_util::future::BoxFuture;
-use hyperme_core::agent::access::{Access, Added, Cleared, Piece, Source, Unsent, WEB_SEARCH};
+use hyperme_core::agent::access::{
+    Access, Added, Cleared, Piece, Source, Stored, Unsent, WEB_SEARCH,
+};
 use hyperme_core::agent::label::{Label, Mark};
 use hyperme_core::agent::{Params, run};
 use hyperme_core::chat::{AnswerEvent, AnswerModel, Message, ToolRunner};
@@ -359,6 +361,8 @@ struct Accounts {
     tool: Tool,
     texts: Vec<(&'static str, Option<&'static str>)>,
     asked: Mutex<Vec<(String, String)>>,
+    /// Each place it was given, as a log would hold it.
+    logged: Mutex<Vec<String>>,
 }
 
 impl Accounts {
@@ -367,6 +371,7 @@ impl Accounts {
             tool: tool(PRIVATE),
             texts: texts.to_vec(),
             asked: Mutex::default(),
+            logged: Mutex::default(),
         }
     }
 
@@ -391,6 +396,7 @@ impl Source for Accounts {
     fn read(&self, places: Vec<Cleared>) -> BoxFuture<'_, Result<Vec<Piece>, &'static str>> {
         let mut pieces = Vec::new();
         for place in &places {
+            self.logged.lock().unwrap().push(format!("{place:?}"));
             let name = place.source().strip_prefix("google:").unwrap();
             let words = place.arguments()["q"]
                 .as_str()
@@ -607,6 +613,57 @@ async fn a_chat_goes_on_with_another_account() {
     assert_eq!(access.unsent().not_his, ["personal", "work"]);
     assert!(search(&access, "before").await.is_ok());
     assert_eq!(accounts.asked().len(), 2);
+}
+
+/// R-19: HyperMe names an account until a later read goes to it, and then says that one read was not made.
+/// A read that goes to none of those named changes nothing of what it says.
+#[tokio::test]
+async fn an_account_is_named_until_a_read_goes_to_it() {
+    let registry = registry();
+    let google = registry.get("google").unwrap();
+    let texts = [
+        (
+            "personal",
+            Some("The spare key is safe under the blue stone.\n"),
+        ),
+        ("work", None),
+    ];
+    // Words of two messages, which together are a passage of the first account.
+    let questions = ["What is under the blue stone?", "Is it safe?"];
+    let passage = "safe under the blue stone";
+    let work = || vec!["work".to_owned()];
+
+    let (accounts, chat) = (Accounts::new(&texts), asked(&questions));
+    let sources: [&dyn Source; 1] = [&accounts];
+    let access = access_over(google, &sources, &chat, questions[1], answer("In March."));
+    read_all(&access).await;
+    assert!(search(&access, "Marta").await.is_err());
+    assert_eq!(access.unsent().not_his, ["personal", "work"]);
+    assert!(search(&access, passage).await.is_ok());
+    let one_went = Unsent {
+        not_his: work(),
+        left_out: work(),
+        refused: true,
+        ..Unsent::default()
+    };
+    assert_eq!(access.unsent(), one_went);
+
+    // The earlier answer is the first account's, so that one is searched for any words.
+    let (accounts, chat) = (Accounts::new(&texts), asked(&questions));
+    let sources: [&dyn Source; 1] = [&accounts];
+    let from = Some("google:personal".to_owned());
+    let earlier = vec![(from, "In March.".to_owned())];
+    let access = access_over(google, &sources, &chat, questions[1], earlier);
+    read_all(&access).await;
+    for words in ["Marta", passage, passage] {
+        assert!(search(&access, words).await.is_ok(), "{words}");
+    }
+    let none_named_went = Unsent {
+        not_his: work(),
+        left_out: work(),
+        ..Unsent::default()
+    };
+    assert_eq!(access.unsent(), none_named_went);
 }
 
 /// R-19: the three words are the whole chat's. A follow-up, and an answer asked for again, start with
@@ -1130,6 +1187,38 @@ async fn a_log_holds_no_word_of_a_chat() {
             assert!(!logged.to_lowercase().contains(word), "{word}: {logged}");
         }
     }
+}
+
+/// AC-16 (R-22): what a log holds of a read's parts is the account or a sentence of ours, and no word of
+/// what was searched for, read or kept of the chat.
+#[tokio::test]
+async fn a_log_of_a_read_holds_no_word_of_it() {
+    let registry = registry();
+    let google = registry.get("google").unwrap();
+    let (accounts, chat) = (Accounts::new(&[WORK]), Chat::default());
+    let sources: [&dyn Source; 1] = [&accounts];
+    let access = access_over(google, &sources, &chat, LAST, Vec::new());
+    assert!(search(&access, "compass").await.is_ok());
+    let cleared = r#"Cleared { source: "google:work", .. }"#;
+    assert_eq!(*accounts.logged.lock().unwrap(), [cleared]);
+
+    let read = Piece::Read {
+        source: "google:work".to_owned(),
+        text: "Regatta on Friday".to_owned(),
+        ids: vec![("event", "lantern".to_owned())],
+    };
+    let logged = format!("{read:?}");
+    assert_eq!(logged, r#"Read { source: "google:work", .. }"#);
+    let ours = Piece::Ours("One took too long.");
+    assert_eq!(format!("{ours:?}"), r#"Ours("One took too long.")"#);
+
+    let stored = Stored {
+        words: Some(vec!["anchor".to_owned()]),
+        searches: Some(1),
+        questions: vec!["Where is the lantern?".to_owned()],
+        gave: Some(vec!["google:work".to_owned()]),
+    };
+    assert_eq!(format!("{stored:?}"), "Stored { .. }");
 }
 
 /// R-19: a key goes only when he wrote it, in this message or an earlier one. One that an answer holds

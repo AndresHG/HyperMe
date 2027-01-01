@@ -460,6 +460,8 @@ async fn two_accounts_are_looked_at_and_do_not_mix() {
     let (text, used) = answered(&went.reply);
     assert_eq!((text, used.len()), ("In March.", 1));
     assert_eq!(went.kept, ["google:personal", "google:studio"]);
+    // R-22: what the calendar gave is stored as no text of a mail.
+    assert_eq!(went.mail, Vec::<String>::new());
     for account in &went.accounts {
         let calls = account.caller.as_ref().unwrap().calls();
         assert_eq!(calls.len(), 1, "{}", account.id);
