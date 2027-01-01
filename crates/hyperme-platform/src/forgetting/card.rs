@@ -171,8 +171,7 @@ fn make(app: &impl App, held: &mut Held, fact: &str, again: bool) -> Result<Card
             Ok(shown) => shown,
             Err(stop) => return Ok(Err(stop)),
         };
-        let row = learned::list(folder)?;
-        let row = row.into_iter().find(|row| row.fact == fact);
+        let row = learned::one(folder, fact)?;
         Ok(Ok((shown, row, folder.others()?)))
     });
     let seen = seen.and_then(|seen| seen.ok_or_else(not_there));
@@ -233,8 +232,7 @@ pub fn yes(app: &impl App, held: &mut Held, number: u32, ticked: &[usize]) -> Re
         app.stop_answer();
         let done = everywhere::forget(folder, store, app, shown, &items, now.moment());
         // Read again and not supposed.
-        let learned = learned::list(folder).ok();
-        let learned = learned.map(|rows| rows.iter().any(|row| row.fact == *fact));
+        let learned = learned::one(folder, fact).ok().map(|row| row.is_some());
         let pages = still_on(folder, fact);
         Ok(Ok((done, learned, pages)))
     });

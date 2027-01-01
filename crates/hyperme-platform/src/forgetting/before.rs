@@ -1,7 +1,12 @@
 //! [`super::look`] as it was until #1689, with the whole log and every page at once: what the tests compare
 //! with. It goes when they have passed.
 
+use hyperme_core::knowledge::forget::{Came, Mark};
+use hyperme_core::knowledge::page::{self, Section};
+
+use super::stopped::Way;
 use super::*;
+use crate::learned;
 
 /// All that is known of a fact: what it said in each version, and where that came from.
 #[derive(Default)]

@@ -3,7 +3,7 @@
 //! takes the old one's place in one step, and the folder is synced last. The random name is
 //! created new, so a link someone planted under a guessable name is never written through.
 
-use std::io::{Result, Write as _};
+use std::io::{BufWriter, Result, Write};
 use std::path::Path;
 
 /// Replaces `path` with `bytes`. The folder must exist. A file that was there keeps its
@@ -17,10 +17,24 @@ pub fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
 /// and syncing take tens of milliseconds, in which an editor may save. False when it did not
 /// hold, and then nothing changed.
 pub fn replace_if(path: &Path, bytes: &[u8], still: &dyn Fn() -> bool) -> Result<bool> {
+    replace_with(path, &mut |to| to.write_all(bytes), still)
+}
+
+/// [`replace_if`], with what `write` writes, which need not be in memory at once. On an error of its own
+/// nothing changed.
+pub fn replace_with(
+    path: &Path,
+    write: &mut dyn FnMut(&mut dyn Write) -> Result<()>,
+    still: &dyn Fn() -> bool,
+) -> Result<bool> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let folder = folder_of(path);
     let mut temp = temporary(folder, &name)?;
-    temp.write_all(bytes)?;
+    let mut to = BufWriter::new(temp.as_file_mut());
+    write(&mut to)?;
+    // What is still in memory too: a disk that fills up here is an error, not a shorter file.
+    to.flush()?;
+    drop(to);
     if let Ok(old) = std::fs::metadata(path) {
         // Best effort: some belong to the system and cannot be set, and some disks have none.
         #[cfg(unix)]
@@ -124,6 +138,34 @@ mod tests {
         assert!(replace(&path, b"two").is_err());
         assert!(path.join("inside").is_dir());
         assert_eq!(names(&dir), ["page.md"]);
+    }
+
+    /// Spec 12, R-18: a write that fails halfway, in what it writes or in the last of it, leaves what was
+    /// there and no temporary file.
+    #[test]
+    fn a_write_in_pieces_is_whole_or_not_at_all() {
+        let dir = dir("pieces");
+        let path = dir.join("log");
+        replace(&path, b"one").unwrap();
+        let halfway = replace_with(
+            &path,
+            &mut |to| {
+                to.write_all(&[b'x'; 100_000])?;
+                Err(std::io::ErrorKind::StorageFull.into())
+            },
+            &|| true,
+        );
+        assert!(halfway.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"one");
+        assert_eq!(names(&dir), ["log"]);
+        // More than the buffer, and a little that is still in it at the end.
+        let write = &mut |to: &mut dyn Write| {
+            to.write_all(&[b'x'; 100_000])?;
+            to.write_all(b"end")
+        };
+        assert!(replace_with(&path, write, &|| true).unwrap());
+        let now = std::fs::read(&path).unwrap();
+        assert!(now.len() == 100_003 && now.ends_with(b"xend"));
     }
 
     /// A file only the user may read stays so; a new one is made as any other file is.

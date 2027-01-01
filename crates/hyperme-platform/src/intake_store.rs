@@ -408,11 +408,30 @@ impl IntakeStore {
 
     /// What waits for the user, with its id, oldest first.
     pub fn waiting(&self) -> Result<Vec<(String, Checked)>, IntakeError> {
-        let mut all = self
-            .db
-            .prepare("SELECT id, body FROM fact WHERE change IS NULL ORDER BY rowid")?;
-        let rows = all.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(facts(rows.collect::<Result<_, _>>()?))
+        let mut all = Vec::new();
+        self.each_waiting(|id, fact| {
+            all.push((id, fact));
+            Ok::<_, IntakeError>(())
+        })?;
+        Ok(all)
+    }
+
+    /// The same, one in memory at a time. One that cannot be read is passed over.
+    pub(crate) fn each_waiting<E: From<IntakeError>>(
+        &self,
+        mut each: impl FnMut(String, Checked) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let store = |e| E::from(IntakeError::Store(e));
+        let all = "SELECT id, body FROM fact WHERE change IS NULL ORDER BY rowid";
+        let mut all = self.db.prepare(all).map_err(store)?;
+        let mut rows = all.query([]).map_err(store)?;
+        while let Some(row) = rows.next().map_err(store)? {
+            let body: String = row.get(1).map_err(store)?;
+            if let Ok(fact) = serde_json::from_str(&body) {
+                each(row.get(0).map_err(store)?, fact)?;
+            }
+        }
+        Ok(())
     }
 
     /// What has the user's yes and is not on its page yet, oldest first.
@@ -538,10 +557,13 @@ impl IntakeStore {
 
     /// How many facts of the file cannot be read, for the user to know.
     pub fn unreadable(&self) -> Result<usize, IntakeError> {
-        let mut all = self.db.prepare("SELECT id, body FROM fact")?;
-        let rows = all.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        let rows = rows.collect::<Result<Vec<_>, _>>()?;
-        Ok(rows.len() - facts(rows.clone()).len())
+        let mut all = self.db.prepare("SELECT body FROM fact")?;
+        let (mut rows, mut count) = (all.query([])?, 0);
+        while let Some(row) = rows.next()? {
+            let body: String = row.get(0)?;
+            count += usize::from(serde_json::from_str::<Checked>(&body).is_err());
+        }
+        Ok(count)
     }
 
     /// The facts that a change is to save.

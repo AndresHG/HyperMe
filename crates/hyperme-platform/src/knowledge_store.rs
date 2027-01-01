@@ -6,6 +6,7 @@
 //! last change can be unfinished. Its edits say what each line was and what it becomes, so
 //! finishing it is applying them again.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Component, Path, PathBuf};
@@ -21,6 +22,7 @@ use hyperme_core::knowledge::merge;
 use hyperme_core::knowledge::page::{self, Applied, BrokenHeader, LineEdit, Placed, Section};
 use hyperme_core::safe_write;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 const FOLDERS: [&str; 4] = ["people", "organisations", "contexts", "meetings"];
 pub(crate) const ME: &str = "me.md";
@@ -120,6 +122,17 @@ pub trait Disk {
         bytes: &[u8],
         still: &dyn Fn() -> bool,
     ) -> std::io::Result<bool>;
+    /// [`Self::replace`], with what `write` writes piece by piece.
+    fn replace_with(
+        &mut self,
+        path: &Path,
+        write: &mut dyn FnMut(&mut dyn std::io::Write) -> std::io::Result<()>,
+        still: &dyn Fn() -> bool,
+    ) -> std::io::Result<bool> {
+        let mut bytes = Vec::new();
+        write(&mut bytes)?;
+        self.replace(path, &bytes, still)
+    }
     /// Deletes the file if `still` holds just before; false when it did not.
     fn remove(&mut self, path: &Path, still: &dyn Fn() -> bool) -> std::io::Result<bool>;
 }
@@ -149,6 +162,15 @@ impl Disk for OnDisk {
         safe_write::replace_if(path, bytes, still)
     }
 
+    fn replace_with(
+        &mut self,
+        path: &Path,
+        write: &mut dyn FnMut(&mut dyn std::io::Write) -> std::io::Result<()>,
+        still: &dyn Fn() -> bool,
+    ) -> std::io::Result<bool> {
+        safe_write::replace_with(path, write, still)
+    }
+
     fn remove(&mut self, path: &Path, still: &dyn Fn() -> bool) -> std::io::Result<bool> {
         if !still() {
             return Ok(false);
@@ -156,6 +178,28 @@ impl Disk for OnDisk {
         std::fs::remove_file(path)?;
         path.parent().map_or(Ok(()), safe_write::sync_folder)?;
         Ok(true)
+    }
+}
+
+/// A hash of some bytes, to know them again.
+pub(crate) type Print = [u8; 32];
+
+pub(crate) fn print_of(bytes: &[u8]) -> Print {
+    Sha256::digest(bytes).into()
+}
+
+/// The same of a whole file, a piece in memory at a time.
+fn print_of_file(path: &Path) -> std::io::Result<Print> {
+    let mut file = BufReader::new(std::fs::File::open(path)?);
+    let mut hash = Sha256::new();
+    loop {
+        let some = file.fill_buf()?;
+        if some.is_empty() {
+            return Ok(hash.finalize().into());
+        }
+        hash.update(some);
+        let read = some.len();
+        file.consume(read);
     }
 }
 
@@ -484,6 +528,24 @@ impl<D: Disk> KnowledgeStore<D> {
         })
     }
 
+    /// The same, with the hash of all that was read: two looks read one log only when it is the same.
+    pub(crate) fn each_change_printed(
+        &self,
+        mut each: impl FnMut(Change),
+    ) -> Result<Print, StoreError> {
+        let mut hash = Sha256::new();
+        self.each_line(
+            |line| hash.update(line),
+            |_, mut entry| {
+                if entry.get("change").is_some() {
+                    each(serde_json::from_value(entry["change"].take())?);
+                }
+                Ok(())
+            },
+        )?;
+        Ok(hash.finalize().into())
+    }
+
     /// The same, each with the place where its line starts, for [`Self::changes_at`], and with the
     /// pages it left as they were.
     pub(crate) fn each_made(
@@ -544,6 +606,15 @@ impl<D: Disk> KnowledgeStore<D> {
     /// read.
     fn each_logged(
         &self,
+        each: impl FnMut(u64, Value) -> serde_json::Result<()>,
+    ) -> Result<(), StoreError> {
+        self.each_line(|_| (), each)
+    }
+
+    /// The same. `seen` has every byte that was read, a line at a time.
+    fn each_line(
+        &self,
+        mut seen: impl FnMut(&[u8]),
         mut each: impl FnMut(u64, Value) -> serde_json::Result<()>,
     ) -> Result<(), StoreError> {
         let Some(path) = self.own_file(LOG)? else {
@@ -560,6 +631,7 @@ impl<D: Disk> KnowledgeStore<D> {
             if read == 0 {
                 return Ok(());
             }
+            seen(&line);
             let at = next;
             next += read as u64;
             if line.trim_ascii().is_empty() {
@@ -894,29 +966,77 @@ impl<D: Disk> KnowledgeStore<D> {
         }
     }
 
-    /// Writes the log anew without what was forgotten, whole and swapped at once.
+    /// Writes the log anew without what was forgotten, whole and swapped at once, with one line of it in
+    /// memory at a time. When no line has anything of it nothing is written, not even beside it: finishing
+    /// after a full disk must not need room for a second log.
     fn cut_log(&mut self, forgot: &Forgot) -> Result<(), StoreError> {
         let path = self.own_file(LOG)?.ok_or(StoreError::BrokenLog)?;
-        let was = std::fs::read(&path).map_err(StoreError::Disk)?;
-        let mut new = Vec::with_capacity(was.len());
-        for line in was.split_inclusive(|b| *b == b'\n') {
-            let entry = serde_json::from_slice::<Value>(line).ok();
-            let change = entry.and_then(|mut e| e.get_mut("change").map(Value::take));
-            let change = change.map(serde_json::from_value::<Change>);
-            let change = change.transpose().map_err(|_| StoreError::BrokenLog)?;
-            match change.and_then(|change| forgot.cut(&change)) {
-                Some(cut) => new.extend(format!("{}\n", json!({ "change": cut })).into_bytes()),
-                None => new.extend(line),
+        let file = std::fs::File::open(&path).map_err(StoreError::Disk)?;
+        let (mut log, mut line) = (BufReader::new(file), Vec::new());
+        // Up to the first line that changes.
+        let (mut hash, mut same) = (Sha256::new(), 0);
+        let first = loop {
+            line.clear();
+            let read = log.read_until(b'\n', &mut line);
+            if read.map_err(StoreError::Disk)? == 0 {
+                return Ok(());
             }
-        }
-        if new == was {
-            return Ok(());
-        }
-        let same = || std::fs::read(&path).is_ok_and(|now| now == was);
-        match self.disk.replace(&path, &new, &same) {
+            if let Some(cut) = cut_line(&line, forgot)? {
+                break cut;
+            }
+            hash.update(&line);
+            same += line.len() as u64;
+        };
+        let was = hash.finalize();
+
+        let (read, mut wrong) = (Cell::new(None), None);
+        let mut write = |to: &mut dyn std::io::Write| {
+            let mut hash = Sha256::new();
+            log.rewind()?;
+            let mut left = same;
+            while left > 0 {
+                let some = log.fill_buf()?;
+                let some = &some[..some.len().min(usize::try_from(left).unwrap_or(usize::MAX))];
+                if some.is_empty() {
+                    break;
+                }
+                hash.update(some);
+                to.write_all(some)?;
+                let read = some.len();
+                left -= read as u64;
+                log.consume(read);
+            }
+            line.clear();
+            log.read_until(b'\n', &mut line)?;
+            // Not what was looked at a moment ago.
+            if hash.clone().finalize() != was
+                || !matches!(cut_line(&line, forgot), Ok(Some(cut)) if cut == first)
+            {
+                wrong = Some(StoreError::ChangedMeanwhile(LOG.to_owned()));
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+            while !line.is_empty() {
+                hash.update(&line);
+                match cut_line(&line, forgot) {
+                    Ok(Some(cut)) => to.write_all(&cut)?,
+                    Ok(None) => to.write_all(&line)?,
+                    Err(why) => {
+                        wrong = Some(why);
+                        return Err(std::io::ErrorKind::InvalidData.into());
+                    }
+                }
+                line.clear();
+                log.read_until(b'\n', &mut line)?;
+            }
+            read.set(Some(Print::from(hash.finalize())));
+            Ok(())
+        };
+        let same = || print_of_file(&path).ok() == read.get();
+        let done = self.disk.replace_with(&path, &mut write, &same);
+        match done {
             Ok(true) => Ok(()),
             Ok(false) => Err(StoreError::ChangedMeanwhile(LOG.to_owned())),
-            Err(e) => Err(StoreError::Disk(e)),
+            Err(e) => Err(wrong.unwrap_or(StoreError::Disk(e))),
         }
     }
 
@@ -1402,6 +1522,16 @@ impl<D: Disk> KnowledgeStore<D> {
     }
 }
 
+/// A line of the log without what was forgotten. `None` when it stays as it is.
+fn cut_line(line: &[u8], forgot: &Forgot) -> Result<Option<Vec<u8>>, StoreError> {
+    let entry = serde_json::from_slice::<Value>(line).ok();
+    let change = entry.and_then(|mut e| e.get_mut("change").map(Value::take));
+    let change = change.map(serde_json::from_value::<Change>);
+    let change = change.transpose().map_err(|_| StoreError::BrokenLog)?;
+    let cut = change.and_then(|change| forgot.cut(&change));
+    Ok(cut.map(|cut| format!("{}\n", json!({ "change": cut })).into_bytes()))
+}
+
 /// The pairs that do not agree and that the user keeps, each in the order of their ids (R-108), from every
 /// change of the log in its order.
 #[derive(Default)]
@@ -1515,7 +1645,146 @@ mod before;
 
 #[cfg(test)]
 mod tests {
-    use super::append_whole;
+    use super::*;
+
+    fn folder(name: &str, log: &str) -> KnowledgeStore {
+        let root = std::env::temp_dir().join(format!("hyperme-kb-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut store = KnowledgeStore::new(root, "this-mac");
+        store.create().unwrap();
+        std::fs::write(store.root.join(OWN).join(LOG), log).unwrap();
+        store
+    }
+
+    fn forgot() -> Forgot {
+        Forgot {
+            fact: "f1".to_owned(),
+            ..Forgot::default()
+        }
+    }
+
+    fn logged(fact: &str, id: &str) -> String {
+        let to = json!({ "section": "now", "line": format!("- says ñ and \\u00e9 (2026-03-03) ^{fact}") });
+        let edit =
+            json!({ "page": "p", "path": "people/P.md", "fact": fact, "from": null, "to": to });
+        format!(
+            "{}\n",
+            json!({ "change": { "id": id, "at": "2026", "edits": [edit] } })
+        )
+    }
+
+    /// AC-8b, R-18: the log that is cut line by line is the one that was cut whole, byte for byte, with every
+    /// kind of line in it and whatever its last one is.
+    #[test]
+    fn a_cut_log_is_the_same_bytes() {
+        let odd = "\n  \r\n{ \"done\" : \"c0\" }\r\n{\"other\":1}\n";
+        let (ours, other) = (logged("f1", "c1"), logged("f2", "c2"));
+        // As somebody else would write it: HyperMe's own way is not put on it.
+        let spaced = other.replace(':', " : ");
+        for start in ["", odd, &other] {
+            for end in [
+                "",
+                &*other,
+                &spaced,
+                &ours,
+                ours.trim_end(),
+                other.trim_end(),
+                "{\"change\":{\"id",
+            ] {
+                let log = format!("{start}{ours}{odd}{spaced}{ours}{end}");
+                let [mut was, mut is] = ["was", "is"].map(|name| folder(name, &log));
+                was.cut_log_before(&forgot()).unwrap();
+                is.cut_log(&forgot()).unwrap();
+                let [was, is] =
+                    [was, is].map(|s| std::fs::read(s.root.join(OWN).join(LOG)).unwrap());
+                assert_eq!(
+                    String::from_utf8(is).unwrap(),
+                    String::from_utf8(was).unwrap()
+                );
+            }
+        }
+    }
+
+    /// R-18: with nothing of it in the log no file is made, so that finishing needs no room for a second
+    /// log. A change that cannot be read stops it, wherever it is, and the log is as it was.
+    #[test]
+    fn a_log_with_nothing_to_cut_or_a_broken_line() {
+        struct Full;
+        impl Disk for Full {
+            fn append(&mut self, _: &Path, _: &[u8]) -> std::io::Result<()> {
+                Err(std::io::ErrorKind::StorageFull.into())
+            }
+            fn replace(
+                &mut self,
+                _: &Path,
+                _: &[u8],
+                _: &dyn Fn() -> bool,
+            ) -> std::io::Result<bool> {
+                Err(std::io::ErrorKind::StorageFull.into())
+            }
+            fn remove(&mut self, _: &Path, _: &dyn Fn() -> bool) -> std::io::Result<bool> {
+                Err(std::io::ErrorKind::StorageFull.into())
+            }
+        }
+        let root = folder("nothing", &logged("f2", "c2")).root;
+        let mut full = KnowledgeStore::with_disk(root, "this-mac", Full);
+        full.cut_log(&forgot()).unwrap();
+
+        let (ours, broken) = (logged("f1", "c1"), "{\"change\":{\"id\":1}}\n");
+        for log in [format!("{broken}{ours}"), format!("{ours}{broken}{ours}")] {
+            let mut store = folder("broken", &log);
+            let error = store.cut_log(&forgot()).unwrap_err();
+            assert!(matches!(error, StoreError::BrokenLog), "{error}");
+            let own = store.root.join(OWN);
+            assert_eq!(std::fs::read_to_string(own.join(LOG)).unwrap(), log);
+            assert_eq!(
+                std::fs::read_dir(own).unwrap().count(),
+                1,
+                "nothing stays beside it"
+            );
+        }
+    }
+
+    /// R-18: a line that is added to the log while it is written anew is not lost.
+    #[test]
+    fn a_log_written_to_meanwhile_stays() {
+        struct Meanwhile;
+        impl Disk for Meanwhile {
+            fn append(&mut self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+                OnDisk.append(path, bytes)
+            }
+            fn replace(
+                &mut self,
+                path: &Path,
+                bytes: &[u8],
+                still: &dyn Fn() -> bool,
+            ) -> std::io::Result<bool> {
+                OnDisk.replace(path, bytes, still)
+            }
+            fn replace_with(
+                &mut self,
+                path: &Path,
+                write: &mut dyn FnMut(&mut dyn std::io::Write) -> std::io::Result<()>,
+                still: &dyn Fn() -> bool,
+            ) -> std::io::Result<bool> {
+                let mut and_then = |to: &mut dyn std::io::Write| {
+                    write(to)?;
+                    OnDisk.append(path, b"{}\n")
+                };
+                OnDisk.replace_with(path, &mut and_then, still)
+            }
+            fn remove(&mut self, path: &Path, still: &dyn Fn() -> bool) -> std::io::Result<bool> {
+                OnDisk.remove(path, still)
+            }
+        }
+        let log = logged("f1", "c1");
+        let root = folder("meanwhile", &log).root;
+        let mut store = KnowledgeStore::with_disk(root, "this-mac", Meanwhile);
+        let error = store.cut_log(&forgot()).unwrap_err();
+        assert!(matches!(error, StoreError::ChangedMeanwhile(_)), "{error}");
+        let now = std::fs::read_to_string(store.root.join(OWN).join(LOG)).unwrap();
+        assert_eq!(now, log + "{}\n");
+    }
 
     /// AC-1, R-3: a log line the disk did not take is not in the log, so nothing finishes it later.
     #[test]

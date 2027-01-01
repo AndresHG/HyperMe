@@ -446,3 +446,116 @@ fn the_plans_as_written() {
         "not as in plans.txt:\n{all}"
     );
 }
+
+/// What somebody else may do to the folder while it is looked at.
+const MEANWHILE: [(&str, Differs); 7] = [
+    ("a page edited", |home| {
+        home.change(BEA, |text| text + "\nAna signs the Acme offer today.\n");
+    }),
+    ("the line of the fact edited", |home| {
+        home.change(ANA, |text| {
+            text.replace("outside", "at home")
+                .replace("signs", "never signs")
+        });
+    }),
+    ("a page that cannot be read any more", |home| {
+        home.write(ACME, b"---\nid: acme\n---\n\xff\xfe");
+    }),
+    ("one more page", |home| {
+        home.write(
+            "people/New.md",
+            page("new", "New", "Ana signs the Acme offer.\n"),
+        );
+    }),
+    ("one page less", |home| {
+        std::fs::remove_file(home.0.join("kb").join(BEA)).unwrap();
+    }),
+    ("a longer log", |home| {
+        let more = json!({ "id": "c20", "at": "2026", "details": [
+            { "fact": "twiceinlog", "said": "Ana signs the Acme offer", "source": source("mail30", "More") }] });
+        home.change(LOG_FILE, |log| {
+            format!("{log}{}\n", json!({ "change": more }))
+        });
+    }),
+    ("a log as long, with other content", |home| {
+        home.change(LOG_FILE, |log| {
+            log.replace("blue it is", "Blue it is")
+                .replace("by the sea", "by the lea")
+        });
+    }),
+];
+
+/// AC-8c: whatever changes between two of its passes, and whenever, a look gives the plan of the folder as
+/// it is at the end, or says that it is changing. Never one made of both.
+#[test]
+fn changed_in_the_middle() {
+    let (mut whole_ones, mut changing) = (0, 0);
+    for (what, change) in MEANWHILE {
+        for fact in [
+            "twopages00",
+            "again00002",
+            "gone000000",
+            "told000000",
+            "nothing000",
+        ] {
+            for pass in 1..=10 {
+                let home = hard();
+                let mut between = |n| {
+                    if n == pass {
+                        change(&home);
+                    }
+                };
+                let made = passes::look(
+                    &mut home.folder(),
+                    &mut home.waits(),
+                    fact,
+                    NOW,
+                    &mut between,
+                );
+                if matches!(made, Err(Stop::Changing)) {
+                    changing += 1;
+                    continue;
+                }
+                // At the last moment, a page that was read already is as one that changes after the look.
+                let text_only = pass == 10 || pass == 9 && !what.contains("log");
+                if text_only && !what.contains("one ") {
+                    continue;
+                }
+                let now = before::look(&mut home.folder(), &mut home.waits(), fact, NOW);
+                assert_eq!(made, now, "{what}, {fact}, before pass {pass}");
+                whole_ones += 1;
+            }
+        }
+    }
+    assert!(
+        changing > 150 && whole_ones > 30,
+        "{changing} and {whole_ones}"
+    );
+}
+
+/// AC-8c, R-126: at the yes it is as any other change: nothing is erased, and the card is made again.
+#[test]
+fn a_changing_folder_at_the_yes() {
+    let home = hard();
+    let fact = "twopages00";
+    let plan = look(&mut home.folder(), &mut home.waits(), fact, NOW).unwrap();
+    let changing = as_it_was(Err(Stop::Changing), &plan);
+    assert_eq!(changing, Err(Stop::Changed));
+    // The last of them has nothing to do with this fact.
+    for (what, change) in &MEANWHILE[..MEANWHILE.len() - 1] {
+        let home = hard();
+        change(&home);
+        // A look writes what it finds deleted by hand. The yes is to write no more than that.
+        let _ = look(&mut home.folder(), &mut home.waits(), fact, NOW);
+        let was = home.all();
+        let done = forget(&mut home.folder(), &mut home.waits(), &plan, NOW);
+        assert!(done.is_err(), "{what}");
+        let now = home.all();
+        let other = now.iter().find(|(file, text)| was.get(*file) != Some(text));
+        assert!(
+            other.is_none() && now.len() == was.len(),
+            "{what}: {:?}",
+            other.map(|o| o.0)
+        );
+    }
+}
