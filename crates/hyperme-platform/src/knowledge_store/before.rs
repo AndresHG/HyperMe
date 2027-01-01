@@ -55,6 +55,7 @@ impl<D: Disk> KnowledgeStore<D> {
                         fact: forgot.fact.clone(),
                         path: Some(path.clone()),
                         words: words.map(read).collect(),
+                        unread: false,
                     });
                 }
             }
@@ -63,6 +64,7 @@ impl<D: Disk> KnowledgeStore<D> {
                     fact: forgot.fact.clone(),
                     path: Some(path.clone()),
                     words: Vec::new(),
+                    unread: false,
                 });
             }
             if there.is_empty() && ids().any(|id| worded.contains(id)) {
@@ -72,6 +74,7 @@ impl<D: Disk> KnowledgeStore<D> {
                         fact: forgot.fact.clone(),
                         path: None,
                         words: Vec::new(),
+                        unread: false,
                     });
                 }
             }

@@ -5602,7 +5602,7 @@ test('knowledge-forget-may', async ({ page }) => {
   const file = 'A temporary file of HyperMe’s that could not be removed';
 
   await ends({ says: 'still', parts: [], may: [part(file)], short: false });
-  await expect(sheet.getByRole('heading')).toHaveText('Forgotten from your knowledge');
+  await expect(sheet.getByRole('status')).toHaveText('Forgotten from your knowledge');
   await expect(under('The words may still be in:')).toHaveText([file]);
   await none('The words are still in:', 'They may also be in:');
   await press('Done').click();

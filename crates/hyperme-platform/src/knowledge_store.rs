@@ -70,6 +70,8 @@ pub(crate) struct NotGone {
     pub path: Option<String>,
     /// What its lines there say. None when the page cannot be read.
     pub words: Vec<String>,
+    /// The page could not be read, so it only may have it.
+    pub unread: bool,
 }
 
 impl std::fmt::Display for StoreError {
@@ -861,6 +863,7 @@ impl<D: Disk> KnowledgeStore<D> {
                         fact: forgot.fact.clone(),
                         path: Some(path.clone()),
                         words: words.map(read).collect(),
+                        unread: false,
                     });
                 }
             }
@@ -888,6 +891,7 @@ impl<D: Disk> KnowledgeStore<D> {
                     fact: forgot.fact.clone(),
                     path: Some(path),
                     words: Vec::new(),
+                    unread: true,
                 });
             }
             if there.is_empty() && worded.iter().any(|id: &String| forgot.has(id)) {
@@ -897,6 +901,7 @@ impl<D: Disk> KnowledgeStore<D> {
                         fact: forgot.fact,
                         path: None,
                         words: Vec::new(),
+                        unread: false,
                     });
                 }
             }

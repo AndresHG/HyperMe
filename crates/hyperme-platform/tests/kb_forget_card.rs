@@ -1057,7 +1057,15 @@ async fn recordings_that_nobody_can_read() {
         desk.mac.chats(|h| h.delete_turn(question));
         let dir = desk.mac.0.home.0.join("samples");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("es-h900.wav"), "RIFF sound").unwrap();
+        // One with the words and one without its text, which the sheet says in the same words.
+        std::fs::write(
+            dir.join("gold.json"),
+            json!({ "en-h8": format!("Ana {FACT}") }).to_string(),
+        )
+        .unwrap();
+        for name in ["en-h8.wav", "es-h900.wav"] {
+            std::fs::write(dir.join(name), "RIFF sound").unwrap();
+        }
         std::fs::write(dir.join(".en-h7.wav.abcdefghij.tmp"), "RIFF").unwrap();
         if cut {
             let text = format!(r#"{{"en-h7": "Ana {FACT}\nand"#);
@@ -1069,7 +1077,9 @@ async fn recordings_that_nobody_can_read() {
             panic!("{end:?}");
         };
         let folder = "The ground truth folder";
-        assert_eq!(whats(&parts), if cut { vec![folder] } else { Vec::new() });
+        assert_eq!(whats(&parts).len(), if cut { 2 } else { 1 });
+        assert!(whats(&parts)[0].contains("ground truth with"));
+        assert_eq!(whats(&parts).contains(&folder), cut);
         assert_eq!(whats(&may).contains(&folder), !cut, "{:?}", whats(&may));
         let sound = whats(&may)
             .iter()

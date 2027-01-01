@@ -295,7 +295,6 @@ pub fn yes(app: &impl App, held: &mut Held, number: u32, ticked: &[usize]) -> Re
         .filter(|found| !items.contains(&found.item));
     // Nobody can read what a recording without its text says.
     let (unheard, kept): (Vec<_>, Vec<_>) = kept.partition(|found| found.words == [NO_TEXT]);
-    may.extend(unheard.into_iter().map(part));
     let mut still: Vec<Part> = kept.into_iter().map(part).collect();
     for stay in &stayed.has {
         add(&mut still, place(&stay.place, "The"), None);
@@ -319,7 +318,7 @@ pub fn yes(app: &impl App, held: &mut Held, number: u32, ticked: &[usize]) -> Re
     for name in stayed.may.iter().chain(&left) {
         add(&mut may, place(name, "The"), None);
     }
-    // Its words were looked for where HyperMe looks, and not found there.
+    // Nobody looked in it for this.
     if let Some(source) = &about.source {
         add(&mut may, source.what.clone(), source.day.clone());
     }
@@ -330,6 +329,8 @@ pub fn yes(app: &impl App, held: &mut Held, number: u32, ticked: &[usize]) -> Re
             .chain(&still)
             .any(|known| (&known.what, &known.day) == (&one.what, &one.day))
     });
+    // Not among those, since two recordings may be said in the same words.
+    may.extend(unheard.into_iter().map(part));
     Ok(if not_all {
         End::NotAll {
             pages,
@@ -378,7 +379,7 @@ fn still_on<D: Disk>(
             None => (place(LOG, "The"), true),
             Some(path) => {
                 let name = file(path);
-                let known = had(&name) || folder.read(path).is_ok();
+                let known = !one.unread || had(&name);
                 (place(&name, "The"), known)
             }
         };
