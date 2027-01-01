@@ -10,3 +10,6 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # CI's Rust version is raised by hand (issue 1336, scripts/ci-wiring.sh).
+      - dependency-name: dtolnay/rust-toolchain

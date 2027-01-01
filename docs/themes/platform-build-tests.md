@@ -240,6 +240,11 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   cancel the one under way.
   The check reads the workflows with a YAML parser (Ruby's, then jq): two reviews found ordinary
   layouts that a reader made of patterns let through.
+- CI installs one fixed Rust version (#1336), pinned in each workflow as
+  `dtolnay/rust-toolchain@<version>` and held to `rust=` in `scripts/ci-wiring.sh`, which fails on
+  any other, `stable` included. It is not a `rust-toolchain.toml`: that would also change, and
+  download, the Rust of everyone who builds here, so a build on a Mac still uses its own. Who raises
+  it and when: [CONTRIBUTING.md](../../CONTRIBUTING.md), "Pull requests".
 - 0.3.0 was published on 9 December 2026 from 1ad7d11, after the owner's re-check of that build
   passed. What was left of the milestone moved to 0.3.1, among it the quarantine's gaps
   (#731 to #734).
@@ -594,6 +599,9 @@ repository gets at once. Once timed, they can join part 4 if both fit in about 2
 On a green run of 29 December 2026 the four jobs took 28, 35, 30 and 14 minutes. So `meetdisk` (spec 1293,
 AC-36: a lost side and a full disk, about 3 minutes, not measured yet) is in part 4 and not beside `meetings`. Its
 sound goes to a disk image of 1.2 GB that `rig-e2e.sh` makes for that start and takes away at the next one and on every exit.
+On a green run of 1 January 2027 (run 53058400777) the four jobs took 31, 34, 30 and 17 minutes, near the 35 at which a
+part is balanced again. So `hidden` (4.7 min) and `chat` (3.0) moved from part 2 to part 4, and `knowledge` (spec 12, not
+measured yet) is in part 4 and not in part 3.
 
 What read the whole run is read in each part: its Google record, its Keychain count, its packets and
 the tools the app started. The first part's check is `the_first_half_saw_nothing_forbidden`, the

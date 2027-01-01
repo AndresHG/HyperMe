@@ -1230,6 +1230,18 @@ async function historyScroller(page, words = WIDE) {
       if (late) seen.push(late);
       return seen;
     };
+    // A scroll that goes on until what this returns is called, however slow the Mac: the page hears
+    // one in every frame. Its frame is asked for before the one in which the list would take the
+    // scroll as stopped, so it runs first and puts that off.
+    window.__keepScrolling = () => {
+      let next;
+      const tell = () => {
+        main.dispatchEvent(new Event('scroll'));
+        next = requestAnimationFrame(tell);
+      };
+      tell();
+      return () => cancelAnimationFrame(next);
+    };
     // The list's first heading against its own place, and the rows in view with no hole over them.
     window.__topOfList = () => {
       const list = document.getElementById('list').getBoundingClientRect();
@@ -1523,24 +1535,26 @@ for (const id of [1955, 3]) {
 test('history-arrow-key-in-a-scroll-shows-the-row', async ({ page }) => {
   await historyScroller(page);
   await page.evaluate(() => window.__scrollTo(60000));
-  const { written, at, later } = await page.evaluate(async () => {
+  const { early, written, at, later } = await page.evaluate(async () => {
+    window.__writes.length = 0;
+    const stop = window.__keepScrolling();
     await window.__scrollUp(120, 52000);
     const main = document.querySelector('main').getBoundingClientRect();
     const row = [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().top >= main.top);
     row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    // The scroll goes on, however long the steps above took.
-    document.querySelector('main').dispatchEvent(new Event('scroll'));
-    window.__writes.length = 0;
+    const early = window.__writes.splice(0);
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }));
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
     const at = () => Math.round((document.querySelector('.row.sel')?.getBoundingClientRect().top ?? NaN) - main.top);
     const now = at();
-    const written = window.__writes.length;
+    const written = [...window.__writes];
+    stop();
     await new Promise((r) => setTimeout(r, 500));
-    return { written, at: now, later: at() };
+    return { early, written, at: now, later: at() };
   });
+  expect(early, 'written while the scroll went on, before the key').toEqual([]);
   // One write puts the waiting height into the scroll, one shows the row: height was waiting.
-  expect(written).toBe(2);
+  expect(written, 'written by the key').toHaveLength(2);
   expect(at).toBe(8);
   expect(later).toBe(8);
 });
@@ -1550,31 +1564,33 @@ test('history-arrow-key-in-a-scroll-shows-the-row', async ({ page }) => {
 test('history-new-dictation-in-a-scroll', async ({ page }) => {
   await historyScroller(page);
   await page.evaluate(() => window.__scrollTo(60000));
-  const { waiting, added, filled, settled } = await page.evaluate(async () => {
+  const { early, added, filled, settled } = await page.evaluate(async () => {
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r))));
     const all = window.__mockOverrides.home_page({ before: null });
     window.__mockOverrides.home_page = () => [{ ...all[0], id: 2001, text: 'A new one.' }, all[0]];
 
+    window.__writes.length = 0;
+    const stop = window.__keepScrolling();
     await window.__scrollUp(120, 52000);
     const row = [...document.querySelectorAll('#list .row')].find((r) => r.getBoundingClientRect().top > 100);
     const y = () => row.getBoundingClientRect().top;
     const list = document.getElementById('list');
     const tall = list.offsetHeight;
     const was = y();
-    // The scroll goes on, however long the steps above took.
-    document.querySelector('main').dispatchEvent(new Event('scroll'));
-    window.__writes.length = 0;
     window.__mockEmit('home://changed', null);
     await frames();
-    const waiting = window.__writes.length === 0;
+    const early = [...window.__writes];
     const added = { moved: y() - was, grew: list.offsetHeight - tall };
     const filled = [...document.querySelectorAll('#list .row')].at(-1).getBoundingClientRect().bottom >= document.querySelector('main').getBoundingClientRect().bottom;
+    stop();
+    // Until the list has written, however long that takes on a slow Mac, and then for a second write.
+    for (const end = performance.now() + 15000; performance.now() < end && !window.__writes.length; ) await wait(20);
     await wait(500);
     const settled = { moved: y() - was, writes: window.__writes.length };
-    return { waiting, added, filled, settled };
+    return { early, added, filled, settled };
   });
-  expect(waiting, 'height was still waiting when the dictation came').toBe(true);
+  expect(early, 'written while the scroll went on: height was still waiting when the dictation came').toEqual([]);
   expect(added).toEqual({ moved: 61, grew: 61 });
   expect(filled).toBe(true);
   expect(settled).toEqual({ moved: 61, writes: 1 });
@@ -5393,12 +5409,17 @@ test('knowledge-forget', async ({ page }) => {
   await page.locator('#knowledge-fact').getByRole('button', { name: 'Forget…' }).click();
   await set({ says: forgetCard(4, { again: true }) });
   await sheet.getByRole('checkbox').first().check();
+  // The clock held, so Forget's second off passes only when the test says.
+  await page.clock.pauseAt(new Date('2026-11-27T09:30:30+01:00'));
   await press('Forget').dblclick();
   await expect(sheet.getByRole('alert')).toHaveText('Something changed. Look again');
   await expect(sheet.getByRole('checkbox', { checked: true })).toHaveCount(0);
+  await page.clock.runFor(999);
   await expect(press('Forget')).toBeDisabled();
   expect(await yeses()).toEqual([[3, [0]]]);
+  await page.clock.runFor(1);
   await expect(press('Forget')).toBeEnabled();
+  await page.clock.resume();
 
   // AC-94: while it works, neither Esc nor a click outside closes it.
   await set({ wait: true, says: { says: 'still', parts: [{ what: '1 to-do', day: '2026-11-27', words: [] }], short: false } });
