@@ -215,7 +215,7 @@ grant (`ai.hyperme.connector.dev`) on his Mac, or the same grant as a secret on 
 
 | AC | Criterion | Check |
 | --- | --- | --- |
-| 7 | The check creates a draft with `create_draft`, finds it, deletes it; creates an event, lists it, deletes it; lists threads with the arguments the app's presets send, and runs a sync job with a restricted tool list the way the app builds it | the check's own exit code in `live-connectors.yml`; the job's summary lists each step |
+| 7 | The check creates a draft with `create_draft`, finds it by its exact title with the seeder's grant (amended 1 January 2027: not by the mail search, since [Google's page](https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/search_threads) says that drafts are always excluded from it; that search must still answer in its usual form), deletes it; creates an event, lists it, deletes it; lists threads with the arguments the app's presets send, and runs a sync job with a restricted tool list the way the app builds it | the check's own exit code in `live-connectors.yml`; the job's summary lists each step |
 | 8 | Each real answer's shape (key names and types, no values) is compared with the committed shapes in `tests/fixtures/live-shapes/`; a difference is red, and new shapes reach the tree only by a pull request | the nightly's own result; `test_account` unit test of the comparison |
 | 9 | The fake MCP server's answer for each recorded tool has the committed shape | `fake_shapes_match_live` (offline, every pull request) |
 | 10 | Nightly on a runner; a red run opens or updates one tracking issue, a green run closes it | one red and one green run linked in `docs/results/<date>-live-connectors.md` |

@@ -1,17 +1,48 @@
 {
+  "summary?": "string",
+  "description?": "string",
+  "updated?": "string",
+  "timeZone?": "string",
+  "accessRole?": "string",
+  "defaultReminders?": [{"method?": "string", "minutes?": "number"}],
   "events?": [
     {
       "id": "string",
       "summary?": "string",
+      "description?": "string",
+      "location?": "string",
       "start": {"dateTime?": "string", "date?": "string", "timeZone?": "string"},
       "end": {"dateTime?": "string", "date?": "string", "timeZone?": "string"},
+      "created?": "string",
+      "updated?": "string",
       "conferenceUrl?": "string",
+      "conferenceData?": "any",
       "htmlLink?": "string",
       "status?": "string",
+      "creator?": {"email?": "string", "displayName?": "string", "self?": "boolean"},
       "organizer?": {"email?": "string", "displayName?": "string", "self?": "boolean"},
       "attendees?": [
-        {"email?": "string", "displayName?": "string", "resource?": "boolean"}
-      ]
+        {
+          "id?": "string", "email?": "string", "displayName?": "string", "organizer?": "boolean",
+          "self?": "boolean", "resource?": "boolean", "optionalAttendee?": "boolean",
+          "responseStatus?": "string", "comment?": "string", "additionalGuests?": "number"
+        }
+      ],
+      "recurrence?": ["string"],
+      "recurringEventId?": "string",
+      "originalStartTime?": {"dateTime?": "string", "date?": "string", "timeZone?": "string"},
+      "transparency?": "string",
+      "visibility?": "string",
+      "availability?": "string",
+      "colorId?": "string",
+      "useDefaultReminders?": "boolean",
+      "overrideReminders?": [{"method?": "string", "minutes?": "number"}],
+      "attachments?": [{"fileUrl?": "string", "title?": "string"}],
+      "guestPermissions?": "any",
+      "eventType?": "string",
+      "workingLocationProperties?": "any",
+      "label?": "any",
+      "taskId?": "string"
     }
   ],
   "nextPageToken?": "string"

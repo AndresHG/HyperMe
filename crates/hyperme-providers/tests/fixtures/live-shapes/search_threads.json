@@ -4,13 +4,26 @@
       "id": "string",
       "messages?": [
         {
+          "id?": "string",
           "subject?": "string",
           "sender?": "string",
+          "toRecipients?": ["string"],
+          "ccRecipients?": ["string"],
+          "bccRecipients?": ["string"],
+          "addressDisplayNames?": [{"emailAddress?": "string", "displayName?": "string"}],
           "snippet?": "string",
+          "date?": "string",
           "internalDate?": "string|number",
-          "labelIds?": ["string"]
+          "labelIds?": ["string"],
+          "threadId?": "string",
+          "historyId?": "string",
+          "sizeEstimate?": "number",
+          "viewUrl?": "string",
+          "originalMessageId?": "string"
         }
-      ]
+      ],
+      "messageCount?": "number",
+      "viewUrl?": "string"
     }
   ],
   "omittedContent?": "any",

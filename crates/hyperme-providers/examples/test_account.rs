@@ -39,9 +39,10 @@
 //!   (`sync::look_for_mail` over all the mail and `sync::read_messages`), each with the time it
 //!   took, and the calendar pull (`sync::fetch_range`),
 //!   makes a draft with `create_draft` (the app's own arguments, to the test account itself)
-//!   and an event with `create_event` (no guests, `notificationLevel: NONE`), finds the draft
-//!   through the app's mail search and the event through the calendar pull and the agent's search
-//!   by words (`sync::search_events`, in both orders), and compares each
+//!   and an event with `create_event` (no guests, `notificationLevel: NONE`), finds the draft by
+//!   its exact title with the seeder's grant (Google's mail search leaves drafts out, so that search
+//!   must only answer in its usual form) and the event through the calendar pull and the agent's search
+//!   by words (`sync::search_events`, in both orders), and compares every
 //!   answer's shape with `tests/fixtures/live-shapes/`. The app never deletes, so the draft and
 //!   the event are removed with **the seeder's own grant** (`gmail.modify`, `calendar.events`),
 //!   only after the seeder's account check and after it reads the item again: its subject or
@@ -1131,17 +1132,20 @@ impl TaskStore for NoTasks {
     }
 }
 
-/// An `McpCaller` that keeps the shape of each answer, by tool.
+/// An `McpCaller` that keeps the shape of every answer, by tool.
 struct Recorded<'a> {
     caller: McpCaller,
-    shapes: &'a Mutex<BTreeMap<String, Value>>,
+    shapes: &'a Mutex<BTreeMap<String, Vec<Value>>>,
 }
 
 impl ToolCaller for Recorded<'_> {
     async fn call(&self, server: &str, tool: &str, args: Value) -> Result<Value, SyncError> {
         let answer = self.caller.call(server, tool, args).await?;
         let mut shapes = self.shapes.lock().unwrap_or_else(|p| p.into_inner());
-        shapes.insert(tool.to_owned(), shapes::shape(&answer));
+        shapes
+            .entry(tool.to_owned())
+            .or_default()
+            .push(shapes::shape(&answer));
         Ok(answer)
     }
 }
@@ -1351,20 +1355,19 @@ async fn run_check(
     let draft = made_id(&answer, &mut left);
     step(&mut out, "draft made", draft.is_some());
     if let (Some(id), Ok(answer)) = (draft.as_deref(), &answer) {
-        // The app's own mail search finds this run's draft by its thread.
         let thread = answer["threadId"].as_str().unwrap_or_default();
-        let mut search = Value::Object(mail.args.clone().into_iter().collect());
-        search["query"] = format!("in:draft subject:\"{}\"", check_title()).into();
-        let found = !thread.is_empty()
-            && mail_search
-                .call(&mail.server, &mail.tool, search)
-                .await
-                .is_ok_and(|listed| {
-                    listed["threads"]
-                        .as_array()
-                        .is_some_and(|t| t.iter().any(|t| t["id"].as_str() == Some(thread)))
-                });
-        step(&mut out, "draft found by the mail search", found);
+        step(&mut out, "draft has its thread", !thread.is_empty());
+        // Google's search_threads page (read 1 January 2027) says that drafts are always left out: the
+        // search must be taken and answer in its usual form, and whether it lists the draft is said.
+        let query = format!("in:draft subject:\"{}\"", check_title());
+        let found = sync::look_for_mail(&mail_search, account, &mail, &query, now).await;
+        step(
+            &mut out,
+            "mail search for drafts answers in its usual form",
+            found.is_ok(),
+        );
+        let listed = found.is_ok_and(|found| found.mails.iter().any(|f| f.mail.id == thread));
+        out.yes_no("mail search lists the draft", listed);
         let marked = seeder
             .draft_subject(id)
             .await
@@ -1466,10 +1469,14 @@ async fn run_check(
     let live = shapes.into_inner().unwrap_or_else(|p| p.into_inner());
     let mut differences = Vec::new();
     for (tool, committed) in LIVE_SHAPES {
-        if let Some(shape) = live.get(tool) {
-            let committed: Value = serde_json::from_str(committed).unwrap_or(Value::Null);
+        let committed: Value = serde_json::from_str(committed).unwrap_or(Value::Null);
+        // Each answer on its own, so that none hides a key that another lacks.
+        for shape in live.get(tool).into_iter().flatten() {
             for found in shapes::differences(&committed, shape) {
-                differences.push(format!("{tool}: {found}"));
+                let found = format!("{tool}: {found}");
+                if !differences.contains(&found) {
+                    differences.push(found);
+                }
             }
         }
     }
@@ -1506,16 +1513,17 @@ fn made_id(answer: &Result<Value, SyncError>, left: &mut bool) -> Option<String>
     id.map(str::to_owned)
 }
 
-/// Writes each live shape as `<tool>.json` and the differences as `differences.txt` in `dir`:
-/// key names and types only.
+/// Writes each tool's live shape, all its answers as one, as `<tool>.json` and the differences as
+/// `differences.txt` in `dir`: key names and types only.
 fn record_shapes(
     dir: &str,
-    live: &BTreeMap<String, Value>,
+    live: &BTreeMap<String, Vec<Value>>,
     differences: &[String],
 ) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    for (tool, shape) in live {
-        let text = serde_json::to_string_pretty(shape).unwrap_or_default();
+    for (tool, shapes) in live {
+        let shape = shapes.iter().cloned().reduce(shapes::merge);
+        let text = serde_json::to_string_pretty(&shape).unwrap_or_default();
         std::fs::write(format!("{dir}/{tool}.json"), text + "\n")?;
     }
     std::fs::write(format!("{dir}/differences.txt"), differences.join("\n"))
@@ -2512,6 +2520,8 @@ exit 0
             "agent opens a mail and gets its text: yes",
             "calendar pull: yes",
             "draft made: yes",
+            "draft has its thread: yes",
+            "mail search for drafts answers in its usual form: yes",
             "draft found with its exact title (seeder's grant): yes",
             "draft removed (seeder's grant): yes",
             "event made: yes",
@@ -2738,10 +2748,9 @@ exit 0
         assert!(left_said(&out), "event alone: {:?}", out.0);
     }
 
-    /// AC-7 (issue #884, D14): a `create_draft` answer with an empty `threadId` cannot be found
-    /// by the mail search, so the check fails.
+    /// AC-7 (issue #884, D14): a `create_draft` answer with an empty `threadId` fails the check.
     #[tokio::test]
-    async fn ac7_an_empty_thread_id_fails_the_mail_search() {
+    async fn ac7_a_draft_with_an_empty_thread_id_fails_the_check() {
         let rig = CheckRig::new().await;
         let mut answer = hyperme_standin::google::create_draft("draft-check-1");
         answer["threadId"] = json!("");
@@ -2749,8 +2758,7 @@ exit 0
         let (out, passed) = rig.check().await.expect("check");
         assert!(!passed);
         assert!(
-            out.0
-                .contains(&"draft found by the mail search: no".to_owned()),
+            out.0.contains(&"draft has its thread: no".to_owned()),
             "{:?}",
             out.0
         );
@@ -2760,10 +2768,9 @@ exit 0
         );
     }
 
-    /// AC-7 (issue #884): an empty mail pull fails (the test account always holds the seeded
-    /// mail), and so does a draft the app's mail search does not list.
+    /// AC-7 (issue #884): an empty mail pull fails: the test account always holds the seeded mail.
     #[tokio::test]
-    async fn ac7_an_empty_pull_or_an_unlisted_draft_fails_the_check() {
+    async fn ac7_an_empty_pull_fails_the_check() {
         let rig = CheckRig::new().await;
         rig.gmail.answer_tool("search_threads", "{}");
         let (out, passed) = rig.check().await.expect("check");
@@ -2774,27 +2781,32 @@ exit 0
             "{:?}",
             out.0
         );
+    }
+
+    /// AC-7 (issue #884): Google's mail search leaves drafts out, so a draft it does not list is said
+    /// and fails nothing; an answer in another form does fail.
+    #[tokio::test]
+    async fn ac7_a_draft_the_mail_search_leaves_out_fails_nothing() {
+        let rig = CheckRig::new().await;
+        let mut inbox = seeded_threads();
+        let threads = inbox["threads"].as_array_mut().unwrap();
+        threads.retain(|t| t["id"] != "thread-fake-2");
+        rig.gmail.answer_tool("search_threads", &inbox.to_string());
+        let (out, passed) = rig.check().await.expect("check");
+        assert!(passed, "{:?}", out.0);
         assert!(
             out.0
-                .contains(&"draft found by the mail search: no".to_owned())
+                .contains(&"mail search lists the draft: no".to_owned())
         );
 
         let rig = CheckRig::new().await;
-        let mut inbox = hyperme_standin::google::search_threads();
-        inbox["threads"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|t| t["id"] != "thread-fake-2");
-        rig.gmail.answer_tool("search_threads", &inbox.to_string());
+        rig.gmail
+            .answer_tool("search_threads", r#"{"threads": "none"}"#);
         let (out, passed) = rig.check().await.expect("check");
         assert!(!passed);
         assert!(
             out.0
-                .contains(&"mail pull lists the seeded mail: yes".to_owned())
-        );
-        assert!(
-            out.0
-                .contains(&"draft found by the mail search: no".to_owned()),
+                .contains(&"mail search for drafts answers in its usual form: no".to_owned()),
             "{:?}",
             out.0
         );
@@ -2974,6 +2986,77 @@ exit 0
         );
         let written = std::fs::read_to_string(dir.join("search_threads.json")).unwrap();
         assert!(written.contains("newKey") && !written.contains("planted-value-xyz"));
+    }
+
+    /// AC-8 (issue #884): every key that Google's page lists for a mail search passes, and the body it
+    /// says a search never sends is a difference.
+    #[tokio::test]
+    async fn ac8_googles_documented_keys_pass_and_a_body_in_a_search_does_not() {
+        let mut answer = seeded_threads();
+        answer["threads"][1]["viewUrl"] = json!("https://mail.example/thread");
+        answer["threads"][1]["messageCount"] = json!(1);
+        let message = &mut answer["threads"][1]["messages"][0];
+        message["id"] = json!("message-fake-3");
+        message["date"] = json!("2026-12-11T09:00:00Z");
+        message["toRecipients"] = json!(["fixtures-test@example.org"]);
+        message["addressDisplayNames"] =
+            json!([{"emailAddress": "sam.rivera@example.com", "displayName": "Sam Rivera"}]);
+        let rig = CheckRig::new().await;
+        rig.gmail.answer_tool("search_threads", &answer.to_string());
+        let (out, passed) = rig.check().await.expect("check");
+        assert!(passed, "{:?}", out.0);
+
+        answer["threads"][1]["messages"][0]["plaintextBody"] = json!("Invented text.");
+        let rig = CheckRig::new().await;
+        rig.gmail.answer_tool("search_threads", &answer.to_string());
+        let (out, passed) = rig.check().await.expect("check");
+        assert!(!passed);
+        assert!(
+            out.0.contains(&"shape differences: 1".to_owned()),
+            "{:?}",
+            out.0
+        );
+    }
+
+    /// AC-8 (issue #884): every answer of a tool is compared and recorded, not its last one alone: a new
+    /// key that only the first calendar pull has fails the check.
+    #[tokio::test]
+    async fn ac8_a_new_key_in_the_first_answer_alone_fails_the_check() {
+        let rig = CheckRig::new().await;
+        let mut first = hyperme_standin::google::list_events(&[]);
+        first["newKey"] = json!("planted-value-xyz");
+        let text = json!({"type": "text", "text": first.to_string()});
+        rig.calendar.script(vec![json!({ "content": [text] })]);
+        let dir = std::env::temp_dir().join(format!("hyperme-first-{}", std::process::id()));
+        let _cleanup = Cleanup(dir.clone());
+        let (out, passed) = rig
+            .check_with(&env(Some(TEST), Some(OWNER)), dir.to_str())
+            .await
+            .expect("check");
+        assert!(!passed);
+        assert!(
+            out.0.contains(&"shape differences: 1".to_owned()),
+            "{:?}",
+            out.0
+        );
+        let written = std::fs::read_to_string(dir.join("list_events.json")).unwrap();
+        assert!(written.contains("newKey"));
+    }
+
+    /// AC-8 (issue #884): a key the committed shape requires is missing from one answer: a difference.
+    #[tokio::test]
+    async fn ac8_a_missing_required_key_fails_the_check() {
+        let rig = CheckRig::new().await;
+        let mut answer = hyperme_standin::google::create_draft("draft-check-1");
+        answer.as_object_mut().unwrap().remove("viewUrl");
+        rig.gmail.answer_tool("create_draft", &answer.to_string());
+        let (out, passed) = rig.check().await.expect("check");
+        assert!(!passed);
+        assert!(
+            out.0.contains(&"shape differences: 1".to_owned()),
+            "{:?}",
+            out.0
+        );
     }
 
     /// AC-11 (issue #884): a GitHub or Linear entry is never reported as passed: "not set up"

@@ -34,7 +34,7 @@ pub fn shape(value: &Value) -> Value {
 
 /// Two items' shapes as one: objects take every key of both; other differences keep the first,
 /// so the comparison still reports them.
-fn merge(a: Value, b: Value) -> Value {
+pub fn merge(a: Value, b: Value) -> Value {
     match (a, b) {
         (Value::Object(mut a), Value::Object(b)) => {
             for (key, value) in b {
