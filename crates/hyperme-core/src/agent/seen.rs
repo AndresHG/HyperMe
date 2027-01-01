@@ -305,3 +305,48 @@ pub(crate) fn plain_brackets(title: &str) -> String {
         .replace(['[', '\u{ff3b}'], "(")
         .replace([']', '\u{ff3d}'], ")")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// R-14: the calendars held nothing when all that was read is mail and to-dos, wherever each stands in the
+    /// list. One event among them is something.
+    #[test]
+    fn mail_and_todos_are_no_event() {
+        for (items, mails, nothing) in [
+            (&["google:work"][..], &[1][..], true),
+            (&[TODOS, "google:work"], &[2], true),
+            (&["google:work", TODOS, "google:work"], &[1, 3], true),
+            (&["google:personal"], &[], false),
+            (
+                &["google:personal", "google:work", "google:work"],
+                &[2, 3],
+                false,
+            ),
+            (&["google:work", "google:personal"], &[1], false),
+        ] {
+            let seen = Seen::default();
+            for (at, source) in items.iter().enumerate() {
+                seen.found().give(Used {
+                    source: (*source).to_owned(),
+                    id: at.to_string(),
+                    title: "The form".to_owned(),
+                    when: String::new(),
+                    starts: String::new(),
+                    page: None,
+                });
+            }
+            let listed = mails.iter().map(|&number| ListedMail {
+                number,
+                from: "Nora Vidal".to_owned(),
+                address: "nora@example.com".to_owned(),
+                opened: false,
+            });
+            seen.found().mail.listed.extend(listed);
+            assert!(!seen.nothing(), "no calendar has answered");
+            seen.found().answered = true;
+            assert_eq!(seen.nothing(), nothing, "{items:?}");
+        }
+    }
+}

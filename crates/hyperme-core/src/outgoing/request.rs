@@ -1075,3 +1075,38 @@ fn pieces(run: &str) -> Vec<String> {
     }
     words
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Spec 922, R-19: rows put a text together when one of them is not the user's and one is of this call, which
+    /// may be two rows of the same call. Only one that is not the user's may go past the end.
+    #[test]
+    fn rows_put_a_text_together_or_do_not() {
+        let (his, other, now, before) = (true, false, true, false);
+        for (rows, past, together) in [
+            (&[("ab", his, now), ("cd", other, now)][..], false, true),
+            (&[("ab", other, now), ("cd", other, now)], false, true),
+            (&[("ab", other, before), ("cd", his, now)], false, true),
+            (&[("ab", his, now), ("cd", his, now)], false, false),
+            (&[("ab", other, before), ("cd", his, before)], false, false),
+            (&[("abcdef", other, now)], true, true),
+            (&[("abcdef", other, now)], false, false),
+            (&[("abcdef", other, before)], true, false),
+            (&[("ab", other, now), ("cdef", his, before)], true, false),
+            (&[("ab", his, now), ("cdef", other, before)], true, true),
+        ] {
+            let all = rows.iter().map(|&(text, his, now)| Row {
+                text: text.to_owned(),
+                his,
+                now,
+            });
+            assert_eq!(
+                spells(&all.collect(), "abcd", past),
+                together,
+                "{rows:?}, {past}"
+            );
+        }
+    }
+}

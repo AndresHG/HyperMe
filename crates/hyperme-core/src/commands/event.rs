@@ -1028,3 +1028,41 @@ pub async fn check_clashes<C: ToolCaller>(
         _ => Clashes::NotChecked,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use time::macros::{date, datetime};
+
+    use super::*;
+
+    /// Spec 922, R-32: a whole day is one from midnight to the next. Anything else marked as one is no time the
+    /// card can say.
+    #[test]
+    fn a_whole_day_goes_from_midnight_to_midnight() {
+        let thursday = Some(EventTime::AllDay(date!(2027 - 01 - 07)));
+        for (start, end, when) in [
+            ("2027-01-07T00:00", "2027-01-08T00:00", thursday),
+            ("2027-01-07T00:00", "2027-01-07T18:00", None),
+            ("2027-01-07T00:00", "2027-01-09T00:00", None),
+            ("2027-01-07T09:00", "2027-01-08T00:00", None),
+        ] {
+            let sent = json!({"startTime": start, "endTime": end, "allDay": true});
+            assert_eq!(when_sent(&sent), when, "{start}, {end}");
+        }
+    }
+
+    /// Spec 922, AC-24a (R-32a): an hour said alone is the end of an event shorter than half a day. From twelve
+    /// hours it may be the one it starts at.
+    #[test]
+    fn an_hour_alone_ends_no_event_of_half_a_day() {
+        let his = ["Dinner with Nora, 10".to_owned()];
+        let end = datetime!(2027-01-07 22:00);
+        for (start, said) in [
+            (datetime!(2027-01-07 10:01), true),
+            (datetime!(2027-01-07 10:00), false),
+            (datetime!(2027-01-07 09:59), false),
+        ] {
+            assert_eq!(end_said(&his, start, end), said, "{start}");
+        }
+    }
+}

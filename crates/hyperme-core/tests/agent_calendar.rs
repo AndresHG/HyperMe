@@ -1165,6 +1165,56 @@ async fn a_long_list_of_todos_says_there_are_more() {
     }
 }
 
+/// R-14, R-20: as the events, a list of exactly the characters a read may send, less the 600 kept for the words
+/// around it, goes whole, and one character more loses a to-do.
+#[tokio::test]
+async fn a_list_of_todos_is_cut_one_character_past_its_limit() {
+    let connector = google(&Connectors::default());
+    for (over, cut) in [(0, false), (1, true)] {
+        let mut left = READ_LIMIT - 600 + over;
+        let mut todos = Vec::new();
+        while left > 0 {
+            let n = todos.len() + 1;
+            let around = format!("[t{n}] no date: \n").len();
+            // What is left for the next one is nothing, or enough for its own line.
+            let title = match left - around {
+                rest @ 191..290 => rest - 100,
+                rest => rest.min(190),
+            };
+            left -= around + title;
+            todos.push(todo(i64::try_from(n).unwrap(), &"x".repeat(title)));
+        }
+        let all = todos.len();
+        let list = call("read_todos", json!({"which": "open"}));
+        let model = Scripted::new(vec![list, say("Many.")]);
+        let chat = Chat::default();
+        go_with(todos, chat, &connector, &model, vec![], ASKED, &[]).await;
+        let told = &model.sent()[1];
+        assert_eq!(told.contains("There are more to-dos than these."), cut);
+        assert_eq!(told.contains(&format!("[t{all}] ")), !cut, "the last one");
+    }
+}
+
+/// R-14: the model is told that a to-do came from a mail, and never the service nor the user's name for the
+/// account.
+#[tokio::test]
+async fn a_todo_from_a_mail_says_so_and_no_account() {
+    let connector = google(&Connectors::default());
+    let todos = vec![mirrored(1, "Reply to Alex", "gmail", "google:harbour")];
+    let list = call("read_todos", json!({"which": "open"}));
+    let model = Scripted::new(vec![list, say("One.")]);
+    let chat = Chat::default();
+    go_with(todos, chat, &connector, &model, vec![], ASKED, &[]).await;
+    let told = &model.sent()[1];
+    assert!(
+        told.contains("[t1] no date, from a mail: Reply to Alex"),
+        "{told}"
+    );
+    for private in ["harbour", "from google", "from gmail"] {
+        assert!(!told.contains(private), "{private}");
+    }
+}
+
 /// AC-17a (R-19): the text of a to-do counts as read, whatever it comes from: four words only it holds do
 /// not reach the calendar, and in a follow-up neither.
 #[tokio::test]

@@ -700,6 +700,15 @@ fn a_title_holds_only_his_words() {
     let title = ["Lunch"; 20].join(" ");
     assert_eq!(plan.preview.arguments()["summary"], title);
     assert_eq!(plan.preview.lines[0], line("What", &title));
+    // The space between two words is one of them.
+    let first = "x".repeat(59);
+    for (second, whole) in [(60, true), (61, false)] {
+        let both = format!("{first} {}", "y".repeat(second));
+        let asked = json!({"title": both, "start": "2027-01-07T13:00"});
+        let plan = event(&wrote(&[&both]), &asked).unwrap();
+        let title = if whole { &both } else { &first };
+        assert_eq!(plan.preview.arguments()["summary"], **title, "{second}");
+    }
 }
 
 /// AC-24a (R-32a): a day or a time that cannot be read, or an end that is not after its start, is no change
