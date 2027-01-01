@@ -3353,6 +3353,111 @@ mod tests {
         assert_eq!(panel.shows(), Some(whole));
     }
 
+    /// Spec 922 R-30: the list marks a thread of the agent's alone, and one of a mail's alone, as
+    /// one whose turns are plain text; a thread that is neither is not marked.
+    #[test]
+    fn spec922_the_list_marks_the_agents_and_mail_threads_plain() {
+        for (mail, agent, plain) in [
+            (false, true, true),
+            (true, false, true),
+            (false, false, false),
+        ] {
+            let thread = hyperme_platform::history::Thread {
+                id: 1,
+                started_ms: 0,
+                updated_ms: 0,
+                question: "ask Marta".to_owned(),
+                turns: 1,
+                title: None,
+                mail,
+                agent,
+            };
+            let view = super::ThreadView::from(thread);
+            assert_eq!(view.mail, plain, "mail {mail}, agent {agent}");
+        }
+    }
+
+    /// Spec 922 R-2: only the card's answer that holds the slot is let go on; one that no longer
+    /// holds it does not decide for the one that does, and the Chat page's answer is never let.
+    #[test]
+    fn spec922_only_the_cards_own_answer_is_let_go_on() {
+        let mut slot = super::Slot::default();
+        let earlier = slot.take_card();
+        let holder = slot.take_card();
+        slot.let_go_on(&earlier);
+        slot.replace_card();
+        assert!(
+            !slot.goes_on(&holder),
+            "asked by an answer without the slot"
+        );
+
+        let page = slot.take_page(None);
+        slot.let_go_on(&page);
+        let _card = slot.take_card();
+        assert!(!slot.goes_on(&page), "the page's answer");
+    }
+
+    /// Spec 922 R-2: another card in its place takes the slot from the answer streaming in the
+    /// card, and leaves the Chat page's answer in it.
+    #[test]
+    fn spec922_a_replaced_card_frees_the_slot_of_the_cards_answer_only() {
+        let mut slot = super::Slot::default();
+        let card = slot.take_card();
+        slot.replace_card();
+        assert!(!slot.holds(&card), "the card's answer");
+        let page = slot.take_page(None);
+        slot.replace_card();
+        assert!(slot.holds(&page), "the page's answer");
+    }
+
+    /// Spec 922 R-13a: an answer that ends between the look at its card and the write of
+    /// "Stopped" stays whole on the card, and is what comes back.
+    #[test]
+    fn spec922_paste_as_text_keeps_an_answer_that_ended_meanwhile() {
+        use super::{AnswerPanel, PanelNow, stop_for_words};
+        use crate::pill::{AnswerState, Card, CardAt, answer_card, by_agent};
+
+        /// The finished answer reaches the card just before the first update asked of it.
+        struct EndsMeanwhile<'a>(FakePanel<'a>, Mutex<Option<Card>>);
+        impl AnswerPanel for EndsMeanwhile<'_> {
+            fn show_new(
+                &self,
+                card: Card,
+                serial: Option<u64>,
+                shown: &mut dyn FnMut(CardAt),
+            ) -> bool {
+                self.0.show_new(card, serial, shown)
+            }
+            fn show_update(
+                &self,
+                card: Card,
+                may: &mut dyn FnMut(&dyn PanelNow) -> bool,
+                shown: &mut dyn FnMut(CardAt),
+            ) -> bool {
+                if let Some(whole) = self.1.lock().unwrap().take() {
+                    let mut now = self.0.now.lock().unwrap();
+                    *now = (now.0 + 1, Some(whole));
+                }
+                self.0.show_update(card, may, shown)
+            }
+            fn close_when(&self, may: &mut dyn FnMut(&dyn PanelNow) -> bool) {
+                self.0.close_when(may);
+            }
+            fn card_at(&self, serial: Option<u64>) -> Option<(Card, CardAt)> {
+                self.0.card_at(serial)
+            }
+        }
+
+        let slot = Mutex::new(super::Slot::default());
+        let card = |state| by_agent(answer_card(3, "ask Marta", state));
+        let whole = card(AnswerState::Done("On Tuesday.".to_owned()));
+        let panel = EndsMeanwhile(FakePanel::new(&slot), Mutex::new(Some(whole.clone())));
+        assert!(panel.show_new(card(AnswerState::Thinking), None, &mut |_| {}));
+        let (view, _) = stop_for_words(&panel, &slot, "ask Marta").unwrap();
+        assert_eq!(Card::Answer(view), whole);
+        assert_eq!(panel.0.shows(), Some(whole));
+    }
+
     /// Review of PR 1413: the page says another answer started only when one did.
     #[test]
     fn a_stopped_page_answer_says_why() {
