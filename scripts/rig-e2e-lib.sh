@@ -3289,6 +3289,10 @@ a_typed_summary_and_its_question_stay_in_chat() {
     fi
   fi
   if [[ "$thread" =~ ^[0-9]+$ ]]; then
+    # Spec 381 R-27: a link in a chat about mail does not open.
+    invoke mail_link chat_open_link "{\"url\":\"https://example.com/mail\",\"thread\":$thread}"
+    answer mail_link | grep -qF "Links in a chat about mail do not open from HyperMe" || bad "a link in the mail's chat was not refused: $(answer mail_link)"
+    if opened "https://example.com/mail"; then bad "a link in the mail's chat opened"; fi
     invoke gone chat_delete "{\"thread\":$thread}"
     answer gone > /dev/null
   fi
@@ -10303,6 +10307,10 @@ agent_answers_from_calendar() {
       # The arrow stands only on a row that opens its item.
       [[ "$(used_row home "$AGENT_USED")" = *↗* ]] || bad "Chat does not show what was used, to open it: $(home_words)"
       shot home agent-chat
+      # R-30: a link in the agent's chat does not open.
+      invoke typed_link chat_open_link "{\"url\":\"https://example.com/agent\",\"thread\":$thread}"
+      answer typed_link | grep -qF "Links in this chat do not open from HyperMe" || bad "a link in the chat was not refused: $(answer typed_link)"
+      if opened "https://example.com/agent"; then bad "a link in the chat opened"; fi
       gone_home
     fi
   else
