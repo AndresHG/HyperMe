@@ -43,6 +43,10 @@ pub struct Change {
     /// is never written (R-141, R-146).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by_hand: Option<ByHand>,
+    /// The facts that the user marked `#private` in the files, seen there since HyperMe last wrote their
+    /// lines: the line that comes back after one is deleted has the mark too (R-26).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marked: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

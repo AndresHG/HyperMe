@@ -294,14 +294,14 @@ impl Reading {
             for (fact, page, line) in own_lines(&change) {
                 let key = self.key(&fact);
                 let last = self.places.of(key).filter(|last| Some(&last.line) == at);
-                let last = last.map(|last| self.places.page(last));
-                let last = last.filter(|last| last.id == page && keys.contains(&key));
-                if let (Some(last), Some(state), Some(line)) =
-                    (last, self.state(key), Fact::read(&line.line))
+                let last = last.map(|last| (self.places.page(last), last.with_mark(line)));
+                let last = last.filter(|(own, _)| own.id == page && keys.contains(&key));
+                if let Some((own, line)) = last
+                    && let (Some(state), Some(line)) = (self.state(key), Fact::read(&line.line))
                 {
                     let deleted = state == State::Deleted;
                     let gone = Gone {
-                        page: (file(&last.path), page),
+                        page: (file(&own.path), page),
                         line,
                         state,
                         deleted: deleted.then(|| (change.id.clone(), Vec::new())),

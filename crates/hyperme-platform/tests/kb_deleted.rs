@@ -415,6 +415,137 @@ async fn back_without_its_mark() {
     }
 }
 
+/// AC-116 (R-26): a private mark that the user typed is known once it was seen, so the line comes back
+/// with it, also when they changed other words of it: then as Hyper last wrote it, and no more. It is said
+/// once, without words, and the line is still theirs.
+#[tokio::test]
+async fn a_mark_by_hand_comes_back() {
+    for reword in [false, true] {
+        let mac = knows_two().await;
+        by_hand(&mac, ANA, |t| {
+            let line = t.lines().find(|l| l.contains("signs the offer")).unwrap();
+            let marked = line.replace(" ^", " #private ^");
+            let marked = if reword {
+                marked.replace("signs", "has signed")
+            } else {
+                marked
+            };
+            t.replace(line, &marked)
+        });
+        let pages = mac.0.home.texts();
+        let words = if reword {
+            "has signed the offer of Acme"
+        } else {
+            SIGNS
+        };
+        let one = learned(&mac, words);
+        assert!(one.row.private);
+        let same = files(&mac.0.home.0.join("kb"));
+        mac.later(MINUTE);
+        open(&mac).unwrap();
+        assert_eq!(files(&mac.0.home.0.join("kb")), same, "written again");
+        assert_eq!(mac.0.home.texts(), pages);
+        let did = act(&mac, &mut Held::default(), &seen(&one), &Do::Undo);
+        assert!(matches!(did, Err(Why::Edited)));
+        assert_eq!(mac.0.home.texts(), pages);
+
+        let line = cut(&mac, ANA, "the offer");
+        assert!(line.contains(" #private"));
+        assert!(!read(&mac, ACME).contains("has signed"));
+        let gone = learned(&mac, SIGNS);
+        assert_eq!((gone.row.state, gone.row.private), (State::Deleted, true));
+        assert!(put_back(&mac, &gone).left.is_empty());
+        let line = line.replace("has signed", "signs");
+        assert!(read(&mac, ANA).contains(&line), "{reword}");
+        let acme = read(&mac, ACME);
+        let there = acme
+            .lines()
+            .find(|l| l.contains("signs the offer"))
+            .unwrap();
+        assert!(there.contains(" #private"), "{there}");
+        assert!(!log(&mac.0.home).contains("has signed"));
+        forgets(&mac, &gone.row.fact);
+        no_byte_of(&mac.0.home, "signs the offer");
+    }
+}
+
+/// AC-116: also typed after the id, where the line is no fact's any more; while another page cannot be
+/// read; when the user took it off in the file again, which R-26 leaves to Learned; and on a line that
+/// was deleted before, typed again and deleted again.
+#[tokio::test]
+async fn each_mark_by_hand_is_known() {
+    for (how, before) in [
+        ("after the id", false),
+        ("a page unread", false),
+        ("taken off", false),
+        ("after the id", true),
+        ("a page unread", true),
+    ] {
+        let mac = knows_two().await;
+        let line = read(&mac, ANA);
+        let line = line
+            .lines()
+            .find(|l| l.contains("signs the offer"))
+            .unwrap();
+        let typed = if how == "after the id" {
+            format!("{line} #private")
+        } else {
+            line.replace(" ^", " #private ^")
+        };
+        if before {
+            let whole = read(&mac, ANA);
+            cut(&mac, ANA, "signs the offer");
+            open(&mac).unwrap();
+            by_hand(&mac, ANA, |_| whole.clone());
+        }
+        by_hand(&mac, ANA, |t| t.replace(line, &typed));
+        if how == "a page unread" {
+            mode(&path(&mac, ACME), 0o000);
+        }
+        open(&mac).unwrap();
+        mode(&path(&mac, ACME), 0o600);
+        if how == "taken off" {
+            by_hand(&mac, ANA, |t| t.replace(" #private ^", " ^"));
+            open(&mac).unwrap();
+        }
+        cut(&mac, ANA, "signs the offer");
+        let gone = learned(&mac, SIGNS);
+        assert_eq!((gone.row.state, gone.row.private), (State::Deleted, true));
+        assert!(put_back(&mac, &gone).left.is_empty());
+        for page in [ANA, ACME] {
+            let text = read(&mac, page);
+            let line = text
+                .lines()
+                .find(|l| l.contains("signs the offer"))
+                .unwrap();
+            assert!(line.contains(" #private ^"), "{how}, {before}: {line}");
+        }
+    }
+}
+
+/// AC-116 (R-26): on a page where the user has other words for it, Put back leaves them and the mark.
+#[tokio::test]
+async fn a_mark_beside_their_own_words() {
+    let mac = knows_two().await;
+    by_hand(&mac, ACME, |t| {
+        t.replace("signs the offer", "will sign the offer")
+    });
+    by_hand(&mac, ANA, |t| {
+        let line = t.lines().find(|l| l.contains("signs the offer")).unwrap();
+        t.replace(line, &line.replace(" ^", " #private ^"))
+    });
+    open(&mac).unwrap();
+    cut(&mac, ANA, "signs the offer");
+    put_back(&mac, &learned(&mac, SIGNS));
+    let acme = read(&mac, ACME);
+    let line = acme
+        .lines()
+        .find(|l| l.contains("will sign the offer"))
+        .unwrap();
+    assert!(line.contains(" #private ^"), "{line}");
+    assert!(read(&mac, ANA).contains(" #private ^"));
+}
+
 /// AC-112: two lines of it at home are the user's, and neither is touched, also when they differ.
 #[tokio::test]
 async fn comes_back_twice() {

@@ -14,7 +14,7 @@ use hyperme_core::knowledge::change::{
     ByHand, Change, Detail, NewPage, PageEdit, PagePart, Struck,
 };
 use hyperme_core::knowledge::copies::{self, Names, shown};
-use hyperme_core::knowledge::deleted::at_home;
+use hyperme_core::knowledge::deleted::{at_home, keep_mark};
 use hyperme_core::knowledge::fact::{self, Fact, Page};
 use hyperme_core::knowledge::forget::{Forgot, Mark, taken};
 use hyperme_core::knowledge::merge;
@@ -611,13 +611,25 @@ impl<D: Disk> KnowledgeStore<D> {
     /// it. It reads every page, one at a time. A page where the fact still stands is in `left`, and so
     /// is one that cannot be read, which may have it. `None` when there is no such change.
     pub fn undo(&mut self, change: &str, id: &str, at: &str) -> Result<Option<Done>, StoreError> {
+        let (mut found, mut marked) = (None, Vec::new());
+        self.each_change(|next| {
+            marked.extend_from_slice(&next.marked);
+            if next.id == change {
+                found = Some(next);
+                marked.clear();
+            }
+        })?;
         // What was forgotten does not come back (R-18), and neither does its fingerprint go.
-        let Some(change) = self.change(change)?.filter(|c| c.forgot.is_none()) else {
+        let Some(change) = found.filter(|c| c.forgot.is_none()) else {
             return Ok(None);
         };
         // A line put back goes where it was, and not where the user had taken it off before.
         let more = change.by_hand.is_none();
-        self.take_back(fact::undo(&change, id, at), more).map(Some)
+        let mut back = fact::undo(&change, id, at);
+        if !more {
+            keep_mark(&mut back, &marked);
+        }
+        self.take_back(back, more).map(Some)
     }
 
     /// The same for one of the facts a change brought, with the one it ended: the others stay (R-14).

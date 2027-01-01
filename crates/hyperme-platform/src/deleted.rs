@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hyperme_core::knowledge::change::Change;
 use hyperme_core::knowledge::copies::Names;
-use hyperme_core::knowledge::deleted::{Is, Key, Places, back, deleted, own_lines, showed};
+use hyperme_core::knowledge::deleted::{
+    Is, Key, Places, back, deleted, own_lines, private_on, showed,
+};
 use hyperme_core::knowledge::fact::{Page, fingerprint};
 use hyperme_core::knowledge::page::{self, Placed};
 
@@ -24,8 +26,9 @@ struct Found {
 }
 
 /// Finishes what a stop cut short, and then follows the user's hand: a fact whose line is gone goes
-/// from the other pages and is not learned again, and one that is back is whole again. Nothing is
-/// written when nothing changed, nor while a page cannot be read or on a Mac that only reads (R-143).
+/// from the other pages and is not learned again, and one that is back is whole again. A private mark of
+/// theirs is said in the log. Nothing is written when nothing changed, nor on a Mac that only reads, and
+/// while a page cannot be read no more than the marks (R-143).
 pub fn look<D: Disk>(store: &mut KnowledgeStore<D>, at: &str) -> Result<(), StoreError> {
     store.recover()?;
     if !store.writable()? {
@@ -33,20 +36,38 @@ pub fn look<D: Disk>(store: &mut KnowledgeStore<D>, at: &str) -> Result<(), Stor
     }
     let mut places = Places::default();
     let (mut names, mut here, mut pages) = (Names::default(), HashSet::new(), HashMap::new());
+    let mut unread = false;
     for path in store.pages()? {
-        // A line may have been moved there.
+        // A line may have been moved there, so none is gone; a mark that was read is there.
         let Ok(text) = store.read(&path) else {
-            return Ok(());
+            unread = true;
+            continue;
         };
         names.add(&path, Some(&text));
         if let Ok(header) = page::header(&text) {
             here.extend(page::facts(&text).iter().map(|(fact, _)| places.key(fact)));
+            places.are_private(private_on(&text));
             pages.entry(header.id).or_insert(path);
         }
     }
     store.each_made(|line, change, left| {
         places.add(line, &change, left, |fact| here.contains(&fact));
     })?;
+    let marked = places.marked();
+    if !marked.is_empty() {
+        // Which facts, and no word of them.
+        let id = format!("{at} marked {}", marked.join(" "));
+        let change = Change {
+            id: fingerprint(&id)[..10].to_owned(),
+            at: at.to_owned(),
+            marked,
+            ..Change::default()
+        };
+        make(store, &change)?;
+    }
+    if unread {
+        return Ok(());
+    }
     let mut found = not_as_said(store, &places, &here, &pages)?;
     if found.is_empty() {
         return Ok(());
@@ -109,7 +130,7 @@ fn not_as_said<D: Disk>(
             {
                 let seen =
                     (last.now == Is::Deleted).then(|| (change.id.clone(), showed(&change, &fact)));
-                let on = Vec::new();
+                let (on, line) = (Vec::new(), last.with_mark(line));
                 found.insert(
                     fact,
                     Found {

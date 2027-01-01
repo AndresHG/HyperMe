@@ -23,6 +23,26 @@ pub struct Last {
     /// deleted.
     pub line: u64,
     pub now: Is,
+    /// The user marked it private after that.
+    pub marked: bool,
+}
+
+impl Last {
+    fn at(page: u32, line: u64, now: Is) -> Self {
+        let marked = false;
+        Self {
+            page,
+            line,
+            now,
+            marked,
+        }
+    }
+
+    /// The line that the log has of it, with the mark that the user put on it since.
+    pub fn with_mark(&self, line: Placed) -> Placed {
+        let marked = self.marked.then(|| private(&line)).flatten();
+        marked.unwrap_or(line)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +73,9 @@ pub struct Places {
     numbers: HashMap<String, u32>,
     facts: HashMap<Key, Last>,
     forgotten: HashSet<Key>,
+    /// Those that are private on their pages, by id, and whether the log says so. `None` for one it
+    /// does not know.
+    private: HashMap<Key, (String, Option<bool>)>,
 }
 
 /// No name of a page reaches a log (R-79).
@@ -84,6 +107,22 @@ impl Places {
 
     pub fn each(&self) -> impl Iterator<Item = (Key, &Last)> {
         self.facts.iter().map(|(key, last)| (*key, last))
+    }
+
+    /// The private facts of a page. Said before the log is read.
+    pub fn are_private(&mut self, facts: Vec<String>) {
+        for fact in facts {
+            self.private.insert(self.key(&fact), (fact, None));
+        }
+    }
+
+    /// Those that the user marked there, and the log does not say so yet.
+    pub fn marked(&self) -> Vec<String> {
+        let all = self.private.values();
+        let news = all.filter(|(_, known)| *known == Some(false));
+        let mut news: Vec<_> = news.map(|(fact, _)| fact.clone()).collect();
+        news.sort();
+        news
     }
 
     /// One more change, with its place in the log and the pages it left as they were. `here` says which
@@ -124,6 +163,7 @@ impl Places {
         if !so {
             return;
         }
+        self.say_marks(change, left);
         // Which page this change puts a fact on: taken off another one, it is on that one.
         let mut put: HashMap<Key, u32> = HashMap::new();
         for (page, new) in made {
@@ -132,7 +172,7 @@ impl Places {
             for (fact, _) in page::facts(&new.text) {
                 let key = self.key(&fact);
                 put.insert(key, page);
-                self.set(key, Last { page, line, now }, &here);
+                self.set(key, Last::at(page, line, now), &here);
             }
         }
         for edit in change.edits.iter().filter(|e| at_home(e)) {
@@ -145,14 +185,48 @@ impl Places {
             } else if edit.edit.to.as_ref().is_some_and(is_own) {
                 put.insert(key, page);
                 let now = Is::There;
-                self.set(key, Last { page, line, now }, &here);
+                self.set(key, Last::at(page, line, now), &here);
             } else if put.get(&key).is_none_or(|on| *on == page) {
                 if change.by_hand == Some(ByHand::Deleted) {
                     let now = Is::Deleted;
-                    self.set(key, Last { page, line, now }, &here);
+                    self.set(key, Last::at(page, line, now), &here);
                 } else {
                     self.facts.remove(&key);
                 }
+            }
+        }
+    }
+
+    /// What the change says of the private mark. Its lines come with it or without it.
+    fn say_marks(&mut self, change: &Change, left: &[String]) {
+        for fact in &change.marked {
+            let key = self.key(fact);
+            if let Some(last) = self.facts.get_mut(&key) {
+                last.marked = true;
+            }
+            if let Some((_, known)) = self.private.get_mut(&key) {
+                *known = Some(true);
+            }
+        }
+        if self.private.is_empty() {
+            return;
+        }
+        let mut says = |fact: &str, line: &Placed| {
+            let key = self.hash.hash_one(fact);
+            if let Some((_, known)) = self.private.get_mut(&key) {
+                *known = Some(is_private(line));
+            }
+        };
+        for new in &change.new_pages {
+            if !left.contains(&new.path) {
+                for (fact, line) in page::facts(&new.text) {
+                    says(&fact, &line);
+                }
+            }
+        }
+        for edit in change.edits.iter().filter(|e| at_home(e)) {
+            if let Some(to) = edit.edit.to.as_ref().filter(|_| !left.contains(&edit.path)) {
+                says(&edit.edit.fact, to);
             }
         }
     }
@@ -239,6 +313,50 @@ impl Change {
     }
 }
 
+const MARK: &str = "#private";
+
+/// The facts of a page that are marked private on it, also where the user typed the mark after the id.
+pub fn private_on(text: &str) -> Vec<String> {
+    if !text.contains(MARK) {
+        return Vec::new();
+    }
+    let all = page::lines_of_facts(text).into_iter();
+    let marked = all.filter_map(|(id, line)| match id {
+        Some(id) => is_private(&line).then_some(id),
+        None => page::fact_id(line.line.strip_suffix(MARK)?).map(str::to_owned),
+    });
+    marked.collect()
+}
+
+/// Puts the private mark on all that goes back of a fact that had it on its own page, or that the user
+/// marked since it was deleted (R-26).
+pub fn keep_mark(back: &mut Change, since: &[String]) {
+    let home = back.edits.iter().filter(|e| at_home(e));
+    let home = home.filter(|e| e.edit.to.as_ref().is_some_and(is_private));
+    let mut all: Vec<String> = home.map(|e| e.edit.fact.clone()).collect();
+    all.extend_from_slice(since);
+    for edit in &mut back.edits {
+        if let Some(to) = edit.edit.to.as_mut().filter(|to| !is_private(to))
+            && all.contains(&edit.edit.fact)
+            && let Some(marked) = private(to)
+        {
+            *to = marked;
+        }
+    }
+}
+
+/// Whether a line has the private mark.
+fn is_private(line: &Placed) -> bool {
+    Fact::read(&line.line).is_some_and(|fact| fact.private)
+}
+
+/// The same line with the private mark.
+fn private(line: &Placed) -> Option<Placed> {
+    let private = true;
+    let fact = Fact::read(&line.line)?;
+    Fact { private, ..fact }.placed(line.section)
+}
+
 fn is_own(placed: &Placed) -> bool {
     placed.section != Section::Others
 }
@@ -284,12 +402,9 @@ pub fn deleted(
 /// line there was private: only the user takes that mark off, in Learned (R-26).
 pub fn showed(change: &Change, fact: &str) -> Vec<(String, bool)> {
     let of_it = |e: &&PageEdit| e.edit.fact == fact && e.edit.to.is_none() && !at_home(e);
-    let private = |e: &PageEdit| {
-        let was = e.edit.from.as_ref().and_then(|was| Fact::read(&was.line));
-        was.is_some_and(|was| was.private)
-    };
+    let was = |e: &PageEdit| e.edit.from.as_ref().is_some_and(is_private);
     let edits = change.edits.iter().filter(of_it);
-    edits.map(|e| (e.page.clone(), private(e))).collect()
+    edits.map(|e| (e.page.clone(), was(e))).collect()
 }
 
 /// The same for a line that is there again. `seen` is the change that saw it deleted, with the pages
@@ -320,15 +435,13 @@ pub fn back(
             if at_home(e) || e.edit.from.is_some() {
                 return true;
             }
-            let Some((_, private)) = showed.iter().find(|(page, _)| *page == e.page) else {
+            let Some((_, was)) = showed.iter().find(|(page, _)| *page == e.page) else {
                 return false;
             };
-            if *private && let Some(to) = &mut e.edit.to {
-                let marked = Fact::read(&to.line).and_then(|fact| {
-                    let private = true;
-                    Fact { private, ..fact }.placed(to.section)
-                });
-                *to = marked.unwrap_or_else(|| to.clone());
+            if let Some(to) = e.edit.to.as_mut().filter(|_| *was)
+                && let Some(marked) = private(to)
+            {
+                *to = marked;
             }
             true
         });
