@@ -9,9 +9,10 @@ use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use hyperme_core::knowledge::change::{Change, NewPage};
+use hyperme_core::knowledge::change::{ByHand, Change, NewPage, PageEdit};
 use hyperme_core::knowledge::fact::Page as PageOf;
 use hyperme_core::knowledge::merge::merge;
+use hyperme_core::knowledge::page::{LineEdit, Placed, Section};
 use hyperme_core::knowledge::remember::Told;
 use hyperme_platform::deleted;
 use hyperme_platform::forgetting::{forget, look as card};
@@ -777,6 +778,9 @@ async fn their_own_words() {
     let one = learned(&mac, SIGNS);
     assert_eq!(read(&mac, ACME), acme);
     let (_, still) = one.row.deleted.unwrap();
+    // R-79: nothing that is printed of it names the page.
+    let printed = format!("{:?}", still[0]);
+    assert!(printed.contains("StillOn") && !printed.contains("Acme"));
     let still: Vec<_> = still.iter().map(|s| (&*s.page, s.otherwise)).collect();
     assert_eq!(still, [("Acme", true)]);
 }
@@ -1384,8 +1388,7 @@ async fn any_change_stopped() {
 #[tokio::test]
 #[ignore = "a measurement, run by hand"]
 async fn how_long_it_takes() {
-    use hyperme_core::knowledge::change::{Detail, PageEdit};
-    use hyperme_core::knowledge::page::{LineEdit, Placed, Section};
+    use hyperme_core::knowledge::change::Detail;
     let mac = mac();
     let mut folder = mac.0.home.folder();
     for n in 0..300 {
@@ -1601,4 +1604,169 @@ async fn put_back_beside_two_that_disagree() {
     let did = put_back(&mac, &learned(&mac, BOAT));
     assert_eq!(did.what, What::Done);
     assert_eq!(state(&mac, BOAT), Some(State::Current));
+}
+
+/// R-128: after a whole Forget, neither a page that only links to the line nor one that cannot be read
+/// makes it be said as not gone.
+#[tokio::test]
+async fn nothing_left_to_say_after_a_whole_forget() {
+    let mac = knows_two().await;
+    let fact = learned(&mac, SIGNS).row.fact;
+    assert!(forgets(&mac, &fact).is_empty());
+    let link = format!("see [[Ana Ruiz#^{fact}]]\n");
+    std::fs::write(path(&mac, "people/Shopping.md"), link).unwrap();
+    assert!(open(&mac).unwrap().not_gone.is_empty());
+    mode(&path(&mac, ACME), 0o000);
+    let page = open(&mac).unwrap();
+    mode(&path(&mac, ACME), 0o600);
+    assert!(page.not_gone.is_empty());
+}
+
+/// R-128: words that only an edit in the log has, with no detail of the fact, are cut once the last line
+/// of a forgotten fact is taken away by hand.
+#[tokio::test]
+async fn an_edit_alone_still_has_words() {
+    const BOAT: &str = "keeps a boat";
+    let mac = knows_two().await;
+    let typed = Change {
+        id: "typing0001".into(),
+        at: "2026-03-04T10:00:00Z".into(),
+        edits: vec![PageEdit {
+            page: "ana".into(),
+            path: ANA.into(),
+            edit: LineEdit {
+                fact: "typed00001".into(),
+                from: None,
+                to: Some(Placed {
+                    section: Section::Now,
+                    line: format!("- {BOAT} (2026-03-01) ^typed00001"),
+                }),
+            },
+        }],
+        ..Change::default()
+    };
+    mac.0.home.folder().commit(&typed).unwrap();
+    let people = path(&mac, "people");
+    mode(&people, 0o500);
+    let left = forgets(&mac, "typed00001");
+    mode(&people, 0o700);
+    assert!(!left.is_empty());
+    assert!(log(&mac.0.home).contains(BOAT));
+    cut(&mac, ANA, BOAT);
+    assert!(open(&mac).unwrap().not_gone.is_empty());
+    assert!(!log(&mac.0.home).contains(BOAT));
+}
+
+/// AC-111 (R-141): a change that says a line was deleted by hand, when the line is there, writes nothing.
+#[tokio::test]
+async fn a_deletion_that_is_not_so() {
+    let mac = knows_two().await;
+    let ana = read(&mac, ANA);
+    let line = ana.lines().find(|line| line.contains(LEADS)).unwrap();
+    let fact = line.rsplit_once(" ^").unwrap().1;
+    let change = Change {
+        id: "byhand0001".into(),
+        at: "2026-03-04T10:00:00Z".into(),
+        by_hand: Some(ByHand::Deleted),
+        edits: vec![PageEdit {
+            page: "ana".into(),
+            path: ANA.into(),
+            edit: LineEdit {
+                fact: fact.into(),
+                from: Some(Placed {
+                    section: Section::Now,
+                    line: line.into(),
+                }),
+                to: None,
+            },
+        }],
+        ..Change::default()
+    };
+    let before = files(&mac.0.home.0.join("kb"));
+    let ended = mac.0.home.folder().commit(&change);
+    assert!(
+        matches!(ended, Err(StoreError::ChangedMeanwhile(_))),
+        "{ended:?}"
+    );
+    assert_eq!(files(&mac.0.home.0.join("kb")), before);
+}
+
+const KIM: &str = "people/Kim Sample.md";
+/// On three pages: of Ana, and it names Acme and Kim.
+const BOTH: &str = "signs the Acme offer with Kim Sample";
+
+async fn knows_three() -> Mac {
+    let mac = mac();
+    let page = "---\nid: kim\ntype: person\n---\n# Kim Sample\n\n## Now\n\n";
+    std::fs::write(path(&mac, KIM), page).unwrap();
+    let named = |said: &str| json!({"said": said, "whole": said, "other": ""});
+    let names = json!({ "names": [named("Acme"), named("Kim Sample")] });
+    keep(&mac, vec![fact(Some("Ana Ruiz"), BOTH, &names)]).await;
+    for page in [ACME, KIM] {
+        assert!(read(&mac, page).contains("offer with"), "{page}");
+    }
+    mac
+}
+
+/// R-14: a link was corrected while one of the other pages could not be written. The fact's Undo still
+/// takes that page's line away, as it was left there.
+#[tokio::test]
+async fn undo_of_a_line_that_a_later_change_left() {
+    let mac = knows_three().await;
+    let off = Do::Link {
+        said: "Kim Sample".into(),
+        was: Some("kim".into()),
+        to: None,
+    };
+    let organisations = path(&mac, "organisations");
+    mode(&organisations, 0o500);
+    mac.later(MINUTE);
+    let one = learned(&mac, BOTH);
+    let did = act(&mac, &mut Held::default(), &seen(&one), &off).unwrap();
+    mode(&organisations, 0o700);
+    assert_eq!(did.left, ["Acme"]);
+    assert!(read(&mac, ACME).contains("[[Kim Sample]]"));
+
+    mac.later(MINUTE);
+    let one = learned(&mac, BOTH);
+    act(&mac, &mut Held::default(), &seen(&one), &Do::Undo).unwrap();
+    assert!(!read(&mac, ACME).contains("offer with"));
+}
+
+/// R-141: words of the user's on one other page do not keep Put back from the rest.
+#[tokio::test]
+async fn put_back_beside_their_words_on_a_third_page() {
+    let mac = knows_three().await;
+    by_hand(&mac, KIM, |t| t.replace("signs the", "will sign the"));
+    let kim = read(&mac, KIM);
+    let line = cut(&mac, ANA, "offer with");
+    assert_eq!(state(&mac, BOTH), Some(State::Deleted));
+    assert!(!read(&mac, ACME).contains("offer with"));
+    let did = put_back(&mac, &learned(&mac, BOTH));
+    assert_eq!(did.left, ["Kim Sample"]);
+    assert!(read(&mac, ACME).contains(&line));
+    assert_eq!(read(&mac, KIM), kim);
+}
+
+/// AC-111 (R-3): after a stop, a page that cannot be read does not keep the change open: it is said as
+/// left.
+#[tokio::test]
+async fn a_page_locked_after_a_stop() {
+    let mac = knows_two().await;
+    cut(&mac, ANA, "signs the offer");
+    let root = mac.0.home.0.join("kb");
+    // The log has it, and no page was written yet.
+    let disk = Stops {
+        left: 1,
+        after: false,
+    };
+    let mut store = KnowledgeStore::with_disk(&root, "this-mac", disk);
+    deleted::look(&mut store, "2026-03-04T10:00:00Z").unwrap_err();
+    let acme = read(&mac, ACME);
+    mode(&path(&mac, ANA), 0o000);
+    let ended = mac.0.home.folder().recover();
+    mode(&path(&mac, ANA), 0o600);
+    let done = ended.unwrap().unwrap();
+    assert!(done.left.iter().any(|left| left == ANA));
+    assert_eq!(read(&mac, ACME), acme);
 }
