@@ -229,7 +229,7 @@ tests="$tests panel_opens_on_the_right_tab"
 tests="$tests panel_todo_ten_rows"
 # Spec 391 R-14 and R-17 on the web sheet (`websheet`, the way back): its tab kept, its Waiting,
 # and no native panel beside it.
-tests="$tests web_sheet_keeps_its_tab_and_waiting"
+tests="$tests web_sheet_keeps_its_tab_and_waiting a_ticket_waits_for_its_account"
 # Spec 1049 AC-7 (7.6): a failed action's red line, Join refused on a plain http:// link (`panel-http`).
 tests="$tests panel_join_refused_says_why"
 # Spec 1049 AC-7 (the empty line): a start with nothing to do (`empty`).
@@ -1834,6 +1834,10 @@ the_selected_text_goes_only_when_the_words_refer_to_it() {
   fi
   if [ -z "$why" ] && ! page_has pill "Selected text not used"; then
     why="'$SELECTED_LOST' was not understood, and its card does not say the selected text was left out: $(pill_text)"
+  fi
+  # Spec 922 R-7: the card names the agent's switch only when it is on with no model.
+  if [ -z "$why" ] && page_has pill "“Let Hyper work things out” has no model yet"; then
+    why="the card names a switch that is off: $(pill_text)"
   fi
   if [ -z "$why" ]; then
     shot pill selection-include
@@ -5120,6 +5124,58 @@ web_sheet_keeps_its_tab_and_waiting() {
   fi
   if web_sheet_shown; then rig_post /rig/bubble-click > /dev/null; until_n 5 web_sheet_gone; fi
   report "$t" "$why"
+}
+
+# Issue 639: a ticket's card up while its account is switched off in Settings: Create makes nothing and says
+# why. Asked again with the account on, one call to create it reaches GitHub, which the stand-in refuses.
+TICKET_TITLE="The search page is slow"
+issues_asked() {
+  jq -c 'select(.rpc == "tools/call" and .tool == "issue_write" and .arguments.method == "create")' \
+    "${data_dir:-$work/data}/github-calls.jsonl" 2> /dev/null | grep -c .
+}
+issue_was_asked() { [ "$(issues_asked)" = "$1" ]; }
+github_is() { # on or off
+  local enabled=false
+  if [ "$1" = on ]; then enabled=true; fi
+  invoke github_now connectors_set_enabled "{\"account\":\"$PANEL_GITHUB_ACCOUNT\",\"enabled\":$enabled}"
+  [ "$(answer github_now | jq -r 'has("ok")' 2> /dev/null)" = true ]
+}
+ticket_card_up() {
+  clear_pill
+  chat_asks ticket null "Hyper, create a ticket: the search page is slow" > /dev/null
+  until_n 15 page_has pill "$TICKET_TITLE" && until_n 5 pill_button "Create issue" && sleep 1
+}
+a_ticket_waits_for_its_account() {
+  local before why=""
+  invoke repos connectors_set_repos "{\"account\":\"$PANEL_GITHUB_ACCOUNT\",\"defaultRepo\":\"rig-example/demo\",\"repos\":[]}"
+  [ "$(answer repos | jq -r 'has("ok")' 2> /dev/null)" = true ] || bad "the repository was not set: $(answer repos)"
+  before=$(issues_asked)
+  if [ -n "$why" ]; then
+    :
+  elif ! ticket_card_up; then
+    bad "no card for the ticket: $(pill_text), $(answer ticket)"
+  elif ! github_is off; then
+    bad "the account was not switched off: $(answer github_now)"
+  else
+    press_pill "Create issue"
+    until_n 10 page_has pill "Ticket not created"
+    sleep 1
+    issue_was_asked "$before" || bad "GitHub was asked to create the issue with its account off"
+    page_has pill "Nothing was created: $PANEL_GITHUB_ACCOUNT is no longer connected" || bad "the card does not say why: $(pill_text)"
+  fi
+  github_is on || bad "the account was not switched on again: $(answer github_now)"
+  if [ -z "$why" ]; then
+    if ! ticket_card_up; then
+      bad "no second card for the ticket: $(pill_text), $(answer ticket)"
+    else
+      press_pill "Create issue"
+      until_n 10 page_has pill "Ticket not created"
+      sleep 1
+      issue_was_asked $((before + 1)) || bad "with the account on, GitHub was asked $(issues_asked) times after $before, not once"
+    fi
+  fi
+  clear_pill
+  report a_ticket_waits_for_its_account "$why"
 }
 
 # AC-7 (twelve rows, in its own start `panel-twelve`): the seed and eight more tasks for today;
@@ -16596,7 +16652,7 @@ start_of() {
     panel_opens_on_the_right_tab) echo tabturn ;;
     panel_todo_ten_rows) echo panel-twelve ;;
     panel_join_refused_says_why) echo panel-http ;;
-    web_sheet_keeps_its_tab_and_waiting) echo websheet ;;
+    web_sheet_keeps_its_tab_and_waiting | a_ticket_waits_for_its_account) echo websheet ;;
     panel_todo_empty | panel_dictations_empty | panel_chat_empty | knowledge_on_a_fresh_install) echo empty ;;
     history_off_loads_in_pages | a_cancelled_dictation_leaves_nothing_with_history_off) echo historyoff ;;
     undo_outlasts_what_rises) echo historyoff ;;

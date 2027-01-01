@@ -400,6 +400,11 @@ CALLS
       printf '[github]\nseed = "%s"\nlabel = "rig"\n' "$root/rig/github/panel.toml"
       ;;
     esac
+    # Issue 639 (`websheet`): the ticket of a_ticket_waits_for_its_account.
+    if [ "$1" = websheet ]; then
+      printf "[[commands]]\nwhen = \"the search page is slow\"\ntool = \"create_ticket\"\narguments = '%s'\n" \
+        "{\"title\":\"$TICKET_TITLE\"}"
+    fi
     if [ "$1" = panel-twelve ]; then
       for title in "Water the plants" "Book the dentist" "Pay the electricity bill" "Buy oat milk" \
         "Send the slides" "Plan the sprint" "Fix the bike" "Call the plumber"; do
