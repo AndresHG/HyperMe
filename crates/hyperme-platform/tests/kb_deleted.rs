@@ -5,6 +5,7 @@ mod kb_home;
 mod kb_mac;
 
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
@@ -1456,4 +1457,91 @@ async fn put_back_what_is_back() {
     let before = read(&mac, ANA);
     assert_eq!(put_back(&mac, &one).what, What::Changed);
     assert_eq!(read(&mac, ANA), before);
+}
+
+/// Refuses the first line added to the log, with this error, and is well after it.
+struct Refuses(Option<ErrorKind>);
+
+impl Disk for Refuses {
+    fn append(&mut self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        match self.0.take() {
+            Some(kind) => Err(kind.into()),
+            None => hyperme_platform::knowledge_store::OnDisk.append(path, bytes),
+        }
+    }
+    fn replace(
+        &mut self,
+        path: &Path,
+        bytes: &[u8],
+        still: &dyn Fn() -> bool,
+    ) -> std::io::Result<bool> {
+        hyperme_platform::knowledge_store::OnDisk.replace(path, bytes, still)
+    }
+    fn remove(&mut self, path: &Path, still: &dyn Fn() -> bool) -> std::io::Result<bool> {
+        hyperme_platform::knowledge_store::OnDisk.remove(path, still)
+    }
+}
+
+/// AC-104 (R-140, R-3): a full disk is an error of the look, not a change done, and the next look makes
+/// it.
+#[tokio::test]
+async fn a_full_disk_is_said() {
+    let mac = knows_two().await;
+    cut(&mac, ANA, "signs the offer");
+    let root = mac.0.home.0.join("kb");
+    let disk = Refuses(Some(ErrorKind::StorageFull));
+    let mut store = KnowledgeStore::with_disk(&root, "this-mac", disk);
+    let ended = deleted::look(&mut store, "2026-03-04T10:00:00Z");
+    assert!(
+        matches!(&ended, Err(StoreError::Disk(e)) if e.kind() == ErrorKind::StorageFull),
+        "{ended:?}"
+    );
+    assert!(read(&mac, ACME).contains("signs the offer"));
+
+    assert_eq!(state(&mac, SIGNS), Some(State::Deleted));
+    assert!(!read(&mac, ACME).contains("signs the offer"));
+}
+
+/// AC-104 (R-141): a change that is refused with an error that will not pass by itself does not stop the
+/// look: the other fact that is gone still goes from the other page.
+#[tokio::test]
+async fn one_refused_does_not_stop_the_others() {
+    const BUYS: &str = "buys paper from Acme";
+    let mac = knows_two().await;
+    keep(&mac, vec![of_two("Ana Ruiz", BUYS)]).await;
+    cut(&mac, ANA, "signs the offer");
+    cut(&mac, ANA, BUYS);
+    let root = mac.0.home.0.join("kb");
+    let disk = Refuses(Some(ErrorKind::PermissionDenied));
+    let mut store = KnowledgeStore::with_disk(&root, "this-mac", disk);
+    deleted::look(&mut store, "2026-03-04T10:00:00Z").unwrap();
+    let acme = read(&mac, ACME);
+    let left = ["signs the offer", BUYS].map(|words| acme.contains(words));
+    assert_eq!(left.iter().filter(|there| **there).count(), 1, "{acme}");
+}
+
+/// AC-116: each time private marks are said in the log, it is a change of its own, with an id and the
+/// time of that look.
+#[tokio::test]
+async fn each_note_of_marks_is_its_own_change() {
+    let mac = knows_two().await;
+    let times = ["2026-03-04T10:00:00Z", "2026-03-05T10:00:00Z"];
+    for (words, at) in ["signs the offer", LEADS].into_iter().zip(times) {
+        by_hand(&mac, ANA, |t| {
+            let line = t.lines().find(|l| l.contains(words)).unwrap();
+            t.replace(line, &line.replace(" ^", " #private ^"))
+        });
+        deleted::look(&mut mac.0.home.folder(), at).unwrap();
+    }
+    let noted: Vec<Value> = log(&mac.0.home)
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|line| line["change"]["marked"].is_array())
+        .map(|line| line["change"].clone())
+        .collect();
+    let said: Vec<_> = noted.iter().map(|c| c["at"].as_str()).collect();
+    assert_eq!(said, times.map(Some));
+    let ids: Vec<_> = noted.iter().map(|c| c["id"].as_str().unwrap()).collect();
+    assert!(ids.iter().all(|id| id.len() == 10), "{ids:?}");
+    assert_ne!(ids[0], ids[1]);
 }
