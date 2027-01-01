@@ -361,6 +361,9 @@ fn goes(app: &impl App, shown: &Shown) -> Vec<Part> {
         words: vec![words.to_owned()],
     };
     let mut all = vec![on(&plan.page, &plan.words)];
+    if plan.gone {
+        "In HyperMe's own log".clone_into(&mut all[0].what);
+    }
     all.extend(plan.also_on.iter().map(|stay| on(&stay.place, &stay.words)));
     all.extend(shown.told.iter().map(|found| Part {
         what: "How you told it".to_owned(),

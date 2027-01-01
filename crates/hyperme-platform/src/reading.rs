@@ -4,22 +4,21 @@
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
-use std::hash::{BuildHasher, RandomState};
 
 use hyperme_core::knowledge::change::Change;
 use hyperme_core::knowledge::copies::shown;
+use hyperme_core::knowledge::deleted::{Is, Key, Places, own_lines};
 use hyperme_core::knowledge::fact::{self, Fact};
 use hyperme_core::knowledge::intake::Base;
 use hyperme_core::knowledge::page::{self, Section};
 
 use crate::intake_store::Folder;
 use crate::knowledge_store::{Disk, KnowledgeStore, StoreError};
-use crate::learned::{Came, Here, Row, bare, rows, stand};
+use crate::learned::{Came, Gone, Here, Row, State, StillOn, bare, rows, stand};
+use crate::remembering::file;
 
-/// A fact's id as a number, another one each time. What is shown is read again by the id itself.
-type Key = u64;
-
-/// A fact at home on a page: 24 bytes, since there are as many as facts.
+/// A fact at home on a page: 24 bytes, since there are as many as facts. What is shown of it is read
+/// again by the id itself.
 struct At {
     key: Key,
     /// Where the line of the log starts that brought it the last time. [`NEVER`] for one the user wrote.
@@ -38,8 +37,22 @@ const NOW: u8 = 1;
 const WORDS: u8 = 2;
 const SAID: u8 = 4;
 
+/// What is asked for, of what came in.
+#[derive(Clone, Copy)]
+pub(crate) enum Which<'a> {
+    All,
+    /// Those that are gone from their pages (R-145).
+    Gone,
+    One(&'a str),
+}
+
 pub(crate) struct Reading {
-    hash: RandomState,
+    /// Those that are at home on no page, and where they were.
+    places: Places,
+    /// The pages of these that are not in the folder.
+    away: HashSet<u32>,
+    /// How they came in, by key. The page says nothing.
+    born: HashMap<Key, At>,
     /// Every page's names, and no text but inside [`Self::with_texts`].
     pub(crate) folder: Folder,
     /// The id and the path of each page that can be read, in the order they are read in.
@@ -70,7 +83,7 @@ impl Reading {
         words: &str,
         mut each: impl FnMut(&Change),
     ) -> Result<Self, StoreError> {
-        let hash = RandomState::new();
+        let mut places = Places::default();
         let words = words.trim().to_lowercase();
         // With nothing searched for, all have it.
         let has = |text: &str, flag| {
@@ -87,7 +100,7 @@ impl Reading {
                         0
                     };
                     facts.push(At {
-                        key: hash.hash_one(fact.as_str()),
+                        key: places.key(&fact),
                         line: NEVER,
                         page: number,
                         nth: 0,
@@ -123,17 +136,29 @@ impl Reading {
 
         facts.shrink_to_fit();
 
-        let (mut notes, mut pairs) = (Vec::new(), HashMap::new());
+        let (mut notes, mut pairs, mut born) = (Vec::new(), HashMap::new(), HashMap::new());
         let find = |facts: &[At], key| facts.binary_search_by_key(&key, |fact| fact.key).ok();
-        store.each_change_at(|line, change| {
+        store.each_made(|line, change, left| {
             each(&change);
+            places.add(line, &change, left, |key| find(&facts, key).is_some());
             for (nth, detail) in change.details.iter().enumerate() {
-                let key = hash.hash_one(detail.fact.as_str());
-                let Some(n) = find(&facts, key) else {
-                    continue;
-                };
+                let key = places.key(&detail.fact);
                 // Only a fact that comes in has the words it came with.
                 let came = !detail.said.is_empty();
+                let Some(n) = find(&facts, key) else {
+                    // One with no last place was not put on its page, or was taken back.
+                    if came && places.of(key).is_some() {
+                        let at = At {
+                            key,
+                            line,
+                            page: 0,
+                            nth: u16::try_from(nth).unwrap_or(u16::MAX),
+                            has: has(&detail.said, SAID),
+                        };
+                        born.insert(key, at);
+                    }
+                    continue;
+                };
                 if !came || fact::ended_by(&change, &detail.fact).is_some() {
                     notes.push((key, line));
                 }
@@ -146,7 +171,7 @@ impl Reading {
                 fact.has = fact.has & !SAID | has(&detail.said, SAID);
                 let now = fact.has & NOW != 0;
                 let other = detail.against.as_ref().filter(|_| now);
-                let other = other.map(|id| hash.hash_one(id.as_str()));
+                let other = other.map(|id| places.key(id));
                 let is_now =
                     |key: &Key| find(&facts, *key).is_some_and(|n| facts[n].has & NOW != 0);
                 match other.filter(is_now) {
@@ -155,29 +180,190 @@ impl Reading {
                 };
             }
         })?;
-        Ok(Self {
-            hash,
+        // An undo may have taken it away since.
+        born.retain(|key, _| places.of(*key).is_some());
+        let ids = pages.iter().map(|(id, _)| id.as_str()).collect();
+        let away = places.away(&ids, folder.unread(), folder.notes());
+        let mut reading = Self {
+            places,
+            away,
+            born,
             folder,
             pages,
             facts,
             twice,
             notes,
             pairs,
-        })
+        };
+        if !words.is_empty() {
+            reading.search_gone(store, |text| has(text, WORDS))?;
+        }
+        Ok(reading)
+    }
+
+    /// What is searched for in the words of those that are on no page: only the log has them.
+    fn search_gone<D: Disk>(
+        &mut self,
+        store: &KnowledgeStore<D>,
+        has: impl Fn(&str) -> u8,
+    ) -> Result<(), StoreError> {
+        let keys: HashSet<Key> = self.gone().map(|(at, _)| at.key).collect();
+        let mut found = Vec::new();
+        // Changed since, the second look sees it too.
+        self.each_gone(store, &keys, |_, key, gone| {
+            let words = shown(&gone.line.words);
+            let words = has(words.trim_matches('~')) | has(&gone.page.0);
+            found.push((key, words));
+        })?;
+        for (key, words) in found {
+            if let Some(at) = self.born.get_mut(&key) {
+                at.has = at.has & SAID | words;
+            }
+        }
+        Ok(())
+    }
+
+    /// All of it at once, with nothing searched for.
+    pub(crate) fn found<D: Disk>(
+        store: &KnowledgeStore<D>,
+        limit: usize,
+        which: Which<'_>,
+    ) -> Result<Found, StoreError> {
+        // Somebody may write in the folder between the two looks: then once more.
+        for _ in 0..2 {
+            let reading = Self::of(store, "", |_| ())?;
+            if let Some(found) = reading.rows(store, limit, &HashSet::new(), which)? {
+                return Ok(found);
+            }
+        }
+        Err(StoreError::BrokenLog)
     }
 
     fn key(&self, fact: &str) -> Key {
-        self.hash.hash_one(fact)
+        self.places.key(fact)
+    }
+
+    /// What became of one that is at home on no page. `None` when nothing is to be said of it.
+    fn state(&self, key: Key) -> Option<State> {
+        let last = self.places.of(key).filter(|_| self.at(key).is_none())?;
+        if self.away.contains(&last.page) {
+            Some(State::NoPage)
+        } else {
+            (last.now == Is::Deleted).then_some(State::Deleted)
+        }
+    }
+
+    /// Those that came in, were not taken back and are at home on no page.
+    fn gone(&self) -> impl Iterator<Item = (&At, State)> {
+        let born = self.born.values();
+        born.filter_map(|at| Some((at, self.state(at.key)?)))
+    }
+
+    /// How many facts are gone from pages that are there (R-145).
+    pub(crate) fn deleted(&self) -> usize {
+        self.gone()
+            .filter(|(_, state)| *state == State::Deleted)
+            .count()
+    }
+
+    /// The pages that the log knows and the folder does not have, by name.
+    pub(crate) fn missing(&self) -> Vec<String> {
+        let mut names: Vec<_> = self.places.missed(&self.away).map(file).collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// The last line of each of these that is at home on no page, read again. `false` when the log is not
+    /// as it was. Of a fact that comes twice, the last one counts.
+    fn each_gone<D: Disk>(
+        &self,
+        store: &KnowledgeStore<D>,
+        keys: &HashSet<Key>,
+        mut each: impl FnMut(String, Key, Gone),
+    ) -> Result<bool, StoreError> {
+        let gone = keys.iter().filter(|key| self.state(**key).is_some());
+        let mut lines: Vec<u64> = gone
+            .filter_map(|key| Some(self.places.of(*key)?.line))
+            .collect();
+        lines.sort_unstable();
+        lines.dedup();
+        let mut at = lines.iter();
+        store.changes_at(&lines, |change| {
+            let at = at.next();
+            for (fact, page, line) in own_lines(&change) {
+                let key = self.key(&fact);
+                let last = self.places.of(key).filter(|last| Some(&last.line) == at);
+                let last = last.map(|last| self.places.page(last));
+                let last = last.filter(|last| last.id == page && keys.contains(&key));
+                if let (Some(last), Some(state), Some(line)) =
+                    (last, self.state(key), Fact::read(&line.line))
+                {
+                    let deleted = state == State::Deleted;
+                    let gone = Gone {
+                        page: (file(&last.path), page),
+                        line,
+                        state,
+                        deleted: deleted.then(|| (change.id.clone(), Vec::new())),
+                    };
+                    each(fact, key, gone);
+                }
+            }
+        })
+    }
+
+    /// What the log still has of these, and the pages that still show one. `None` when the log is not as
+    /// it was.
+    fn absent<D: Disk>(
+        &self,
+        store: &KnowledgeStore<D>,
+        keys: &HashSet<Key>,
+    ) -> Result<Option<HashMap<String, Gone>>, StoreError> {
+        let mut all = HashMap::new();
+        let same = self.each_gone(store, keys, |fact, _, gone| {
+            all.insert(fact, gone);
+        })?;
+        if !same {
+            return Ok(None);
+        }
+        if all.values().any(|gone| gone.deleted.is_some()) {
+            for path in store.pages()? {
+                let Ok(text) = store.read(&path) else {
+                    continue;
+                };
+                for (fact, gone) in &mut all {
+                    let Some((_, on)) = &mut gone.deleted else {
+                        continue;
+                    };
+                    if text.contains(fact.as_str()) && page::names_fact(&text, fact) {
+                        let lines = page::known(&text).into_iter();
+                        let lines = lines.filter(|(id, _)| id == fact);
+                        let mut says = lines.filter_map(|(_, placed)| Fact::read(&placed.line));
+                        let was = gone.line.fingerprint();
+                        on.push(StillOn {
+                            page: file(&path),
+                            otherwise: says.any(|line| line.fingerprint() != was),
+                        });
+                    }
+                }
+            }
+        }
+        Ok(Some(all))
+    }
+
+    /// What the log has of one that is not in the files any more.
+    pub(crate) fn last_seen<D: Disk>(
+        &self,
+        store: &KnowledgeStore<D>,
+        fact: &str,
+    ) -> Result<Option<Gone>, StoreError> {
+        let all = self.absent(store, &HashSet::from([self.key(fact)]))?;
+        Ok(all.and_then(|mut all| all.remove(fact)))
     }
 
     fn at(&self, key: Key) -> Option<&At> {
         let n = self.facts.binary_search_by_key(&key, |fact| fact.key);
         n.ok().map(|n| &self.facts[n])
-    }
-
-    /// The ids of the pages that can be read.
-    pub(crate) fn ids(&self) -> HashSet<&str> {
-        self.pages.iter().map(|(id, _)| id.as_str()).collect()
     }
 
     /// Whether this fact came in and is at home on a page.
@@ -199,16 +385,31 @@ impl Reading {
         (0..).zip(&self.pages).filter(is).map(|(n, _)| n)
     }
 
-    /// The second look: the newest `limit` of those that have what was searched for, and every pair that
-    /// is not `settled`. `None` when the folder changed since the first look.
+    /// The second look: of those asked for, the newest `limit` that have what was searched for, and with
+    /// them every pair that is not `settled`. `None` when the folder changed since the first look.
     pub(crate) fn rows<D: Disk>(
         &self,
         store: &KnowledgeStore<D>,
         limit: usize,
         settled: &HashSet<[String; 2]>,
+        which: Which<'_>,
     ) -> Result<Option<Found>, StoreError> {
         let has = |at: &&At| at.line != NEVER && at.has & (WORDS | SAID) != 0;
-        let mut newest: Vec<&At> = self.facts.iter().filter(has).collect();
+        let mut newest: Vec<&At> = match which {
+            Which::All => {
+                let gone = self.gone().map(|(at, _)| at);
+                self.facts.iter().chain(gone).filter(has).collect()
+            }
+            Which::Gone => {
+                let gone = self.gone().filter(|(_, state)| *state == State::Deleted);
+                gone.map(|(at, _)| at).filter(has).collect()
+            }
+            Which::One(fact) => {
+                let key = self.key(fact);
+                let gone = self.gone().map(|(at, _)| at).find(|at| at.key == key);
+                self.at(key).or(gone).filter(has).into_iter().collect()
+            }
+        };
         newest.sort_unstable_by_key(|at| Reverse((at.line, at.nth)));
         let more = newest.len() > limit;
         newest.truncate(limit);
@@ -218,12 +419,13 @@ impl Reading {
         let settled = settled.iter().map(|[a, b]| [self.key(a), self.key(b)]);
         let settled: HashSet<_> = settled.flat_map(|[a, b]| [(a, b), (b, a)]).collect();
         let pairs = self.pairs.iter().map(|(one, other)| (*one, *other));
-        let pairs = pairs.filter(|pair| !settled.contains(pair));
+        let pairs = pairs.filter(|pair| !settled.contains(pair) && !matches!(which, Which::One(_)));
         let mut wanted = listed.clone();
         wanted.extend(pairs.flat_map(|(one, other)| [one, other]));
 
         let mut came = Came::default();
-        let brought = wanted.iter().filter_map(|key| self.at(*key));
+        let born = |key: &Key| self.at(*key).or_else(|| self.born.get(key));
+        let brought = wanted.iter().filter_map(born);
         let brought = brought.map(|at| at.line).filter(|line| *line != NEVER);
         let noted = self.notes.iter().filter(|(key, _)| wanted.contains(key));
         let mut lines: Vec<u64> = brought.chain(noted.map(|(_, line)| *line)).collect();
@@ -236,10 +438,13 @@ impl Reading {
         let there: HashSet<Key> = came.facts().map(|fact| self.key(fact)).collect();
         let all = wanted
             .iter()
-            .filter(|key| self.at(**key).is_some_and(|at| at.line != NEVER));
+            .filter(|key| born(key).is_some_and(|at| at.line != NEVER));
         if !all.into_iter().all(|key| there.contains(key)) {
             return Ok(None);
         }
+        let Some(absent) = self.absent(store, &wanted)? else {
+            return Ok(None);
+        };
 
         // A row also says words of the one it does not agree with and of the one it replaced.
         let facts: HashSet<String> = came.named().map(str::to_owned).collect();
@@ -254,7 +459,13 @@ impl Reading {
                 stand(&mut here, id, &text, |fact| facts.contains(fact));
             }
         }
-        let rows = rows(came, &here, self.folder.known(), self.folder.files());
+        let rows = rows(
+            came,
+            &here,
+            &absent,
+            self.folder.known(),
+            self.folder.files(),
+        );
         let listed = |row: &&Row| listed.contains(&self.key(&row.fact));
         Ok(Some(Found {
             listed: rows

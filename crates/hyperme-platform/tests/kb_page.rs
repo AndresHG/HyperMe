@@ -5,7 +5,6 @@ mod kb_home;
 mod kb_mac;
 
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use hyperme_core::config::{
@@ -16,49 +15,19 @@ use hyperme_core::knowledge::intake::Why as Waits;
 use hyperme_core::knowledge::page::Kind;
 use hyperme_core::traits::ErrorKind;
 use hyperme_platform::knowledge_page::{
-    Asks, Did, Do, Held, Learned, Page, Say, Seen, Stopped, Waiting, What, act, answer, both,
-    count, is_right, keep_all, open, spent_usd, stopped, take_back, view, worth_keeping,
+    Asks, Did, Do, Held, Page, Say, Stopped, Waiting, What, act, answer, both, count, is_right,
+    keep_all, open, spent_usd, stopped, take_back, view, worth_keeping,
 };
 use hyperme_platform::knowledge_store::KnowledgeStore;
 use hyperme_platform::learned::State;
 use hyperme_platform::learning::{Outcome, too_low};
 use hyperme_platform::questions::look;
+use hyperme_platform::remembering::Why;
 use kb_home::{Stops, files, no_byte_of};
-use kb_mac::{LEADS, MINUTE, Mac, mac};
+use kb_mac::{LEADS, MINUTE, Mac, QUOTE, fact, is_learned, learn, learned, mac, path, plain, seen};
 use serde_json::{Value, json};
 
-/// Names somebody known, somebody new, two of one name and a company.
-const MET: &str = "Ana Ruiz met Kim Sample and Alex at Acme, what did they agree?";
-const QUOTE: &str = "Ana Ruiz met Kim Sample and Alex at Acme";
 const ANA: &str = "people/Ana Ruiz.md";
-
-fn fact(about: Option<&str>, sentence: &str, more: &Value) -> Value {
-    let mut fact = json!({
-        "sentence": sentence, "names": [], "sensitive": false, "piece": 1, "quote": QUOTE,
-    });
-    if let Some(name) = about {
-        fact["about"] = json!({"said": name, "whole": name, "other": ""});
-    }
-    let more = more.as_object().unwrap().clone();
-    fact.as_object_mut().unwrap().extend(more);
-    fact
-}
-
-fn plain(about: &str, sentence: &str) -> Value {
-    fact(Some(about), sentence, &json!({}))
-}
-
-/// The user asks, and the model writes this down. The number of the chat.
-async fn learn(mac: &Mac, facts: Vec<Value>) -> i64 {
-    *mac.0.says.lock().unwrap() = facts;
-    let (chat, _) = mac.asks(MET);
-    look(mac).await.unwrap();
-    chat
-}
-
-fn path(mac: &Mac, page: &str) -> PathBuf {
-    mac.0.home.0.join("kb").join(page)
-}
 
 fn write(mac: &Mac, page: &str, id: &str, kind: &str, facts: &str) {
     let name = page.rsplit('/').next().unwrap().trim_end_matches(".md");
@@ -86,33 +55,6 @@ fn waits(mac: &Mac, words: &str) -> bool {
     let page = open(mac).unwrap();
     let mut rows = page.waiting.iter().chain(&page.kept);
     rows.any(|row| row.seen.words == words)
-}
-
-#[track_caller]
-fn learned(mac: &Mac, words: &str) -> Learned {
-    let mut rows = open(mac).unwrap().learned.into_iter();
-    let row = rows.find(|learned| learned.row.words == words);
-    row.unwrap_or_else(|| panic!("{words} is not learned"))
-}
-
-fn is_learned(mac: &Mac, words: &str) -> bool {
-    let page = open(mac).unwrap();
-    let current = |l: &&Learned| l.row.state == State::Current;
-    page.learned
-        .iter()
-        .filter(current)
-        .any(|l| l.row.words == words)
-}
-
-/// A learned fact as the page shows it.
-fn seen(learned: &Learned) -> Seen {
-    Seen {
-        fact: learned.row.fact.clone(),
-        words: learned.row.words.clone(),
-        page: Some(learned.row.page.1.clone()),
-        ends: None,
-        against: None,
-    }
 }
 
 #[track_caller]
@@ -731,6 +673,68 @@ async fn undo_and_wrong() {
     assert!(!waits(&mac, "leads the pilot"));
 }
 
+/// R-14: words that the user wrote after HyperMe's own later change stay, on the fact's page and on
+/// another one, and then nothing at all is taken back.
+#[tokio::test]
+async fn undo_leaves_what_they_wrote_since() {
+    for theirs in ["people/Ana Ruiz.md", "organisations/Acme.md"] {
+        let mac = mac();
+        let named = |name: &str| json!({"said": name, "whole": name, "other": ""});
+        let more = json!({"names": [named("Acme")], "sensitive": true});
+        learn(&mac, vec![fact(Some("Ana Ruiz"), "waits for Acme", &more)]).await;
+        let mut held = Held::default();
+        say(&mac, &mut held, "waits for Acme", &Say::Keep);
+        mac.later(MINUTE);
+        let now = seen(&learned(&mac, "waits for Acme"));
+        act(&mac, &mut held, &now, &Do::NotPrivate).unwrap();
+
+        let file = path(&mac, theirs);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("waits for") && !text.contains("#private"));
+        std::fs::write(&file, text.replace("waits for", "no longer waits for")).unwrap();
+        mac.later(MINUTE);
+        let all = open(&mac).unwrap().learned;
+        let before = mac.0.home.texts();
+        let did = act(&mac, &mut held, &seen(&all[0]), &Do::Undo);
+        assert!(matches!(did, Err(Why::Edited)), "{theirs}");
+        assert_eq!(mac.0.home.texts(), before, "{theirs}");
+    }
+}
+
+/// R-14, R-75: with the fact's own page locked nothing is taken from another one, and with another one
+/// locked that page is named.
+#[tokio::test]
+async fn undo_with_a_page_locked() {
+    for (dir, name) in [("people", "Ana Ruiz"), ("organisations", "Acme")] {
+        let mac = mac();
+        let acme = json!({"said": "Acme", "whole": "Acme", "other": ""});
+        let more = json!({ "names": [acme] });
+        learn(&mac, vec![fact(Some("Ana Ruiz"), "waits for Acme", &more)]).await;
+        if !is_learned(&mac, "waits for Acme") {
+            say(&mac, &mut Held::default(), "waits for Acme", &Say::Keep);
+        }
+        let before = mac.0.home.texts();
+        let one = seen(&learned(&mac, "waits for Acme"));
+        let mode = |mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(path(&mac, dir), mode).unwrap();
+        };
+        mac.later(MINUTE);
+        mode(0o500);
+        let did = act(&mac, &mut Held::default(), &one, &Do::Undo);
+        mode(0o700);
+        assert!(did.unwrap().left.contains(&name.to_owned()), "{dir}");
+        if dir == "people" {
+            assert_eq!(mac.0.home.texts(), before);
+            mac.later(MINUTE);
+            let did = act(&mac, &mut Held::default(), &one, &Do::Undo).unwrap();
+            assert!(did.left.is_empty());
+            let pages = mac.0.home.texts();
+            assert!(pages.values().all(|text| !text.contains("waits for")));
+        }
+    }
+}
+
 /// AC-77: Undo of a fact that was changed on this page since.
 #[tokio::test]
 async fn undo_after_our_own_change() {
@@ -958,7 +962,7 @@ async fn what_search_finds() {
         ("nothing like it", 0, 0),
         ("", 1, 1),
     ] {
-        let page = view(&mac, words, 50).unwrap();
+        let page = view(&mac, words, 50, false).unwrap();
         assert_eq!(
             (page.waiting.len(), page.learned.len()),
             (waiting, learned),

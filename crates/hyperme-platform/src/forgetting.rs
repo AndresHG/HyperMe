@@ -17,6 +17,7 @@ use hyperme_core::knowledge::page::{self, Section};
 
 use crate::intake_store::{IntakeError, IntakeStore};
 use crate::knowledge_store::{Disk, KnowledgeStore, StoreError};
+use crate::learned;
 use crate::remembering::{Moment, Why, file};
 pub use stopped::Stop;
 use stopped::Way;
@@ -28,6 +29,8 @@ pub struct Plan {
     pub words: String,
     /// The name of its page.
     pub page: String,
+    /// Its own line is not in the files any more: only the log has it.
+    pub gone: bool,
     /// Its other lines, each with what it says: the user may have written in one.
     pub also_on: Vec<Stay>,
     /// How often the same was saved before and taken back.
@@ -186,8 +189,12 @@ pub fn look<D: Disk>(
         }
         pages.push((id, name, text));
     }
-    let Some((home, page, Some(current))) = home else {
-        return Err(Stop::Gone);
+    let gone = home.is_none();
+    let (home, page, current) = match home {
+        Some((home, page, Some(current))) => (home, page, current),
+        Some(_) => return Err(Stop::Gone),
+        // Its line or its page is gone from the files, and the log has the words (R-141, R-142).
+        None => learned::last_seen(store, fact)?.ok_or(Stop::Gone)?,
     };
 
     let mut known = Known::read(&changes, |id| id == fact);
@@ -318,6 +325,7 @@ pub fn look<D: Disk>(
     Ok(Plan {
         words: one_line(&current.words),
         page,
+        gone,
         also_on,
         before: forgot.before.len(),
         sources,

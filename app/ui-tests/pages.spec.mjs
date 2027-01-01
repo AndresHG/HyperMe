@@ -4653,9 +4653,9 @@ const mockKnowledge = (page, more = {}) => page.addInitScript((more) => {
   const seen = (fact, words, page = null, extra = {}) => ({ fact, words, page, ends: null, against: null, ...extra });
   const chat = (day) => ({ kind: 'chat', title: 'Chat', day: `2026-11-${day}` });
   const waits = (fact, words, said, asks, extra = {}) => ({ page: null, said, source: chat(27), asks, private: false, of_you: false, ...extra, seen: seen(fact, words, extra.page ? 'p1' : null, extra.seen) });
-  const learned = (fact, words, page, when, extra = {}) => ({ seen: seen(fact, words, 'p1'), at_ms: when, page, state: 'current', private: false, stays_out: false, said: words.toLowerCase(), source: chat(27), chat: null, names: [], replaced: null, ...extra });
+  const learned = (fact, words, page, when, extra = {}) => ({ seen: seen(fact, words, 'p1'), at_ms: when, page, state: 'current', private: false, stays_out: false, said: words.toLowerCase(), source: chat(27), chat: null, names: [], replaced: null, still_on: [], ...extra });
   const state = {
-    closed: null, more: false, unread: 0, missing: [], not_gone: [], learns: true,
+    closed: null, more: false, unread: 0, no_text: [], missing: [], not_gone: [], learns: true,
     pages: [{ id: 'alex1', name: 'Alex Example' }, { id: 'alex2', name: 'Alex Sample' }, { id: 'acme', name: 'Acme' }],
     waiting: [
       waits('w1', 'Kim Sample signs the offer', 'is it Kim Sample who signs the offer on Friday', { what: 'who_is', name: 'Kim Sample', kinds: ['person', 'company', 'project'] }),
@@ -4691,10 +4691,11 @@ const mockKnowledge = (page, more = {}) => page.addInitScript((more) => {
   window.__mockOverrides = {
     home_sections: ['Home', 'Chat', 'History', 'Commands', 'Dictionary', 'Insights', 'Calendar', 'Knowledge'].map((title, n) => ({ id: title.toLowerCase(), title, page: 'home.html', shortcut: `⌘${n + 1}` })),
     knowledge_waiting: () => state.waiting.length,
-    knowledge_view: ({ query, limit }) => {
+    knowledge_view: ({ query, limit, gone }) => {
       const has = (...words) => words.join(' ').toLowerCase().includes(query.toLowerCase());
-      const list = state.learned.filter((f) => has(f.seen.words, f.page, f.said));
-      return structuredClone({ ...state, waiting: state.waiting.filter((w) => has(w.seen.words, w.page, w.said)), disagree: query ? [] : state.disagree, learned: list.slice(0, limit), more: list.length > limit });
+      const isGone = (f) => f.state === 'deleted';
+      const list = state.learned.filter((f) => (!gone || isGone(f)) && has(f.seen.words, f.page, f.said));
+      return structuredClone({ ...state, waiting: state.waiting.filter((w) => has(w.seen.words, w.page, w.said)), disagree: query ? [] : state.disagree, learned: list.slice(0, limit), gone: state.learned.filter(isGone).length, more: list.length > limit });
     },
     knowledge_answer: ({ seen: s, answer }) => {
       const says = next('knowledge_answer');
@@ -4717,6 +4718,10 @@ const mockKnowledge = (page, more = {}) => page.addInitScript((more) => {
         return did('done');
       }
       if (act.act === 'wrong') fact.state = 'wrong';
+      if (act.act === 'put_back') {
+        fact.state = 'current';
+        return did('done');
+      }
       if (act.act === 'not_private') Object.assign(fact, { private: false, stays_out: true });
       if (act.act === 'link') fact.names = fact.names.map((n) => (n.said === act.said ? { said: n.said, page: act.to ? { id: act.to, name: 'Alex Sample' } : null, why: null } : n));
       return did('done', act.act !== 'link');
@@ -4735,7 +4740,7 @@ const mockKnowledge = (page, more = {}) => page.addInitScript((more) => {
     knowledge_forget: async () => {
       if (window.__forget.wait) await new Promise((go) => (window.__forget.go = go));
       const says = window.__forget.says;
-      if (says.says === 'forgotten' || says.says === 'still') state.learned = state.learned.filter((f) => f.seen.fact !== 'l2');
+      if (says.says === 'forgotten' || says.says === 'still') state.learned = state.learned.filter((f) => f.seen.fact !== (window.__forget.fact ?? 'l2'));
       return structuredClone(says);
     },
     knowledge_forget_close: null,
@@ -5204,6 +5209,117 @@ test('knowledge-says-in-a-search', async ({ page }) => {
   await expect(waits('w3')).toContainText('You called this wrong before, so it was not kept');
   await learned('l4').getByRole('button', { name: 'Undo' }).click();
   await expect(top).toHaveText('Taken back. It may still stand on: Acme');
+});
+
+// Spec 12, `by-hand.md`: AC-113 and AC-115, lines the user deleted in the files.
+const mockGone = async (page, more = {}) => {
+  await mockKnowledge(page, more);
+  await page.addInitScript(() => {
+    const { learned } = window.__knowledge;
+    const like = (fact, words, page, state, still_on = []) => ({ ...learned[0], seen: { fact, words, page: 'p1', ends: null, against: null }, page, state, still_on });
+    // Older than all that fits on the page.
+    for (let n = 0; n < 60; n++) learned.push(like(`old${n}`, `Old fact ${n}`, 'Acme', 'current'));
+    learned.push(
+      like('g1', 'Pays in 30 days', 'Acme', 'deleted', [{ page: 'Beta Studio', otherwise: true }]),
+      like('g2', 'Works from Lisbon', 'Alex Example', 'deleted'),
+      like('g3', 'Opens a shop in May', 'Acme', 'deleted', [{ page: 'Alex Example', otherwise: false }]),
+    );
+  });
+};
+test('knowledge-gone', async ({ page }) => {
+  await mockGone(page);
+  await page.addInitScript((card) => (window.__forget = { card, says: { says: 'forgotten' }, fact: 'g3' }), forgetCard(1));
+  await open(page, 'home.html#knowledge', { width: 720, height: 480 });
+  const row = (key) => page.locator(`.press[data-key="${key}"]`);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const top = page.locator('#knowledge-gone');
+  await expect(top).toHaveRole('status');
+  await expect(top).toContainText('3 facts are gone from your pages, but HyperMe’s log still has their words.');
+  await expect(row('g1')).toHaveCount(0);
+  await button('Review').click();
+  await expect(top).toContainText('Showing 3 facts gone from your pages');
+  await expect(button('Show all facts')).toBeFocused();
+  await expect(page.locator('.press[data-key]')).toHaveCount(3);
+  await expect(page.locator('#knowledge-waiting')).toHaveCount(0);
+  await expect(row('g1')).toContainText('Not on the page of Acme any more. Beta Studio still says it in other words. HyperMe’s log has the words.');
+  await expect(row('g2')).toContainText('Not on its page any more. HyperMe’s log still has the words.');
+  await expect(row('g3')).toContainText('Not on the page of Acme any more. Alex Example still has it. HyperMe’s log has the words.');
+  await expect(row('g1').locator('s')).toHaveText('Pays in 30 days');
+  const color = (of) => of.evaluate((e) => getComputedStyle(e).color);
+  expect(await color(row('g2').locator('.where'))).toBe(await color(page.locator('body')));
+  await expect(page).toHaveScreenshot('home-knowledge-gone-review.png');
+  expect(await layoutProblems(page)).toEqual([]);
+
+  // A search looks only among them.
+  const search = page.getByRole('searchbox', { name: 'Search knowledge' });
+  await search.fill('l');
+  await expect(page.locator('.press[data-key]')).toHaveCount(2);
+  await search.fill('');
+  await expect(page.locator('.press[data-key]')).toHaveCount(3);
+
+  // The opened fact says the same.
+  const sheet = page.locator('#knowledge-fact');
+  await row('g1').focus();
+  await page.keyboard.press('Enter');
+  await expect(sheet).toContainText('Hyper knew');
+  await expect(sheet).toContainText('Was on the page of Acme');
+  await expect(sheet).toContainText('Not on the page of Acme any more. Beta Studio still says it in other words. HyperMe’s log has the words.');
+  await expect(sheet.getByRole('button')).toHaveText(['Put back', 'Forget…', 'Done']);
+  await expect(page).toHaveScreenshot('home-knowledge-gone-fact.png');
+  expect(await layoutProblems(page, '.sheet')).toEqual([]);
+  expect(await edgeProblems(page)).toEqual([]);
+  await page.keyboard.press('Escape');
+
+  // A Put back that could not write says so, and the row is as it was.
+  await page.evaluate(() => (window.__knowledgeSays = { knowledge_act: { what: 'done', undo: null, left: ['Acme'] } }));
+  await button('Put back: Pays in 30 days').click();
+  await expect(row('g1').getByRole('status')).toHaveText('Not put back: the page of Acme cannot be written. Press Put back again when it can.');
+  await page.evaluate(() => (window.__knowledgeSays = {}));
+
+  // By keyboard: no press opens the fact, and each time the next row has the keyboard, and then the list.
+  await button('Put back: Pays in 30 days').focus();
+  await page.keyboard.press('Enter');
+  await expect(row('g1')).toHaveCount(0);
+  await expect(row('g2')).toBeFocused();
+  await expect(sheet).toHaveCount(0);
+  await button('Forget: Opens a shop in May').focus();
+  await page.keyboard.press('Enter');
+  const card = page.locator('#forget');
+  await expect(card.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await expect(sheet).toHaveCount(0);
+  await card.getByRole('button', { name: 'Forget', exact: true }).click();
+  await expect(card).toContainText('Forgotten');
+  await card.getByRole('button', { name: 'Done' }).click();
+  await expect(row('g3')).toHaveCount(0);
+  await expect(button('Show all facts')).toBeFocused();
+  await expect(top).toContainText('Showing 1 fact gone from your pages');
+  expect((await asked(page, 'knowledge_act')).map((a) => [a.seen.fact, a.act.act])).toEqual([['g1', 'put_back'], ['g1', 'put_back']]);
+
+  // With none left, all facts are there again.
+  await button('Put back: Works from Lisbon').click();
+  await expect(top).toHaveCount(0);
+  await expect(row('l1')).toBeVisible();
+});
+
+// AC-108, AC-115, R-143: a page that is not there, and every line at the top at once.
+test('knowledge-gone-page', async ({ page }) => {
+  await mockGone(page, { no_text: ['Beta Studio'], unread: 1, missing: ['Sam Example'], not_gone: [{ fact: 'gone', page: 'Acme', again: false }] });
+  await page.addInitScript(() => (window.__knowledge.learned[3].state = 'no_page'));
+  await open(page, 'home.html#knowledge', { width: 720, height: 480 });
+  await expect(page.locator('#page-knowledge')).toContainText('The page of Beta Studio cannot be read, so Hyper cannot tell if lines were deleted.');
+  // The last of them is the one of R-145.
+  await expect(page.locator('#page-knowledge > :is([role="alert"], #knowledge-gone)').last()).toHaveId('knowledge-gone');
+  await expect(page).toHaveScreenshot('home-knowledge-gone-lines.png');
+  expect(await layoutProblems(page)).toEqual([]);
+  const row = page.locator('.press[data-key="l4"]');
+  await expect(row).toContainText('Its page is not in the folder. HyperMe’s log still has the words.');
+  await expect(row.locator('s')).toHaveCount(0);
+  await expect(row.getByRole('button')).toHaveText(['Forget…']);
+  await row.scrollIntoViewIfNeeded();
+  await expect(page).toHaveScreenshot('home-knowledge-gone-page.png');
+  await row.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#knowledge-fact').getByRole('button')).toHaveText(['Forget…', 'Done']);
 });
 
 // Spec 12, `forget.md`, section 7: AC-91, AC-93, AC-94 and AC-98 on the page.

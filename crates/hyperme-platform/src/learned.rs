@@ -3,8 +3,9 @@
 //! that it is wrong, or say that a link is not that one. No drawing here, and nothing is kept between
 //! two calls.
 //!
-//! The log says when and from where a fact came; its page says what is true of it now. A fact that is
-//! on no page any more, taken back or deleted by the user, is not listed.
+//! The log says when and from where a fact came; its page says what is true of it now. A fact that was
+//! taken back is not listed. One whose line or whole page is gone from the files is, with the words the
+//! log still has (R-141, R-142).
 
 use std::collections::{HashMap, HashSet};
 
@@ -16,8 +17,9 @@ use hyperme_core::knowledge::telling::{Folder as Told, Stamp};
 use hyperme_core::knowledge::who::Known;
 
 use crate::intake_store::Folder;
-use crate::knowledge_store::{Disk, KnowledgeStore, StoreError};
-use crate::remembering::{Moment, Why, commit, file, with};
+use crate::knowledge_store::{Disk, KnowledgeStore, StoreError, is_the_pages_own};
+use crate::reading::{Reading, Which};
+use crate::remembering::{Moment, Why, commit, file};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -26,6 +28,10 @@ pub enum State {
     Past,
     /// The user said that it is wrong.
     Wrong,
+    /// Its line is not on its page any more (R-141).
+    Deleted,
+    /// Its page is not in the folder (R-142).
+    NoPage,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -53,6 +59,23 @@ pub struct Row {
     pub against: Option<(String, String)>,
     /// The words of the one it replaced, which its undo makes current again.
     pub replaced: Option<String>,
+    /// For one that is deleted: the change that saw it, and the pages that still have it.
+    pub deleted: Option<(String, Vec<StillOn>)>,
+}
+
+/// A page that still shows a fact whose own line is gone.
+#[derive(Clone, PartialEq, Eq)]
+pub struct StillOn {
+    /// Its name.
+    pub page: String,
+    /// In words of the user's. Otherwise its line could not be taken away.
+    pub otherwise: bool,
+}
+
+impl std::fmt::Debug for StillOn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StillOn").finish_non_exhaustive()
+    }
 }
 
 /// No word of a fact reaches a log (R-79).
@@ -154,17 +177,21 @@ pub(crate) fn bare<'a>(fact: &Fact, shown: &'a str) -> &'a str {
     bare.filter(|_| is_wrong(fact)).unwrap_or(shown)
 }
 
+/// A fact that came in and is on no page of its own, with what the log still has of it.
+pub(crate) struct Gone {
+    /// The name of its page, and its id.
+    pub(crate) page: (String, String),
+    /// Its last line there.
+    pub(crate) line: Fact,
+    /// [`State::Deleted`] or [`State::NoPage`].
+    pub(crate) state: State,
+    /// For a deleted one, as in [`Row::deleted`].
+    pub(crate) deleted: Option<(String, Vec<StillOn>)>,
+}
+
 /// What came in, the newest first.
 pub fn list<D: Disk>(store: &KnowledgeStore<D>) -> Result<Vec<Row>, Why> {
-    let mut came = Came::default();
-    store.each_change(|change| came.take(change, |_| true))?;
-    with(store, |folder| {
-        let mut here = Here::new();
-        for page in folder.pages {
-            stand(&mut here, page.id, page.text, |_| true);
-        }
-        rows(came, &here, folder.known, folder.files)
-    })
+    Ok(Reading::found(store, usize::MAX, Which::All)?.rows)
 }
 
 /// One of them, with one page in memory at a time (#1689).
@@ -177,12 +204,33 @@ pub(crate) fn one<D: Disk>(store: &KnowledgeStore<D>, fact: &str) -> Result<Opti
         stand(&mut here, page, text, |id| named.contains(id));
         false
     })?;
-    Ok(rows(came, &here, folder.known(), folder.files()).pop())
+    if here.contains_key(fact) {
+        let none = HashMap::new();
+        return Ok(rows(came, &here, &none, folder.known(), folder.files()).pop());
+    }
+    // Where it was takes the whole log to say.
+    Ok(Reading::found(store, 1, Which::One(fact))?.rows.pop())
 }
 
-/// The rows of those that came in and are `here`, the newest first. `here` also has what their words
-/// name.
-pub(crate) fn rows(came: Came, here: &Here, known: &[Known], files: &Names) -> Vec<Row> {
+/// The page, by id and name, and the line a fact had there, when one of the two is not in the files any
+/// more.
+pub(crate) fn last_seen<D: Disk>(
+    store: &KnowledgeStore<D>,
+    fact: &str,
+) -> Result<Option<(String, String, Fact)>, StoreError> {
+    let gone = Reading::of(store, "", |_| ())?.last_seen(store, fact)?;
+    Ok(gone.map(|gone| (gone.page.1, gone.page.0, gone.line)))
+}
+
+/// The rows of those that came in and are `here` or `gone`, the newest first. `here` also has what
+/// their words name.
+pub(crate) fn rows(
+    came: Came,
+    here: &Here,
+    gone: &HashMap<String, Gone>,
+    known: &[Known],
+    files: &Names,
+) -> Vec<Row> {
     let Came { born, later, ended } = came;
     // At its size from the start: as it grows, the old one and the new one are both there.
     let mut all = Vec::with_capacity(born.len());
@@ -190,8 +238,30 @@ pub(crate) fn rows(came: Came, here: &Here, known: &[Known], files: &Names) -> V
         let known = known.iter().find(|k| k.id == id);
         known.map_or_else(String::new, |k| k.name.clone())
     };
+    let absent = |(change, at, detail): (String, String, Detail)| {
+        let gone = gone.get(&detail.fact)?;
+        Some(Row {
+            words: shown(&gone.line.words).trim_matches('~').to_owned(),
+            page: gone.page.clone(),
+            state: gone.state,
+            told: gone.line.told,
+            private: gone.line.private,
+            said: detail.said,
+            source: detail.source,
+            links: Vec::new(),
+            open: Vec::new(),
+            against: None,
+            replaced: None,
+            deleted: gone.deleted.clone(),
+            fact: detail.fact,
+            change,
+            at,
+        })
+    };
     let row = |(change, at, detail): (String, String, Detail)| {
-        let (page, section, fact) = here.get(&detail.fact)?;
+        let Some((page, section, fact)) = here.get(&detail.fact) else {
+            return absent((change, at, detail));
+        };
         let since = later.get(&detail.fact).map_or(&[][..], Vec::as_slice);
         let settled = || since.iter().rev().chain([&detail]).flat_map(|d| &d.links);
         let links = files.leads(&fact.words).into_iter();
@@ -234,6 +304,7 @@ pub(crate) fn rows(came: Came, here: &Here, known: &[Known], files: &Names) -> V
             open,
             against: against.filter(|_| state == State::Current),
             replaced,
+            deleted: None,
             fact: detail.fact,
             change,
             at,
@@ -260,6 +331,27 @@ pub fn undo<D: Disk>(
         Ok(None) => Err(gone()),
         Err(StoreError::Unfinished(_)) => {
             Err(Why::Other("Not finished: press Undo again".to_owned()))
+        }
+        Err(other) => Err(other.into()),
+    }
+}
+
+/// Puts a deleted line back on its page, and on the others, as HyperMe last wrote it (R-141). Gives the
+/// pages that could not be written: with its own among them, all is as it was.
+pub fn put_back<D: Disk>(
+    store: &mut KnowledgeStore<D>,
+    row: &Row,
+    now: Moment<'_>,
+) -> Result<Vec<String>, Why> {
+    let (change, _) = row.deleted.as_ref().ok_or_else(gone)?;
+    let id = now.id(&format!("put back {}", row.fact));
+    match store.undo(change, &id, now.at) {
+        Ok(Some(done)) => Ok(done.left.iter().map(|path| file(path)).collect()),
+        Ok(None) => Err(gone()),
+        // Locked, or no right to it.
+        Err(StoreError::Disk(error)) if is_the_pages_own(&error) => Ok(vec![row.page.0.clone()]),
+        Err(StoreError::Unfinished(_)) => {
+            Err(Why::Other("Not finished: press Put back again".to_owned()))
         }
         Err(other) => Err(other.into()),
     }

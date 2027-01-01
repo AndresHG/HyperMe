@@ -8,6 +8,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::change::{Change, PageEdit, Struck};
+use super::deleted::at_home;
 use super::fact::{self, Before, ByHand, Fact, Now, Page, cut_id, fingerprint, says_as};
 use super::page::{self, Applied, Header, Kind, LineEdit, Placed, Section};
 use super::who::words;
@@ -424,11 +425,6 @@ pub fn behind<'a>(change: &Change, pages: &[Page<'a>]) -> Vec<&'a str> {
         }
     }
     all
-}
-
-fn at_home(edit: &PageEdit) -> bool {
-    let mut places = edit.edit.from.iter().chain(&edit.edit.to);
-    places.any(|p| p.section != Section::Others)
 }
 
 /// The lines of a fact on a page.

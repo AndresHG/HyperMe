@@ -4,7 +4,7 @@ use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
-use hyperme_core::knowledge::change::{How, Open, PageEdit, Settled as Led};
+use hyperme_core::knowledge::change::{ByHand, How, Open, PageEdit, Settled as Led};
 use hyperme_core::knowledge::forget::{Came, FORGOTTEN, Forgot};
 use hyperme_core::knowledge::link::Name;
 use hyperme_core::knowledge::page::{LineEdit, Placed, Section};
@@ -147,8 +147,19 @@ impl World {
         search(&mut before, words);
         before.more = before.learned.len() > limit;
         before.learned.truncate(limit);
-        let now =
-            read(&chats, &store, &mut self.folder(), (words, limit)).unwrap_or_else(|_| panic!());
+        // By name since R-143, and not counted with the others.
+        before.no_text = vec!["Locked".to_owned()];
+        before
+            .no_text
+            .retain(|_| self.page("people/Locked.md").exists());
+        before.unread -= before.no_text.len();
+        let now = read(
+            &chats,
+            &store,
+            &mut self.folder(),
+            (words, limit, Which::All),
+        )
+        .unwrap_or_else(|_| panic!());
         let ids =
             |page: &Page| -> Vec<_> { page.learned.iter().map(|l| l.row.fact.clone()).collect() };
         assert_eq!(ids(&now), ids(&before), "{words:?} {limit}");
@@ -292,11 +303,14 @@ fn full() -> World {
             ..Change::default()
         });
     }
-    // A page that is not there any more.
-    world.logs(Change {
-        edits: ends("Nobody", "x", "gone"),
-        ..Change::default()
-    });
+    // A page that is not there any more, with facts that never came in: those that did have a row now
+    // (R-142). And one that cannot be read, where the log knows it.
+    for (page, fact) in [("Nobody", "y"), ("Locked", "locked")] {
+        world.logs(Change {
+            edits: ends(page, "x", fact),
+            ..Change::default()
+        });
+    }
     // One that a merge took away is not missed, and one that was made and is not there is.
     let made = |name: &str| NewPage {
         path: format!("people/{name}.md"),
@@ -469,7 +483,7 @@ fn it_shows_what_it_showed() {
     );
     assert_eq!((page.waiting.len(), page.kept.len()), (4, 1));
     assert_eq!(page.missing, ["Nobody", "Omitted"]);
-    assert_eq!(page.unread, 2);
+    assert_eq!((page.unread, page.no_text.len(), page.gone), (1, 1, 0));
     let all = world.same("", usize::MAX);
     let row = |name: &str| {
         &all.learned
@@ -522,7 +536,7 @@ fn what_is_cut_is_not_shown() {
         );
         let (chats, store, mut folder) = (HashSet::new(), world.store(), world.folder());
         let page = if name == "cut-now" {
-            read(&chats, &store, &mut folder, ("", 50))
+            read(&chats, &store, &mut folder, ("", 50, Which::All))
         } else {
             before::read(&chats, &store, &mut folder)
         };
@@ -547,7 +561,15 @@ fn the_last_line_of_the_log() {
     assert_eq!(world.same("", 50).learned.len(), 1);
     std::fs::write(&log, format!("{whole}{{\"change\":{{\"id\":7}}}}\n")).unwrap();
     let store = world.store();
-    assert!(read(&HashSet::new(), &store, &mut world.folder(), ("", 50)).is_err());
+    assert!(
+        read(
+            &HashSet::new(),
+            &store,
+            &mut world.folder(),
+            ("", 50, Which::All)
+        )
+        .is_err()
+    );
 }
 
 /// The folder is the user's too, and may change between the two looks: words, place and page come from
@@ -577,7 +599,7 @@ fn an_edit_between_the_two_looks() {
     world.person("Cleo", "", &line("four", "cooked"));
     let found = look
         .reading
-        .rows(&folder, 50, &look.settled)
+        .rows(&folder, 50, &look.settled, Which::All)
         .unwrap_or_else(|_| panic!())
         .unwrap();
     let rows: Vec<_> = found
@@ -608,7 +630,7 @@ fn another_log_between_the_two_looks() {
     let look = First::look(&folder, "").unwrap_or_else(|_| panic!());
     let rows = || {
         look.reading
-            .rows(&folder, 50, &look.settled)
+            .rows(&folder, 50, &look.settled, Which::All)
             .unwrap_or_else(|_| panic!())
     };
     assert_eq!(rows().unwrap().rows.len(), 2);
@@ -619,4 +641,74 @@ fn another_log_between_the_two_looks() {
     assert!(rows().is_none());
     std::fs::write(&log, world.log.replace(&id("two"), &id("six"))).unwrap();
     assert!(rows().is_none());
+}
+
+/// AC-108, AC-113 (R-141, R-142): what is on no page is found by its words, its page's name and what was
+/// said, from the log alone, and counted whatever is searched for.
+#[test]
+fn a_search_of_what_is_gone() {
+    let mut world = World::new("gone");
+    let put = |page: &str, fact: &str, words: &str| PageEdit {
+        page: page.into(),
+        path: format!("people/{page}.md"),
+        edit: LineEdit {
+            fact: id(fact),
+            from: None,
+            to: Some(Placed {
+                section: Section::Now,
+                line: line(fact, words).trim().into(),
+            }),
+        },
+    };
+    world.logs(Change {
+        edits: vec![
+            put("Ana", "sings", "sings in a choir"),
+            put("Ana", "stays", "stays at home"),
+            put("Ben", "paints", "paints boats"),
+        ],
+        details: ["sings", "stays", "paints"]
+            .map(|fact| came(fact, &format!("heard of {fact}")))
+            .into(),
+        ..Change::default()
+    });
+    let went = put("Ana", "sings", "sings in a choir");
+    world.logs(Change {
+        edits: vec![PageEdit {
+            edit: LineEdit {
+                from: went.edit.to.clone(),
+                to: None,
+                ..went.edit
+            },
+            ..went
+        }],
+        by_hand: Some(ByHand::Deleted),
+        ..Change::default()
+    });
+    world.person("Ana", &line("stays", "stays at home"), "");
+    let (none, store) = (HashSet::new(), world.store());
+    let found = |words: &str, which| {
+        let page = read(&none, &store, &mut world.folder(), (words, 50, which));
+        let page = page.unwrap_or_else(|_| panic!("{words}"));
+        assert_eq!(page.gone, 1, "{words}");
+        assert_eq!(page.missing, ["Ben"], "{words}");
+        let rows = page.learned.into_iter();
+        rows.map(|l| (l.row.words, l.row.state)).collect::<Vec<_>>()
+    };
+    let sings = ("sings in a choir".to_owned(), State::Deleted);
+    let paints = ("paints boats".to_owned(), State::NoPage);
+    let stays = ("stays at home".to_owned(), State::Current);
+    assert_eq!(
+        found("", Which::All),
+        [paints.clone(), stays, sings.clone()]
+    );
+    assert_eq!(found("", Which::Gone), std::slice::from_ref(&sings));
+    assert_eq!(found("CHOIR", Which::All), std::slice::from_ref(&sings));
+    assert_eq!(
+        found("heard of sings", Which::All),
+        std::slice::from_ref(&sings)
+    );
+    assert_eq!(found("ben", Which::All), std::slice::from_ref(&paints));
+    assert_eq!(found("boats", Which::All), std::slice::from_ref(&paints));
+    assert!(found("boats", Which::Gone).is_empty());
+    assert!(found("nothing like it", Which::All).is_empty());
 }

@@ -3,6 +3,7 @@
 
 pub mod change;
 pub mod copies;
+pub mod deleted;
 pub mod fact;
 pub mod forget;
 pub mod intake;

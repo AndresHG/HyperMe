@@ -10,6 +10,7 @@ pub mod bubble;
 pub mod call_sense;
 pub mod card_keys;
 pub mod crash;
+pub mod deleted;
 pub mod deleted_words;
 pub mod dictionary_store;
 // Spec 1293: the made-up streams and recognizer of a meeting, for tests and the rig. Never in a

@@ -56,6 +56,10 @@
   // The row, or the name in the open fact, whose page is being looked for; and the words for it.
   // The fact whose card of Forget is open.
   let forgetting = $state<string | null>(null);
+  // Only the facts that are gone from their pages (R-145).
+  let review = $state(false);
+  // Where the row of the last click was among the learned ones, for the keyboard when it goes away.
+  let place = 0;
   let picking = $state<string | null>(null);
   let pick = $state('');
   let loads = 0;
@@ -89,8 +93,12 @@
   async function load() {
     const mine = ++loads;
     try {
-      const read = await commands.knowledgeView(query, limit);
+      const read = await commands.knowledgeView(query, limit, review);
       if (mine !== loads) return;
+      if (review && !read.gone) {
+        review = false;
+        return await load();
+      }
       view = read;
       error = '';
       // What was kept and is on its page now shows below, with its own Undo.
@@ -115,8 +123,9 @@
   }
 
   /** Runs a click, reads the list again and says on the row what was done. */
-  async function click(key: string, waits: boolean, done: string, act: () => Promise<ClickDid>, more = done) {
+  async function click(key: string, waits: boolean, done: string, act: () => Promise<ClickDid>, more = done, stays = (pages: string[]) => `It may still stand on: ${pages.join(', ')}`) {
     if (busy) return;
+    keepPlace(key);
     busy = true;
     kept = top = '';
     const at = items.findIndex((i) => i.key === key);
@@ -124,8 +133,8 @@
     const before = notes[key] && !notes[key].item === !waits ? notes[key].undo : null;
     try {
       const did = await act();
-      const left = did.left.length ? `It may still stand on: ${did.left.join(', ')}` : '';
-      const said = did.what === 'done' ? done : did.what === 'asks_more' ? more : ENDS[did.what];
+      const left = did.left.length ? stays(did.left) : '';
+      const said = did.what === 'done' ? (left.startsWith('Not put back') ? '' : done) : did.what === 'asks_more' ? more : ENDS[did.what];
       const text = [said, left].filter(Boolean).join('. ');
       // What was simply done, and cannot be taken back here, shows below as learned.
       if (did.what === 'done' && did.undo === null && !left) delete notes[key];
@@ -144,12 +153,64 @@
    *  button of it, which a held Enter would press. A sheet keeps its own. */
   async function focusRow(key: string) {
     await tick();
-    if (!openId && document.activeElement === document.body) document.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus();
+    if (open || document.activeElement !== document.body) return;
+    const row = (fact: string) => document.querySelector<HTMLElement>(`[data-key="${CSS.escape(fact)}"]`);
+    // Gone from the list: the next one of it, and after the last the way back to all.
+    const next = view?.learned[place]?.seen.fact;
+    const all = document.querySelector<HTMLElement>('#knowledge-all-facts');
+    (row(key) ?? (next ? row(next) : null) ?? all)?.focus();
+  }
+
+  function keepPlace(key: string) {
+    const at = view?.learned.findIndex((f) => f.seen.fact === key) ?? -1;
+    if (at >= 0) place = at;
   }
 
   const answer = (row: WaitingFact, done: string, say: RowAnswer, more?: string) =>
     click(row.seen.fact, true, done, () => commands.knowledgeAnswer(row.seen, say), more);
   const act = (fact: LearnedFact, done: string, what: FactAct) => click(fact.seen.fact, false, done, () => commands.knowledgeAct(fact.seen, what));
+  const putBack = (fact: LearnedFact) =>
+    click(fact.seen.fact, false, 'Put back', () => commands.knowledgeAct(fact.seen, { act: 'put_back' }), undefined, (pages) =>
+      pages.includes(fact.page) ? `Not put back: the page of ${fact.page} cannot be written. Press Put back again when it can.` : `Not on: ${pages.join(', ')}`);
+  const isGone = (fact: LearnedFact) => fact.state === 'deleted' || fact.state === 'no_page';
+
+  /** What is true of a fact that is gone from the files, in its row and when it is open. */
+  function whereItIs(fact: LearnedFact): string {
+    if (fact.state === 'no_page') return 'Its page is not in the folder. HyperMe’s log still has the words.';
+    if (!fact.still_on.length) return 'Not on its page any more. HyperMe’s log still has the words.';
+    const says = (pages: string[], one: string, more: string) => (pages.length ? [`${pages.join(', ')} ${pages.length === 1 ? one : more}.`] : []);
+    const on = (otherwise: boolean) => fact.still_on.filter((s) => s.otherwise === otherwise).map((s) => s.page);
+    return [
+      `Not on the page of ${fact.page} any more.`,
+      ...says(on(true), 'still says it in other words', 'still say it in other words'),
+      ...says(on(false), 'still has it', 'still have it'),
+      'HyperMe’s log has the words.',
+    ].join(' ');
+  }
+
+  async function show(gone: boolean) {
+    review = gone;
+    limit = PAGE;
+    place = 0;
+    await load();
+    await tick();
+    // The button that was pressed is not there any more.
+    document.querySelector<HTMLElement>(review ? '#knowledge-all-facts' : '#knowledge-review')?.focus();
+  }
+
+  function forget(key: string) {
+    keepPlace(key);
+    forgetting = last = key;
+  }
+  // The card of Forget has closed: the keyboard goes back to the list.
+  let last: string | null = null;
+  $effect(() => {
+    if (forgetting !== null || last === null) return;
+    const key = last;
+    last = null;
+    focusRow(key);
+  });
+
   const choose = (two: [FactSide, FactSide], right: 0 | 1, both: boolean) =>
     click(twoKey(two), true, both ? 'Kept both' : `“${two[right].seen.words}” is right`, () => commands.knowledgeChoose(two[right].seen, two[right === 0 ? 1 : 0].seen, both));
 
@@ -279,14 +340,32 @@
       </p>
     {/each}
 
-    {#if items.length || kept}
+    {#each view.no_text as name (name)}
+      <p class="closed line" role="alert">
+        <span>The page of {name} cannot be read, so Hyper cannot tell if lines were deleted.</span>
+        <Button size="small" onclick={() => commands.knowledgeReveal().catch((e) => (error = String(e)))}>Show in Finder</Button>
+      </p>
+    {/each}
+    {#if view.gone}
+      <p class="lead line top" id="knowledge-gone" role="status">
+        {#if review}
+          <span>Showing {view.gone} {view.gone === 1 ? 'fact' : 'facts'} gone from your pages</span>
+          <Button size="small" id="knowledge-all-facts" onclick={() => show(false)}>Show all facts</Button>
+        {:else}
+          <span>{view.gone === 1 ? '1 fact is gone from your pages, but HyperMe’s log still has its words.' : `${view.gone} facts are gone from your pages, but HyperMe’s log still has their words.`}</span>
+          <Button size="small" id="knowledge-review" onclick={() => show(true)}>Review</Button>
+        {/if}
+      </p>
+    {/if}
+
+    {#if !review && (items.length || kept)}
       <div class="head">
         <h2>Waiting for you</h2>
         <span class="meta" role="status">{kept}</span>
         {#if together.length >= SHOWN}<Button size="small" disabled={busy} onclick={keepAll}>Keep all {together.length}</Button>{/if}
       </div>
     {/if}
-    {#if items.length}
+    {#if !review && items.length}
       <div class="card" id="knowledge-waiting">
         {#each onScreen as item (item.key)}
           {@const still = waiting.some((w) => w.key === item.key)}
@@ -360,7 +439,7 @@
       <div class="card">
         {#each day.items as fact (fact.seen.fact)}
           <div
-            class="row press" data-key={fact.seen.fact} role="button" tabindex="0"
+            class="row press" class:top={isGone(fact)} data-key={fact.seen.fact} role="button" tabindex="0"
             onclick={() => (openId = fact.seen.fact)}
             onkeydown={(e) => {
               if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
@@ -370,8 +449,16 @@
           >
             <span class="time">{timeFormat.format(fact.at_ms)}</span>
             <span class="what">
-              <span class="fact">{#if fact.state === 'current'}{fact.seen.words}{:else}<s>{fact.seen.words}</s>{/if}{#if fact.private}<span class="tag">Private</span>{/if}</span>
+              <span class="fact">{#if fact.state === 'current' || fact.state === 'no_page'}{fact.seen.words}{:else}<s>{fact.seen.words}</s>{/if}{#if fact.private}<span class="tag">Private</span>{/if}</span>
               <span class="meta"><b>{fact.page}</b> · {fact.source ? from(fact.source) : 'you told Hyper'}</span>
+              {#if isGone(fact)}
+                <span class="where">{whereItIs(fact)}</span>
+                <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+                <span class="asks" onclick={(e) => e.stopPropagation()}>
+                  {#if fact.state === 'deleted'}<Button size="small" disabled={busy} aria-label="Put back: {fact.seen.words}" onclick={() => putBack(fact)}>Put back</Button>{/if}
+                  <span class="red"><Button size="small" disabled={busy} aria-label="Forget: {fact.seen.words}" onclick={() => forget(fact.seen.fact)}>Forget…</Button></span>
+                </span>
+              {/if}
               <!-- A press on what the note offers is not a press on the row. -->
               {#if notes[fact.seen.fact] && !notes[fact.seen.fact]?.item}
                 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -380,7 +467,7 @@
             </span>
             {#if fact.state === 'current'}
               {#if !(notes[fact.seen.fact]?.undo && !notes[fact.seen.fact]?.item)}<Button size="small" disabled={busy} onclick={(e: MouseEvent) => { e.stopPropagation(); act(fact, 'Taken back', { act: 'undo' }); }}>Undo</Button>{/if}
-            {:else}
+            {:else if !isGone(fact)}
               <span class="tag">{fact.state === 'wrong' ? 'Wrong' : 'Replaced'}</span>
             {/if}
           </div>
@@ -403,9 +490,14 @@
   {#if open}
     {@const fact = open}
     <div class="details" id="knowledge-fact">
-      <h2>Hyper knows</h2>
-      <p class="words">{#if fact.state === 'current'}{fact.seen.words}{:else}<s>{fact.seen.words}</s>{/if}</p>
-      <p class="meta">On the page of {fact.page} · {fact.state}</p>
+      <h2>{isGone(fact) ? 'Hyper knew' : 'Hyper knows'}</h2>
+      <p class="words">{#if fact.state === 'current' || fact.state === 'no_page'}{fact.seen.words}{:else}<s>{fact.seen.words}</s>{/if}</p>
+      {#if isGone(fact)}
+        <p class="meta">Was on the page of {fact.page}</p>
+        <p>{whereItIs(fact)}</p>
+      {:else}
+        <p class="meta">On the page of {fact.page} · {fact.state}</p>
+      {/if}
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       {@render note(fact.seen.fact)}
       <h2>Where it comes from</h2>
@@ -453,8 +545,19 @@
           <span class="meta">{`Crosses it out. These words are not learned again about ${fact.page}.${fact.replaced ? ` “${fact.replaced}” does not come back; Undo does that.` : ''}`}</span>
         </div>
       {/if}
+      {#if isGone(fact)}
+        <h2>What you can do</h2>
+        <div class="acts">
+          {#if fact.state === 'deleted'}
+            <Button disabled={busy} onclick={() => putBack(fact)}>Put back</Button>
+            <span class="meta">Writes the line on the page of {fact.page} again.</span>
+          {/if}
+          <span class="red"><Button disabled={busy} onclick={() => forget(fact.seen.fact)}>Forget…</Button></span>
+          <span class="meta">Erases it wherever HyperMe keeps it. First shows you what goes.</span>
+        </div>
+      {/if}
       <div class="foot">
-        <span class="forget"><Button disabled={busy} onclick={() => (forgetting = fact.seen.fact)}>Forget…</Button></span>
+        {#if !isGone(fact)}<span class="forget red"><Button disabled={busy} onclick={() => forget(fact.seen.fact)}>Forget…</Button></span>{/if}
         <Button onclick={() => (openId = null)}>Done</Button>
       </div>
     </div>
@@ -480,6 +583,8 @@
   .head { display: flex; align-items: center; gap: var(--space-2); min-height: var(--control-height-small); margin: var(--space-5) 0 var(--space-2); }
   .head h2 { flex: 1; margin: 0; }
   .line { margin: 0 0 var(--space-2); }
+  .line.top { display: flex; align-items: center; gap: var(--space-2); }
+  .where { font-size: var(--text-subheadline); line-height: var(--leading-subheadline); }
   .closed { display: flex; align-items: center; gap: var(--space-3); margin: 0 0 var(--space-3); }
   .card { border: 1px solid var(--color-separator); border-radius: var(--radius-card); background: var(--color-content-bg); }
   .row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3); border-bottom: 1px solid var(--color-separator); }
@@ -509,6 +614,6 @@
   .name.to :global(button) { color: var(--color-accent-text); }
   .acts { display: grid; grid-template-columns: 96px 1fr; gap: var(--space-2) var(--space-3); align-items: center; }
   .forget { margin-right: auto; }
-  .forget > :global(.button:not(:disabled)) { color: var(--color-red-text); }
+  .red > :global(.button:not(:disabled)) { color: var(--color-red-text); }
   .foot { display: flex; justify-content: flex-end; margin-top: var(--space-4); }
 </style>

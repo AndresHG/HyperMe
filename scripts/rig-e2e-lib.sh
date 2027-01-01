@@ -103,6 +103,8 @@ tests="$tests learning_is_off learn_from_a_question"
 tests="$tests learning_settings"
 # Spec 12 AC-83: the Knowledge page, on the fact that the test before it left waiting.
 tests="$tests knowledge_page"
+# Spec 12 AC-104: a line the user deletes in the files, on a fact that two pages show.
+tests="$tests deleted_by_hand"
 # Spec 12 AC-96 and AC-97: Forget, on a fact of its own that was told, asked about and dictated.
 tests="$tests forget_everywhere"
 # Spec 12 AC-96: the alert of a to-do that is forgotten does not come back; last, since it moves the clock.
@@ -2005,6 +2007,8 @@ LEARN_OFF="runs the night shift"
 LEARN_FACT="leads the design team"
 FORGET_WORD="cello"
 FORGET_FACT="plays the $FORGET_WORD"
+GONE_WORD="harpsichord"
+GONE_FACT="tunes the $GONE_WORD at Birch Works"
 # learn_sent: every request that asks a model for facts, one JSON string a line; fails when the rig
 # gave no answer.
 learn_sent() { rig_get /rig/said | jq -ec '[.[][][] | select(contains("save_facts"))] | (length, .[])' 2> /dev/null; }
@@ -2204,6 +2208,57 @@ knowledge_page() {
   fi
   gone_home
   report knowledge_page "$why"
+}
+
+# gone_press <words of the button>: presses it on the row of the fact whose line is gone.
+gone_press() { [ "$(js home "const b = document.querySelector('.press button[aria-label=\"$1: $GONE_FACT\"]:not(:disabled)'); if (b) b.click(); return !!b")" = true ]; }
+# gone_cut <page>: takes its line off that page, as an editor does.
+gone_cut() {
+  local file="${data_dir:-$work/data}/Knowledge/$1"
+  grep -vF "$GONE_WORD" "$file" > "$work/gone-cut"
+  cat "$work/gone-cut" > "$file"
+}
+# gone_seen <other page>: opens Knowledge: the row says it, and the other page has lost the line.
+gone_seen() {
+  open_home home || return 1
+  js home "location.hash = '#knowledge'; return true" > /dev/null
+  until_n 15 page_has home "Not on its page any more" && until_n 5 known_lacks "$1" "$GONE_WORD"
+}
+# AC-104: a line deleted in the files goes from the other page too when Knowledge is opened, Put back puts
+# it on both, and, deleted again, Forget leaves its words in no file of the app.
+deleted_by_hand() {
+  local why="" page="people/Alex Example.md" other="organisations/Birch Works.md" left
+  local FORGET_WORD="$GONE_WORD"
+  printf -- '---\nid: birch\ntype: organisation\n---\n# Birch Works\n' > "${data_dir:-$work/data}/Knowledge/$other"
+  remember_said "Hyper, remember that Alex Example $GONE_FACT"
+  if ! until_n 15 known_has "$page" "$GONE_WORD" || ! known_has "$other" "$GONE_WORD"; then
+    why="it is not on both pages: $(pill_text)"
+  fi
+  clear_pill
+  if [ -z "$why" ]; then
+    gone_cut "$page"
+    if ! gone_seen "$other"; then
+      why="the deleted line was not seen, or the other page has it still: $(js home 'return document.body.innerText.slice(0, 300)')"
+    elif shot home knowledge-gone; ! until_n 5 gone_press "Put back" || ! until_n 10 known_has "$page" "$GONE_WORD" || ! until_n 5 known_has "$other" "$GONE_WORD"; then
+      why="Put back did not put it on both: $(js home 'return document.body.innerText.slice(0, 300)')"
+    fi
+    gone_home
+  fi
+  if [ -z "$why" ]; then
+    gone_cut "$page"
+    if ! gone_seen "$other"; then
+      why="deleted again, it was not seen: $(js home 'return document.body.innerText.slice(0, 300)')"
+    elif ! until_n 5 gone_press "Forget" || ! until_n 10 page_has home "This cannot be undone"; then
+      why="no card of Forget: $(js home 'return document.body.innerText.slice(0, 300)')"
+    elif shot home knowledge-gone-forget; ! forget_press Forget all || ! until_n 20 forget_said; then
+      why="it did not say Forgotten: $(js home 'return document.querySelector("#forget")?.innerText')"
+    else
+      left=$(forget_kept)
+      if [ -n "$left" ]; then why="its word is still in: $(echo "$left" | tr '\n' ' ')"; fi
+    fi
+    gone_home
+  fi
+  report deleted_by_hand "$why"
 }
 
 # forget_kept: the files of the app that have the word no other test says, by their names.
@@ -13904,7 +13959,7 @@ start_of() {
     a_saved_key_keeps_its_works_line) echo keysave ;;
     remember_not_in_their_folder | remember_unknown_name | remember_a_fact | remember_something_private | \
       remember_something_to_do | remember_the_other_way) echo knowledge ;;
-    learning_is_off | learn_from_a_question | learning_settings | knowledge_page | forget_everywhere | \
+    learning_is_off | learn_from_a_question | learning_settings | knowledge_page | deleted_by_hand | forget_everywhere | \
       forget_a_to_do_that_speaks) echo knowledge ;;
     privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
     a_spoken_command_reaches_only_the_commands_host | the_commands_model_is_set_under_advanced) echo auto ;;

@@ -17,6 +17,7 @@ use hyperme_core::knowledge::page::{self, Placed, Section};
 use hyperme_core::knowledge::who::Known;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
+use crate::deleted;
 use crate::knowledge_store::{Disk, KnowledgeStore, StoreError};
 
 /// One entry per schema version: entry n takes `user_version` from n to n + 1.
@@ -171,8 +172,11 @@ pub(crate) struct Was {
 /// The folder as it is now, one copy of each page.
 pub(crate) struct Folder {
     pages: Vec<(String, String, String)>,
-    /// The paths of those that cannot be read.
+    /// The paths of those that cannot be read. Among them, the ones with no text, and those with no
+    /// header at all.
     unread: Vec<String>,
+    no_text: Vec<String>,
+    notes: Vec<String>,
     known: Vec<Known>,
     files: Names,
 }
@@ -191,6 +195,8 @@ impl Folder {
         let mut folder = Self {
             pages: Vec::new(),
             unread: Vec::new(),
+            no_text: Vec::new(),
+            notes: Vec::new(),
             known: Vec::new(),
             files: Names::default(),
         };
@@ -198,6 +204,11 @@ impl Folder {
             let text = store.read(&path).ok();
             folder.files.add(&path, text.as_deref());
             folder.known.extend(Known::of(&path, text.as_deref()));
+            match &text {
+                None => folder.no_text.push(path.clone()),
+                Some(text) if !page::has_header(text) => folder.notes.push(path.clone()),
+                Some(_) => {}
+            }
             match text.and_then(|t| page::header(&t).ok().map(|h| (t, h))) {
                 Some((text, header)) => {
                     if keep(&header.id, &path, &text) {
@@ -247,6 +258,16 @@ impl Folder {
     /// The names stay.
     pub(crate) fn drop_texts(&mut self) {
         self.pages.clear();
+    }
+
+    /// Those of which not even the text can: nothing counts as deleted meanwhile (R-143).
+    pub(crate) fn no_text(&self) -> &[String] {
+        &self.no_text
+    }
+
+    /// Those with a text and no header at all: notes of the user's own.
+    pub(crate) fn notes(&self) -> &[String] {
+        &self.notes
     }
 
     /// Whether some page is this fact's home.
@@ -590,7 +611,7 @@ impl IntakeStore {
         folder: &mut KnowledgeStore<D>,
         at: &str,
     ) -> Result<usize, IntakeError> {
-        folder.recover()?;
+        deleted::look(folder, at)?;
         let changes: Vec<String> = {
             let mut all = self.db.prepare("SELECT change FROM fact WHERE change IS NOT NULL GROUP BY change ORDER BY min(rowid)")?;
             all.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?

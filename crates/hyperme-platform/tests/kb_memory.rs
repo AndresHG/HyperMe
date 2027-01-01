@@ -197,13 +197,13 @@ fn clicks(mac: &Mac, held: &mut Held, page: &Page, at: usize) -> Did {
 fn a_small_reading() {
     let (mac, mut held) = (mac(), Held::default());
     world(&mac);
-    let (_, page) = most("the first look", || view(&mac, "", 250).unwrap());
+    let (_, page) = most("the first look", || view(&mac, "", 250, false).unwrap());
     assert_eq!((page.learned.len(), page.more), (250, true));
     assert_eq!((page.disagree.len(), page.not_gone.len()), (20, 2));
     let mut all = vec![
-        most("50 rows", || view(&mac, "", 50).unwrap()).0,
-        most("250 rows", || view(&mac, "", 250).unwrap()).0,
-        most("a search", || view(&mac, "thing 7", 50).unwrap()).0,
+        most("50 rows", || view(&mac, "", 50, false).unwrap()).0,
+        most("250 rows", || view(&mac, "", 250, false).unwrap()).0,
+        most("a search", || view(&mac, "thing 7", 50, false).unwrap()).0,
     ];
     mac.later(MINUTE);
     // Under Now, and not among the newest 50.
@@ -217,9 +217,25 @@ fn a_small_reading() {
     all.extend([wrong, back]);
     waiting(&mac, 150);
     let (kb, page) = most("50 rows, with 150 pages where one waits", || {
-        view(&mac, "", 50).unwrap()
+        view(&mac, "", 50, false).unwrap()
     });
     assert_eq!(page.waiting.len(), 150);
     all.push(kb);
+
+    // Lines deleted by hand: a page emptied, another one gone, and then all of it looked at again.
+    let people = mac.0.home.0.join("kb/people");
+    let emptied = std::fs::read_to_string(people.join("Person 7.md")).unwrap();
+    let (head, _) = emptied.split_once("## Now").unwrap();
+    std::fs::write(people.join("Person 7.md"), format!("{head}## Now\n")).unwrap();
+    std::fs::remove_file(people.join("Person 8.md")).unwrap();
+    mac.later(MINUTE);
+    let (kb, page) = most("50 lines deleted by hand", || {
+        view(&mac, "", 50, false).unwrap()
+    });
+    all.push(kb);
+    assert_eq!((page.gone, page.missing.len()), (EACH, 1));
+    let (kb, page) = most("those alone", || view(&mac, "", 250, true).unwrap());
+    all.push(kb);
+    assert_eq!(page.learned.len(), EACH);
     assert!(all.iter().all(|kb| *kb < 1024), "{all:?} KB");
 }

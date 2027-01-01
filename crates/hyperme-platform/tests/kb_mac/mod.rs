@@ -3,6 +3,7 @@
 #![allow(dead_code, reason = "each test file uses its part of it")]
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -13,8 +14,10 @@ use hyperme_core::llm::{End, Event, LanguageModel, Request};
 use hyperme_core::schedule::Zone;
 use hyperme_core::traits::{Error, ErrorKind};
 use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory};
+use hyperme_platform::knowledge_page::{Learned, Seen, open};
+use hyperme_platform::learned::State;
 use hyperme_platform::learning::{Home, Outcome};
-use hyperme_platform::questions::App;
+use hyperme_platform::questions::{App, look};
 use serde_json::{Value, json};
 use time::{UtcDateTime, UtcOffset};
 
@@ -272,5 +275,64 @@ impl Mac {
         let asked = self.ask(None, question);
         self.later(10 * MINUTE);
         asked
+    }
+}
+
+/// Names somebody known, somebody new, two of one name and a company.
+pub const MET: &str = "Ana Ruiz met Kim Sample and Alex at Acme, what did they agree?";
+pub const QUOTE: &str = "Ana Ruiz met Kim Sample and Alex at Acme";
+
+pub fn fact(about: Option<&str>, sentence: &str, more: &Value) -> Value {
+    let mut fact = json!({
+        "sentence": sentence, "names": [], "sensitive": false, "piece": 1, "quote": QUOTE,
+    });
+    if let Some(name) = about {
+        fact["about"] = json!({"said": name, "whole": name, "other": ""});
+    }
+    let more = more.as_object().unwrap().clone();
+    fact.as_object_mut().unwrap().extend(more);
+    fact
+}
+
+pub fn plain(about: &str, sentence: &str) -> Value {
+    fact(Some(about), sentence, &json!({}))
+}
+
+/// The user asks, and the model writes this down. The number of the chat.
+pub async fn learn(mac: &Mac, facts: Vec<Value>) -> i64 {
+    *mac.0.says.lock().unwrap() = facts;
+    let (chat, _) = mac.asks(MET);
+    look(mac).await.unwrap();
+    chat
+}
+
+pub fn path(mac: &Mac, page: &str) -> PathBuf {
+    mac.0.home.0.join("kb").join(page)
+}
+
+#[track_caller]
+pub fn learned(mac: &Mac, words: &str) -> Learned {
+    let mut rows = open(mac).unwrap().learned.into_iter();
+    let row = rows.find(|learned| learned.row.words == words);
+    row.unwrap_or_else(|| panic!("{words} is not learned"))
+}
+
+pub fn is_learned(mac: &Mac, words: &str) -> bool {
+    let page = open(mac).unwrap();
+    let current = |l: &&Learned| l.row.state == State::Current;
+    page.learned
+        .iter()
+        .filter(current)
+        .any(|l| l.row.words == words)
+}
+
+/// A learned fact as the page shows it.
+pub fn seen(learned: &Learned) -> Seen {
+    Seen {
+        fact: learned.row.fact.clone(),
+        words: learned.row.words.clone(),
+        page: Some(learned.row.page.1.clone()),
+        ends: None,
+        against: None,
     }
 }

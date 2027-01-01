@@ -158,8 +158,11 @@ export const commands = {
 	chatClose: (thread: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("chat_close", { thread }, options),
 	/**  How many facts wait, for Home's line and its dot (R-122). */
 	knowledgeWaiting: (options?: InvokeOptions) => __TAURI_INVOKE<number>("knowledge_waiting", undefined, options),
-	/**  What waits, all of it, and the newest `limit` of what was learned, with these words in them. */
-	knowledgeView: (query: string, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<KnowledgeView_Serialize>("knowledge_view", { query, limit }, options),
+	/**
+	 *  What waits, all of it, and the newest `limit` of what was learned, with these words in them. With
+	 *  `gone`, of what was learned only the facts that are gone from their pages (R-145).
+	 */
+	knowledgeView: (query: string, limit: number, gone: boolean, options?: InvokeOptions) => __TAURI_INVOKE<KnowledgeView_Serialize>("knowledge_view", { query, limit, gone }, options),
 	knowledgeAnswer: (seen: SeenFact_Deserialize, answer: RowAnswer, options?: InvokeOptions) => __TAURI_INVOKE<ClickDid_Serialize>("knowledge_answer", { seen, answer }, options),
 	/**  How many got the yes. */
 	knowledgeKeepAll: (seen: SeenFact_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<number>("knowledge_keep_all", { seen }, options),
@@ -2447,9 +2450,9 @@ export type EventRow_Serialize = {
 
 export type FactAct = FactAct_Serialize | FactAct_Deserialize;
 
-export type FactAct_Deserialize = { act: "undo" } | { act: "wrong" } | { act: "link"; said: string; was?: string | null; to?: string | null } | { act: "not_private" };
+export type FactAct_Deserialize = { act: "undo" } | { act: "wrong" } | { act: "link"; said: string; was?: string | null; to?: string | null } | { act: "not_private" } | { act: "put_back" };
 
-export type FactAct_Serialize = { act: "undo" } | { act: "wrong" } | { act: "link"; said: string; was: string | null; to: string | null } | { act: "not_private" };
+export type FactAct_Serialize = { act: "undo" } | { act: "wrong" } | { act: "link"; said: string; was: string | null; to: string | null } | { act: "not_private" } | { act: "put_back" };
 
 /**  A name in the words, and the page it leads to. */
 export type FactName = FactName_Serialize | FactName_Deserialize;
@@ -2935,6 +2938,10 @@ export type KnowledgeView_Deserialize = {
 	more: boolean,
 	pages: KnownPage[],
 	unread: number,
+	/**  The pages whose text cannot be read. */
+	no_text: string[],
+	/**  How many facts are gone from their pages, whatever is searched for (R-145). */
+	gone: number,
 	missing: string[],
 	not_gone: NotForgotten_Deserialize[],
 	/**  Learning from Chat is on. */
@@ -2950,6 +2957,10 @@ export type KnowledgeView_Serialize = {
 	more: boolean,
 	pages: KnownPage[],
 	unread: number,
+	/**  The pages whose text cannot be read. */
+	no_text: string[],
+	/**  How many facts are gone from their pages, whatever is searched for (R-145). */
+	gone: number,
 	missing: string[],
 	not_gone: NotForgotten_Serialize[],
 	/**  Learning from Chat is on. */
@@ -2992,7 +3003,10 @@ export type LearnedFact_Deserialize = {
 	seen: SeenFact_Deserialize,
 	at_ms: number,
 	page: string,
-	/**  `current`, `replaced` or `wrong`. */
+	/**
+	 *  `current`, `replaced`, `wrong`, `deleted` (its line is not on its page) or `no_page` (its page is
+	 *  not in the folder).
+	 */
 	state: string,
 	private: boolean,
 	stays_out: boolean,
@@ -3002,13 +3016,18 @@ export type LearnedFact_Deserialize = {
 	chat?: number | null,
 	names: FactName_Deserialize[],
 	replaced?: string | null,
+	/**  For a deleted one: the pages that still have it. */
+	still_on: StillThere[],
 };
 
 export type LearnedFact_Serialize = {
 	seen: SeenFact_Serialize,
 	at_ms: number,
 	page: string,
-	/**  `current`, `replaced` or `wrong`. */
+	/**
+	 *  `current`, `replaced`, `wrong`, `deleted` (its line is not on its page) or `no_page` (its page is
+	 *  not in the folder).
+	 */
 	state: string,
 	private: boolean,
 	stays_out: boolean,
@@ -3018,6 +3037,8 @@ export type LearnedFact_Serialize = {
 	chat: number | null,
 	names: FactName_Serialize[],
 	replaced: string | null,
+	/**  For a deleted one: the pages that still have it. */
+	still_on: StillThere[],
 };
 
 export type LearningChange = LearningChange_Serialize | LearningChange_Deserialize;
@@ -4358,6 +4379,12 @@ export type StatsView = {
 export type Step = "welcome" | "microphone" | 
 /**  Accessibility to paste, and Input Monitoring to see the hotkey. */
 "permissions" | "keys" | "try";
+
+export type StillThere = {
+	page: string,
+	/**  In words of the user's. */
+	otherwise: boolean,
+};
 
 /**  A suggestion as the page shows it (R-18): `heard → written · fixed 2 times in Slack`. */
 export type Suggested = Suggested_Serialize | Suggested_Deserialize;

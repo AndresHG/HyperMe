@@ -10,8 +10,11 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Component, Path, PathBuf};
 
-use hyperme_core::knowledge::change::{Change, Detail, NewPage, PageEdit, PagePart, Struck};
+use hyperme_core::knowledge::change::{
+    ByHand, Change, Detail, NewPage, PageEdit, PagePart, Struck,
+};
 use hyperme_core::knowledge::copies::{self, Names, shown};
+use hyperme_core::knowledge::deleted::at_home;
 use hyperme_core::knowledge::fact::{self, Fact, Page};
 use hyperme_core::knowledge::forget::{Forgot, Mark, taken};
 use hyperme_core::knowledge::merge;
@@ -96,7 +99,7 @@ impl std::error::Error for StoreError {}
 /// Whether an error is the page's own and will not pass by itself: locked in Finder, no right to
 /// it, a name the disk does not take. A full disk is not. If it is the whole folder that refuses,
 /// the log cannot be closed either, and the change stays open.
-fn is_the_pages_own(error: &std::io::Error) -> bool {
+pub(crate) fn is_the_pages_own(error: &std::io::Error) -> bool {
     use std::io::ErrorKind::{
         InvalidFilename, IsADirectory, NotADirectory, NotFound, PermissionDenied,
     };
@@ -394,8 +397,28 @@ impl<D: Disk> KnowledgeStore<D> {
     /// What the user struck, which is not learned again of the same page (R-14, K-13).
     /// What was struck on a page is struck on the one it was merged into.
     pub fn struck(&self) -> Result<HashSet<Struck>, StoreError> {
-        let mut all = Vec::new();
-        self.each_change(|change| {
+        let (mut all, mut deleted) = (Vec::new(), HashSet::new());
+        self.each_made(|_, change, left| {
+            // A line that was there after all: nothing was wrong, and nothing came back.
+            if change.was_not_so(left) {
+                return;
+            }
+            if change.by_hand == Some(ByHand::Deleted) {
+                deleted.insert(change.id.clone());
+            }
+            // One that could not be put back is as deleted as before.
+            let of_deleted = change
+                .undoes
+                .as_ref()
+                .is_some_and(|id| deleted.contains(id));
+            if of_deleted
+                && change
+                    .edits
+                    .iter()
+                    .any(|e| at_home(e) && left.contains(&e.path))
+            {
+                return;
+            }
             let merged = change.gone_pages.first();
             let merged = merged.and_then(|gone| {
                 let kept = edits(&change).next()?.page().to_owned();
@@ -431,20 +454,42 @@ impl<D: Disk> KnowledgeStore<D> {
 
     /// Every change in the log, oldest first, one line in memory at a time.
     pub(crate) fn each_change(&self, mut each: impl FnMut(Change)) -> Result<(), StoreError> {
-        self.each_change_at(|_, change| each(change))
-    }
-
-    /// The same, each with the place where its line starts, for [`Self::changes_at`].
-    pub(crate) fn each_change_at(
-        &self,
-        mut each: impl FnMut(u64, Change),
-    ) -> Result<(), StoreError> {
-        self.each_logged(|at, mut entry| {
+        self.each_logged(|_, mut entry| {
             if entry.get("change").is_some() {
-                each(at, serde_json::from_value(entry["change"].take())?);
+                each(serde_json::from_value(entry["change"].take())?);
             }
             Ok(())
         })
+    }
+
+    /// The same, each with the place where its line starts, for [`Self::changes_at`], and with the
+    /// pages it left as they were.
+    pub(crate) fn each_made(
+        &self,
+        mut each: impl FnMut(u64, Change, &[String]),
+    ) -> Result<(), StoreError> {
+        let mut last: Option<(u64, Change)> = None;
+        self.each_logged(|at, mut entry| {
+            if entry.get("done").is_some() {
+                let left: Vec<String> = match entry.get_mut("left") {
+                    Some(left) => serde_json::from_value(left.take())?,
+                    None => Vec::new(),
+                };
+                if let Some((at, change)) = last.take() {
+                    each(at, change, &left);
+                }
+            } else if entry.get("change").is_some() {
+                let next = serde_json::from_value(entry["change"].take())?;
+                if let Some((at, change)) = last.replace((at, next)) {
+                    each(at, change, &[]);
+                }
+            }
+            Ok(())
+        })?;
+        if let Some((at, change)) = last {
+            each(at, change, &[]);
+        }
+        Ok(())
     }
 
     /// The changes at these places. `false` when one of them has none: the log is not as it was.
@@ -561,7 +606,10 @@ impl<D: Disk> KnowledgeStore<D> {
         at: &str,
     ) -> Result<Option<Done>, StoreError> {
         let (mut part, mut ended, mut later) = (None, Vec::new(), Vec::new());
-        self.each_change(|one| {
+        self.each_made(|_, one, left| {
+            if one.was_not_so(left) {
+                return;
+            }
             // The user's key on "Replaces: …" is a change of its own, after the fact came in.
             let ends = |d: &Detail| d.fact == fact && d.said.is_empty() && d.against.is_some();
             if one.id == change {
@@ -569,7 +617,8 @@ impl<D: Disk> KnowledgeStore<D> {
             } else if one.details.iter().any(ends) {
                 ended.extend(one.edits);
             } else if part.is_some() {
-                later.extend(one.edits.into_iter().filter(|e| e.edit.fact == fact));
+                let wrote = |e: &PageEdit| e.edit.fact == fact && !left.contains(&e.path);
+                later.extend(one.edits.into_iter().filter(wrote));
             }
         })?;
         let Some(mut part) = part else {
@@ -854,6 +903,8 @@ impl<D: Disk> KnowledgeStore<D> {
                 .collect();
             let whole: Vec<_> = pages.iter().filter(|p| !p.id.is_empty()).copied().collect();
             copies::spread(&mut back, &whole, &names);
+            // Its own page first: what that one does not take goes to no other.
+            back.edits.sort_by_key(|edit| !at_home(edit));
             left.extend(copies::behind(&back, &pages).into_iter().map(str::to_owned));
         }
         let mut done = self.commit(&back)?;
@@ -948,6 +999,10 @@ impl<D: Disk> KnowledgeStore<D> {
                 continue;
             }
             match edit.apply(&texts[at].1) {
+                // What the user did is not done for them.
+                Ok(Applied::Changed(_)) if change.by_hand.is_some() && !copy => {
+                    return Err(StoreError::ChangedMeanwhile(path()));
+                }
                 Ok(Applied::Changed(text)) => {
                     if let Edit::Line(line) = edit
                         && copy
@@ -1010,6 +1065,8 @@ impl<D: Disk> KnowledgeStore<D> {
             }
             let wrote = if homeless {
                 Wrote::Left
+            } else if change.by_hand.is_some() && !edit.is_copy() {
+                self.is_so(edit).map_err(open)?
             } else {
                 self.write_edit(edit).map_err(open)?
             };
@@ -1107,6 +1164,20 @@ impl<D: Disk> KnowledgeStore<D> {
             Err(e) if is_the_pages_own(&e) => Ok(Wrote::Left),
             Err(e) => Err(StoreError::Disk(e)),
         }
+    }
+
+    /// Whether a page says already what an edit would make it say. Nothing is written.
+    fn is_so(&self, edit: Edit<'_>) -> Result<Wrote, StoreError> {
+        let text = match self.find(edit.page(), edit.path()) {
+            Ok((_, text)) => text,
+            Err(StoreError::Disk(e)) if !is_the_pages_own(&e) => return Err(StoreError::Disk(e)),
+            Err(StoreError::NoFolder) => return Err(StoreError::NoFolder),
+            Err(_) => return Ok(Wrote::Left),
+        };
+        Ok(match edit.apply(&text) {
+            Ok(Applied::Already) => Wrote::Already,
+            _ => Wrote::Left,
+        })
     }
 
     fn write_edit(&mut self, edit: Edit<'_>) -> Result<Wrote, StoreError> {

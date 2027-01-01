@@ -402,25 +402,50 @@ pub fn only(change: &Change, fact: &str) -> Option<Change> {
     })
 }
 
-/// The line of a fact as the page's own later changes left it: a link corrected, the private mark
-/// taken off, or one of those taken back. `later` has the changes after the one that brought it.
+/// The lines of a fact as HyperMe's later changes left them, on its own page and on the others: a link
+/// corrected, the private mark taken off, one that was deleted and is back, or one of those taken back.
+/// `later` has what was written after the change that brought it. What the user wrote is in none of
+/// them, so an undo finds their words instead of these and leaves them.
 pub fn follow(brought: &mut Change, fact: &str, later: &[PageEdit]) {
-    let at_home = |p: &Placed| p.section != Section::Others;
-    let own = brought.edits.iter_mut().filter(|e| e.edit.fact == fact);
-    let mut own = own.filter(|e| e.edit.to.as_ref().is_some_and(at_home));
-    let Some(PageEdit { page, path, edit }) = own.next() else {
-        return;
-    };
-    let mut now = (page.clone(), path.clone(), edit.to.clone());
-    for step in later.iter().filter(|e| e.edit.fact == fact) {
-        if step.edit.to.as_ref().is_some_and(at_home) && step.edit.from == now.2 {
-            now = (step.page.clone(), step.path.clone(), step.edit.to.clone());
+    let steps = || later.iter().filter(|e| e.edit.fact == fact);
+    brought.edits.retain_mut(|PageEdit { page, path, edit }| {
+        if edit.fact != fact || edit.to.is_none() {
+            return true;
         }
-    }
-    // One that is in History by now is no longer current, and is not taken back from there.
-    if now.2.as_ref().is_some_and(|p| p.section == Section::Now) {
-        (*page, *path, edit.to) = now;
-    }
+        let home = is_own(edit);
+        let (mut at, mut now, mut last) = ((&*page, &*path), &edit.to, &edit.to);
+        for step in steps() {
+            let same_line = is_own(&step.edit) == home && step.edit.from == *now;
+            if !same_line || !home && step.page != *at.0 {
+                continue;
+            }
+            // One that came back in other words is the user's.
+            if now.is_none() && !says_the_same(last, &step.edit.to) {
+                break;
+            }
+            (at, now) = ((&step.page, &step.path), &step.edit.to);
+            last = if now.is_some() { now } else { last };
+        }
+        // One that is in History by now is no longer current, and is not taken back from there.
+        let stands = |p: &Placed| !home || p.section == Section::Now;
+        if now.as_ref().is_some_and(stands) {
+            let (at, to) = ((at.0.clone(), at.1.clone()), now.clone());
+            ((*page, *path), edit.to) = (at, to);
+            return true;
+        }
+        // On another page it is there no more: nothing is left to take from it.
+        home
+    });
+}
+
+fn is_own(edit: &LineEdit) -> bool {
+    let mut places = edit.from.iter().chain(&edit.to);
+    places.any(|p| p.section != Section::Others)
+}
+
+fn says_the_same(one: &Option<Placed>, other: &Option<Placed>) -> bool {
+    let words = |p: &Option<Placed>| Some(Fact::read(&p.as_ref()?.line)?.fingerprint());
+    words(one) == words(other)
 }
 
 /// The change that takes another back: every line as it was, last first (R-14). Undoing twice does

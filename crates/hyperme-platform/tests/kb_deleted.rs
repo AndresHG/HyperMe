@@ -1,0 +1,767 @@
+//! A line the user deletes in the files (spec 12, `by-hand.md`, AC-104 to AC-114): what is seen as gone,
+//! what never is, and what comes back. On a real folder, with facts an invented model wrote down.
+
+mod kb_home;
+mod kb_mac;
+
+use std::collections::BTreeMap;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+
+use hyperme_core::knowledge::change::Change;
+use hyperme_core::knowledge::fact::Page as PageOf;
+use hyperme_core::knowledge::merge::merge;
+use hyperme_platform::deleted;
+use hyperme_platform::forgetting::{forget, look as card};
+use hyperme_platform::knowledge_page::{
+    Did, Do, Held, Learned, Say, What, act, answer, open, view,
+};
+use hyperme_platform::knowledge_store::{Disk, KnowledgeStore};
+use hyperme_platform::learned::State;
+use hyperme_platform::remembering::{Moment, Why};
+use kb_home::{Home, Stops, files, no_byte_of};
+use kb_mac::{MINUTE, Mac, fact, is_learned, learn, learned, mac, path, plain, seen};
+use serde_json::{Value, json};
+
+const ANA: &str = "people/Ana Ruiz.md";
+const ACME: &str = "organisations/Acme.md";
+/// On two pages: of Ana, and it names Acme.
+const SIGNS: &str = "signs the offer of Acme";
+const LEADS: &str = "leads the pilot";
+
+fn of_two(about: &str, sentence: &str) -> Value {
+    let acme = json!({"said": "Acme", "whole": "Acme", "other": ""});
+    fact(Some(about), sentence, &json!({ "names": [acme] }))
+}
+
+/// Learns these, with the user's yes.
+async fn keep(mac: &Mac, facts: Vec<Value>) {
+    let all: Vec<String> = facts
+        .iter()
+        .map(|f| f["sentence"].as_str().unwrap().to_owned())
+        .collect();
+    learn(mac, facts).await;
+    for words in all {
+        let page = open(mac).unwrap();
+        if let Some(row) = page.waiting.iter().find(|row| row.seen.words == words) {
+            mac.later(MINUTE);
+            answer(mac, &mut Held::default(), &row.seen, &Say::Keep).unwrap();
+        }
+        assert!(is_learned(mac, &words), "{words}");
+    }
+}
+
+/// A Mac that knows both.
+async fn knows_two() -> Mac {
+    let mac = mac();
+    keep(
+        &mac,
+        vec![of_two("Ana Ruiz", SIGNS), plain("Ana Ruiz", LEADS)],
+    )
+    .await;
+    assert!(read(&mac, ACME).contains("signs the offer"));
+    mac
+}
+
+fn read(mac: &Mac, page: &str) -> String {
+    std::fs::read_to_string(path(mac, page)).unwrap()
+}
+
+/// Edits a page by hand. Its clock goes on, as the user's does.
+fn by_hand(mac: &Mac, page: &str, edit: impl FnOnce(&str) -> String) {
+    let was = read(mac, page);
+    let now = edit(&was);
+    assert_ne!(was, now, "nothing was edited");
+    std::fs::write(path(mac, page), now).unwrap();
+    mac.later(MINUTE);
+}
+
+/// Takes the line with these words off a page, and gives it.
+fn cut(mac: &Mac, page: &str, words: &str) -> String {
+    let text = read(mac, page);
+    let line = text.lines().find(|line| line.contains(words)).unwrap();
+    by_hand(mac, page, |text| text.replace(&format!("{line}\n"), ""));
+    line.to_owned()
+}
+
+fn state(mac: &Mac, words: &str) -> Option<State> {
+    let all = open(mac).unwrap().learned.into_iter();
+    let mut all = all.filter(|one| one.row.words == words);
+    all.next().map(|one| one.row.state)
+}
+
+fn put_back(mac: &Mac, one: &Learned) -> Did {
+    mac.later(MINUTE);
+    act(mac, &mut Held::default(), &seen(one), &Do::PutBack).unwrap()
+}
+
+fn log(home: &Home) -> String {
+    std::fs::read_to_string(home.0.join("kb/.hyperme/log.jsonl")).unwrap()
+}
+
+fn mode(path: &Path, mode: u32) {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+fn forgets(mac: &Mac, fact: &str) -> Vec<String> {
+    mac.later(MINUTE);
+    let (mut folder, mut store) = (mac.0.home.folder(), mac.0.home.store());
+    let now = Moment {
+        at: "2026-03-09T10:00:00Z",
+        today: "2026-03-09",
+    };
+    let plan = card(&mut folder, &mut store, fact, now).unwrap();
+    forget(&mut folder, &mut store, &plan, now).unwrap()
+}
+
+/// AC-104 (R-140, R-141): it goes from the other page too, both come back, and Forget leaves no word.
+#[tokio::test]
+async fn gone_from_both_and_back_on_both() {
+    let mac = knows_two().await;
+    let before = (read(&mac, ANA), read(&mac, ACME));
+    cut(&mac, ANA, "signs the offer");
+    let one = learned(&mac, SIGNS);
+    assert_eq!(one.row.state, State::Deleted);
+    assert_eq!(one.row.page, ("Ana Ruiz".to_owned(), "ana".to_owned()));
+    assert!(one.row.deleted.as_ref().unwrap().1.is_empty());
+    assert!(!read(&mac, ACME).contains("signs the offer"));
+    assert_eq!(state(&mac, LEADS), Some(State::Current));
+
+    // Looked at again: nothing more is written.
+    let same = files(&mac.0.home.0.join("kb"));
+    open(&mac).unwrap();
+    assert_eq!(files(&mac.0.home.0.join("kb")), same);
+
+    assert_eq!(put_back(&mac, &one).left, Vec::<String>::new());
+    assert_eq!(state(&mac, SIGNS), Some(State::Current));
+    let lines = |text: &str| {
+        let mut all: Vec<_> = text.lines().map(str::to_owned).collect();
+        all.sort();
+        all
+    };
+    assert_eq!(lines(&read(&mac, ANA)), lines(&before.0));
+    assert_eq!(lines(&read(&mac, ACME)), lines(&before.1));
+
+    // Taken back with the ordinary Undo, it has no row.
+    mac.later(MINUTE);
+    let pilot = learned(&mac, LEADS);
+    act(&mac, &mut Held::default(), &seen(&pilot), &Do::Undo).unwrap();
+    assert_eq!(state(&mac, LEADS), None);
+
+    cut(&mac, ANA, "signs the offer");
+    let fact = learned(&mac, SIGNS).row.fact;
+    assert!(forgets(&mac, &fact).is_empty());
+    assert_eq!(state(&mac, SIGNS), None);
+    no_byte_of(&mac.0.home, "signs the offer");
+}
+
+/// AC-105 (R-141).
+#[tokio::test]
+async fn not_proposed_again() {
+    let mac = knows_two().await;
+    cut(&mac, ANA, LEADS);
+    learn(&mac, vec![plain("Ana Ruiz", LEADS)]).await;
+    let waits = |mac: &Mac| {
+        let page = open(mac).unwrap();
+        page.waiting.iter().any(|row| row.seen.words == LEADS)
+    };
+    assert!(!waits(&mac));
+    assert_eq!(state(&mac, LEADS), Some(State::Deleted));
+
+    put_back(&mac, &learned(&mac, LEADS));
+    assert!(
+        !mac.0
+            .home
+            .folder()
+            .struck()
+            .unwrap()
+            .iter()
+            .any(|s| s.page == "ana")
+    );
+
+    // The line goes while the model answers.
+    *mac.0.answering.lock().unwrap() = Some(Box::new(|mac: &Mac| {
+        cut(mac, ANA, LEADS);
+    }));
+    learn(&mac, vec![plain("Ana Ruiz", LEADS)]).await;
+    assert!(mac.0.answering.lock().unwrap().is_none());
+    assert!(!waits(&mac));
+    assert_eq!(state(&mac, LEADS), Some(State::Deleted));
+}
+
+/// AC-106 (R-143): each way a line can be where it was not, beside one that is truly deleted.
+#[tokio::test]
+async fn not_gone() {
+    type Edit = fn(&Mac, &str);
+    let moved: Edit = |mac, line| {
+        by_hand(mac, ACME, |t| {
+            t.replace("## Now\n\n", &format!("## Now\n\n{line}\n"))
+        });
+    };
+    let code: Edit = |mac, line| by_hand(mac, ANA, |t| format!("{t}\n```\n{line}\n```\n"));
+    let heading: Edit = |mac, line| by_hand(mac, ANA, |t| format!("{t}\n## Older\n\n{line}\n"));
+    let reworded: Edit = |mac, line| {
+        by_hand(mac, ANA, |t| {
+            format!("{t}{}\n", line.replace("signs", "has signed"))
+        });
+    };
+    let no_id: Edit = |mac, line| {
+        by_hand(mac, ANA, |t| {
+            format!("{t}{}\n", line.rsplit_once(" ^").unwrap().0)
+        });
+    };
+    for (name, edit) in [
+        ("moved", moved),
+        ("in code", code),
+        ("under another heading", heading),
+        ("reworded", reworded),
+        ("without its id", no_id),
+    ] {
+        let mac = knows_two().await;
+        let text = read(&mac, ANA);
+        let line = text
+            .lines()
+            .find(|l| l.contains("signs the offer"))
+            .unwrap();
+        let line = line.to_owned();
+        // In one save with the other.
+        std::fs::write(path(&mac, ANA), text.replace(&format!("{line}\n"), "")).unwrap();
+        edit(&mac, &line);
+        let acme = read(&mac, ACME);
+        cut(&mac, ANA, LEADS);
+        assert_eq!(state(&mac, LEADS), Some(State::Deleted), "{name}");
+        assert_ne!(state(&mac, SIGNS), Some(State::Deleted), "{name}");
+        assert_eq!(read(&mac, ACME), acme, "{name}");
+        assert_eq!(log(&mac.0.home).matches("\"by_hand\"").count(), 1, "{name}");
+    }
+}
+
+/// AC-106 (R-143): while a page cannot be read, and on a Mac that only reads, nothing is gone at all.
+#[tokio::test]
+async fn all_held_back() {
+    let mac = knows_two().await;
+    cut(&mac, ANA, LEADS);
+    let acme = path(&mac, ACME);
+    let before = files(&mac.0.home.0.join("kb/people"));
+    mode(&acme, 0o000);
+    let page = open(&mac).unwrap();
+    assert_eq!((page.unread, &*page.no_text), (0, &["Acme".to_owned()][..]));
+    assert_eq!(page.gone, 0);
+    assert_eq!(files(&mac.0.home.0.join("kb/people")), before);
+    assert!(!log(&mac.0.home).contains("\"by_hand\""));
+    mode(&acme, 0o600);
+
+    let writer = path(&mac, ".hyperme/writer");
+    let ours = std::fs::read(&writer).unwrap();
+    std::fs::write(&writer, "another-mac").unwrap();
+    assert_eq!(open(&mac).unwrap().gone, 0);
+    assert!(!log(&mac.0.home).contains("\"by_hand\""));
+    std::fs::write(&writer, ours).unwrap();
+    assert_eq!(open(&mac).unwrap().gone, 1);
+}
+
+/// AC-112 (R-146): on its own page, on another one, and in other words.
+#[tokio::test]
+async fn comes_back() {
+    for (page, reword) in [(ANA, false), (ANA, true), (ACME, false)] {
+        let mac = knows_two().await;
+        let line = cut(&mac, ANA, "signs the offer");
+        assert_eq!(state(&mac, SIGNS), Some(State::Deleted));
+        let line = if reword {
+            line.replace("signs", "has signed")
+        } else {
+            line
+        };
+        by_hand(&mac, page, |t| {
+            t.replace("## Now\n\n", &format!("## Now\n\n{line}\n"))
+        });
+        let own = read(&mac, page);
+        let now = if reword {
+            "has signed the offer of Acme"
+        } else {
+            SIGNS
+        };
+        assert_eq!(state(&mac, now), Some(State::Current), "{page} {reword}");
+        assert!(read(&mac, page).contains(&line));
+        if page == ANA {
+            assert_eq!(read(&mac, page), own);
+            assert!(read(&mac, ACME).contains(&line), "{reword}");
+        }
+        assert!(mac.0.home.folder().struck().unwrap().is_empty());
+
+        // Its Undo takes it from where it is now, and leaves words that the user wrote.
+        mac.later(MINUTE);
+        let (one, before) = (learned(&mac, now), mac.0.home.texts());
+        let did = act(&mac, &mut Held::default(), &seen(&one), &Do::Undo);
+        if reword {
+            assert!(matches!(did, Err(Why::Edited)));
+            assert_eq!(mac.0.home.texts(), before);
+            continue;
+        }
+        did.unwrap();
+        assert!(
+            mac.0
+                .home
+                .texts()
+                .values()
+                .all(|t| !t.contains("the offer of"))
+        );
+    }
+}
+
+/// AC-112: two lines of it at home are the user's, and neither is touched, also when they differ.
+#[tokio::test]
+async fn comes_back_twice() {
+    for marked in [None, Some(ANA), Some(ACME)] {
+        let mac = knows_two().await;
+        let line = cut(&mac, ANA, "signs the offer");
+        open(&mac).unwrap();
+        for page in [ANA, ACME] {
+            let line = if marked == Some(page) {
+                line.replace(" ^", " #private ^")
+            } else {
+                line.clone()
+            };
+            by_hand(&mac, page, |t| {
+                t.replace("## Now\n\n", &format!("## Now\n\n{line}\n"))
+            });
+        }
+        let before = mac.0.home.texts();
+        assert_eq!(state(&mac, SIGNS), Some(State::Current), "{marked:?}");
+        assert_eq!(mac.0.home.texts(), before, "{marked:?}");
+        assert!(mac.0.home.folder().struck().unwrap().is_empty());
+    }
+}
+
+/// AC-112 (R-128): what was forgotten is never spread again, nor are its words written in the log.
+#[tokio::test]
+async fn forgotten_and_back() {
+    let mac = knows_two().await;
+    let line = cut(&mac, ANA, "signs the offer");
+    let fact = learned(&mac, SIGNS).row.fact;
+    forgets(&mac, &fact);
+    by_hand(&mac, ANA, |t| {
+        t.replace("## Now\n\n", &format!("## Now\n\n{line}\n"))
+    });
+    let (acme, before) = (read(&mac, ACME), log(&mac.0.home));
+    let page = open(&mac).unwrap();
+    assert_eq!(page.not_gone.len(), 1);
+    assert_eq!(read(&mac, ACME), acme);
+    assert_eq!(log(&mac.0.home), before);
+    assert!(!before.contains("signs the offer"));
+}
+
+/// AC-113 (R-145): however old it is.
+#[tokio::test]
+async fn told_at_the_top() {
+    let mac = knows_two().await;
+    // Fewer reads than a day may have.
+    for ten in 0..7 {
+        let books = (0..10).map(|n| format!("reads book number {}", ten * 10 + n));
+        let books = books.map(|words| plain("Ana Ruiz", &words)).collect();
+        keep(&mac, books).await;
+    }
+    cut(&mac, ANA, LEADS);
+    let page = open(&mac).unwrap();
+    assert!(page.learned.iter().position(|one| one.row.words == LEADS) > Some(60));
+    assert_eq!(page.gone, 1);
+    let page = view(&mac, "", 50, true).unwrap();
+    let left: Vec<_> = page.learned.iter().map(|one| &*one.row.words).collect();
+    assert_eq!(left, [LEADS]);
+}
+
+/// AC-114 (R-141): a line on another page that the user reworded is theirs, and the row names it.
+#[tokio::test]
+async fn their_own_words() {
+    let mac = knows_two().await;
+    by_hand(&mac, ACME, |t| {
+        t.replace("signs the offer", "will sign the offer")
+    });
+    let acme = read(&mac, ACME);
+    cut(&mac, ANA, "signs the offer");
+    let one = learned(&mac, SIGNS);
+    assert_eq!(read(&mac, ACME), acme);
+    let (_, still) = one.row.deleted.unwrap();
+    let still: Vec<_> = still.iter().map(|s| (&*s.page, s.otherwise)).collect();
+    assert_eq!(still, [("Acme", true)]);
+}
+
+/// AC-114: a page that only could not be written still has it, and in no other words.
+#[tokio::test]
+async fn a_page_that_cannot_be_written() {
+    let mac = knows_two().await;
+    cut(&mac, ANA, "signs the offer");
+    let dir = path(&mac, "organisations");
+    mode(&dir, 0o500);
+    let one = learned(&mac, SIGNS);
+    mode(&dir, 0o700);
+    let (_, still) = one.row.deleted.unwrap();
+    let still: Vec<_> = still.iter().map(|s| (&*s.page, s.otherwise)).collect();
+    assert_eq!(still, [("Acme", false)]);
+}
+
+/// AC-114 (R-143): a note of the user's holds nothing back; a broken header says nothing of its facts.
+#[tokio::test]
+async fn what_holds_it_back() {
+    let mac = knows_two().await;
+    std::fs::write(path(&mac, "people/Shopping.md"), "milk, bread\n").unwrap();
+    cut(&mac, ANA, LEADS);
+    assert_eq!(state(&mac, LEADS), Some(State::Deleted));
+
+    let mac = knows_two().await;
+    cut(&mac, ANA, LEADS);
+    by_hand(&mac, ANA, |t| t.replacen("---\nid:", "---\n: [id", 1));
+    for renamed in [false, true] {
+        if renamed {
+            std::fs::rename(path(&mac, ANA), path(&mac, "people/Ana R.md")).unwrap();
+        }
+        let page = open(&mac).unwrap();
+        assert_eq!((page.unread, page.missing.len()), (1, 0), "{renamed}");
+        assert!(page.learned.is_empty(), "{renamed}");
+    }
+    assert!(!log(&mac.0.home).contains("\"by_hand\""));
+}
+
+/// AC-108 (R-142).
+#[tokio::test]
+async fn a_whole_page() {
+    let mac = knows_two().await;
+    keep(&mac, vec![plain("Acme", "has a new door")]).await;
+    cut(&mac, ACME, "has a new door");
+    let ana = read(&mac, ANA);
+    std::fs::remove_file(path(&mac, ANA)).unwrap();
+    for words in [SIGNS, LEADS] {
+        assert_eq!(state(&mac, words), Some(State::NoPage), "{words}");
+    }
+    assert!(read(&mac, ACME).contains("signs the offer"));
+    assert_eq!(state(&mac, "has a new door"), Some(State::Deleted));
+    assert_eq!(open(&mac).unwrap().gone, 1);
+
+    std::fs::write(path(&mac, ANA), &ana).unwrap();
+    for words in [SIGNS, LEADS] {
+        assert_eq!(state(&mac, words), Some(State::Current), "{words}");
+    }
+    assert_eq!(read(&mac, ANA), ana);
+
+    // The line first, and then its page.
+    cut(&mac, ANA, LEADS);
+    assert_eq!(state(&mac, LEADS), Some(State::Deleted));
+    std::fs::remove_file(path(&mac, ANA)).unwrap();
+    assert_eq!(state(&mac, LEADS), Some(State::NoPage));
+    let fact = learned(&mac, LEADS).row.fact;
+    forgets(&mac, &fact);
+    assert_eq!(state(&mac, LEADS), None);
+    no_byte_of(&mac.0.home, LEADS);
+}
+
+/// AC-111: the line is back before the change is made, or during a stop. It stays, on both pages.
+#[tokio::test]
+async fn put_back_meanwhile() {
+    for stop in [false, true] {
+        let mac = knows_two().await;
+        let (ana, acme) = (read(&mac, ANA), read(&mac, ACME));
+        cut(&mac, ANA, "signs the offer");
+        if stop {
+            // The log has it, and no page was written yet.
+            let disk = Stops {
+                left: 1,
+                after: false,
+            };
+            let root = mac.0.home.0.join("kb");
+            let mut store = KnowledgeStore::with_disk(&root, "this-mac", disk);
+            deleted::look(&mut store, "2026-03-04T10:00:00Z").unwrap_err();
+            std::fs::write(path(&mac, ANA), &ana).unwrap();
+        } else {
+            let root = mac.0.home.0.join("kb");
+            let disk = Saves {
+                page: path(&mac, ANA),
+                text: ana.clone(),
+            };
+            let mut store = KnowledgeStore::with_disk(&root, "this-mac", disk);
+            deleted::look(&mut store, "2026-03-04T10:00:00Z").unwrap();
+        }
+        assert_eq!(state(&mac, SIGNS), Some(State::Current), "{stop}");
+        assert_eq!((read(&mac, ANA), read(&mac, ACME)), (ana, acme), "{stop}");
+        assert!(mac.0.home.folder().struck().unwrap().is_empty(), "{stop}");
+
+        // And when it is deleted after all, it is seen.
+        cut(&mac, ANA, "signs the offer");
+        assert_eq!(state(&mac, SIGNS), Some(State::Deleted), "{stop}");
+        assert!(!read(&mac, ACME).contains("signs the offer"), "{stop}");
+    }
+}
+
+/// The user saves a page just as the log is written.
+struct Saves {
+    page: std::path::PathBuf,
+    text: String,
+}
+
+impl Disk for Saves {
+    fn append(&mut self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        std::fs::write(&self.page, &self.text)?;
+        hyperme_platform::knowledge_store::OnDisk.append(path, bytes)
+    }
+    fn replace(
+        &mut self,
+        path: &Path,
+        bytes: &[u8],
+        still: &dyn Fn() -> bool,
+    ) -> std::io::Result<bool> {
+        hyperme_platform::knowledge_store::OnDisk.replace(path, bytes, still)
+    }
+    fn remove(&mut self, path: &Path, still: &dyn Fn() -> bool) -> std::io::Result<bool> {
+        hyperme_platform::knowledge_store::OnDisk.remove(path, still)
+    }
+}
+
+/// AC-111: its page cannot be written. The row stays as it was, and a second press works.
+#[tokio::test]
+async fn undo_cannot_write() {
+    let mac = knows_two().await;
+    cut(&mac, ANA, "signs the offer");
+    let one = learned(&mac, SIGNS);
+    let struck = mac.0.home.folder().struck().unwrap();
+    let people = path(&mac, "people");
+    mode(&people, 0o500);
+    let did = put_back(&mac, &one);
+    mode(&people, 0o700);
+    assert!(did.left.contains(&"Ana Ruiz".to_owned()));
+    assert_eq!(state(&mac, SIGNS), Some(State::Deleted));
+    assert_eq!(mac.0.home.folder().struck().unwrap(), struck);
+    assert!(!read(&mac, ACME).contains("signs the offer"));
+    assert!(put_back(&mac, &learned(&mac, SIGNS)).left.is_empty());
+    assert_eq!(state(&mac, SIGNS), Some(State::Current));
+    assert!(read(&mac, ACME).contains("signs the offer"));
+}
+
+/// Ana's page and that of somebody else as one, and its change.
+fn merged(mac: &Mac) -> Change {
+    let text = "---\nid: ana2\ntype: person\n---\n# Ana R\n\n## Now\n\n";
+    std::fs::write(path(mac, "people/Ana R.md"), text).unwrap();
+    let (kept, taken) = (read(mac, "people/Ana R.md"), read(mac, ANA));
+    let page = |id, path, text| PageOf { id, path, text };
+    let change = merge(
+        page("ana2", "people/Ana R.md", &kept),
+        page("ana", ANA, &taken),
+        "merge00001",
+        "2026-03-05T10:00:00Z",
+    );
+    let change = change.unwrap();
+    mac.0.home.folder().commit(&change).unwrap();
+    change
+}
+
+/// AC-107: a merge and its undo take nothing away, and after both a deleted line is seen.
+#[tokio::test]
+async fn after_a_merge() {
+    for undone in [false, true] {
+        let mac = knows_two().await;
+        let change = merged(&mac);
+        open(&mac).unwrap();
+        let mut at = "people/Ana R.md";
+        if undone {
+            let mut folder = mac.0.home.folder();
+            folder
+                .undo(&change.id, "unmerge001", "2026-03-05T11:00:00Z")
+                .unwrap();
+            at = ANA;
+        }
+        assert_eq!(state(&mac, SIGNS), Some(State::Current), "{undone}");
+        assert!(!log(&mac.0.home).contains("\"by_hand\""), "{undone}");
+        cut(&mac, at, "signs the offer");
+        assert_eq!(state(&mac, SIGNS), Some(State::Deleted), "{undone}");
+    }
+}
+
+/// AC-107: after any run of HyperMe's own changes, with pages that cannot be written in between, no fact
+/// is ever taken for deleted.
+#[tokio::test]
+async fn any_run() {
+    for seed in 1..=25_u64 {
+        let mac = mac();
+        let mut next = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut roll = |n: u64| {
+            next ^= next << 13;
+            next ^= next >> 7;
+            next ^= next << 17;
+            next % n
+        };
+        let mut ran = Vec::new();
+        for step in 0..14 {
+            let locked = [None, Some("people"), Some("organisations")][roll(6).min(2) as usize];
+            if let Some(dir) = locked {
+                mode(&path(&mac, dir), 0o500);
+            }
+            let all = open(&mac).unwrap().learned;
+            let current: Vec<_> = all
+                .iter()
+                .filter(|one| one.row.state == State::Current)
+                .collect();
+            let what = roll(7);
+            ran.push((what, locked));
+            mac.later(MINUTE);
+            if what < 3 || current.is_empty() {
+                let words = format!("sends Acme the paper {step}");
+                learn(&mac, vec![of_two("Ana Ruiz", &words)]).await;
+                for row in open(&mac).unwrap().waiting {
+                    mac.later(MINUTE);
+                    let _ = answer(&mac, &mut Held::default(), &row.seen, &Say::Keep);
+                }
+            } else {
+                let one = current[roll(current.len() as u64) as usize];
+                let link = Do::Link {
+                    said: "Acme".into(),
+                    was: Some("acme".into()),
+                    to: None,
+                };
+                let does = match what {
+                    3 => Some(Do::Undo),
+                    4 => Some(Do::Wrong),
+                    5 => Some(link),
+                    _ => None,
+                };
+                if let Some(does) = does {
+                    let _ = act(&mac, &mut Held::default(), &seen(one), &does);
+                } else {
+                    let (mut folder, mut store) = (mac.0.home.folder(), mac.0.home.store());
+                    let at = format!("2026-03-09T10:{step:0>2}:00Z");
+                    let now = Moment {
+                        at: &at,
+                        today: "2026-03-09",
+                    };
+                    if let Ok(plan) = card(&mut folder, &mut store, &one.row.fact, now) {
+                        let _ = forget(&mut folder, &mut store, &plan, now);
+                    }
+                }
+            }
+            for dir in ["people", "organisations"] {
+                mode(&path(&mac, dir), 0o700);
+            }
+            let page = open(&mac).unwrap();
+            assert_eq!(page.gone, 0, "seed {seed}: {ran:?}");
+            let marked = log(&mac.0.home).contains("\"by_hand\"");
+            assert!(!marked, "seed {seed}: {ran:?}");
+        }
+    }
+}
+
+/// AC-107 (R-3): HyperMe's own change, and the look itself, stopped at each write, before and after it.
+#[tokio::test]
+async fn stopped_after_every_write() {
+    let whole = |mac: &Mac| -> BTreeMap<String, String> { mac.0.home.texts() };
+    for look in [false, true] {
+        let mac = knows_two().await;
+        let one = learned(&mac, SIGNS);
+        let work = |store: &mut KnowledgeStore<Stops>| {
+            let at = "2026-03-06T10:00:00Z";
+            if look {
+                deleted::look(store, at)
+            } else {
+                store.undo(&one.row.change, "undo000001", at).map(|_| ())
+            }
+        };
+        let mut ends = Vec::new();
+        for left in 0..12 {
+            for after in [false, true] {
+                let mac = knows_two().await;
+                if look {
+                    cut(&mac, ANA, "signs the offer");
+                }
+                let disk = Stops { left, after };
+                let root = mac.0.home.0.join("kb");
+                let mut store = KnowledgeStore::with_disk(&root, "this-mac", disk);
+                let _ = work(&mut store);
+                let gone = state(&mac, SIGNS);
+                let by_hand = log(&mac.0.home).matches("\"by_hand\"").count();
+                if look {
+                    assert_eq!((gone, by_hand), (Some(State::Deleted), 1), "{left} {after}");
+                } else {
+                    assert_ne!(gone, Some(State::Deleted), "{left} {after}");
+                    assert_eq!(by_hand, 0, "{left} {after}");
+                }
+                let pages = whole(&mac);
+                let has = pages.values().filter(|t| t.contains("signs the offer"));
+                ends.push(has.count());
+            }
+        }
+        // On both pages or on neither, and not always the same but for the look.
+        assert!(ends.iter().all(|n| [0, 2].contains(n)), "{ends:?}");
+        assert_eq!(ends.last(), Some(&0));
+    }
+}
+
+/// AC-110: not a check of a budget here; it prints what the look costs.
+#[tokio::test]
+#[ignore = "a measurement, run by hand"]
+async fn how_long_it_takes() {
+    use hyperme_core::knowledge::change::{Detail, PageEdit};
+    use hyperme_core::knowledge::page::{LineEdit, Placed, Section};
+    let mac = mac();
+    let mut folder = mac.0.home.folder();
+    for n in 0..300 {
+        let (id, page) = (format!("p{n}"), format!("people/Person {n}.md"));
+        let text = format!("---\nid: {id}\ntype: person\n---\n# Person {n}\n\n## Now\n\n");
+        std::fs::write(path(&mac, &page), text).unwrap();
+        for m in 0..34 {
+            let fact = format!("f{n:0>4}{m:0>5}");
+            let line = format!("- says {fact} to [[Acme]] about it (2026-03-01) ^{fact}");
+            let put = |page: &str, path: &str, section| PageEdit {
+                page: page.to_owned(),
+                path: path.to_owned(),
+                edit: LineEdit {
+                    fact: fact.clone(),
+                    from: None,
+                    to: Some(Placed {
+                        section,
+                        line: line.clone(),
+                    }),
+                },
+            };
+            let mut edits = vec![put(&id, &page, Section::Now)];
+            if n == 0 {
+                edits.push(put("acme", ACME, Section::Others));
+            }
+            let change = Change {
+                id: format!("c{fact}"),
+                at: "2026-03-01T10:00:00Z".into(),
+                edits,
+                details: vec![Detail {
+                    fact: fact.clone(),
+                    said: format!("they said {fact}"),
+                    ..Detail::default()
+                }],
+                ..Change::default()
+            };
+            folder.commit(&change).unwrap();
+        }
+    }
+    let time = |what: &str| {
+        let start = std::time::Instant::now();
+        deleted::look(&mut mac.0.home.folder(), "2026-03-06T10:00:00Z").unwrap();
+        println!("{what}: {:?}", start.elapsed());
+    };
+    time("nothing gone, the first time");
+    time("nothing gone");
+    for n in 0..6 {
+        let page = format!("people/Person {n}.md");
+        by_hand(&mac, &page, |t| {
+            t.split_once("- says").unwrap().0.to_owned()
+        });
+    }
+    time("204 gone");
+    let page = open(&mac).unwrap();
+    assert_eq!(page.gone, 204);
+}
+
+/// The press is answered with what is true now.
+#[tokio::test]
+async fn put_back_what_is_back() {
+    let mac = knows_two().await;
+    let line = cut(&mac, ANA, LEADS);
+    let one = learned(&mac, LEADS);
+    by_hand(&mac, ANA, |t| format!("{t}{line}\n"));
+    let before = read(&mac, ANA);
+    assert_eq!(put_back(&mac, &one).what, What::Changed);
+    assert_eq!(read(&mac, ANA), before);
+}

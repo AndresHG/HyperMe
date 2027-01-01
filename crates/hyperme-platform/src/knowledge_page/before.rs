@@ -100,6 +100,7 @@ fn list<D: Disk>(store: &KnowledgeStore<D>) -> Result<Vec<Row>, Why> {
                 open,
                 against: against.filter(|_| state == State::Current),
                 replaced,
+                deleted: None,
                 fact: detail.fact.clone(),
                 change,
                 at,
@@ -161,6 +162,8 @@ pub(super) fn read<D: Disk>(
             more: false,
             pages,
             unread,
+            no_text: Vec::new(),
+            gone: 0,
             missing,
             not_gone,
         }
