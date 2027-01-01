@@ -1,7 +1,7 @@
 // «El visor» (#1435): how Hyper becomes the black pill and comes back. His visor grows into the
 // capsule and his eyes become the bars beside the middle one. One number says how open the pill is,
 // from 0 (Hyper) to 1 (the pill), and every part is drawn from it, so a change cut short goes on from
-// that number. Drawn first in docs/ux/black-pill-motion.html.
+// that number. The times and sizes come from the motion drawn and agreed first in issue 1435.
 import AppKit
 import QuartzCore
 
