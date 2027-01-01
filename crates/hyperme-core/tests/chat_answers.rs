@@ -4,16 +4,16 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use hyperme_core::brief::Meeting;
 use hyperme_core::chat::{
-    AnswerEvent, AnswerModel, AnswerOutcome, Answers, DAY_CONTEXT, Earlier, FollowUp, Message,
-    Question, ToolRunner, day_context, follow_up,
+    AnswerEvent, AnswerModel, AnswerOutcome, Answers, DAY_CONTEXT, DayMeeting, Earlier, FollowUp,
+    Message, Question, ToolRunner, day_context, follow_up,
 };
 use hyperme_core::commands::day::DayRows;
 use hyperme_core::commands::keywords::KeywordTable;
 use hyperme_core::commands::stages::Context;
 use hyperme_core::commands::tools::{Tool, ToolRegistry};
 use hyperme_core::config::{Config, DEFAULT_CONFIG};
+use hyperme_core::people::Mailbox;
 use hyperme_core::tasks::{Due, Reminder, Source, Status, Task};
 use hyperme_core::traits::{Error, ErrorKind};
 use serde_json::{Value, json};
@@ -275,10 +275,10 @@ async fn day_context_is_offered_only_on_day_words() {
     assert_eq!(model.seen()[0].1, [DAY_CONTEXT]);
 }
 
-/// AC-7, R-15: `day_context` returns titles, times and states only: never a task's notes, and
-/// a range of at most seven days.
+/// AC-7, R-15: `day_context` returns titles, times, states and the guests' names only: never a task's
+/// notes or a guest's address, and a range of at most seven days.
 #[test]
-fn day_context_holds_titles_times_and_states_only() {
+fn day_context_holds_titles_times_states_and_names_only() {
     let task = |id, title: &str, status, day| Task {
         id,
         title: title.to_owned(),
@@ -302,19 +302,29 @@ fn day_context_holds_titles_times_and_states_only() {
     ];
     let meetings = vec![(
         date!(2026 - 11 - 27),
-        vec![Meeting {
+        vec![DayMeeting {
             title: "Dentist".to_owned(),
             start: time!(15:00),
             end: time!(15:30),
-            account: Some("me@example.com".to_owned()),
-            link: Some("https://meet.example.com/secret".to_owned()),
+            guests: vec![
+                Mailbox {
+                    address: Some("ana@example.com".to_owned()),
+                    name: Some("Ana Ruiz".to_owned()),
+                },
+                Mailbox {
+                    address: Some("noname@example.com".to_owned()),
+                    name: None,
+                },
+            ],
         }],
     )];
     let value = day_context("today", date!(2026 - 11 - 27), 0, &tasks, &meetings);
     let shown = value.to_string();
     assert!(shown.contains("Send the report") && shown.contains("Book flights"));
     assert!(shown.contains("\"done\"") && shown.contains("15:00"));
-    for secret in ["4512", "me@example.com", "meet.example.com", "Next month"] {
+    let invited = value["days"][0]["meetings"][0]["invited"].as_str().unwrap();
+    assert!(invited.contains(">Ana Ruiz; 1 not named<"), "{invited}");
+    for secret in ["4512", "@", "noname", "Next month"] {
         assert!(!shown.contains(secret), "{secret} in {shown}");
     }
     let week = day_context("this_week", date!(2026 - 11 - 27), 0, &tasks, &[]);

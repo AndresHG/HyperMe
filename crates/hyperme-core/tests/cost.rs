@@ -4,8 +4,10 @@
 
 use std::path::Path;
 
-use hyperme_core::config::{Config, DEFAULT_CONFIG, DEFAULT_PROVIDERS, Role};
-use hyperme_core::cost::{CHOICES, free_credit_line, monthly_cost, other_key_notes, shown_as};
+use hyperme_core::config::{Config, DEFAULT_CONFIG, DEFAULT_PROVIDERS, ModelEntry, Role};
+use hyperme_core::cost::{
+    CHOICES, TokenPrices, Tokens, free_credit_line, monthly_cost, other_key_notes, shown_as,
+};
 
 /// The defaults reproduce UX.md's table: about USD 2, 6 and 12 of speech and 0.05, 0.15 and
 /// 0.30 of cleanup a month for 10 minutes, 30 minutes and 1 hour a day.
@@ -156,4 +158,34 @@ fn onboarding_lists_other_cleanup_providers_with_a_key_note() {
     );
     assert!(notes[0].ends_with("Choose it later in Settings, Providers."));
     assert!(other_key_notes(&config, Role::Speech).is_empty());
+}
+
+/// Spec 922, R-47: cached and written tokens are parts of the input, each at the catalogue's own
+/// price. Without cache prices they count as dearer, never cheaper, and a model with no price
+/// gives none, so the agent cannot run on it.
+#[test]
+fn a_requests_cost_counts_the_cache_at_its_own_prices() {
+    let config = Config::default();
+    let models = &config.provider("anthropic").unwrap().models;
+    let haiku = models.iter().find(|m| m.id == "claude-haiku-5-5").unwrap();
+    let tokens = Tokens {
+        input: 3_000_000,
+        cached: 1_000_000,
+        cache_written: 1_000_000,
+        output: 1_000_000,
+    };
+    let usd = |model: &ModelEntry| TokenPrices::of(model).unwrap().usd(&tokens);
+    assert!((usd(haiku) - (0.10 + 0.01 + 0.125 + 0.50)).abs() < 1e-9);
+    let no_cache_prices = ModelEntry {
+        price_cached_per_million_usd: None,
+        price_cache_write_per_million_usd: None,
+        ..haiku.clone()
+    };
+    assert!((usd(&no_cache_prices) - (0.10 + 0.10 + 0.20 + 0.50)).abs() < 1e-9);
+    let (mut no_input, mut no_output) = (haiku.clone(), haiku.clone());
+    no_input.price_input_per_million_usd = None;
+    no_output.price_output_per_million_usd = None;
+    for lacking in [no_input, no_output, ModelEntry::named("llama-local")] {
+        assert!(TokenPrices::of(&lacking).is_none(), "{lacking:?}");
+    }
 }

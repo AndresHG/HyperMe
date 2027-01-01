@@ -524,6 +524,9 @@ pub enum Task {
     /// The notes of a meeting. With no model of its own it takes cleanup's, not the default of
     /// the others (spec 1293, R-27).
     MeetingNotes,
+    /// Hyper's agent (spec 922, R-45). Not in [`Task::ALL`]: unlike the others it never uses the
+    /// default model, so it has a model only when `[models.agent]` names one ([`Config::agent`]).
+    Agent,
 }
 
 impl Task {
@@ -536,6 +539,7 @@ impl Task {
             Task::Chat => "chat",
             Task::Email => "email",
             Task::MeetingNotes => "meeting_notes",
+            Task::Agent => "agent",
         }
     }
 
@@ -546,6 +550,7 @@ impl Task {
             Task::Chat => "Chat and questions",
             Task::Email => "Email",
             Task::MeetingNotes => "Meeting notes",
+            Task::Agent => "Let Hyper work things out",
         }
     }
 
@@ -588,6 +593,28 @@ pub struct ResolvedTask {
     pub section: String,
 }
 
+/// The model Hyper's agent runs on (spec 922, R-7, R-45, R-47).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgentModel {
+    pub task: ResolvedTask,
+    pub prices: crate::cost::TokenPrices,
+}
+
+/// "Let Hyper work things out" in Settings and Privacy (spec 922, R-4, R-7, R-18): who gets what
+/// Hyper reads, and why the switch would do nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct AgentView {
+    /// As people write it: "Anthropic". Empty, as `model` is, when nothing can reach one: no fit
+    /// model is set, or its provider has no key.
+    pub provider_name: String,
+    pub model: String,
+    /// A server on this Mac: nothing leaves it.
+    pub on_this_mac: bool,
+    /// Why a new request does not reach it; none when it does.
+    pub why_not: Option<String>,
+}
+
 /// `[commands]`: voice commands (specs/27-voice-commands).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Commands {
@@ -608,6 +635,10 @@ pub struct Commands {
     /// tools have their own switches, on the connector's page.
     #[serde(default)]
     pub off: Vec<String>,
+    /// "Let Hyper work things out" (spec 922, R-48): a request no command fits may go to the
+    /// agent. Off by default.
+    #[serde(default)]
+    pub work_it_out: bool,
     /// Stage 1's keyword table (R-8), in English and Spanish.
     #[serde(default = "default_keywords")]
     pub keywords: Vec<KeywordRow>,

@@ -951,7 +951,7 @@ mod tracker_not_ready {
         match came {
             Came::Ticket(r) if r.is_ok() => {
                 let plan = r.unwrap();
-                assert_eq!(plan.account, "github:work");
+                assert_eq!(plan.preview.account(), "github:work");
                 assert_eq!(plan.flag, None, "one tracker ready: nothing to flag");
             }
             other => panic!("{other:?}"),
@@ -1004,7 +1004,7 @@ mod tracker_not_ready {
         match came {
             Came::Ticket(r) if r.is_ok() => {
                 let plan = r.unwrap();
-                assert_eq!(plan.account, "linear:test");
+                assert_eq!(plan.preview.account(), "linear:test");
                 assert_eq!(plan.tool, "save_issue");
                 assert_eq!(plan.place, "Linear · Mobile");
                 assert_eq!(plan.preview.enter, "Create issue");
@@ -1020,7 +1020,7 @@ mod tracker_not_ready {
         )
         .await;
         match came {
-            Came::Ticket(r) if r.is_ok() => assert_eq!(r.unwrap().account, "github:work"),
+            Came::Ticket(r) if r.is_ok() => assert_eq!(r.unwrap().preview.account(), "github:work"),
             other => panic!("{other:?}"),
         }
     }
@@ -1131,7 +1131,7 @@ mod tracker_not_ready {
         )
         .await;
         match came {
-            Came::Ticket(r) if r.is_ok() => assert_eq!(r.unwrap().account, "github:work"),
+            Came::Ticket(r) if r.is_ok() => assert_eq!(r.unwrap().preview.account(), "github:work"),
             other => panic!("{other:?}"),
         }
         for words in [
@@ -1148,7 +1148,9 @@ mod tracker_not_ready {
             )
             .await;
             match came {
-                Came::Ticket(r) if r.is_ok() => assert_eq!(r.unwrap().account, "github:work"),
+                Came::Ticket(r) if r.is_ok() => {
+                    assert_eq!(r.unwrap().preview.account(), "github:work")
+                }
                 other => panic!("{words}: {other:?}"),
             }
         }
@@ -1161,7 +1163,7 @@ mod tracker_not_ready {
         )
         .await;
         match came {
-            Came::Ticket(r) if r.is_ok() => assert_eq!(r.unwrap().account, "linear:test"),
+            Came::Ticket(r) if r.is_ok() => assert_eq!(r.unwrap().preview.account(), "linear:test"),
             other => panic!("{other:?}"),
         }
         // Fourth review: a ready tracker named later wins over one named first.
@@ -1174,7 +1176,7 @@ mod tracker_not_ready {
         )
         .await;
         match came {
-            Came::Ticket(r) if r.is_ok() => assert_eq!(r.unwrap().account, "linear:test"),
+            Came::Ticket(r) if r.is_ok() => assert_eq!(r.unwrap().preview.account(), "linear:test"),
             other => panic!("{other:?}"),
         }
         for words in [

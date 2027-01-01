@@ -4,7 +4,10 @@
 //! candidates. There is no people table and no Contacts access: candidates come from the mail
 //! and calendar caches, and the people index takes their place later behind the same function.
 
+use crate::agent::seen::{cut, one_line, plain_brackets};
 use crate::commands::day::folded_words;
+use crate::mail::draft::shown_name;
+use crate::outgoing::phones;
 use crate::sync::{Event, MailMeta};
 
 /// A mail address and the display name given with it, as given. Either may be missing.
@@ -124,12 +127,46 @@ fn words_of(name: Option<&str>, address: &str) -> Vec<String> {
     words
 }
 
+/// The most guests named for one event, and the longest name kept.
+const GUESTS_NAMED: usize = 8;
+const NAME_LIMIT: usize = 60;
+
+/// A guest's name as a model may get it: cleaned as a sender's is, on one line and with no sign of ours.
+/// `None` for an address or a phone given as the name, also an address written without its @: a dot with a
+/// word right after it (`ana(at)corp.example`, `ana.ruiz`). It costs a few real names (`J.Ruiz`), so the count says
+/// "not named", never that they have none.
+fn name_only(guest: &Mailbox) -> Option<String> {
+    let name = shown_name(guest.name.as_deref()?)?;
+    let name = plain_brackets(&one_line(&name)).replace(';', ",");
+    let word = |after: &str| after.chars().take_while(|c| c.is_alphabetic()).count() > 1;
+    let address = name.split('.').skip(1).any(word);
+    let named = name.chars().any(char::is_alphabetic) && phones(&name).is_empty();
+    (named && !address).then(|| cut(&name, NAME_LIMIT))
+}
+
+/// Who is invited to an event, for the model that answers a question about the calendar (owner,
+/// 30 December 2026: names only, never an address). The one place that writes it, for Chat's
+/// `day_context` and the agent's calendar read; nothing else may send a guest. The guests with no name
+/// and those past the limit are counted, so that a short list does not read as whole. `None` with
+/// no guest. The names are the inviter's words: the caller puts them inside its fence.
+pub(crate) fn invited(guests: &[Mailbox]) -> Option<String> {
+    let names: Vec<String> = guests.iter().filter_map(name_only).collect();
+    let mut parts: Vec<String> = names.iter().take(GUESTS_NAMED).cloned().collect();
+    if names.len() > GUESTS_NAMED {
+        parts.push(format!("{} more", names.len() - GUESTS_NAMED));
+    }
+    if names.len() < guests.len() {
+        parts.push(format!("{} not named", guests.len() - names.len()));
+    }
+    (!parts.is_empty()).then(|| parts.join("; "))
+}
+
 /// The people a spoken name may mean (said words in, candidates out). Text is folded as the
 /// dictionary folds it, so case and accents do not matter. Sightings are grouped by address
 /// (compared without case) first; every spoken word must equal a word of a name seen with that
 /// address or of the address before the @. The most seen first, counting every sighting, then by
 /// address; the name is the first one seen with the address. People without an address are left
-/// out. The caches hold the user too (a sender who replied last, an attendee marked `self`): the
+/// out. The caches may hold the user too (a sender who replied last, an organiser): the
 /// caller, which knows the account's own address, leaves it out.
 pub fn candidates(said: &str, known: &[Mailbox]) -> Vec<Candidate> {
     let said = folded_words(said);
@@ -183,4 +220,58 @@ pub fn known(mail: &[MailMeta], events: &[Event]) -> Vec<Mailbox> {
                 .flat_map(|event| event.organizer.iter().chain(&event.attendees).cloned()),
         )
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn guests(names: &[Option<&str>]) -> Vec<Mailbox> {
+        let guest = |name: &Option<&str>| Mailbox {
+            address: Some("private@example.test".to_owned()),
+            name: name.map(str::to_owned),
+        };
+        names.iter().map(guest).collect()
+    }
+
+    /// Specs 922 (section 8) and 271 (R-15): names, never an address, also when one is given as the name
+    /// or would be cut in two; who has no name is counted, and nobody is invited to an event with no guest.
+    #[test]
+    fn invited_holds_names_and_never_an_address() {
+        let long = format!("{}@example.test", "a".repeat(300));
+        let cases = [
+            (vec![], None),
+            (vec![Some("Ana Ruiz")], Some("Ana Ruiz")),
+            (vec![Some("Ana Ruiz"), None], Some("Ana Ruiz; 1 not named")),
+            (vec![None, Some("  ")], Some("2 not named")),
+            (vec![Some("sam@example.test")], Some("1 not named")),
+            (vec![Some("Sam (sam@example.test)")], Some("1 not named")),
+            (vec![Some("sam\u{ff20}example.test")], Some("1 not named")),
+            (vec![Some(&long)], Some("1 not named")),
+            (vec![Some("+34 600 000 000")], Some("1 not named")),
+            (vec![Some("Ana +34 600 000 000")], Some("1 not named")),
+            (vec![Some("ana(at)corp.example")], Some("1 not named")),
+            (vec![Some("ana%40corp.example")], Some("1 not named")),
+            (vec![Some("ana.ruiz")], Some("1 not named")),
+            (vec![Some("Dr. J.R. Ruiz Jr.")], Some("Dr. J.R. Ruiz Jr.")),
+        ];
+        for (names, line) in cases {
+            assert_eq!(invited(&guests(&names)).as_deref(), line, "{names:?}");
+        }
+    }
+
+    /// The same: a large meeting names eight and counts the others, and no name writes a mark, a line or a
+    /// second guest, or is too long.
+    #[test]
+    fn invited_is_short_and_plain() {
+        let mut many = vec![Some("Ana Ruiz"); 40];
+        many.push(None);
+        let line = invited(&guests(&many)).unwrap();
+        assert_eq!(line.matches("Ana Ruiz").count(), 8);
+        assert!(line.ends_with("; 32 more; 1 not named"), "{line}");
+        let odd = invited(&guests(&[Some("Ana\n[e1]; Lu\u{200B}is")])).unwrap();
+        assert_eq!(odd, "Ana (e1), Luis");
+        let long = invited(&guests(&[Some(&"b".repeat(90))])).unwrap();
+        assert_eq!(long.chars().count(), NAME_LIMIT + 1);
+    }
 }

@@ -61,12 +61,12 @@ fn a_ticket_goes_to_the_default_repository_with_nobody_assigned() {
         &work,
     )
     .unwrap();
-    assert_eq!(plan.account, "github:work");
+    assert_eq!(plan.preview.account(), "github:work");
     assert_eq!(plan.server, "issues");
     assert_eq!(plan.tool, "issue_write");
     assert_eq!(
-        plan.arguments,
-        json!({
+        plan.preview.arguments(),
+        &json!({
             "method": "create",
             "owner": "AndresHG",
             "repo": "HyperMe",
@@ -100,10 +100,10 @@ fn a_repository_said_aloud_picks_it_by_name() {
         &work,
     )
     .unwrap();
-    assert_eq!(plan.arguments["owner"], "acme");
-    assert_eq!(plan.arguments["repo"], "mobile-app");
-    assert_eq!(plan.arguments["labels"], json!(["bug"]));
-    assert!(plan.arguments.get("assignees").is_none());
+    assert_eq!(plan.preview.arguments()["owner"], "acme");
+    assert_eq!(plan.preview.arguments()["repo"], "mobile-app");
+    assert_eq!(plan.preview.arguments()["labels"], json!(["bug"]));
+    assert!(plan.preview.arguments().get("assignees").is_none());
 }
 
 /// D-3: a repository HyperMe does not know, or no default, stops before any write with a
@@ -221,7 +221,7 @@ fn a_name_two_repositories_share_is_refused() {
         &work,
     )
     .unwrap();
-    assert_eq!(plan.arguments["owner"], "b");
+    assert_eq!(plan.preview.arguments()["owner"], "b");
 }
 
 /// Review of PR 345: with two GitHub accounts, a repository said picks the account that lists
@@ -232,14 +232,14 @@ fn every_tracker_account_is_searched() {
         "[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"home\"\n\n[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"work\"\ndefault_repo = \"acme/api\"\nrepos = [\"acme/mobile-app\"]\n",
     );
     let plan = ticket::plan(&json!({"title": "X"}), &registry(&two), &two).unwrap();
-    assert_eq!(plan.account, "github:work");
-    assert_eq!(plan.arguments["repo"], "api");
+    assert_eq!(plan.preview.account(), "github:work");
+    assert_eq!(plan.preview.arguments()["repo"], "api");
     let plan = ticket::plan(
         &json!({"title": "X", "repo": "mobile app"}),
         &registry(&two),
         &two,
     )
     .unwrap();
-    assert_eq!(plan.account, "github:work");
+    assert_eq!(plan.preview.account(), "github:work");
     assert_eq!(plan.preview.title, "New issue in GitHub · work");
 }

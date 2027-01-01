@@ -15,6 +15,68 @@ impl Config {
             && own.endpoint == without.endpoint
     }
 
+    /// The agent's model, or `None` when Hyper may not work things out: the switch is off (spec
+    /// 922, R-48), `[models.agent]` names no model, or the one it names has not passed the run at
+    /// that level (R-7), calls no tools, or has no price to stop it by (R-47).
+    pub fn agent(&self) -> Option<AgentModel> {
+        self.agent_model().filter(|_| self.commands.work_it_out)
+    }
+
+    /// "Let Hyper work things out" is on and no model can run it: the card for words not
+    /// understood names the setting (spec 922, R-7).
+    pub fn agent_needs_model(&self) -> bool {
+        self.commands.work_it_out && self.agent_model().is_none()
+    }
+
+    /// What Settings and Privacy say of "Let Hyper work things out" (spec 922, R-4, R-7, R-18),
+    /// on or off. `scored`: the Commands model has a measured score, without which no new request
+    /// reaches the agent (R-4); a chat it started still does. `key_ready`: whether a provider can
+    /// be used now.
+    pub fn agent_view(&self, scored: bool, key_ready: impl FnOnce(&str) -> bool) -> AgentView {
+        let nothing = |why: String| AgentView {
+            provider_name: String::new(),
+            model: String::new(),
+            on_this_mac: false,
+            why_not: Some(format!("It does nothing yet: {why}")),
+        };
+        let Some(AgentModel { task, .. }) = self.agent_model() else {
+            return nothing("no model that passed HyperMe's test is set for it.".to_owned());
+        };
+        let name = self
+            .provider(&task.provider)
+            .map_or_else(|| task.provider.clone(), |p| p.name.clone());
+        if !key_ready(&task.provider) {
+            return nothing(format!("HyperMe has no key for {name}."));
+        }
+        let why_not = (!scored).then(|| {
+            let mut why = "New requests do not reach it: HyperMe has not measured your voice \
+                           commands model. Pick another in Advanced."
+                .to_owned();
+            if self.commands.work_it_out {
+                why.push_str(&format!(" Chats it already started still use {name}."));
+            }
+            why
+        });
+        AgentView {
+            on_this_mac: on_this_mac(&task.endpoint),
+            provider_name: name,
+            model: task.model,
+            why_not,
+        }
+    }
+
+    /// The model `[models.agent]` names, when it is fit, whatever the switch says.
+    fn agent_model(&self) -> Option<AgentModel> {
+        let named = self.models.get(Task::Agent.key())?;
+        named.provider.as_ref().and(named.model.as_ref())?;
+        let task = self.task(Task::Agent);
+        let model = self.listed_model(&task.provider, &task.model)?;
+        let level = task.reasoning.as_deref().unwrap_or_default();
+        let fit = model.tools && model.agent.iter().any(|fit| fit.reasoning == level);
+        let prices = crate::cost::TokenPrices::of(model).filter(|_| fit)?;
+        Some(AgentModel { task, prices })
+    }
+
     /// The provider, model, endpoint and reasoning level `task` uses (R-20 to R-21c): its
     /// override when it names a provider and model, else what it takes without one.
     pub fn task(&self, task: Task) -> ResolvedTask {

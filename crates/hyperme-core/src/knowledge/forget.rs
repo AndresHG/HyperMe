@@ -126,6 +126,8 @@ pub fn taken(fact: String, placed: Placed) -> LineEdit {
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Words {
     all: Vec<Vec<String>>,
+    /// Every word of them, of the short ones too, for what is kept word by word.
+    each: Vec<String>,
     /// Some were too few to look for, and the card says so.
     pub short: bool,
 }
@@ -142,10 +144,18 @@ impl Words {
     pub fn of<'a>(texts: impl IntoIterator<Item = &'a str>) -> Self {
         let mut all: Vec<_> = texts.into_iter().map(fold).collect();
         let short = all.iter().any(|run| (1..FEWEST).contains(&run.len()));
+        let mut each = all.concat();
+        each.sort();
+        each.dedup();
         all.retain(|run| run.len() >= FEWEST);
         all.sort();
         all.dedup();
-        Self { all, short }
+        Self { all, each, short }
+    }
+
+    /// Whether a text has any single word of them.
+    pub fn share_one(&self, text: &str) -> bool {
+        fold(text).iter().any(|word| self.each.contains(word))
     }
 
     pub fn are_in(&self, text: &str) -> bool {
