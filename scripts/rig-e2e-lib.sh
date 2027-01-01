@@ -10346,9 +10346,9 @@ agent_cancel() {
 }
 
 # AC-18a (R-13a): "Paste as text" clicked while the agent works stops the request, as closing the card
-# does, and gives back the words that were said, without the name. In the app they were said in, they
-# are pasted and the card goes; with another in front by then, as here, they are copied and the card says so.
-# Retry on that card (spec 271, R-24) asks the same again in the same chat.
+# does, and gives back the words that were said, without the name. With another app in front by then they are
+# copied and the card says so. Retry on that card (spec 271, R-24) asks the same again in the same chat, and on
+# its answer, with the app they were said in in front again, they are pasted and the card goes.
 # live::agent_words_pasted and live::agent_words_placed hold the paste itself, in a real field.
 agent_paste_as_text() {
   local mark was="" said="ask the dentist for another day" agent="" thread why=""
@@ -10390,6 +10390,15 @@ agent_paste_as_text() {
     press_pill Retry
     until_n 20 turn_is "the dentist for another day" 1 "answered:" || bad "Retry did not answer: $(turn_of "the dentist for another day")"
     [ "$(turns_of "${thread%% *}")" = "failed:Cancelled|answered:" ] || bad "after Retry the chat's turns: $(turns_of "${thread%% *}")"
+    # The app they were said in is in front again.
+    printf 'rig clipboard' | pbcopy
+    until_n 5 page_has pill "Paste as text" || bad "the new answer's card does not offer the words: $(pill_text)"
+    press_pill "Paste as text"
+    words_gone() { ! page_has pill "another day"; }
+    until_n 5 clip_said || bad "on the new answer the words never reached the clipboard, which holds '$(clip)'"
+    until_n 5 words_gone || bad "the words were not pasted where they were said; the card says: $(pill_text)"
+    # A paste gives the clipboard back after 2 s.
+    sleep 3
   fi
   let_go
   clear_pill
