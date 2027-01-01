@@ -144,6 +144,12 @@ for c in timed_out startup_failure action_required; do
   exits "AC-1 conclusion $c exits 1" 1
 done
 
+# A draft's run ends `success` with its gate grey: a pull request's run never counts for master.
+fresh; head_is "$H"; issues '[]'; on_head "$(r 51 ci.yml CI pull_request completed success)"
+go report
+has "AC-1 a pull request's run on the head, a draft's included, is not master's" "^Master: red \\(no run on master's head"
+exits "AC-1 a pull request's run alone exits 1" 1
+
 fresh; head_is "$H"; issues '[]'; on_head
 go report
 has "AC-1 no run on master's head reads red" "^Master: red \\(no run on master's head"

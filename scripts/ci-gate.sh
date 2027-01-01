@@ -16,12 +16,22 @@
 #     skipped (otherwise; issues 848 and 1058). A cancelled run, as when no Mac runner was
 #     acquired, is red: the app was never started.
 #
-# and the pull request is not a draft: a draft starts no Mac job (issue 1240), so it is red whatever
-# passed, documentation only included, until it is marked ready. $DRAFT is the event's own answer:
-# true, false, or empty when the run is no pull request's; unset fails.
+# and the pull request is not a draft: a draft starts no Mac job (issue 1240), so it never passes,
+# whatever passed, documentation only included, until it is marked ready. $DRAFT is the event's own
+# answer: true, false, or empty when the run is no pull request's; unset fails.
+#
+# With --grey it is the answer of the `Draft checks` job, one line for $GITHUB_OUTPUT: `grey=true`
+# when the pull request is a draft and everything that ran passed, else `grey=false`, with the
+# reason on standard error. On `grey=true` alone ci.yml skips the `CI gate` job, which GitHub shows
+# grey; a draft where anything failed or was cancelled still runs it, and it is red. That job is the
+# only one that may be skipped by it: on any other run `Draft checks` itself must be skipped.
 #
 # A failed or cancelled job, a job skipped although it had to run, and a job that ran although
 # it had to be skipped all exit 1 (issues 672, 678, 708 and 721). Needs jq.
+#
+# With REPO, RUN_ID and RUN_ATTEMPT set, a red gate also names the Mac jobs GitHub gave no machine
+# ("not run: no Mac") apart from those that failed or were cancelled. It is as red for both, and
+# whether GitHub answers changes only the words. GH names the `gh` command (tests give a fake).
 #
 #   DRAFT=false NEEDS='{"plan": {"result": "success", "outputs": {"code": "true", "mac": "true", "swift": "true", "app": "true", "rust_mac": "true"}}, ...}' sh scripts/ci-gate.sh
 set -eu
@@ -29,16 +39,46 @@ set -eu
 : "${NEEDS:?NEEDS must hold the needs context as JSON}"
 : "${DRAFT?DRAFT must say whether the pull request is a draft (empty when there is none)}"
 
-echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+# shellcheck source=scripts/ci-runs-lib.sh
+. "$(dirname "$0")/ci-runs-lib.sh"
+GH=${GH:-gh}
+mode=${1:-}
+case "$mode" in "" | --grey) ;; *) echo "CI gate: unknown option '$mode'" >&2; exit 2 ;; esac
+
+# On standard error: with --grey, standard output is the answer alone.
+echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"' >&2
 
 result() {
   echo "$NEEDS" | jq -r --arg job "$1" '.[$job].result // "missing"'
 }
 
+# name_unrun: which jobs got no Mac, and which failed or were cancelled.
+name_unrun() {
+  [ -n "${REPO:-}" ] && [ -n "${RUN_ID:-}" ] && [ -n "${RUN_ATTEMPT:-}" ] || return 0
+  # Finished jobs only: this one is still running.
+  kinds=$("$GH" api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" 2> /dev/null \
+    | jq -c '{jobs: [.jobs[] | select(.conclusion != null)]}' 2> /dev/null | job_kinds 2> /dev/null) || kinds=
+  if [ -z "$kinds" ]; then
+    echo "CI gate: the run's jobs could not be read, so a job with no Mac is not told from a cancelled one."
+    return 0
+  fi
+  unrun=$(kind_names unrun)
+  other=$(kind_names other)
+  [ -z "$unrun" ] || echo "CI gate: not run: no Mac: $unrun"
+  [ -z "$other" ] || echo "CI gate: failed or cancelled: $other"
+}
+
 fail() {
   echo "CI gate: $1" >&2
+  if [ "$mode" = --grey ]; then
+    echo "grey=false"
+    exit 0
+  fi
+  name_unrun >&2
   exit 1
 }
+
+[ "$mode" != --grey ] || [ "$DRAFT" = true ] || fail "not a draft, so never grey."
 
 [ "$(result plan)" = success ] || fail "the plan did not pass."
 [ "$(result mac-runner)" = success ] || fail "the Mac runner picker did not pass."
@@ -101,8 +141,13 @@ want_renders=skipped
   || fail "swift-macos is '$(result swift-macos)' with handoff '$handoff', so swift-renders-hosted must be '$want_renders'; it is '$(result swift-renders-hosted)'."
 [ "$(result app-start)" = "$want_app" ] \
   || fail "code=$code, mac=$mac and app=$app, so app-start must be '$want_app'; it is '$(result app-start)'."
+if [ "$mode" = --grey ]; then
+  echo "CI gate: every check a draft runs passed; its Mac jobs have not run." >&2
+  echo "grey=true"
+  exit 0
+fi
 case "$DRAFT" in
-  false | "") ;;
+  false | "") [ "$(result draft-gate)" = skipped ] || fail "not a draft, so draft-gate must be 'skipped'; it is '$(result draft-gate)'." ;;
   true) fail "the Mac jobs have not run: this pull request is a draft. Mark it ready for review to run them (re-running this run does not)." ;;
   *) fail "the event gave no answer on draft ('$DRAFT')." ;;
 esac

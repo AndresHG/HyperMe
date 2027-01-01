@@ -722,6 +722,12 @@ only_red "#1017 AC-3 R-3 stays red when a real failure sits beside the job with 
 
 fresh
 nights 5 failure 29 success > "$FIX/runs-app-start.yml.json"
+echo '{"jobs":[{"name":"Start the dev app (macos-26)","conclusion":"cancelled","runner_name":null,"steps":[],"labels":["macos-26"]},{"name":"CI gate","conclusion":"skipped","runner_name":null,"steps":[],"labels":["ubuntu-latest"]}]}' > "$FIX/jobs-1.json"
+run_gate
+only_red "R-3 does not read a grey CI gate (skipped, as a draft's) as passed" R-3
+
+fresh
+nights 5 failure 29 success > "$FIX/runs-app-start.yml.json"
 rm -f "$FIX/jobs-1.json"
 run_gate
 only_red "#1017 AC-3 R-3 stays red when the failed night's jobs cannot be read" R-3
