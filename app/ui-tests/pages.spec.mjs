@@ -5613,7 +5613,7 @@ test('knowledge-forget-may', async ({ page }) => {
   await expect(under('They may also be in:')).toHaveText(['The page of New']);
   await press('Done').click();
 
-  await ends({ says: 'not_all', pages: [], again: true, still: [part('HyperMe’s own log')], may: [part('The page of New')] });
+  await ends({ says: 'not_all', pages: [], again: false, still: [part('HyperMe’s own log')], may: [part('The page of New')] });
   await expect(under('The words are still in:')).toHaveText(['HyperMe’s own log']);
   await expect(under('They may also be in:')).toHaveText(['The page of New']);
   await none('These still have it:', 'The words are also in:');

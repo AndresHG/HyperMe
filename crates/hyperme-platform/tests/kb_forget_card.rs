@@ -1034,12 +1034,17 @@ async fn the_log_stays_with_a_page_that_cannot_be_read() {
     });
     let end = card::yes(&desk, &mut held, card.number, &[]).unwrap();
     let End::NotAll {
-        pages, still, may, ..
+        pages,
+        again,
+        still,
+        may,
     } = end
     else {
         panic!("{end:?}");
     };
     assert!(pages.is_empty(), "{pages:?}");
+    // It is not in Learned any more, so it cannot be looked at again.
+    assert!(!again);
     assert_eq!(whats(&still), ["HyperMe’s own log"]);
     assert_eq!(whats(&may), ["The page of New"]);
     let log = std::fs::read_to_string(desk.path(".hyperme/log.jsonl")).unwrap();
