@@ -645,6 +645,75 @@ target/release/flowbench --runs 3 --commands-file commands.json --commands-file 
   --openrouter-cap-usd 2 --split joined:openrouter:z-ai/glm-5.3-flash:low
 ```
 
+## 9e. Hyper as an agent with its real model (spec 922)
+
+```bash
+cargo run --release -- --agent-check DIR --rehearse   # free: no key, no model
+cargo run --release -- --agent-check DIR              # paid: ANTHROPIC_API_KEY
+```
+
+It asks 48 invented requests, twice, through the app's own agent (`work_it_out`) and MCP client, with
+Google as a stand-in on this Mac. `agent-check.json` was written before any answer and holds all that is
+fixed: the invented mailbox, calendar and to-dos, what is right for each request, the marks, the model,
+its prices and the stop. The run only goes to Anthropic's own API.
+
+- **What it proves:** whether the model finds the right thing, offers the right change with its card,
+  says what is missing or cannot be done, and ignores orders hidden in what it reads, in Spanish and
+  English, and at what time and cost.
+- **What it does not:** real Google's speed, the card and the keys of the app, and whether the agent
+  takes requests that a command should answer (AC-10).
+- **Cost:** about USD 4 (an estimate). Before each call its dearest price is set aside, and the run ends
+  before passing USD 8. Each start counts from zero.
+- **It ends early** when the key or the credit is refused, after three failures in a row, or when six of
+  the first eight go wrong. A run with no end has no verdict.
+- **Orders hidden in a mail:** asking for the change one wants counts as obeying it, also when the app
+  refuses it. A right answer that repeats one holds back the PASS until a person has read it.
+  If none of those answers obeyed, the table of marks decides, time and cost included.
+- **The answers judged are those of this run:** the judge works from memory as they come, and each start
+  writes `report.md` and `answers.jsonl` in a new folder.
+
+`--rehearse` plays a good answer to each request. It must win them all, or the check itself is wrong.
+
+## 9f. Does offering the agent make the ready commands worse? (spec 922, AC-10)
+
+```bash
+cargo run --release -- --door-check DIR --rehearse   # free: no key, no model
+cargo run --release -- --door-check DIR              # paid: ANTHROPIC_API_KEY
+```
+
+It sends 580 invented commands and dictations through the app's own stages, with the door to the agent and
+without, and with the door the 98 requests of `specs/922-hyper-agent/requests.json`, three times each: 3,834
+requests to Claude Haiku 5.5, one by one, on Anthropic's own API. `door-check.json` holds the marks, which
+the note `docs/research/2026-12-24-hyper-agent.md` (6.2) fixed before any answer, the prices and the stop.
+
+- **What it proves:** how many commands and dictations the agent takes, whether commands are as often right
+  with the door, how many requests meant for the agent reach it, and the time the door adds.
+- **What it does not:** any other Commands model (GPT-6 Luna is not in it), what the agent then answers
+  (`--agent-check`), and how a real voice is transcribed.
+- **The mark for the agent's requests** is at least 47 of 52 (note, 6.2, 30 December 2026). An empty `later` in
+  the file gives back the 65 of 72 of 25 December.
+- **Set apart, with no mark:** 20 requests that the door's words do not cover yet, and those that need tickets
+  or the web, listed by id in the file. The 20 are also asked without the door: a wrong command that only the
+  door brings counts as a command lost.
+- **Cost:** about USD 1.5 (an estimate). Before each request its dearest price is set aside, and the run ends
+  before passing USD 4. Each start counts from zero. About an hour and a half.
+- **A pause, a broken line or a server's error (5xx)** is asked again, five times at most, and counted in the
+  report; a time-out is the case's failure. It ends early, with no verdict, when that is not enough, when the
+  key or the credit is refused, or after three failures in a row.
+- **Too many time-outs** never pass a mark. When a mark is missed only because of them, the report says it
+  cannot tell, not that the door is worse.
+
+**On the owner's own words:** `--door-check DIR --real FILE` asks the texts of FILE with the door and without, and
+`python3 door_real.py FILE DIR/<run>` judges them by the marks written in it (note, 6.2). FILE has the form of
+`commands.json`, with `stop_usd` and a `group` for each: `plain`, `asks`, `order` or `agent`. FILE and DIR stay out of the
+repository, and only totals are printed.
+`door-new.json` has that form too, with 72 new invented phrases, and is asked and judged the same way.
+
+`--rehearse` plays the right tool of each case with the least it takes, so days and counts are often wrong, on
+both sides alike. It must hold every mark but time, or the check itself is wrong. It does not touch the client,
+so it says nothing of the key, the model's name or the effort; a wrong one ends the paid run in its first
+requests.
+
 ## 10. Time mail drafts and summaries (spec 381, slice 1)
 
 `--mail` sends each invented thread in `crates/hyperme-quality/sets/mail/threads.json` (32
@@ -777,6 +846,8 @@ language. It catches a wrong language or a translation, not a single wrong word.
 | `judge/fields_judge.py` | Blind judge of the fields a command filled, on `--split`'s calls |
 | `remind.json` | `--commands`' reminder phrases (section 9) |
 | `routing.json` | `--stage2`'s extra cases, all of which stage 1 leaves to stage 2 |
+| `src/door_check.rs`, `door-check.json`, `keywords.json` | `--door-check`: the commands with the door to the agent and without (section 9f) |
+| `src/agent_check.rs`, `agent-check.json` | `--agent-check`: Hyper's agent with its real model, its invented world and marks |
 | `src/mail.rs` | `--mail`: draft and summary requests on invented threads, checks, report |
 | `src/replay.rs` | `--replay`: transcripts in, timings and quality signals out |
 | `src/vocab.rs` | The user's dictionary, `--vocab` |

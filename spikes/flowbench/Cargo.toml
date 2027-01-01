@@ -18,12 +18,14 @@ hound = "3.5.1"
 # for them, so the bench measures what ships. Path dependencies on this repository's crates.
 hyperme-core = { path = "../../crates/hyperme-core" }
 hyperme-providers = { path = "../../crates/hyperme-providers" }
+# --agent-check: the mail and calendar the agent reads (spec 922), on loopback.
+hyperme-standin = { path = "../../crates/hyperme-standin" }
 # native-tls keeps the TLS stack on the system library (Security.framework on macOS).
 reqwest = { version = "0.13.5", default-features = false, features = ["http2", "json", "multipart", "native-tls"] }
 serde_json = "1.0.154"
 # The command's clock and the expected days in --commands. Already in the tree through
 # hyperme-core.
-time = { version = "0.3.55", default-features = false, features = ["std"] }
+time = { version = "0.3.55", default-features = false, features = ["parsing", "std"] }
 tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 tokio-tungstenite = { version = "0.30.0", features = ["native-tls"] }
 
