@@ -2907,13 +2907,15 @@ card_rises() {
     if [ "${at:-0}" != 0 ]; then echo "$at"; return; fi
   done
 }
+# The agent's written answer comes first, with a card that names the event and has a key too: `.question` is only on
+# that one, so it is never taken for the event's.
 # event_return <wait s> [words] [title]: the card of an event, the wait and a real Return: how long after the card's keys the Return went
 # down at the latest (ms), what the card says then, the Returns the fixture got and the events the calendar got.
 event_return() {
   local risen sent before from says=other
   before=$(google_writes)
   from=$(wc -l < "$flog")
-  risen=$(card_rises "#card button.main kbd" "${2-Hyper, put the offsite on my calendar tomorrow at one}" "${3:-}")
+  risen=$(card_rises "#card:not(:has(.question)) button.main kbd" "${2-Hyper, put the offsite on my calendar tomorrow at one}" "${3:-}")
   if [ -z "$risen" ]; then say "#   early-enter: no card with its keys: $(pill_text)" >&2; return; fi
   sleep "$1"
   "$gesture" key return hid

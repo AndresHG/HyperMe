@@ -38,8 +38,10 @@ live::agent_words_placed
 # and a real Return then goes to the app in front and adds nothing. With no key pressed, Return is the
 # card's and adds the to-do, once.
 live::agent_card_after_typing
-# Spec 922 AC-24 (slice 7): Google is told of nothing while the card of an event is up; a real Return, with no
-# key pressed before it, adds the event the card shows, once, and does not reach the app in front.
+# Spec 922 AC-24 (slice 7): Google is told of nothing while the card of an event is up; a real Return in the
+# card's first half second goes to the app in front and adds nothing, and a real click on that card then adds
+# its event, once. A later Return, with no key pressed before it, adds the event its card shows, once, and does
+# not reach the app in front.
 live::agent_event_takes_return
 # AC-30: each dictation's text in the fixture's field once, and the clipboard as it was.
 live::paste_lands
