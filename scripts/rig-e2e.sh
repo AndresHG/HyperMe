@@ -312,6 +312,13 @@ scenario() {
       '{"tasks":[{"title":"call the bank"}]}'
     printf "[[commands]]\nwhen = \"llamar al banco\"\ntool = \"add_tasks\"\narguments = '%s'\n" \
       '{"tasks":[{"title":"llamar al banco"}]}'
+    # Spec 922 (`main`): a summary typed in Chat, and a question typed in its chat.
+    if [ "$1" = main ]; then
+      printf "[[commands]]\nwhen = \"from Sam Rivera\"\ntool = \"summarize_mail\"\narguments = '%s'\n" \
+        '{"thread":"Sam Rivera"}'
+      printf "[[commands]]\nwhen = \"what day does it say\"\ntool = \"answer\"\narguments = '%s'\n" \
+        '{"question":"what day does it say?"}'
+    fi
     # Spec 12 (`knowledge`): what the model calls for each sentence of its tests.
     if [ "$1" = knowledge ]; then
       for fact in "likes tea" "prefers a call" "is on sick leave" "$FORGET_FACT"; do

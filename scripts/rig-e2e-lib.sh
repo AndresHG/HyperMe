@@ -43,6 +43,8 @@ tests="$tests mail_tool_off_shows_its_line the_day_answer_says_mail_is_not_updat
 tests="$tests thread_read_off_shows_its_line calendar_tool_off_shows_its_line"
 # #1378: the seed's all-day event of several days, as one bar in the Calendar's Week view.
 tests="$tests an_event_of_several_days_is_one_bar"
+# Spec 922: a summary typed in Chat, and a question typed in its chat, are answered in Chat.
+tests="$tests a_typed_summary_and_its_question_stay_in_chat"
 # Slice 4: Drafts, approvals and the sign-in, in three starts (start_of).
 # signing_in_without_drafts_closes_the_draft (AC-26), save_asks_gmail_and_saves_once (AC-28) and
 # drafts_off_before_approval_saves_nothing (AC-29) fail without the fixes of #968 and #978 (seen
@@ -3239,7 +3241,10 @@ an_event_of_several_days_is_one_bar() {
     words=$(jq -rn --arg f "$first" --arg l "$last" \
       '[$f, $l] | map(strptime("%Y-%m-%d") | mktime | gmtime | (strftime("%a ") + (.[2] | tostring) + strftime(" %b"))) | join(" – ")')
     # The seed's four days, 9 to 12 December, moved together (rig/google/two-threads.toml).
-    if ! jq -en --arg f "$first" --arg l "$last" '[$f, $l] | map(strptime("%Y-%m-%d") | mktime) | .[1] - .[0] == 3 * 86400' > /dev/null 2>&1; then
+    # With a Google calendar on, the page never asks for one to be connected.
+    if page_has home "Connect Google to see your calendar here"; then
+      why="Calendar says Google is to be connected, with an account whose calendar is on"
+    elif ! jq -en --arg f "$first" --arg l "$last" '[$f, $l] | map(strptime("%Y-%m-%d") | mktime) | .[1] - .[0] == 3 * 86400' > /dev/null 2>&1; then
       why="the store has the event on \"$own\", not over four days"
     elif [ "$(echo "$got" | jq -c 'map(.[:4])')" != "$want" ]; then
       why="the bars [first day, last day, cut before, cut after] are $got, not $want"
@@ -3252,6 +3257,40 @@ an_event_of_several_days_is_one_bar() {
   answer back > /dev/null
   gone_home
   report an_event_of_several_days_is_one_bar "$why"
+}
+answered_turns() { sql "SELECT count(*) FROM chat_turns WHERE thread_id = $1 AND state = 'answered'"; }
+# Spec 922 (spec 381 R-22, R-23): a summary typed in Chat opens a new chat tied to its mail, and a
+# question typed there is answered in that same chat.
+a_typed_summary_and_its_question_stay_in_chat() {
+  local why="" before thread="" got
+  local ask="summarise the mail from Sam Rivera" more="what day does it say?"
+  before=$(sql "SELECT coalesce(max(id), 0) FROM chat_threads")
+  invoke summary chat_ask "{\"thread\":null,\"text\":\"$ask\"}"
+  got=$(answer summary)
+  thread=$(sql "SELECT id FROM chat_threads WHERE id > ${before:-0} AND mail_thread = 'thread-t1'")
+  if ! [[ "$before" =~ ^[0-9]+$ ]]; then
+    bad "the chats could not be read ('$before')"
+  elif ! [[ "$thread" =~ ^[0-9]+$ ]]; then
+    bad "no one new chat tied to the mail after \"$ask\" (new: '$thread'; answered: $got)"
+  elif [ "$(echo "$got" | jq -r '.ok // empty' 2> /dev/null)" != "$thread" ]; then
+    bad "\"$ask\" answered $got, not the new chat $thread"
+  elif [ "$(answered_turns "$thread")|$(sql "SELECT question FROM chat_turns WHERE thread_id = $thread")" != "1|$ask" ]; then
+    bad "the new chat does not hold one answered turn of what was typed: $(sql "SELECT question || ' / ' || state FROM chat_turns WHERE thread_id = $thread")"
+  else
+    invoke more chat_ask "{\"thread\":$thread,\"text\":\"$more\"}"
+    got=$(answer more)
+    if [ "$(echo "$got" | jq -r '.ok // empty' 2> /dev/null)" != "$thread" ]; then
+      bad "\"$more\" answered $got, not its chat $thread"
+    elif [ "$(answered_turns "$thread")|$(sql "SELECT question FROM chat_turns WHERE thread_id = $thread ORDER BY id DESC LIMIT 1")" != "2|$more" ]; then
+      bad "the chat does not hold a second answered turn of what was typed: $(sql "SELECT question || ' / ' || state FROM chat_turns WHERE thread_id = $thread")"
+    fi
+  fi
+  if [[ "$thread" =~ ^[0-9]+$ ]]; then
+    invoke gone chat_delete "{\"thread\":$thread}"
+    answer gone > /dev/null
+  fi
+  clear_pill
+  report a_typed_summary_and_its_question_stay_in_chat "$why"
 }
 
 # --- Spec 1049: the native quick panel ----------------------------------------------------------
