@@ -5753,6 +5753,8 @@ test('pill-agent-answer', async ({ page }) => {
   await page.evaluate((c) => window.__mockEmit('card', c), next);
   await expect(answer).toHaveText('Looking at your mail');
   await expect(page.locator('#card .keys button')).toHaveText(['Copy', 'Paste', 'Closeesc']);
+  await expect(page.locator('#card .more')).toHaveText(['Open in Chat⌘O', 'Paste as text']);
+  await expect(page).toHaveScreenshot('pill-agent-steps-keys.png');
   await page.evaluate(() => window.__mockEmit('card-keys', 'click'));
   await page.evaluate((c) => window.__mockEmit('card', c), next);
   await expect(page.locator('#card')).toContainText('Click to confirm');
