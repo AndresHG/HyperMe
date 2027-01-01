@@ -85,6 +85,9 @@ Not here: recording and transcribing meetings (0.4), mail and its drafts
   of it freed space macOS keeps, so it is to be measured inside the app on a hosted Mac
   ([plan and rule](../plans/2026-12-23-kb-idle-in-app.md)). Until then only the parts of slice 1 that do not depend on it
   ([numbers](../results/2026-12-23-knowledge-spike.md)).
+- **Memory in the app: the page and its clicks are under the bar, Forget's card is not** (1 January 2027). At rest they
+  add 1.2 and 0.7 MB (21 and 181 before); Forget's card adds 22.5. AC-32 is not passed and 0.5 waits for it
+  ([numbers](../results/2027-01-01-knowledge-at-rest.md), [#1689](https://github.com/AndresHG/hyperme/issues/1689)).
 - Deep runs that extract facts ([#508](https://github.com/AndresHG/hyperme/issues/508)).
 
 ## Budgets
