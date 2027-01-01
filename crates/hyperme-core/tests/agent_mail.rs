@@ -237,7 +237,7 @@ fn half_a_mail_service_offers_no_read() {
     }
 }
 
-/// R-16: what a log holds of the mail of a request is how many accounts it has, and never which.
+/// AC-16 (R-22): what a log holds of the mail of a request is how many accounts it has, and never which.
 #[test]
 fn a_log_holds_no_account() {
     let (connector, seen) = (google(), Seen::default());

@@ -752,7 +752,7 @@ fn a_day_with_no_reminder_is_no_due_date() {
     );
 }
 
-/// AC-29: what a change is made from may reach a log, and then it holds nothing that the user wrote, nor who
+/// AC-16 (R-22): what a change is made from may reach a log, and then it holds nothing that the user wrote, nor who
 /// they answer.
 #[test]
 fn a_log_holds_no_word_of_the_user() {
