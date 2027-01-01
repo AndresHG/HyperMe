@@ -82,14 +82,16 @@ async fn esc_creates_nothing() {
     assert!(mcp.tool_calls().is_empty());
 }
 
-/// AC-8: ↵ sends exactly one write with the plan's arguments, and the done card gets the link.
+/// AC-8: ↵ sends exactly one write with the plan's arguments, those of the preview on the card
+/// (spec 922, R-32), and the done card gets the link.
 #[tokio::test]
 async fn enter_creates_exactly_one() {
     let mcp = FakeMcp::start(Arc::new(|_| true)).await;
+    let card = card(Decision::Enter);
     let end = run_ticket(
         &server(&mcp),
         &plan(),
-        &card(Decision::Enter),
+        &card,
         std::sync::Arc::new(|| Ok(())),
     )
     .await
@@ -99,6 +101,8 @@ async fn enter_creates_exactly_one() {
     assert_eq!(calls[0]["name"], "issue_write");
     assert_eq!(calls[0]["arguments"]["method"], "create");
     assert_eq!(calls[0]["arguments"]["repo"], "HyperMe");
+    let shown = card.shown.lock().unwrap();
+    assert_eq!(&calls[0]["arguments"], shown[0].arguments());
     // The fake answers a tool it does not know with plain text, so there is no link to read;
     // reading one is `created` in hyperme-core's commands_ticket tests.
     assert_eq!(end, TicketEnd::Made);

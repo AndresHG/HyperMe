@@ -35,10 +35,13 @@
 //!   on the test account with the dev copy's grant: the Google preset, `setup::account_auth`,
 //!   one `RemoteServer` per server and an `McpCaller` allowed one tool at a time, as the app
 //!   builds them. It runs the mail pull (`sync::pull_mail`, not mirrored into tasks; it must
-//!   list the seeded mail, so run `seed` first) and the calendar pull (`sync::fetch_range`),
+//!   list the seeded mail, so run `seed` first), the agent's two reads of mail
+//!   (`sync::look_for_mail` over all the mail and `sync::read_messages`), each with the time it
+//!   took, and the calendar pull (`sync::fetch_range`),
 //!   makes a draft with `create_draft` (the app's own arguments, to the test account itself)
 //!   and an event with `create_event` (no guests, `notificationLevel: NONE`), finds the draft
-//!   through the app's mail search and the event through the calendar pull, and compares each
+//!   through the app's mail search and the event through the calendar pull and the agent's search
+//!   by words (`sync::search_events`, in both orders), and compares each
 //!   answer's shape with `tests/fixtures/live-shapes/`. The app never deletes, so the draft and
 //!   the event are removed with **the seeder's own grant** (`gmail.modify`, `calendar.events`),
 //!   only after the seeder's account check and after it reads the item again: its subject or
@@ -73,7 +76,7 @@ use base64::engine::general_purpose::URL_SAFE;
 use hyperme_core::registry::{Auth, Connector, Pull, Registry, Transport};
 use hyperme_core::schedule::Zone;
 use hyperme_core::secrets::{SecretError, SecretStore};
-use hyperme_core::sync::{self, MemoryMail, SyncError, ToolCaller};
+use hyperme_core::sync::{self, MailStore, MemoryMail, SyncError, ToolCaller};
 use hyperme_core::tasks::{
     Finish, NewTask, RevertStep, Task, TaskError, TaskId, TaskStore, TaskUpdate,
 };
@@ -1045,11 +1048,18 @@ async fn seeder_google<'a>(
     Ok(google)
 }
 
-/// The exact subject of `check`'s draft and summary of its event: the seeder removes an item
-/// only when its title is exactly this.
+/// The exact subject of `check`'s draft: the seeder removes it only when its title is exactly this.
 fn check_title() -> String {
-    format!("{MARK}: connector check")
+    format!("{MARK}: {CHECK_WORDS}")
 }
+
+/// The exact summary of `check`'s event, by the same rule: with a name to look for without its accent.
+fn event_title() -> String {
+    format!("{} Lucía", check_title())
+}
+
+/// The words of [`event_title`] the calendar is searched for.
+const CHECK_WORDS: &str = "connector check";
 
 /// The calendar in UTC, for the check's own pulls.
 struct Utc;
@@ -1206,6 +1216,11 @@ fn pull_into<'a>(connector: &'a Connector, into: &str) -> Result<&'a Pull, Failu
         .ok_or(Failure::Refused("the Google preset has no such pull"))
 }
 
+/// The milliseconds since `asked`.
+fn since(asked: std::time::Instant) -> usize {
+    usize::try_from(asked.elapsed().as_millis()).unwrap_or(usize::MAX)
+}
+
 /// `check` (T-3 PR 2): see the module's notes. The answer is the output and whether every
 /// step passed.
 async fn run_check(
@@ -1254,6 +1269,9 @@ async fn run_check(
     mail.mirror = false;
     let events = pull_into(&connector, "events")?;
     let mail_search = recorded(&mail.server, &mail.tool)?;
+    // Opened with no shape recorded: `get_thread` has none committed.
+    let body_tool = mail.body_tool.as_deref().unwrap_or_default();
+    let mail_reader = caller_for(&connector, &mail.server, body_tool, &auth)?;
     let calendar = recorded(&events.server, &events.tool)?;
     let drafts = recorded(&mail.server, "create_draft")?;
     let new_events = recorded(&events.server, "create_event")?;
@@ -1267,16 +1285,8 @@ async fn run_check(
         passed &= ok;
     };
 
-    let pulled = sync::pull_mail(
-        &mail_search,
-        &MemoryMail::default(),
-        &NoTasks,
-        account,
-        &mail,
-        now,
-        &Utc,
-    )
-    .await;
+    let kept = MemoryMail::default();
+    let pulled = sync::pull_mail(&mail_search, &kept, &NoTasks, account, &mail, now, &Utc).await;
     // The test account holds the seeded mail (inserted with today's date), so a real pull
     // lists threads; an empty or shapeless answer fails.
     step(
@@ -1284,6 +1294,39 @@ async fn run_check(
         "mail pull lists the seeded mail",
         pulled.is_ok_and(|report| report.threads > 0),
     );
+    // Google's reference says that `sender` is an address alone: said here, and no step. Nothing
+    // is said when no mail was recent enough to be kept: that is no "no".
+    let kept = kept.all(Some(account)).unwrap_or_default();
+    if !kept.is_empty() {
+        let named = kept.iter().any(|mail| mail.sender.name.is_some());
+        out.yes_no("the sender of a mail holds a name", named);
+    }
+
+    // The agent's two reads (spec 922, R-14, R-16), over the seeded mail: words between our quotes,
+    // since they have a hyphen, and a period.
+    let look = mail.look.as_ref();
+    let query = look.and_then(|look| hyperme_core::agent::mail::query(look, MARK, "", Some(31)));
+    let query = query.unwrap_or_default();
+    let asked = std::time::Instant::now();
+    let found = sync::look_for_mail(&mail_search, account, &mail, &query, now).await;
+    out.count("agent's mail search, milliseconds", since(asked));
+    let seeded = |found: &sync::FoundMail| found.mail.subject.contains(MARK);
+    let found = found.unwrap_or_default().mails;
+    let ours = found.into_iter().find(seeded);
+    step(
+        &mut out,
+        "agent's mail search finds the seeded mail",
+        ours.is_some(),
+    );
+    if let Some(first) = ours {
+        let asked = std::time::Instant::now();
+        let read = sync::read_messages(&mail_reader, &mail, &first.mail.id).await;
+        out.count("agent's opening of a mail, milliseconds", since(asked));
+        let named = first.mail.sender.name.is_some();
+        out.yes_no("agent gets the sender's name", named);
+        let has_text = read.is_ok_and(|read| read.iter().any(|(m, _)| !m.body.trim().is_empty()));
+        step(&mut out, "agent opens a mail and gets its text", has_text);
+    }
 
     let listed = sync::fetch_range(&calendar, account, events, tomorrow, tomorrow, now, &Utc).await;
     step(&mut out, "calendar pull", listed.is_ok());
@@ -1292,7 +1335,7 @@ async fn run_check(
         to: vec![guard.test_account.clone()],
         subject: check_title(),
         reply_to_message_id: None,
-        reply_to_differs: false,
+        reply_to_differs: None,
     };
     let body = "Invented text from the HyperMe connector check. Nothing to do.";
     let answer = drafts
@@ -1341,7 +1384,7 @@ async fn run_check(
     let end = format!("{tomorrow}T12:15:00");
     let arguments = json!({
         "calendarId": "primary",
-        "summary": check_title(),
+        "summary": event_title(),
         "startTime": start,
         "endTime": end,
         "notificationLevel": "NONE",
@@ -1356,10 +1399,51 @@ async fn run_check(
             .await
             .is_ok_and(|list| list.iter().any(|e| e.id == id));
         step(&mut out, "event found by the calendar pull", found);
+        // The agent's search (spec 922, R-16): words, and each order the app asks for, the newest
+        // first over a past that ends tomorrow and the soonest first over tomorrow alone.
+        let after = tomorrow.next_day().unwrap_or(tomorrow);
+        let end = after.midnight().assume_utc();
+        let two_years_back = tomorrow - Duration::days(730);
+        // An event the pull does not list is not looked for by words.
+        let mut found = found;
+        for from in [two_years_back, tomorrow] {
+            // Google's index of words may come after the event itself: asked again a few times.
+            for wait in [0, 2, 4, 8] {
+                if !found {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+                let range = (from, end);
+                let words = Some(CHECK_WORDS);
+                let listed =
+                    sync::search_events(&calendar, account, events, words, range, now, &Utc)
+                        .await
+                        .is_ok_and(|list| list.events.iter().any(|f| f.event.id == id));
+                if listed {
+                    break;
+                }
+                found = wait < 8;
+            }
+        }
+        // No failure when it does not: a fact of Google's search, for how the agent spells a name.
+        let words = Some("lucia");
+        let plain = sync::search_events(
+            &calendar,
+            account,
+            events,
+            words,
+            (tomorrow, end),
+            now,
+            &Utc,
+        )
+        .await
+        .is_ok_and(|list| list.events.iter().any(|f| f.event.id == id));
+        step(&mut out, "event found by its words, in both orders", found);
+        out.yes_no("event with \"Lucía\" found by \"lucia\"", plain);
         let marked = seeder
             .event_summary(id)
             .await
-            .is_ok_and(|summary| summary == check_title());
+            .is_ok_and(|summary| summary == event_title());
         step(
             &mut out,
             "event found with its exact title (seeder's grant)",
@@ -2288,20 +2372,29 @@ exit 0
             };
             let gmail = FakeMcp::start_stateless(accept.clone()).await;
             let calendar = FakeMcp::start_stateless(accept).await;
-            gmail.answer_tool("search_threads", &google::search_threads().to_string());
+            // Dated now, since old mail is not kept.
+            let mut threads = google::search_threads();
+            let now_ms = UtcDateTime::now().unix_timestamp() * 1_000;
+            threads["threads"][1]["messages"][0]["internalDate"] = json!(now_ms.to_string());
+            gmail.answer_tool("search_threads", &threads.to_string());
             gmail.answer_tool(
                 "create_draft",
                 &google::create_draft("draft-check-1").to_string(),
             );
+            gmail.answer_tool(
+                "get_thread",
+                &json!({"messages": [{"plaintextBody": "Invented text."}]}).to_string(),
+            );
             let title = check_title();
-            calendar.set_answer(&google::list_events(&[("event-check-1", &title)]).to_string());
+            let event = event_title();
+            calendar.set_answer(&google::list_events(&[("event-check-1", &event)]).to_string());
             calendar.answer_tool(
                 "create_event",
-                &google::create_event("event-check-1", &title).to_string(),
+                &google::create_event("event-check-1", &event).to_string(),
             );
             rig.google.add_draft("draft-check-1", &title);
             rig.google
-                .add_event_with_id("event-check-1", json!({ "summary": title }));
+                .add_event_with_id("event-check-1", json!({ "summary": event }));
             let endpoints = Endpoints {
                 auth_url: rig.oauth.auth_url(),
                 token_url: rig.oauth.token_url(),
@@ -2403,12 +2496,18 @@ exit 0
             "seeder signed in as the test account: yes",
             "dev copy signed in as the test account: yes",
             "mail pull lists the seeded mail: yes",
+            "the sender of a mail holds a name: yes",
+            "agent's mail search finds the seeded mail: yes",
+            "agent gets the sender's name: no",
+            "agent opens a mail and gets its text: yes",
             "calendar pull: yes",
             "draft made: yes",
             "draft found with its exact title (seeder's grant): yes",
             "draft removed (seeder's grant): yes",
             "event made: yes",
             "event found by the calendar pull: yes",
+            "event found by its words, in both orders: yes",
+            "event with \"Lucía\" found by \"lucia\": yes",
             "event found with its exact title (seeder's grant): yes",
             "event removed (seeder's grant): yes",
             "answers compared with the committed shapes: 4",
@@ -2425,23 +2524,53 @@ exit 0
             TEST,
             "dev-secret",
             "dev-access",
+            "Rivera",
             MARK,
         ] {
             assert!(!printed.contains(planted), "AC-4: {planted}");
         }
         assert_eq!(
             rig.gmail.calls(),
-            ["search_threads", "create_draft", "search_threads"]
+            [
+                "search_threads",
+                "search_threads",
+                "get_thread",
+                "create_draft",
+                "search_threads"
+            ]
         );
-        let search = &rig.gmail.arguments()[2];
+        // Spec 922 R-16: the agent's search is over all the mail, its words between our quotes.
+        let agents = &rig.gmail.arguments()[1];
+        assert_eq!(agents["query"], format!("\"{MARK}\" newer_than:31d"));
+        assert_eq!(agents["pageSize"], 25);
+        let search = &rig.gmail.arguments()[4];
         assert_eq!(
             search["query"],
             format!("in:draft subject:\"{}\"", check_title())
         );
         assert_eq!(
             rig.calendar.calls(),
-            ["list_events", "create_event", "list_events"]
+            [
+                "list_events",
+                "create_event",
+                "list_events",
+                "list_events",
+                "list_events",
+                "list_events"
+            ]
         );
+        // Spec 922 R-16: the agent's searches carry the words and an order; the pulls neither.
+        let asked: Vec<(Value, Value)> = rig
+            .calendar
+            .arguments()
+            .iter()
+            .map(|args| (args["fullText"].clone(), args["orderBy"].clone()))
+            .collect();
+        assert_eq!(asked[2], (Value::Null, Value::Null));
+        assert_eq!(asked[3], (json!(CHECK_WORDS), json!("startTimeDesc")));
+        assert_eq!(asked[4], (json!(CHECK_WORDS), json!("startTime")));
+        assert_eq!(asked[5].0, "lucia");
+        assert!(rig.calendar.arguments()[1]["summary"] == event_title());
         let connector = google_connector(&rig.endpoints).unwrap();
         let mail = pull_into(&connector, "mail").unwrap();
         let pulled = &rig.gmail.arguments()[0];
@@ -2449,7 +2578,7 @@ exit 0
             assert_eq!(&pulled[key], value, "{key}");
         }
         assert_eq!(search["view"], mail.args["view"]);
-        let draft = &rig.gmail.arguments()[1];
+        let draft = &rig.gmail.arguments()[3];
         assert_eq!(draft["to"], json!([TEST]));
         assert_eq!(draft["subject"], check_title());
         assert!(draft.get("cc").is_none() && draft.get("bcc").is_none());
@@ -2785,17 +2914,10 @@ exit 0
     #[tokio::test]
     async fn ac7_check_never_answers_googles_approval_itself() {
         let rig = CheckRig::new().await;
-        rig.gmail.script(vec![json!({
-            "resultType": "input_required",
-            "inputRequests": {"approval_choice": {
-                "method": "elicitation/create",
-                "params": {"mode": "form", "message": "Allow?", "requestedSchema": {
-                    "type": "object",
-                    "properties": {"choice": {"type": "string", "enum": ["ALLOW_ONCE"]}}
-                }}
-            }},
-            "requestState": "state-1"
-        })]);
+        rig.gmail.add_script(hyperme_standin::Script::Approval {
+            tool: "create_draft".to_owned(),
+            count: 1,
+        });
         let (out, passed) = rig.check().await.expect("check");
         assert!(!passed);
         assert!(out.0.contains(&"draft made: no".to_owned()));

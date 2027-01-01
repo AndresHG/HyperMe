@@ -152,17 +152,10 @@ fn pick(
 fn open_weight_model() -> ModelEntry {
     ModelEntry {
         id: "openai/gpt-oss-20b".to_owned(),
-        price_per_hour_usd: None,
         price_input_per_million_usd: Some(0.20),
         price_output_per_million_usd: Some(0.36),
         prices_checked: Some("2026-12-24".to_owned()),
-        reasoning_effort: Vec::new(),
-        reasoning: Vec::new(),
-        reasoning_off: None,
-        measured: None,
-        tools: false,
-        json_schema: false,
-        commands: Vec::new(),
+        ..ModelEntry::default()
     }
 }
 

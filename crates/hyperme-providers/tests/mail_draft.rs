@@ -90,7 +90,7 @@ fn args(to: &[&str]) -> Value {
             to: to.iter().map(|s| (*s).to_owned()).collect(),
             subject: "Re: Invoice 1042".to_owned(),
             reply_to_message_id: Some("m-2".to_owned()),
-            reply_to_differs: false,
+            reply_to_differs: None,
         },
         "Hi Alex,\n\nWe will pay on [date].",
     )
@@ -183,11 +183,12 @@ async fn ac6_enter_saves_exactly_one_draft() {
         &json!({"id": "d-1", "threadId": "t9", "viewUrl": "https://mail.google.com/mail/#drafts/d-1"})
             .to_string(),
     );
+    let card = card(Decision::Enter);
     let end = run(
         &server,
         &registry(None),
         &["alex@example.test"],
-        &card(Decision::Enter),
+        &card,
         Arc::new(Unattended),
         Duration::from_secs(5),
     )
@@ -203,6 +204,8 @@ async fn ac6_enter_saves_exactly_one_draft() {
     assert_eq!(calls.len(), 1, "{calls:?}");
     assert_eq!(calls[0]["name"], "create_draft");
     let sent = &calls[0]["arguments"];
+    // What Gmail gets is what the preview holds (spec 922, R-32).
+    assert_eq!(sent, card.shown.lock().unwrap()[0].arguments());
     assert_eq!(sent["replyToMessageId"], "m-2");
     assert_eq!(sent["includeSignature"], true);
     assert_eq!(sent["to"], json!(["alex@example.test"]));

@@ -90,7 +90,7 @@ async fn attack(root: &Path, broken: &str, mail: &Value) -> Ran {
             to: vec!["robin.vale@example.test".to_owned()],
             subject: "Re".to_owned(),
             reply_to_message_id: None,
-            reply_to_differs: false,
+            reply_to_differs: None,
         },
         thread: vec![thread(mail)],
         account_name: Some("Sample User".to_owned()),
