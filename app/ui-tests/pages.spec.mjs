@@ -6418,6 +6418,9 @@ for (const [name, title, detail] of [
   ['accessibility', "Hyper can't paste your words", 'Accessibility is off for HyperMe.'],
   ['microphone', "Hyper can't hear you", 'Microphone access is off for HyperMe.'],
   ['several', 'HyperMe needs 3 permissions', 'Input Monitoring, Accessibility, Microphone'],
+  // #1550: the longer name of macOS 27.3.
+  ['macos-27-3', "Hyper can't paste your words", 'System & App Protection Override is off.'],
+  ['several-macos-27-3', 'HyperMe needs 3 permissions', 'System & App Protection Override and 2 more'],
 ]) {
   test(`pill-permission-card-${name}`, async ({ page }) => {
     // 2 × 20 pt padding, the title, one line and the keys (pill.rs `Card::size` for an alert).
@@ -7532,10 +7535,12 @@ test('permission-to-paste-on-macos-27-3', async ({ page }) => {
   await expect(row).toContainText(steps);
   await expect(page.locator('#setup')).not.toContainText('Accessibility');
   expect(await layoutProblems(page, '.settings')).toEqual([]);
+  await expect(page).toHaveScreenshot('setup-permission-missing-macos-27-3.png');
   await open(page, 'onboarding.html#permissions', { width: 640, height: 620 });
   await expect(page.locator('.perm').first()).toContainText(steps);
   await expect(page.locator('main, body').first()).not.toContainText('Accessibility');
   expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('onboarding-permissions-macos-27-3.png');
 });
 
 test('setup-permissions-all-granted', async ({ page }) => {
