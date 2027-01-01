@@ -64,7 +64,7 @@ impl<D: Disk> KnowledgeStore<D> {
                     fact: forgot.fact.clone(),
                     path: Some(path.clone()),
                     words: Vec::new(),
-                    unread: false,
+                    unread: true,
                 });
             }
             if there.is_empty() && ids().any(|id| worded.contains(id)) {
