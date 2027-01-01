@@ -3593,6 +3593,12 @@ expect 1 "922 AC-24: a Return while the agent works, wrong card, is red" agent_t
 expect 1 "922 R-33: a Return that did not reach the app is red" agent_typing_verdict "click 0 1 0" "click 0 1 0" "held 0 0 1"
 expect 1 "922 AC-24: a card that never takes Return is red" agent_typing_verdict "click 0 1 0" "click 1 1 0" "click 0 1 0"
 expect 1 "922 AC-24: a card never seen is red" agent_typing_verdict "" "" ""
+expect 0 "922 AC-24: a Return on an event's card that adds the card's event, once, is green" agent_event_verdict "held 0 0 1 1"
+expect 1 "922 AC-24: an event added before the Return is red" agent_event_verdict "held 1 0 1 1"
+expect 1 "922 AC-24: another event than the card's is red" agent_event_verdict "held 0 0 1 0"
+expect 1 "922 AC-24: an event added twice is red" agent_event_verdict "held 0 0 2 2"
+expect 1 "922 AC-24: a Return on an event's card that goes to the app is red" agent_event_verdict "click 0 1 0 0"
+expect 1 "922 AC-24: an event's card never seen is red" agent_event_verdict ""
 
 # rig-live.sh writes no bare `ok`: every listed check comes from report_check with its own
 # verdict (the one this file tests for it), once. A listed check missing here is refused too.
@@ -3612,6 +3618,7 @@ verdict_for() {
     agent_words_pasted) echo agent_words_verdict ;;
     agent_words_placed) echo agent_words_placed_verdict ;;
     agent_card_after_typing) echo agent_typing_verdict ;;
+    agent_event_takes_return) echo agent_event_verdict ;;
     bubble_countdown) echo bubble_countdown_verdict ;;
     black_pill_*) echo "black_pill_verdict ${1#black_pill_}" ;;
     soak) echo soak_verdict ;;

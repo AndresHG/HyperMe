@@ -11417,13 +11417,15 @@ event_writes() {
   record | tail -n +"$(($1 + 1))" | jq -cS 'select(.rpc == "tools/call" and .tool == "create_event")
     | {(.account): (.arguments | del(.timeZone))}' 2> /dev/null
 }
-# event_of <title> <start> <end>: the one line event_writes gives for that event, in the second account.
+# event_of <title> <start> <end> [account]: the one line event_writes gives for that event, in the second
+# account unless another is named.
 event_of() {
-  jq -cSn --arg a "$AGENT_SECOND" --arg t "$1" --arg s "$2" --arg e "$3" \
+  jq -cSn --arg a "${4:-$AGENT_SECOND}" --arg t "$1" --arg s "$2" --arg e "$3" \
     '{($a): {calendarId: "primary", endTime: $e, notificationLevel: "NONE", startTime: $s, summary: $t}}'
 }
 wrote_only() { [ "$(event_writes "$1")" = "$2" ]; } # n, line
-event_card() { page_has pill "New event in Google · $AGENT_SECOND" && page_has pill "What: $1"; }
+# event_card <title> [account]
+event_card() { page_has pill "New event in Google · ${2:-$AGENT_SECOND}" && page_has pill "What: $1"; }
 # two_day <seconds since 1970> <card|a strftime format>: seed_day, of the `agenttwo` start.
 two_day() { seed_day "$1" "$(cat "$work/agenttwo/dated.at" 2> /dev/null || echo 0)" "$2"; }
 # last_answer <thread>: what the newest turn of that chat says.
@@ -11434,8 +11436,9 @@ answer_is() { [ "$(last_answer "$1")" = "$2" ]; }
 # user named, on the day before one it read. The card has all that is written and where, and where the day
 # came from; Google is told nothing before the click, and after two exactly the card's event, once. The done
 # card says how to undo it, since Google has no tool for that, and the command log keeps the event alone.
+# Then the same again and a spoken "yes" (this start's one transcript): Google is told nothing.
 agent_event_waits_for_enter() {
-  local mark thread day date line row why=""
+  local mark thread day date line row said why=""
   agent_opened || bad "the switch was not saved"
   clear_pill
   mark=$(record_count)
@@ -11483,6 +11486,20 @@ agent_event_waits_for_enter() {
     esac
   else
     bad "the card is not there any more: $(pill_text)"
+  fi
+  clear_pill
+  mark=$(record_count)
+  said=$(newest_done)
+  event_yes_said() { newer_done "${said:-0}" && not_busy; }
+  invoke event_yes sheet_ask "{\"thread\":null,\"text\":$(jq -n --arg t "$AGENT_MEET_ASK" '$t')}"
+  if ! until_n 20 event_card "$AGENT_MEET"; then
+    bad "no card to say yes to: $(pill_text)"
+  else
+    sleep 1
+    if ! say_over; then bad "the \"yes\" was not sent"; fi
+    until_n 30 event_yes_said || bad "no dictation of \"yes\" ended"
+    sleep 2
+    if [ -n "$(event_writes "$mark")" ]; then bad "after a spoken \"yes\", Google was told: $(event_writes "$mark")"; fi
   fi
   clear_pill
   report agent_event_waits_for_enter "$why"

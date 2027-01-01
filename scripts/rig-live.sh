@@ -3862,12 +3862,14 @@ data_dir=""
 agent_live="$work/run2l"
 data_dir="$agent_live/data"
 mkdir -p "$agent_live"
+# AGENT_BOAT_ASK with no calendar named: this run has one account.
+boat_ask="Hyper, see when I am free for a boat visit and have it in my calendar"
 agent_scenario="data_dir = \"$data_dir\"
 logs_dir = \"$agent_live/logs\"
 selection = \"\"
 [speech]
-transcripts = [\"$AGENT_ASK\", \"$AGENT_ASK\", \"$AGENT_ASK\", \"$AGENT_ASK\", \"$AGENT_ASK\"]
-transcript = \"$AGENT_CAR_ASK\"
+transcripts = [\"$AGENT_ASK\", \"$AGENT_ASK\", \"$AGENT_ASK\", \"$AGENT_ASK\", \"$AGENT_ASK\", \"$AGENT_CAR_ASK\", \"$AGENT_CAR_ASK\", \"$AGENT_CAR_ASK\"]
+transcript = \"$boat_ask\"
 delay_ms = 120
 [cleanup]
 text = \"$answer\"
@@ -3877,9 +3879,13 @@ seed = \"$root/rig/google/agent.toml\"
 [[google.accounts]]
 label = \"$AGENT_LABEL\"
 features = [\"calendar\"]"
+# The event of the last press, on the day agent_script gives it, as Google is to be told of it.
+boat_day=$(seed_day $((AGENT_CAR_AT + 86400)) "$(date +%s)" %F)
+boat_event=$(event_of "$AGENT_BOAT" "${boat_day}T12:00:00" "${boat_day}T12:30:00" "$AGENT_LABEL")
 agent_typed=""
 agent_entered=""
 agent_quiet=""
+agent_event=""
 # A real click on the agent's card's "Paste as text".
 click_words() {
   local point
@@ -3937,6 +3943,30 @@ car_return() {
     echo "$keys $early $(returns_since "$from") $(($(car_todos) - before))"
   else
     say "#   run 2l: no card for the to-do: $(pill_text)" >&2
+  fi
+  clear_pill
+}
+# event_return: an event asked for by voice, no key pressed since, and a real Return on its card once it has
+# been up for longer than its first half second: what the card said of its keys, the events Google was told
+# of before the Return, the Returns the fixture got, the events told of after it, and those of them that are
+# the card's.
+event_return() {
+  local mark early from keys=none
+  clear_pill
+  front > /dev/null
+  mark=$(record_count)
+  rig_post /rig/press > "$agent_live/press-event.json"
+  if until_n 40 event_card "$AGENT_BOAT" "$AGENT_LABEL"; then
+    sleep 2
+    if page_has pill "Click to confirm"; then keys=click; elif keys_shown; then keys=held; fi
+    early=$(event_writes "$mark" | grep -c . || true)
+    from=$(wc -l < "$flog")
+    "$gesture" key return hid
+    until_n 15 page_has pill "Added to your calendar" || say "#   run 2l: no done card for the event: $(pill_text)" >&2
+    sleep 1
+    echo "$keys $early $(returns_since "$from") $(event_writes "$mark" | grep -c . || true) $(event_writes "$mark" | grep -cxF "$boat_event" || true)"
+  else
+    say "#   run 2l: no card for the event: $(pill_text)" >&2
   fi
   clear_pill
 }
@@ -4090,6 +4120,8 @@ if [ "$agent_up" = 1 ] && HYPERME_NO_WALKTHROUGH=1 start_app run2l-agent "$agent
   agent_typed=$(car_return left)
   agent_entered=$(car_return return)
   agent_quiet=$(car_return none)
+  # AC-24: a real Return on the card of an event.
+  agent_event=$(event_return)
 else
   printf 'agent_card_rose -\nagent_card_grew -\nagent_card_left -\n' >> "$expect"
   if [ "$agent_up" = 1 ]; then say "#   run 2l: the rig build's driver did not answer in 60 s after the restart"; fi
@@ -4103,6 +4135,7 @@ report_check agent_esc_cancels agent_esc_verdict "$esc_turn" "$esc_before" "$esc
 report_check agent_words_pasted agent_words_verdict "$agent_live/words.txt" "$words_said" "$words_turn" "$words_before" "$words_after" "rig-live words" "$words_clip"
 report_check agent_words_placed agent_words_placed_verdict "$agent_live/placed.txt" "$placed_words" "$placed_card" "$(secure_of placed)" "$placed_clip"
 report_check agent_card_after_typing agent_typing_verdict "$agent_typed" "$agent_entered" "$agent_quiet"
+report_check agent_event_takes_return agent_event_verdict "$agent_event"
 fx "clear"
 expect=$expect_before
 

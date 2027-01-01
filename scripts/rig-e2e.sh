@@ -250,6 +250,7 @@ scenario() {
         "$(echo "$DICTATION_LONG" | tr '[:upper:]' '[:lower:]' | tr -d '.,')"
     fi
     if [ "$1" = agent ]; then echo "transcripts = $AGENT_SPOKEN"; fi
+    if [ "$1" = agenttwo ]; then echo 'transcripts = ["yes"]'; fi
     if [ "$1" = selected ]; then
       printf 'transcripts = ["Hyper, add a task to %s", "Hyper, add a task to %s", "Hyper, add a task to %s"]\n' \
         "$SELECTED_NONE" "$SELECTED_MAYBE" "$SELECTED_LOST"

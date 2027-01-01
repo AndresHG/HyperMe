@@ -2864,6 +2864,15 @@ agent_typing_verdict() {
   return "$bad"
 }
 
+# Spec 922 AC-24: a real Return on the card of an event, as event_return says it: the card had its keys,
+# Google was told of nothing before, no Return reached the fixture, and then of one event, the card's.
+agent_event_verdict() {
+  if [ "$1" != "held 0 0 1 1" ]; then
+    echo "\"$1\", not a card with its keys, nothing told to Google before the Return, no Return for the app, and then one event, the card's"
+    return 1
+  fi
+}
+
 # AC-30: the field holds the dictated text exactly <dictations> times (each landed once, none
 # twice), and the clipboard after the run is what it was before, which was readable.
 paste_verdict() {

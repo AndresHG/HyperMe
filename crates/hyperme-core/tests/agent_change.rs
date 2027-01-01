@@ -94,15 +94,20 @@ fn event_of(
 
 /// What a read of the personal calendar found: "Car check-up", as `e1`.
 async fn car_check_up() -> Seen {
+    found(json!({
+        "id": "car", "summary": "Car check-up", "status": "confirmed",
+        "start": {"dateTime": "2027-01-12T10:00:00+01:00"},
+        "end": {"dateTime": "2027-01-12T11:00:00+01:00"},
+    }))
+    .await
+}
+
+/// What a read of the personal calendar found: `event`, as `e1`.
+async fn found(event: Value) -> Seen {
     let registry = cs::registry(None, &Connectors::default()).unwrap();
     let google = registry.get("google").unwrap();
     let (pull, tool) = read_of(google).unwrap();
     let seen = Seen::default();
-    let event = json!({
-        "id": "car", "summary": "Car check-up", "status": "confirmed",
-        "start": {"dateTime": "2027-01-12T10:00:00+01:00"},
-        "end": {"dateTime": "2027-01-12T11:00:00+01:00"},
-    });
     let calendar = Calendar {
         pull,
         tool,
@@ -120,7 +125,7 @@ async fn car_check_up() -> Seen {
     let sources: [&dyn Source; 1] = [&calendar];
     let chat = Chat::default();
     let access = access_over(google, &sources, &chat, "car", Vec::new());
-    let days = json!({"words": "car", "from": "2027-01-04", "to": "2027-01-31"});
+    let days = json!({"from": "2027-01-04", "to": "2027-01-31"});
     let read = access.run("read_calendar", &days).await.unwrap();
     assert!(read.contains("[e1]"), "{read}");
     drop(access);
@@ -512,6 +517,32 @@ fn a_follow_up_keeps_the_calendar_and_no_false_you_said() {
             assert!(plan.preview.lines.contains(&line("You said", said)));
         }
     }
+}
+
+/// AC-24a (R-32a): with the hour the user said taken, the event is in the gap after it, said to be Hyper's
+/// choice, and the hour they said is beside it.
+#[tokio::test]
+async fn a_gap_after_a_taken_hour_shows_the_hour_he_said() {
+    let seen = found(json!({
+        "id": "dentist", "summary": "Dentist", "status": "confirmed",
+        "start": {"dateTime": "2027-01-05T17:00:00+01:00"},
+        "end": {"dateTime": "2027-01-05T17:45:00+01:00"},
+    }))
+    .await;
+    let his = wrote(&["with Lucía tomorrow at five, or the first gap after it"]);
+    let asked = json!({"title": "Lucía", "start": "2027-01-05T17:45"});
+    let plan = event_of(&two(), &seen, &his, &asked).unwrap();
+    assert_eq!(
+        plan.preview.lines,
+        [
+            line("What", "Lucía"),
+            line("When", "Tue 5 Jan, 17:45–18:15"),
+            line("Calendar", "personal"),
+            line("Time chosen by Hyper", ""),
+            line("You said", "Tue 5 Jan, 17:00"),
+            line("Guests", "none, nobody is invited"),
+        ]
+    );
 }
 
 /// AC-24a, R-26 of spec 232: the calendar the model gives counts when the user named it in any message of
