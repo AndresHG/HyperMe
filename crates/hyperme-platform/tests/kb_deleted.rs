@@ -1424,6 +1424,17 @@ async fn how_long_it_takes() {
     };
     time("nothing gone, the first time");
     time("nothing gone");
+    for n in 100..190 {
+        let page = format!("people/Person {n}.md");
+        by_hand(&mac, &page, |t| t.replace(" ^", " #private ^"));
+    }
+    let log = || std::fs::metadata(path(&mac, ".hyperme/log.jsonl")).unwrap();
+    let was = log().len();
+    time("3,060 marked private by hand since");
+    let (noted, at) = (log().len(), log().modified().unwrap());
+    assert!(noted > was, "the marks are in the log");
+    time("3,060 private that the log knows");
+    assert_eq!((log().len(), log().modified().unwrap()), (noted, at));
     for n in 0..6 {
         let page = format!("people/Person {n}.md");
         by_hand(&mac, &page, |t| {
