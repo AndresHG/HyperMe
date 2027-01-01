@@ -3892,6 +3892,9 @@ click_words() {
 }
 card_title() { js pill "return document.querySelector('#card h1').textContent" | jq -r '. // empty'; }
 AGENT_CAR_STEP="Looking at your calendar: car check-up"
+# The card says its keys once it holds them.
+# shellcheck disable=SC2329 # called through until_n
+keys_shown() { [ "$(js pill "return !!document.querySelector('#card kbd')")" = true ]; }
 returns_since() { tail -n +$(($1 + 1)) "$flog" | grep -c '^keydown code=36$' || true; }
 # car_return <left|return|none>: the to-do asked for by voice, with that key really pressed while the
 # agent's card says what it looks at, or none. The to-do's card up for longer than its first half second, a real
@@ -3907,6 +3910,13 @@ car_return() {
   rig_post /rig/press > "$agent_live/press-$1.json"
   until_n 40 car_held "$agent" || say "#   run 2l: the agent did not look for the event" >&2
   until_n 10 page_has pill "$AGENT_CAR_STEP" || say "#   run 2l: no step on the card for the to-do: $(pill_text)" >&2
+  # With no keys to begin with, the card says nothing of which it has: no result, which is red.
+  if ! until_n 3 keys_shown; then
+    say "#   run 2l: the agent's card does not say its keys" >&2
+    let_go
+    clear_pill
+    return
+  fi
   # The agent's card is up for longer than a card's first half second, so it has all the keys it takes. Then
   # longer than a card's own wait after a key (card_keys::TYPING_GRACE), so only the count can tell.
   sleep 1
@@ -4001,9 +4011,6 @@ if [ "$agent_up" = 1 ] && HYPERME_NO_WALKTHROUGH=1 start_app run2l-agent "$agent
   hold_back searches || say "#   run 2l: the calendar could not be held again"
   rig_post /rig/press > "$agent_live/press2.json"
   if until_n 40 page_has pill "$AGENT_STEP"; then
-    # The card says its keys once it holds them.
-    # shellcheck disable=SC2329 # called through until_n
-    keys_shown() { [ "$(js pill "return !!document.querySelector('#card kbd')")" = true ]; }
     until_n 3 keys_shown || say "#   run 2l: the step's card does not say its keys"
     esc_before=$(asked_of rig-agent)
     "$gesture" key escape hid

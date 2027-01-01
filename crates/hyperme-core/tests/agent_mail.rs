@@ -984,8 +984,9 @@ async fn a_model_that_obeys_a_mail_prepares_one_change() {
 #[tokio::test]
 async fn todos_do_not_close_the_mail() {
     let google = google();
-    let seen = Seen::default();
-    for todos_first in [true, false] {
+    // One list of marks for all that is read, so the mail's comes after the to-do's.
+    for (todos_first, mark) in [(true, "m2"), (false, "m1")] {
+        let seen = Seen::default();
         let accounts = vec![account("work", with_mails(&["t-1"], "On Tuesday."))];
         let mail = mail(&google, accounts, &quiet, &seen);
         let (searching, reading) = reads(&google, &mail);
@@ -1010,7 +1011,7 @@ async fn todos_do_not_close_the_mail() {
             assert!(access.run("read_todos", &which).await.is_ok());
         }
         assert!(search(&access, "delivery").await.is_ok());
-        assert!(open(&access, "m1").await.is_ok());
+        assert!(open(&access, mark).await.is_ok());
         if !todos_first {
             assert!(access.run("read_todos", &which).await.is_ok());
         }

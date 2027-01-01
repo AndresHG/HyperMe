@@ -5748,6 +5748,14 @@ test('pill-agent-answer', async ({ page }) => {
   // AC-24 (R-33): before the answer the card takes no Enter, so it shows none.
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
   await expect(page.locator('#card .keys button')).toHaveText(['Copy', 'Paste', 'Closeesc']);
+  // Its next step is the same card, which says the same of its keys.
+  const next = card({ text: 'Looking at your mail', working: true });
+  await page.evaluate((c) => window.__mockEmit('card', c), next);
+  await expect(answer).toHaveText('Looking at your mail');
+  await expect(page.locator('#card .keys button')).toHaveText(['Copy', 'Paste', 'Closeesc']);
+  await page.evaluate(() => window.__mockEmit('card-keys', 'click'));
+  await page.evaluate((c) => window.__mockEmit('card', c), next);
+  await expect(page.locator('#card')).toContainText('Click to confirm');
 
   // 206, one added line, the heading and three rows (pill.rs `Card::size`).
   await page.setViewportSize({ width: 360, height: 206 + 5 * 20 });
