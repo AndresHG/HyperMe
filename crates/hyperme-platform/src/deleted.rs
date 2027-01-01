@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hyperme_core::knowledge::change::Change;
 use hyperme_core::knowledge::copies::Names;
-use hyperme_core::knowledge::deleted::{Is, Key, Places, back, deleted, own_lines};
+use hyperme_core::knowledge::deleted::{Is, Key, Places, back, deleted, own_lines, showed};
 use hyperme_core::knowledge::fact::{Page, fingerprint};
 use hyperme_core::knowledge::page::{self, Placed};
 
@@ -17,8 +17,8 @@ struct Found {
     /// The id of its page, and its last line there.
     page: String,
     line: Placed,
-    /// For one that is back, the change that saw it deleted.
-    seen: Option<String>,
+    /// For one that is back, the change that saw it deleted and the pages that showed it then.
+    seen: Option<(String, Vec<String>)>,
     /// The pages with its id anywhere.
     on: Vec<String>,
 }
@@ -107,7 +107,8 @@ fn not_as_said<D: Disk>(
                 && Some(&last.line) == at
                 && own.id == page
             {
-                let seen = (last.now == Is::Deleted).then(|| change.id.clone());
+                let seen =
+                    (last.now == Is::Deleted).then(|| (change.id.clone(), showed(&change, &fact)));
                 let on = Vec::new();
                 found.insert(
                     fact,
@@ -147,7 +148,7 @@ fn change<D: Disk>(
         .map(|(id, path, text)| Page { id, path, text })
         .collect();
     match &one.seen {
-        Some(seen) => back(fact, seen, &texts, names),
+        Some((seen, showed)) => back(fact, (seen, showed), &texts, names),
         None => {
             let own = texts.iter().find(|page| page.id == one.page)?;
             deleted(fact, &one.line, own, &texts, names)

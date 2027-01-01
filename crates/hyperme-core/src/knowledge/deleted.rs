@@ -109,13 +109,15 @@ impl Places {
             self.number(&edit.page, &edit.path);
         }
         let so = !change.was_not_so(left);
-        // A merge takes the whole page, and puts its facts on the other one.
+        // A merge takes the whole page, and puts its facts on the other one. One that was deleted
+        // before is on neither, and its words are still in the log.
         for gone in &change.gone_pages {
             if let Some(id) = id(&gone.text) {
                 let page = self.number(&id, &gone.path);
                 self.pages[page as usize].gone = true;
                 if so && !left.contains(&gone.path) {
-                    self.facts.retain(|_, last| last.page != page);
+                    let stays = |last: &Last| last.page != page || last.now == Is::Deleted;
+                    self.facts.retain(|_, last| stays(last));
                 }
             }
         }
@@ -278,9 +280,22 @@ pub fn deleted(
     Some(change)
 }
 
-/// The same for a line that is there again. `seen` is the change that saw it deleted, and `pages` has
+/// The pages that a change took a fact's line from, where it was another page's.
+pub fn showed(change: &Change, fact: &str) -> Vec<String> {
+    let of_it = |e: &&PageEdit| e.edit.fact == fact && e.edit.to.is_none() && !at_home(e);
+    let edits = change.edits.iter().filter(of_it);
+    edits.map(|e| e.page.clone()).collect()
+}
+
+/// The same for a line that is there again. `seen` is the change that saw it deleted, with the pages
+/// that showed it then: a line that the user had taken off one of the others stays off. `pages` has
 /// every page with a line of it. `None` when none is its own.
-pub fn back(fact: &str, seen: &str, pages: &[Page<'_>], names: &Names) -> Option<Change> {
+pub fn back(
+    fact: &str,
+    (seen, showed): (&str, &[String]),
+    pages: &[Page<'_>],
+    names: &Names,
+) -> Option<Change> {
     let own = |page: &Page<'_>| page::facts(page.text).into_iter();
     let lines = pages
         .iter()
@@ -296,6 +311,8 @@ pub fn back(fact: &str, seen: &str, pages: &[Page<'_>], names: &Names) -> Option
     // With two lines of it at home, one of them would be taken for another page's.
     if lines.next().is_none() {
         spread(&mut change, pages, names);
+        let stays = |e: &PageEdit| at_home(e) || e.edit.from.is_some() || showed.contains(&e.page);
+        change.edits.retain(stays);
     }
     Some(change)
 }

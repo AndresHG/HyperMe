@@ -5216,7 +5216,7 @@ const mockGone = async (page, more = {}) => {
   await mockKnowledge(page, more);
   await page.addInitScript(() => {
     const { learned } = window.__knowledge;
-    const like = (fact, words, page, state, still_on = []) => ({ ...learned[0], seen: { fact, words, page: 'p1', ends: null, against: null }, page, state, still_on });
+    const like = (fact, words, page, state, still_on = []) => ({ ...learned[0], at_ms: learned[0].at_ms - 10 * 86_400_000, seen: { fact, words, page: 'p1', ends: null, against: null }, page, state, still_on });
     // Older than all that fits on the page.
     for (let n = 0; n < 60; n++) learned.push(like(`old${n}`, `Old fact ${n}`, 'Acme', 'current'));
     learned.push(

@@ -216,10 +216,10 @@ fn a_locked_page() {
         .store()
         .undo_read(&mut home.locked(), &asked.read, AT)
         .unwrap();
-    assert_eq!(
-        (undone.stay.len(), undone.left),
-        (0, vec!["people/Ana Ruiz.md".to_owned()])
-    );
+    // Hers could not be written, so the line on the other page stays too, and both are named.
+    assert!(undone.stay.is_empty());
+    assert_eq!(undone.left, ["organisations/Acme.md", "people/Ana Ruiz.md"]);
+    assert!(home.page("organisations/Acme.md").contains("- signs the"));
     assert!(home.page("people/Ana Ruiz.md").contains("- signs the"));
     let undone = home
         .store()

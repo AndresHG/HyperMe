@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use hyperme_core::knowledge::change::Change;
+use hyperme_core::knowledge::change::{Change, NewPage};
 use hyperme_core::knowledge::fact::Page as PageOf;
 use hyperme_core::knowledge::merge::merge;
 use hyperme_platform::deleted;
@@ -309,6 +309,60 @@ async fn comes_back() {
     }
 }
 
+/// AC-112 (R-14): a line that came back with anything of the user's in it, its words the same, is theirs:
+/// Undo changes nothing.
+#[tokio::test]
+async fn comes_back_with_a_small_edit() {
+    for (was, now) in [
+        ("(2026", "(2025"),
+        (" ^", " #private ^"),
+        ("[[Acme]]", "[[Acme|Acme]]"),
+        ("signs", "Signs"),
+        ("- ", "- [x] "),
+    ] {
+        let mac = knows_two().await;
+        let line = cut(&mac, ANA, "signs the offer");
+        assert_eq!(state(&mac, SIGNS), Some(State::Deleted));
+        let theirs = line.replacen(was, now, 1);
+        assert_ne!(theirs, line);
+        by_hand(&mac, ANA, |t| {
+            t.replace("## Now\n\n", &format!("## Now\n\n{theirs}\n"))
+        });
+        let all = open(&mac).unwrap().learned;
+        let one = all.iter().find(|one| one.row.words != LEADS).unwrap();
+        let before = mac.0.home.texts();
+        mac.later(MINUTE);
+        let did = act(&mac, &mut Held::default(), &seen(one), &Do::Undo);
+        assert!(matches!(did, Err(Why::Edited)), "{now}");
+        assert_eq!(mac.0.home.texts(), before, "{now}");
+    }
+}
+
+/// R-146, R-141: a line that the user had taken off another page stays off, when the fact comes back by
+/// itself and when it is put back.
+#[tokio::test]
+async fn a_copy_taken_off_stays_off() {
+    for pressed in [false, true] {
+        let mac = knows_two().await;
+        cut(&mac, ACME, "signs the offer");
+        let acme = read(&mac, ACME);
+        open(&mac).unwrap();
+        assert_eq!(read(&mac, ACME), acme);
+        let line = cut(&mac, ANA, "signs the offer");
+        assert_eq!(state(&mac, SIGNS), Some(State::Deleted));
+        if pressed {
+            assert!(put_back(&mac, &learned(&mac, SIGNS)).left.is_empty());
+        } else {
+            by_hand(&mac, ANA, |t| {
+                t.replace("## Now\n\n", &format!("## Now\n\n{line}\n"))
+            });
+        }
+        assert_eq!(state(&mac, SIGNS), Some(State::Current));
+        assert!(read(&mac, ANA).contains(&line));
+        assert_eq!(read(&mac, ACME), acme, "{pressed}");
+    }
+}
+
 /// AC-112: two lines of it at home are the user's, and neither is touched, also when they differ.
 #[tokio::test]
 async fn comes_back_twice() {
@@ -572,6 +626,95 @@ async fn after_a_merge() {
         cut(&mac, at, "signs the offer");
         assert_eq!(state(&mac, SIGNS), Some(State::Deleted), "{undone}");
     }
+}
+
+/// R-140, R-142: a line that was deleted before its page went, in a merge or by HyperMe, still has its row
+/// and its Forget, since its words are in the log.
+#[tokio::test]
+async fn deleted_before_its_page_went() {
+    for merge in [false, true] {
+        let mac = knows_two().await;
+        cut(&mac, ANA, "signs the offer");
+        assert_eq!(state(&mac, SIGNS), Some(State::Deleted));
+        if merge {
+            merged(&mac);
+        } else {
+            cut(&mac, ANA, LEADS);
+            open(&mac).unwrap();
+            let gone = NewPage {
+                path: ANA.to_owned(),
+                text: read(&mac, ANA),
+            };
+            let change = Change {
+                id: "nopage0001".into(),
+                at: "2026-03-05T10:00:00Z".into(),
+                gone_pages: vec![gone],
+                ..Change::default()
+            };
+            mac.0.home.folder().commit(&change).unwrap();
+        }
+        assert!(!path(&mac, ANA).exists());
+        let one = learned(&mac, SIGNS);
+        assert_eq!(one.row.state, State::NoPage, "{merge}");
+        assert!(forgets(&mac, &one.row.fact).is_empty());
+        assert!(!log(&mac.0.home).contains("signs the offer"), "{merge}");
+    }
+}
+
+/// AC-111 (R-3): the line comes back after a stop at any write of the look, or goes again after a stop at
+/// any write of the look that saw it back. The other page is as the user left the first one.
+#[tokio::test]
+async fn changed_over_a_stop() {
+    for back in [false, true] {
+        for left in 0..6 {
+            for after in [false, true] {
+                let what = format!("{back} {left} {after}");
+                let mac = knows_two().await;
+                let whole = read(&mac, ANA);
+                cut(&mac, ANA, "signs the offer");
+                let without = read(&mac, ANA);
+                if back {
+                    assert_eq!(state(&mac, SIGNS), Some(State::Deleted), "{what}");
+                    std::fs::write(path(&mac, ANA), &whole).unwrap();
+                }
+                let root = mac.0.home.0.join("kb");
+                let disk = Stops { left, after };
+                let mut store = KnowledgeStore::with_disk(&root, "this-mac", disk);
+                let _ = deleted::look(&mut store, "2026-03-06T10:00:00Z");
+                let ana = if back { &without } else { &whole };
+                std::fs::write(path(&mac, ANA), ana).unwrap();
+                let now = if back { State::Deleted } else { State::Current };
+                assert_eq!(state(&mac, SIGNS), Some(now), "{what}");
+                assert_eq!(read(&mac, ANA), *ana, "{what}");
+                let there = read(&mac, ACME).contains("signs the offer");
+                assert_eq!(there, !back, "{what}");
+                let struck = mac.0.home.folder().struck().unwrap();
+                assert_eq!(struck.is_empty(), !back, "{what}");
+            }
+        }
+    }
+}
+
+/// R-141: words of the user's with its id on another page stay as they are, and do not stop Put back.
+#[tokio::test]
+async fn put_back_beside_their_own_words() {
+    let mac = knows_two().await;
+    let line = cut(&mac, ANA, "signs the offer");
+    assert_eq!(state(&mac, SIGNS), Some(State::Deleted));
+    let theirs = line.replace("signs", "will sign");
+    by_hand(&mac, ACME, |t| {
+        let heading = "### From other pages\n";
+        if t.contains(heading) {
+            t.replace(heading, &format!("{heading}{theirs}\n"))
+        } else {
+            format!("{}\n\n{heading}{theirs}\n", t.trim_end())
+        }
+    });
+    let acme = read(&mac, ACME);
+    let did = put_back(&mac, &learned(&mac, SIGNS));
+    assert_eq!(did.left, ["Acme"]);
+    assert_eq!(state(&mac, SIGNS), Some(State::Current));
+    assert_eq!(read(&mac, ACME), acme);
 }
 
 /// AC-107: after any run of HyperMe's own changes, with pages that cannot be written in between, no fact

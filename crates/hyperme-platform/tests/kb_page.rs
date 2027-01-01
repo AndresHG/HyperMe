@@ -723,7 +723,12 @@ async fn undo_with_a_page_locked() {
         mode(0o500);
         let did = act(&mac, &mut Held::default(), &one, &Do::Undo);
         mode(0o700);
-        assert!(did.unwrap().left.contains(&name.to_owned()), "{dir}");
+        let mut left = did.unwrap().left;
+        left.sort();
+        let all = ["Acme".to_owned(), "Ana Ruiz".to_owned()];
+        // With her page locked nothing was taken from either.
+        let still = if dir == "people" { &all[..] } else { &all[..1] };
+        assert_eq!(left, still, "{dir} {name}");
         if dir == "people" {
             assert_eq!(mac.0.home.texts(), before);
             mac.later(MINUTE);
@@ -733,6 +738,33 @@ async fn undo_with_a_page_locked() {
             assert!(pages.values().all(|text| !text.contains("waits for")));
         }
     }
+}
+
+/// R-14: a click that its page did not take is no change of the fact, so a later Undo is not refused.
+#[tokio::test]
+async fn undo_after_a_click_that_was_not_written() {
+    let mac = mac();
+    let acme = json!({"said": "Acme", "whole": "Acme", "other": ""});
+    let more = json!({ "names": [acme], "sensitive": true });
+    learn(&mac, vec![fact(Some("Ana Ruiz"), "waits for Acme", &more)]).await;
+    say(&mac, &mut Held::default(), "waits for Acme", &Say::Keep);
+    let before = mac.0.home.texts();
+    let mode = |mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(path(&mac, "people"), mode).unwrap();
+    };
+    mac.later(MINUTE);
+    let one = seen(&learned(&mac, "waits for Acme"));
+    mode(0o500);
+    let did = act(&mac, &mut Held::default(), &one, &Do::NotPrivate);
+    mode(0o700);
+    drop(did);
+    assert_eq!(mac.0.home.texts(), before);
+    mac.later(MINUTE);
+    let did = act(&mac, &mut Held::default(), &one, &Do::Undo).unwrap();
+    assert!(did.left.is_empty());
+    let pages = mac.0.home.texts();
+    assert!(pages.values().all(|text| !text.contains("waits for")));
 }
 
 /// AC-77: Undo of a fact that was changed on this page since.

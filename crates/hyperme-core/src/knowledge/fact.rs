@@ -419,8 +419,12 @@ pub fn follow(brought: &mut Change, fact: &str, later: &[PageEdit]) {
             if !same_line || !home && step.page != *at.0 {
                 continue;
             }
-            // One that came back in other words is the user's.
-            if now.is_none() && !says_the_same(last, &step.edit.to) {
+            // One that came back with anything else in it is the user's: its day, its box, its mark.
+            let same = |to: &Placed| {
+                last.as_ref()
+                    .is_some_and(|l| l.line.trim() == to.line.trim())
+            };
+            if now.is_none() && !step.edit.to.as_ref().is_some_and(same) {
                 break;
             }
             (at, now) = ((&step.page, &step.path), &step.edit.to);
@@ -441,11 +445,6 @@ pub fn follow(brought: &mut Change, fact: &str, later: &[PageEdit]) {
 fn is_own(edit: &LineEdit) -> bool {
     let mut places = edit.from.iter().chain(&edit.to);
     places.any(|p| p.section != Section::Others)
-}
-
-fn says_the_same(one: &Option<Placed>, other: &Option<Placed>) -> bool {
-    let words = |p: &Option<Placed>| Some(Fact::read(&p.as_ref()?.line)?.fingerprint());
-    words(one) == words(other)
 }
 
 /// The change that takes another back: every line as it was, last first (R-14). Undoing twice does

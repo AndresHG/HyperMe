@@ -171,7 +171,7 @@
   const act = (fact: LearnedFact, done: string, what: FactAct) => click(fact.seen.fact, false, done, () => commands.knowledgeAct(fact.seen, what));
   const putBack = (fact: LearnedFact) =>
     click(fact.seen.fact, false, 'Put back', () => commands.knowledgeAct(fact.seen, { act: 'put_back' }), undefined, (pages) =>
-      pages.includes(fact.page) ? `Not put back: the page of ${fact.page} cannot be written. Press Put back again when it can.` : `Not on: ${pages.join(', ')}`);
+      pages.includes(fact.page) ? `Not put back: the page of ${fact.page} cannot be written. Press Put back again when it can.` : `It may not be on: ${pages.join(', ')}`);
   const isGone = (fact: LearnedFact) => fact.state === 'deleted' || fact.state === 'no_page';
 
   /** What is true of a fact that is gone from the files, in its row and when it is open. */

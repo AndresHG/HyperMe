@@ -346,9 +346,31 @@ impl<D: Disk> KnowledgeStore<D> {
         };
         match &change.forgot {
             Some(forgot) => self.erase(&change.id, forgot),
-            None => self.write_pages(&change),
+            None => {
+                self.put_right(&change)?;
+                self.write_pages(&change)
+            }
         }
         .map(Some)
+    }
+
+    /// The user's line came back, or went again, while a change that says what they did was cut short:
+    /// it is not so any more, and what it had done to the other pages is taken back.
+    fn put_right(&mut self, change: &Change) -> Result<(), StoreError> {
+        let open = |why| StoreError::Unfinished(Box::new(why));
+        if change.by_hand.is_none() {
+            return Ok(());
+        }
+        let mut so = true;
+        for edit in change.edits.iter().filter(|e| at_home(e)) {
+            so &= !matches!(self.is_so(Edit::Line(edit)).map_err(open)?, Wrote::Left);
+        }
+        let back = fact::undo(change, &change.id, &change.at);
+        let others = edits(&back).filter(|edit| !matches!(edit, Edit::Line(e) if at_home(e)));
+        for edit in others.filter(|_| !so) {
+            self.write_edit(edit).map_err(open)?;
+        }
+        Ok(())
     }
 
     /// Removes the temporary files a crash left: they hold the user's words.
@@ -593,7 +615,9 @@ impl<D: Disk> KnowledgeStore<D> {
         let Some(change) = self.change(change)?.filter(|c| c.forgot.is_none()) else {
             return Ok(None);
         };
-        self.take_back(fact::undo(&change, id, at)).map(Some)
+        // A line put back goes where it was, and not where the user had taken it off before.
+        let more = change.by_hand.is_none();
+        self.take_back(fact::undo(&change, id, at), more).map(Some)
     }
 
     /// The same for one of the facts a change brought, with the one it ended: the others stay (R-14).
@@ -631,7 +655,7 @@ impl<D: Disk> KnowledgeStore<D> {
             undoes: None,
             ..fact::undo(&part, id, at)
         };
-        self.take_back(back).map(Some)
+        self.take_back(back, true).map(Some)
     }
 
     /// Forgets a fact (R-18): `change` says which, by ids and marks. The pages that still have it are
@@ -879,7 +903,8 @@ impl<D: Disk> KnowledgeStore<D> {
         }
     }
 
-    fn take_back(&mut self, mut back: Change) -> Result<Done, StoreError> {
+    /// With `more`, its facts also go to pages that they name and that have no line of them.
+    fn take_back(&mut self, mut back: Change, more: bool) -> Result<Done, StoreError> {
         let mut left: Vec<String> = Vec::new();
         // A merge moves facts whole, with the page they were on.
         if back.new_pages.is_empty() && back.gone_pages.is_empty() {
@@ -902,7 +927,21 @@ impl<D: Disk> KnowledgeStore<D> {
                 .map(|(id, path, text)| Page { id, path, text })
                 .collect();
             let whole: Vec<_> = pages.iter().filter(|p| !p.id.is_empty()).copied().collect();
+            if !more {
+                // Words of the user's on another page are no reason to refuse what they ask for here.
+                let theirs = |e: &PageEdit, p: &Page<'_>| {
+                    p.id == e.page && page::apply(p.text, &e.edit) == Ok(Applied::Theirs)
+                };
+                back.edits
+                    .retain(|e| at_home(e) || !pages.iter().any(|p| theirs(e, p)));
+            }
+            let own = back.edits.len();
             copies::spread(&mut back, &whole, &names);
+            if !more {
+                let spread = back.edits.split_off(own);
+                let there = spread.into_iter().filter(|e| e.edit.from.is_some());
+                back.edits.extend(there);
+            }
             // Its own page first: what that one does not take goes to no other.
             back.edits.sort_by_key(|edit| !at_home(edit));
             left.extend(copies::behind(&back, &pages).into_iter().map(str::to_owned));
@@ -1061,6 +1100,10 @@ impl<D: Disk> KnowledgeStore<D> {
                 && edit.is_copy()
                 && not_home.contains(line.edit.fact.as_str())
             {
+                // Where it was, it still is.
+                if line.edit.from.is_some() {
+                    done.note(&line.path, Wrote::Left);
+                }
                 continue;
             }
             let wrote = if homeless {

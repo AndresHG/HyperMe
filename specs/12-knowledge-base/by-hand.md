@@ -20,14 +20,15 @@ as today; the rest of R-16 stays in #1686.
   that the user reworded is theirs and stays, and the row says so: "Not on the page of Acme any more. Beta Studio still says it in other words.
   HyperMe's log has the words." It has two things to do, under the sentence, in this order:
   - **Put back** (not "Undo", which on the other rows takes a fact away): the line goes back to its page, as Hyper last wrote it, and may be learned
-    again. If the page cannot be written, the row stays, names it, and it can be pressed again.
+    again. If the page cannot be written, the row stays, names it, and it can be pressed again. Words of the user's on another page stay, and do not stop it.
   - **Forget…**: its usual card.
   The opened fact says the same: "Was on the page of Acme", the very sentence of its row, the other page included, Put back and Forget….
 - R-145. **It is told at the top of Knowledge, not only in its day,** which may be months down: "3 facts are gone from your pages, but HyperMe's log
   still has their words." and **Review**, which shows only those, under "Showing 3 facts gone from your pages" and **Show all facts**. It is the last of the lines at the top,
   after any fault. It goes when none is left, and Review goes back to the whole list then. Search in Review looks only in them. It does not count in Home's dot.
 - R-146. **A line that comes back is a fact again, whole.** At home again on any page, its own or another, and in the same words or others: it may be learned
-  again, the pages that showed it show it again from where it is now, and the line itself is not touched. A forgotten fact is never brought
+  again, the pages that showed it show it again from where it is now, and the line itself is not touched. A page whose line the user had taken off before
+  stays without it, here and after Put back. A forgotten fact is never brought
   back so: R-128 alone tells it. This is how a line cut from one page and pasted on another a minute later ends.
 - R-142. **A fact whose whole page is gone** stays in the list, also when another page still shows it, and is not struck through: "Its page is not in the folder. HyperMe's log
   still has the words." It has Forget… only. Nothing else is done to it, since the page may still be syncing (R-7); if it comes back, the fact is as before. This wins over R-141 when the
@@ -110,15 +111,15 @@ An id for a typed line, other pages that still show a line as it was before it w
 - AC-106. With one line truly deleted beside each, which is seen, except in the two that hold all back. Not gone: moved to another page, in a block of code, under a renamed heading, reworded, its id dropped, a page that cannot be
   read, a Mac that only reads, an Undo or a merge that took it away, and a forgotten one whose page comes back. Nothing is written. (R-143) [check: kb_deleted::not_gone]
 - AC-112. A line that comes back after it was seen as gone: on its page, on another one, and reworded. It is at home there untouched, the other pages show it, its words may be learned again, and the
-  row is an ordinary one: its Undo takes it from where it is, but one that came back in other words is the user's, and Undo says "Edited since" and changes nothing. It comes on two pages: neither line is touched. It goes again before the write, or in a stop: it is not written. It was forgotten: nothing is written. (R-146) [check: kb_deleted::comes_back]
+  row is an ordinary one: its Undo takes it from where it is, but one that came back with anything in it changed, its day or its mark included, is the user's, and Undo says "Edited since" and changes nothing. It comes on two pages: neither line is touched. It goes again before the write, or in a stop: it is not written. It was forgotten: nothing is written. (R-146) [check: kb_deleted::comes_back, kb_deleted::comes_back_with_a_small_edit, kb_deleted::a_copy_taken_off_stays_off]
 - AC-113. A fact older than 60 newer ones is deleted: the top line counts it and Review shows it. (R-145) [check: kb_deleted::told_at_the_top, pages::knowledge-gone]
 - AC-114. A copy that the user reworded is byte for byte as it was, except for the private mark that HyperMe keeps equal, and the row names its page. A note with no header of ours stops nothing; a broken header at home says neither "gone" nor "not in your files"; a page that cannot be read is named. (R-141, R-143) [check: kb_deleted::their_own_words, kb_deleted::what_holds_it_back]
 - AC-115. Each button says its fact ("Forget: Pays in 30 days"), a press on it does not open the fact, and when its row goes the keyboard goes to the next one, or to Show all facts. The top line is
   told to a screen reader. The sentence has the full text colour. Pictures in light and dark, at 720 × 480, with one fact and with every line at the top at once. (R-141, R-145) [check: pages::knowledge-gone]
-- AC-107. After any run of HyperMe's own changes, and a stop after any write, nothing is gone; and after a merge is undone, a line deleted by hand is still seen. [check: kb_deleted::any_run, kb_deleted::stopped_after_every_write]
+- AC-107. After any run of HyperMe's own changes, and a stop after any write, nothing is gone; and after a merge is undone, a line deleted by hand is still seen. [check: kb_deleted::any_run, kb_deleted::stopped_after_every_write, kb_deleted::deleted_before_its_page_went]
 - AC-108. A page deleted whole: its facts say so and can be forgotten, another page that shows one of them still does, another page's deleted line is still seen, and when the page comes back they are as before. (R-142) [check: kb_deleted::a_whole_page]
 - AC-111. The line is put back by hand between the look and the write, and during a stop: it stays, on the other pages too. Put back on a page that cannot
-  be written: the row stays, its words can be forgotten, and a second press works once it can. (R-141) [check: kb_deleted::put_back_meanwhile, kb_deleted::undo_cannot_write]
+  be written: the row stays, its words can be forgotten, and a second press works once it can. (R-141) [check: kb_deleted::put_back_meanwhile, kb_deleted::changed_over_a_stop, kb_deleted::put_back_beside_their_own_words, kb_deleted::undo_cannot_write]
 - AC-109. A folder that is a link into iCloud Drive, and into each service's own place, shows the warning with its name; the usual folder
   shows none. (R-144) [check: kb_page::a_synced_folder, pages::knowledge-settings-synced]
 - AC-110. The look takes under 100 ms with 10,000 facts in 300 pages and nothing gone, and under 5 s with 200 lines gone at once, on a hosted runner; "Hyper, remember …" said meanwhile waits and is done. [record: docs/results]
