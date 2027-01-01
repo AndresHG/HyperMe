@@ -3394,6 +3394,23 @@ mod tests {
         assert!(!slot.goes_on(&replaced) && slot.holds(&chats));
     }
 
+    /// Spec 922 R-2, R-22: what a deleted chat, an account signed in again and a replaced card
+    /// call acts on the app's own slot, which no other unit test takes: a replaced card leaves the
+    /// agent's answer going on without one, and each of the other two stops it.
+    #[test]
+    fn what_stops_an_answer_acts_on_the_apps_own_slot() {
+        use super::{cancel_agent_answers, cancel_every_answer, replace_card_answer, slot};
+        for stop in [cancel_every_answer as fn(), cancel_agent_answers] {
+            let mine = slot().take_card();
+            slot().is_agents(&mine);
+            slot().let_go_on(&mine);
+            replace_card_answer();
+            assert!(!slot().holds(&mine) && slot().goes_on(&mine));
+            stop();
+            assert!(!slot().goes_on(&mine));
+        }
+    }
+
     /// Spec 922 R-2 (review of PR 1413): a request for the agent goes on in the open thread only
     /// when that thread is the agent's; Chat's, one gone, or none, starts a new one.
     #[test]
