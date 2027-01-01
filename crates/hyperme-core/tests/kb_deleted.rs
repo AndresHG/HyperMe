@@ -2,7 +2,7 @@
 //! What is done with it is tested in `hyperme-platform`.
 
 use hyperme_core::knowledge::change::{Change, NewPage, PageEdit};
-use hyperme_core::knowledge::deleted::{Is, Places};
+use hyperme_core::knowledge::deleted::{Is, Places, showed};
 use hyperme_core::knowledge::page::{LineEdit, Placed, Section};
 
 const ANA: &str = "people/Ana Ruiz.md";
@@ -103,4 +103,38 @@ fn a_page_is_where_it_was_last_seen() {
     add(&mut places, &[(first, &[]), (later, &[])]);
     let last = places.of(places.key(TEA)).unwrap();
     assert_eq!(places.page(last).path, renamed);
+}
+
+/// AC-112, AC-116: the other pages that showed a fact when its line was deleted, each with its mark. Not one that
+/// another fact was taken off, nor one that got a line, nor its own page.
+#[test]
+fn the_pages_that_showed_a_deleted_fact() {
+    let edit = |page: &str, fact: &str, from, to| PageEdit {
+        page: page.to_owned(),
+        path: format!("people/{page}.md"),
+        edit: LineEdit {
+            fact: fact.to_owned(),
+            from,
+            to,
+        },
+    };
+    let placed = |section, mark: &str| {
+        let line = format!("- likes green tea (2026-03-03){mark} ^{TEA}");
+        Some(Placed { section, line })
+    };
+    let change = Change {
+        edits: vec![
+            edit("ana", TEA, placed(Section::Now, ""), None),
+            edit("acme", TEA, placed(Section::Others, " #private"), None),
+            edit("bea", TEA, placed(Section::Others, ""), None),
+            edit("carl", TEA, None, placed(Section::Others, "")),
+            edit("dina", "factabout2", placed(Section::Others, ""), None),
+        ],
+        ..Change::default()
+    };
+    let showed = showed(&change, TEA);
+    assert_eq!(
+        showed,
+        [("acme".to_owned(), true), ("bea".to_owned(), false)]
+    );
 }

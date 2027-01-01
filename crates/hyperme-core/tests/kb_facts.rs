@@ -4,8 +4,8 @@
 use hyperme_core::knowledge::change::{Change, PageEdit, Struck};
 use hyperme_core::knowledge::copies::{self, Names, spread};
 use hyperme_core::knowledge::fact::{
-    Before, ByHand, Fact, FactKind, Now, Page, fingerprint, may_replace, strike, tell, undo,
-    undo_what_stands,
+    Before, ByHand, Fact, FactKind, Now, Page, fingerprint, follow, may_replace, strike, tell,
+    undo, undo_what_stands,
 };
 use hyperme_core::knowledge::page::{
     Applied, LineEdit, Placed, Section, apply, copies as lines_from_others, facts, known,
@@ -3102,4 +3102,63 @@ fn only_what_stands_is_undone() {
 fn history_has_no_lines_from_other_pages() {
     let text = "---\nid: alex\ntype: person\n---\n## History\n### From other pages\n- plays chess ^faaaaaaaaa\n";
     assert_eq!(known(text), []);
+}
+
+/// R-14: what an undo takes back is each line of a fact as HyperMe's later changes left it.
+#[test]
+fn an_undo_follows_each_line_of_a_fact() {
+    let on = |section, words: &str| {
+        let line = format!("- {words} (2026-03-03) ^factabout1");
+        Some(Placed { section, line })
+    };
+    let own = |words: &str| on(Section::Now, words);
+    let other = |words: &str| on(Section::Others, words);
+    let edit = |page: &str, from, to| PageEdit {
+        page: page.to_owned(),
+        path: format!("people/{page}.md"),
+        edit: LineEdit {
+            fact: "factabout1".to_owned(),
+            from,
+            to,
+        },
+    };
+    let after = |brought: &[PageEdit], later: &[PageEdit]| {
+        let edits = brought.to_vec();
+        let mut change = Change {
+            edits,
+            ..Change::default()
+        };
+        follow(&mut change, "factabout1", later);
+        change.edits
+    };
+    let (home, away) = (
+        edit("alex", None, own("likes tea")),
+        edit("acme", None, other("[[Alex]] likes tea")),
+    );
+    let both = [home.clone(), away.clone()];
+
+    // A later change of one of them leaves the other as it was.
+    let later = edit("alex", own("likes tea"), own("likes [[Tea]]"));
+    let now = edit("alex", None, own("likes [[Tea]]"));
+    assert_eq!(after(&both, &[later]), [now, away.clone()]);
+    let words = || other("[[Alex]] likes [[Tea]]");
+    let later = edit("acme", other("[[Alex]] likes tea"), words());
+    let now = edit("acme", None, words());
+    assert_eq!(after(&both, &[later]), [home.clone(), now]);
+
+    // One that is on another page no more: nothing to take from it.
+    let later = edit("acme", other("[[Alex]] likes tea"), None);
+    assert_eq!(after(&both, &[later]), [home.clone()]);
+
+    // The user wrote it anew, and a later change is of their words: those are not taken back.
+    let later = [
+        edit("alex", own("likes coffee"), own("likes [[Coffee]]")),
+        edit("acme", other("we like tea"), other("we like [[Tea]]")),
+    ];
+    assert_eq!(after(&both, &later), both);
+
+    // A line that the change took off another page comes back with the undo.
+    let took = edit("acme", other("[[Alex]] likes tea"), None);
+    let brought = [home, took];
+    assert_eq!(after(&brought, &[]), brought);
 }
