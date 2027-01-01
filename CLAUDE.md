@@ -98,6 +98,9 @@ passed. When a gate passes, record the evidence in `docs/results/`.
   search holds only its query, and never comes from a request that read any of it, or from its follow-ups. In a whole request, at most three words of what
   was read in one connected service may be searched for in another, shown as it happens; never copied passages, addresses, phone
   numbers or keys, and never in a connector the user added themselves (owner, 24 December 2026, spec 922; 0.5, off by default).
+  When the user turns on learning from Chat, the questions of a chat that names somebody or something Hyper knows may go to the
+  provider they chose for learning, with what Hyper knows about them and about the user, except what is marked private
+  (owner, 28 December 2026, spec 12).
 - The versions are dictation (0.1), voice commands and the to-do list (0.2), email (0.3), meetings
   (0.4), agents (0.5) and the personal knowledge base (0.6), all before 1.0 (owner, 27 November, 21
   and 22 December 2026). The core of the knowledge base opens 0.5 (owner, 28 December 2026). The
