@@ -5860,6 +5860,45 @@ test('pill-agent-answer', async ({ page }) => {
   await expect(page.locator('#card img, #card a, #card b')).toHaveCount(0);
 });
 
+// Spec 922: the lines under an answer that say a search was left out are read whole on the card,
+// in English and in Spanish. The words are request.rs's own, for an account called "studio".
+test('pill-agent-left-out', async ({ page }) => {
+  const card = (over) => ({ kind: 'answer', thread: 7, title: '', text: '', done: true, failed: null, note: null, working: false, added: [], turn: 0, used: [], by_agent: true, ...over });
+  const fits = () => page.evaluate(() => document.querySelector('#card').getBoundingClientRect().bottom <= window.innerHeight + 0.5
+    && document.querySelector('#card').scrollHeight <= document.querySelector('#card').clientHeight + 1);
+  const en = { title: 'Where is Nora Quay now?', text: 'I found nothing about Nora Quay.' };
+  const es = { title: '¿Dónde está Nora Quay?', text: 'No he encontrado nada sobre Nora Quay.' };
+  const lines = [
+    ['words-en', en, 'I left out one search in: studio. After an answer, I use only your words there. Write days over a year away like 2024-03-05. Try “Search for Nora Quay”.'],
+    ['words-es', es, 'He dejado una búsqueda sin hacer en: studio. Después de una respuesta, ahí solo uso palabras tuyas. Escribe los días a más de un año así: 2024-03-05. Prueba con «Busca Nora Quay».'],
+    ['address-en', en, 'I left out one search: it had to do with an address, a number or a word with a dot in it. Write all I should look for in one message, with nothing cut.'],
+    ['address-es', es, 'He dejado una búsqueda sin hacer: tenía que ver con una dirección, un número o una palabra con un punto dentro. Escribe en un solo mensaje todo lo que deba buscar, sin cortar nada.'],
+  ];
+  // 206, four rows for each added line (pill.rs counts 46 letters a row: 152, 179, 151 and 180
+  // letters), the heading and one used row (pill.rs `Card::size`): 206 + (4 + 1 + 1) × 20 = 326.
+  await open(page, 'pill.html', { width: 360, height: 206 + 6 * 20 });
+  const added = page.locator('#card .added');
+  for (const [name, answer, line] of lines) {
+    await page.evaluate((c) => window.__mockEmit('card', c), card({ ...answer, added: [line], used: [{ title: 'Lunch with Nora Quay', ...usedWhen.days, opens: true }] }));
+    await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+    await expect(added).toHaveText(line);
+    await expect(page.locator('#card .keys button')).toHaveText(['Copy↵', 'Paste⌘↵', 'Closeesc']);
+    expect(await fits(), name).toBe(true);
+    expect(await layoutProblems(page), name).toEqual([]);
+    if (name === 'words-es') {
+      const rows = await added.evaluate((el, words) => {
+        const node = [...el.childNodes].find((n) => n.nodeType === 3 && n.textContent.includes(words));
+        const range = document.createRange();
+        range.setStart(node, node.textContent.indexOf(words));
+        range.setEnd(node, node.textContent.indexOf(words) + words.length);
+        return range.getClientRects().length;
+      }, '«Busca Nora Quay»');
+      expect(rows).toBe(1);
+    }
+    await expect(page).toHaveScreenshot(`pill-agent-left-out-${name}.png`);
+  }
+});
+
 // Spec 922 AC-18a (R-13a): "Paste as text" sends the person's words, the card's title, from the first
 // card on. A line that says something was copied is read whole in its place, on a stopped card too.
 // Chat's own answer does not offer it.
