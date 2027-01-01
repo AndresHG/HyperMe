@@ -43,7 +43,7 @@ unless the question needs it.
 - **Answer card:** the card that grows from the pill with the answer (UX.md).
 - **Thread:** one question, its answer and any follow-ups, shown together in Chat.
 - **Day context:** today's open and done tasks (titles, times, state) and today's calendar events
-  (title, start, end), read from the local task store and calendar mirror (spec 92 slice 11).
+  (title, start, end, names of those invited), read from the local task store and calendar mirror (spec 92 slice 11).
 - **Answers model:** the model in the Answers row of AI models (spec 96; PRD Q-11).
 
 ## Requirements
@@ -113,8 +113,13 @@ EARS form. "The app" is HyperMe on macOS. Everything here is behind the 0.2 prev
   (date range: today, tomorrow or this week; at most 7 days). The app shall offer the tool only
   when the question holds a **day word** of the keyword table (spec 27, R-8b: today, tomorrow,
   this week, after lunch, calendar, meeting; hoy, mañana, esta semana, reunión and the others
-  listed there) or the thread already used it (CH-2). The tool returns titles, times and states; never task notes, mail content, attendee
-  addresses or event descriptions. For today it returns the tasks Today in Home holds (open ones
+  listed there) or the thread already used it (CH-2). The tool returns titles, times and states, and the names of the people
+  invited to each meeting; never task notes, mail content, attendee addresses or event descriptions.
+  The names are the owner's decision of 30 December 2026 ("Sí, solo nombres"), only when a question
+  needs the calendar and only for the provider they chose: a guest with no name, or whose name holds or
+  looks like an address or a phone, is only counted ("1 not named"), the user and the rooms are left out, at most eight are named and the
+  rest counted, and the names go inside the same wrapper as the titles. Events kept by a version before
+  this one still hold the user, by name, until the account's next sync. For today it returns the tasks Today in Home holds (open ones
   with no day, or planned or due before today and not yet rolled over, as well as today's own),
   not only those planned or due today ([#902](https://github.com/AndresHG/hyperme/issues/902)).
 - R-16. Web search shall be used only through a search connector the user added (an MCP server
@@ -222,8 +227,8 @@ content, grows the shared sidebar).
 - AC-6 *(fake)*: The 21st turn is refused with the line of R-11. (R-11)
 - AC-7 *(fake)*: Against a test server, a question with no day words carries only the R-14 fields
   and no `day_context` tool; "what do I have after lunch?" and "¿tengo reuniones mañana?" offer
-  it, and its result holds titles
-  and times but no task note, mail text or attendee address from the fixture. (R-14, R-15)
+  it, and its result holds titles, times
+  and guests' names but no task note, mail text or attendee address from the fixture. (R-14, R-15)
 - AC-8 *(fake)*: With no search connector, no search tool is offered; with a fake read connector,
   it is. (R-16)
 - AC-9 *(fake)*: "Move the dentist to Friday" as a follow-up shows the task done card and changes
@@ -259,7 +264,7 @@ It is three months later and Chat failed. Why?
 
 | Why it failed | What prevents it |
 | --- | --- |
-| Every question sent the whole task list and calendar to the provider | Day context only through a tool offered on day words, titles and times only (R-15), AC-7 |
+| Every question sent the whole task list and calendar to the provider | Day context only through a tool offered on day words, titles, times and guests' names only (R-15), AC-7 |
 | "What's on today?" took two seconds and cost money, worse than the morning card | Answered locally with no model (R-6), AC-4 |
 | Chat grew into a slow chat client nobody opens | 20-turn threads, no attachments (R-11, non-goals); the card is the main surface |
 | An answer card stayed on screen and covered work | 30 s timeout and Esc (R-4) |

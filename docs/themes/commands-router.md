@@ -187,6 +187,8 @@ Not here: the tools a command calls on a connector
   no such check, so M-3 of the 0.3.1 pass got a model's answer with no mail line
   ([#902](https://github.com/AndresHG/hyperme/issues/902)). Plain text still never reaches the
   router (#617): the day check reads the whole words, as the spoken way does.
+- The names of an event's guests reach a model in two places alone, Chat's `day_context` and the agent's calendar read, both through
+  `people::invited`: names, never an address (owner, 30 December 2026, "Sí, solo nombres"; specs 271, R-15, and 922, section 8).
 - Chat's `day_context` for today lists the to-dos Home's Today holds (`tasks::belongs_to`: no
   day, planned or due before today and not rolled yet), never only those whose day is today; it
   said "no tasks" with six open ([#902](https://github.com/AndresHG/hyperme/issues/902)). Before
@@ -195,6 +197,59 @@ Not here: the tools a command calls on a connector
 - A Chat answer is never a command's result. Chat's instructions already say "You cannot change
   anything: never say you did", and the model still claimed an action (#868). No prompt line
   is relied on: words that name an action are kept away from Chat.
+- Chat, mail summaries and, once built, the agent run on one loop, `hyperme_core::agent::run` (spec 922, R-8). Where they differ is
+  `agent::Params`; Chat's values are in `Answers::params` and the agent's in `Params::agent`. Never a second loop.
+- What the agent may read is decided in one place, `hyperme_core::agent::access`, asked for what is offered and again at each call (spec 922,
+  R-17): HyperMe's own preset lists the tool as a read, no `[[actions]]` entry names it, and the user has not taken it away. A switch to Read
+  or a server's own word never makes a read. The first read settles where the request and its follow-ups may read from: one of HyperMe's connectors, one
+  the user added, or the web (R-24 to R-26). `access` holds that label, takes the other tools out of the next requests and refuses the call itself. The app opens
+  neither the web nor an added connector yet; `Access` takes the thread's mark itself. A second connector of HyperMe's own is refused too.
+- What the agent reads is an `access::Source`, and `Access` is its only `ToolRunner`: a source gets `Cleared` places, which only `Access` makes, so no
+  read skips the check of R-19 (`agent::check`, with the rules in `outgoing::Request`). Each account is a source. Every message the user wrote in the chat
+  gives words of theirs, an answer never; an address only when it is whole in one message, or all its parts are in the one being answered (a default
+  the owner can veto). In one search the free words are of one message. While the chat has read one account alone, a read of that account is not checked (`Check::ask` asks the stored chat each time). The question reaches the agent as `HisWords` (`his_words.rs`), made only from what holds one: a new way in needs its own constructor there. The words the user did not write
+  are three for the whole chat, stored with it before they are sent (`SqliteHistory::reserve_words`).
+- Signing in to an account again adds `<account>#earlier` to the sources of the chats that read it, before the token is saved (`connectors::SignInKeyStore`): they
+  can be read, not gone on with. It is Google's alone, the one connector the agent reads: a new way to sign in to one it reads must save its token through that
+  keychain. `setup::sign_in_account` takes only a `SignInStore`, which the plain Keychain store is not. `take_new_token` closes them once more after the token is saved and before the settings are, and both stop the agent's answers, never Chat's (`chats::cancel_agent_answers`).
+- Whether a request goes to Claude Code or Codex is `hyperme_core::agent::handoff::decide` (spec 922, R-36 to R-39, R-44): signals in, an ordered list of small rules.
+  Only his own words, opening the request right after the name with a phrase of `PHRASES` and followed by one task with no pause in it, open it without asking. Everything else proposes, asks
+  him something or stays with Hyper; an order in doubt never opens. A command that fits keeps its request (spec 922, R-36). The
+  phrases ship with the app, never in the saved config. Nothing in the app calls it before slice 9.
+- The door to the agent is `work_it_out` (spec 922, R-2 to R-7). The app adds it to the tools only with the switch on (`[commands] work_it_out`, off by default)
+  and a fit model in `[models.agent]`; `commands::stages` then offers it to a Commands model with a measured score alone, after a keyword hit or in the joined call.
+  Several calls in one answer, each of another command and none `just_dictation`, go through it too (`stages::are_different`); the same command twice is asked again.
+  The fallback, the rescue and the split path send the requests they always sent. Only then does a spoken question meet the router before Chat, and one that
+  comes to no command is asked in Chat, never shown as an error.
+- The agent's steps and its end are card states of their own (`pill::AnswerState::Working`, `Worked`), chosen in `chats::CardStream` once the turn is kept; the end
+  is read back from the stored turn, so the card and Chat say the same. The card's extra lines are counted in `pill::Card::size` and drawn in `Card.svelte`: change both.
+- What Settings, Privacy and the "didn't understand" card say of the switch comes from `Config::agent_view` and `Config::agent_needs_model`, never worked out in a page.
+- The agent's card gives back the person's words ("Paste as text", R-13a): `AnswerView::by_agent` is set by `chats::CardStream` in every state, and `chats::answer_paste_words` acts only on the card whose title the page sent, so a late
+  click pastes nothing. They go only into the app they were said in (`chats::WORDS_TARGET`, which Retry and Regenerate leave as it is). It has no key: `Card::keys` and `card_key_event` stay as they were.
+- The engine is given back once the agent's request is stored (`questions::Kept::goes_on`): a dictation records and pastes while it works. A card in its place lets
+  the answer end in Chat (`chats::replace_card_answer`); closing the card stops it (`chats::cancel_card_answer`). Chat's own answers keep the engine as before.
+- A machine runs the agent in the app: the end-to-end start `agent` (`scripts/rig-e2e.sh`; its words and calls are `agent_script`, its calendar and mail `rig/google/agent.toml`; `agenttwo` adds an account with other mail, `agent-studio.toml`) and
+  `live::agent_card_keeps_focus`, `live::agent_esc_cancels`, `live::agent_words_pasted`, `live::agent_words_placed` and `live::agent_card_after_typing`. A new read or a new way in gets its test there. No model gets the fit mark before these are green on a Mac.
+- What the agent reads is a `Source` (`agent::access`): the calendar, the mail (`agent::mail`, a search and the opening of what it found) and the open to-dos (`agent::todos`), taken from the store before the request runs.
+  The to-dos count as another place for the check (`#todos`, and `#todos:<account>` for what came from one, so Disconnect finds its chats), and close the web and the
+  added connectors, never Google. All reads share one list of marks (`agent::seen`). A chat keeps which accounts gave it text (`gave`) and how many searches it made in
+  another place (`searches`, at most `outgoing::request::SEARCHES`), both stored before the model gets or sends anything.
+- `calendar::for_agent` gives the accounts with the calendar on, those with mail on and those in use, apart: either is read without the other. The mail's caller may call
+  the pull's two reads only and has nobody to approve one, so a mail that Google asks about is not read, and HyperMe says so.
+- The one change the agent may prepare (a to-do, an event or a reply to a mail it found; spec 922, slice 7) is planned in `hyperme_core::agent::change`; each is offered only where the user's own command could run now (its command on, and for an event `event::may_add`: an account that may write and a tool that asks first; for a reply an account that may draft and an email model), and the rules name what is offered (`request::may_propose`). A title holds
+  only the user's own words, in their spelling; a day may come from what was read, and the card's line says from where, and what Hyper chose itself (the time, an event's end). `actions::Preview` holds the only copy of the account and the
+  arguments, and `write_after_enter` sends that one, for the ready commands too.
+- An event goes the same way as a to-do (`change::Proposal`, `voice_commands::prepared_card`, `Step::Event` with `Said::agent`) and is written by `event_card::add`, as a ready command's is. `show_change` adds the account it goes to to the chat's sources, so a new
+  sign-in shows as `<account>#earlier`, and `agent::may_write` asks right before the write whether the chat is there, the account is the same and the event is not over. How it ended is told from the card's own line (`event_card::ended_by`).
+- A reply is today's Draft (`change::reply`, then `mail_draft::Target::of_agent` with `ChatDraft::agent` set), so it is written, shown, edited, parked and saved by the same code. The email model gets that one thread and the user's own
+  messages in the chat (`change::Reply::messages`), no earlier draft and no answer of Hyper's; To and Subject come from the thread, in code. `mail_draft::guess` says whom Hyper chose. Several changes in one reply give one card, the first that can be prepared, and `request::still_to_do` names the kinds of the others.
+- `agent::answer` gives back the step and its card, and `agent::show_change` is the one place that shows it, for the card, the Chat page and Regenerate. It is a ready
+  command's `Step::Confirm` or `Step::Event` with `Said::agent` set, and what is special to it hangs on that: `runtime::comes` (another command's card stays, and so do an edited text and another chat's answer, `runtime::stays`; a dictation is waited for),
+  `voice_commands::answered` (no click in the first half second; an Enter of then is the app's, as on every card), `runtime::typed_since` (a click only, once a key or a dictation came after the request, or when HyperMe cannot hear the keys; `card_keys::key_downs`, which
+  nothing resets). Every command still ends in `voice_commands::ended`, which there says in Chat how it ended (`agent::Ended`) and lets go of the chat. With Keep chats
+  off, `History::hold_chat` keeps that chat while its card waits, under a number of its own. The command log keeps its to-do and not the request.
+- A card with `CommandView::whole` wraps its lines; `pill::Card::size` counts them at `WHOLE_LETTERS` a line and `Card.svelte` scrolls what is left: change both.
+- The agent runs only on a model whose prices the catalogue has, since its 25 cent stop cannot work without them (spec 922, R-47).
 - The one answer slot is taken, and an answer card's stream is cancelled, under the panel's lock
   that shows or closes the card; a stream's updates show only while it holds the slot. Lock order
   is the panel's lock, then the slot's, never the reverse

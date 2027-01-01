@@ -223,7 +223,13 @@ below (D-10).
   calendar", "schedule", "pon … en mi calendario", "añade … al calendario", "agenda".
 - R-25. Dates and times shall be resolved in Rust from the words said, in the user's time zone, as
   spec 27 R-11 does for tasks; when the model's time and Rust's disagree, the card shows Rust's and
-  says so. With no end and no length said, the event lasts 30 minutes (CAL-7). "All day" counts as
+  says so. When Rust read only a part of what was said about the day ("at one" of "on 3 January at
+  one", "Friday" of "last Friday") and the words hold a sign of the model's
+  day, the day is the model's, the time stays Rust's, and the card says "Hyper worked out this day.
+  Check it." (29 December 2026). Limits: with only the time given,
+  "on my birthday at one", "the third of January at one" and "from 4 to 8 January, all day" keep
+  Rust's day, with the model's in "Check"; and "lunch about the Friday report at one" takes a Friday the model gives.
+  With no end and no length said, the event lasts 30 minutes (CAL-7). "All day" counts as
   a time: "on Thursday, all day" gives an all-day event. With neither a time nor "all day" said,
   the card asks for one and ↵ is not offered until it has one.
 - R-26. The event shall go to the account the user named; with none named, to the account marked
