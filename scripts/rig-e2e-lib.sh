@@ -2224,8 +2224,19 @@ gone_seen() {
   js home "location.hash = '#knowledge'; return true" > /dev/null
   until_n 15 page_has home "Not on its page any more" && until_n 5 known_lacks "$1" "$GONE_WORD"
 }
+# gone_mark <page>: types the private mark on its line, as a person does in an editor.
+gone_mark() {
+  local file="${data_dir:-$work/data}/Knowledge/$1"
+  sed "/$GONE_WORD/s/ ^/ #private ^/" "$file" > "$work/gone-mark"
+  cat "$work/gone-mark" > "$file"
+}
+# gone_marked <page>: its line is there, with the mark.
+gone_marked() { known "$1" | grep -F -- "$GONE_WORD" | grep -qF -- '#private'; }
+# gone_private: Knowledge has seen the mark.
+gone_private() { [ "$(js home "return [...document.querySelectorAll('.press')].some(r => r.innerText.includes('$GONE_FACT') && r.querySelector('.fact .tag'))")" = true ]; }
 # AC-104: a line deleted in the files goes from the other page too when Knowledge is opened, Put back puts
-# it on both, and, deleted again, Forget leaves its words in no file of the app.
+# it on both, and, deleted again, Forget leaves its words in no file of the app. AC-116: the row says whether
+# the line comes back marked private, and a mark typed by hand comes back with it.
 deleted_by_hand() {
   local why="" page="people/Alex Example.md" other="organisations/Birch Works.md" left
   local FORGET_WORD="$GONE_WORD"
@@ -2239,8 +2250,26 @@ deleted_by_hand() {
     gone_cut "$page"
     if ! gone_seen "$other"; then
       why="the deleted line was not seen, or the other page has it still: $(js home 'return document.body.innerText.slice(0, 300)')"
+    elif ! page_has home "If you put it back, it will not be marked private"; then
+      why="the row does not say that it comes back not private: $(js home 'return document.body.innerText.slice(0, 300)')"
     elif shot home knowledge-gone; ! until_n 5 gone_press "Put back" || ! until_n 10 known_has "$page" "$GONE_WORD" || ! until_n 5 known_has "$other" "$GONE_WORD"; then
       why="Put back did not put it on both: $(js home 'return document.body.innerText.slice(0, 300)')"
+    fi
+    gone_home
+  fi
+  if [ -z "$why" ]; then
+    gone_mark "$page"
+    if ! open_home home || ! js home "location.hash = '#knowledge'; return true" > /dev/null || ! until_n 15 gone_private; then
+      why="the mark typed by hand was not seen: $(js home 'return document.body.innerText.slice(0, 300)')"
+    fi
+    gone_home
+  fi
+  if [ -z "$why" ]; then
+    gone_cut "$page"
+    if ! gone_seen "$other" || ! page_has home "If you put it back, it will be marked private"; then
+      why="the row does not say that it comes back private: $(js home 'return document.body.innerText.slice(0, 300)')"
+    elif shot home knowledge-gone-private; ! until_n 5 gone_press "Put back" || ! until_n 10 gone_marked "$page" || ! until_n 5 gone_marked "$other"; then
+      why="Put back lost the private mark"
     fi
     gone_home
   fi

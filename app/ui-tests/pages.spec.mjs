@@ -5221,7 +5221,7 @@ const mockGone = async (page, more = {}) => {
     for (let n = 0; n < 60; n++) learned.push(like(`old${n}`, `Old fact ${n}`, 'Acme', 'current'));
     learned.push(
       like('g1', 'Pays in 30 days', 'Acme', 'deleted', [{ page: 'Beta Studio', otherwise: true }]),
-      like('g2', 'Works from Lisbon', 'Alex Example', 'deleted'),
+      { ...like('g2', 'Works from Lisbon', 'Alex Example', 'deleted'), private: true },
       like('g3', 'Opens a shop in May', 'Acme', 'deleted', [{ page: 'Alex Example', otherwise: false }]),
     );
   });
@@ -5241,9 +5241,10 @@ test('knowledge-gone', async ({ page }) => {
   await expect(button('Show all facts')).toBeFocused();
   await expect(page.locator('.press[data-key]')).toHaveCount(3);
   await expect(page.locator('#knowledge-waiting')).toHaveCount(0);
-  await expect(row('g1')).toContainText('Not on the page of Acme any more. Beta Studio still says it in other words. HyperMe’s log has the words.');
-  await expect(row('g2')).toContainText('Not on its page any more. HyperMe’s log still has the words.');
-  await expect(row('g3')).toContainText('Not on the page of Acme any more. Alex Example still has it. HyperMe’s log has the words.');
+  await expect(row('g1')).toContainText('Not on the page of Acme any more. Beta Studio still says it in other words. HyperMe’s log has the words. If you put it back, it will not be marked private.');
+  await expect(row('g2')).toContainText('Not on its page any more. HyperMe’s log still has the words. If you put it back, it will be marked private.');
+  await expect(row('g2').locator('.tag')).toHaveText('Private');
+  await expect(row('g3')).toContainText('Not on the page of Acme any more. Alex Example still has it. HyperMe’s log has the words. If you put it back, it will not be marked private.');
   await expect(row('g1').locator('s')).toHaveText('Pays in 30 days');
   const color = (of) => of.evaluate((e) => getComputedStyle(e).color);
   expect(await color(row('g2').locator('.where'))).toBe(await color(page.locator('body')));
@@ -5263,7 +5264,7 @@ test('knowledge-gone', async ({ page }) => {
   await page.keyboard.press('Enter');
   await expect(sheet).toContainText('Hyper knew');
   await expect(sheet).toContainText('Was on the page of Acme');
-  await expect(sheet).toContainText('Not on the page of Acme any more. Beta Studio still says it in other words. HyperMe’s log has the words.');
+  await expect(sheet).toContainText('Not on the page of Acme any more. Beta Studio still says it in other words. HyperMe’s log has the words. If you put it back, it will not be marked private.');
   await expect(sheet.getByRole('button')).toHaveText(['Put back', 'Forget…', 'Done']);
   await expect(page).toHaveScreenshot('home-knowledge-gone-fact.png');
   expect(await layoutProblems(page, '.sheet')).toEqual([]);
@@ -5274,6 +5275,18 @@ test('knowledge-gone', async ({ page }) => {
   await page.evaluate(() => (window.__knowledgeSays = { knowledge_act: { what: 'done', undo: null, left: ['Acme'] } }));
   await button('Put back: Pays in 30 days').click();
   await expect(row('g1').getByRole('status')).toHaveText('Not put back: the page of Acme cannot be written. Press Put back again when it can.');
+
+  // AC-116: one that would not do what its row said does nothing. The row says so, and is as it is now.
+  const marked = (to) => page.evaluate((to) => (window.__knowledge.learned.find((f) => f.seen.fact === 'g1').private = to), to);
+  await page.evaluate(() => (window.__knowledgeSays = { knowledge_act: { what: 'changed', undo: null, left: [] } }));
+  await marked(true);
+  await expect(row('g1')).toContainText('it will not be marked private.');
+  await button('Put back: Pays in 30 days').click();
+  await expect(row('g1').getByRole('status')).toHaveText('It changed meanwhile');
+  await expect(row('g1')).toContainText('it will be marked private.');
+  await expect(row('g1').locator('.tag')).toHaveText('Private');
+  await expect(button('Put back: Pays in 30 days')).toBeEnabled();
+  await marked(false);
   await page.evaluate(() => (window.__knowledgeSays = {}));
 
   // By keyboard: no press opens the fact, and each time the next row has the keyboard, and then the list.
@@ -5293,10 +5306,11 @@ test('knowledge-gone', async ({ page }) => {
   await expect(row('g3')).toHaveCount(0);
   await expect(button('Show all facts')).toBeFocused();
   await expect(top).toContainText('Showing 1 fact gone from your pages');
-  expect((await asked(page, 'knowledge_act')).map((a) => [a.seen.fact, a.act.act])).toEqual([['g1', 'put_back'], ['g1', 'put_back']]);
+  expect((await asked(page, 'knowledge_act')).map((a) => [a.seen.fact, a.act])).toEqual([false, false, true].map((was) => ['g1', { act: 'put_back', private: was }]));
 
   // With none left, all facts are there again.
   await button('Put back: Works from Lisbon').click();
+  expect((await asked(page, 'knowledge_act')).at(-1).act).toEqual({ act: 'put_back', private: true });
   await expect(top).toHaveCount(0);
   await expect(row('l1')).toBeVisible();
 });
@@ -5313,6 +5327,7 @@ test('knowledge-gone-page', async ({ page }) => {
   expect(await layoutProblems(page)).toEqual([]);
   const row = page.locator('.press[data-key="l4"]');
   await expect(row).toContainText('Its page is not in the folder. HyperMe’s log still has the words.');
+  await expect(row).not.toContainText('If you put it back');
   await expect(row.locator('s')).toHaveCount(0);
   await expect(row.getByRole('button')).toHaveText(['Forget…']);
   await row.scrollIntoViewIfNeeded();

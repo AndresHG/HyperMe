@@ -198,7 +198,9 @@ pub enum FactAct {
         to: Option<String>,
     },
     NotPrivate,
-    PutBack,
+    PutBack {
+        private: bool,
+    },
 }
 
 #[derive(Serialize, specta::Type)]
@@ -506,7 +508,7 @@ pub async fn knowledge_act(
         FactAct::Wrong => Do::Wrong,
         FactAct::Link { said, was, to } => Do::Link { said, was, to },
         FactAct::NotPrivate => Do::NotPrivate,
-        FactAct::PutBack => Do::PutBack,
+        FactAct::PutBack { private } => Do::PutBack { private },
     };
     let seen = seen.into();
     away(app, move |here, held| page::act(here, held, &seen, &act))

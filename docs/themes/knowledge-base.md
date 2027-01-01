@@ -89,8 +89,8 @@ Not here: recording and transcribing meetings (0.4), mail and its drafts
   add 1.2 and 0.7 MB (21 and 181 before); Forget's card adds 22.5. AC-32 is not passed and 0.5 waits for it
   ([numbers](../results/2027-01-01-knowledge-at-rest.md), [#1689](https://github.com/AndresHG/hyperme/issues/1689)).
 - **Lines deleted by hand in the files** are followed since #1689's second part ([design](../../specs/12-knowledge-base/by-hand.md)): they go from the other
-  pages, and can be put back or forgotten. Open before 0.5: a `#private` typed on a line that is deleted before HyperMe looks again is lost, the
-  warning for a synced folder, and the times on a hosted Mac (AC-110). The rest is in [#1686](https://github.com/AndresHG/hyperme/issues/1686).
+  pages, and can be put back or forgotten. Put back returns a line as HyperMe last wrote it, private if
+  HyperMe has seen the mark there since, and its row says before the press which it will be (owner, 1 January 2027). Open before 0.5: the warning for a synced folder, and the times on a hosted Mac (AC-110). The rest is in [#1686](https://github.com/AndresHG/hyperme/issues/1686).
 - Deep runs that extract facts ([#508](https://github.com/AndresHG/hyperme/issues/508)).
 
 ## Budgets

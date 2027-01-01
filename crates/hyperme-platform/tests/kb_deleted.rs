@@ -92,9 +92,21 @@ fn state(mac: &Mac, words: &str) -> Option<State> {
     all.next().map(|one| one.row.state)
 }
 
+/// What its row had said.
+fn back(one: &Learned) -> Do {
+    Do::PutBack {
+        private: one.row.private,
+    }
+}
+
+/// Puts it back, and it comes back private or not as its row had said (AC-116).
 fn put_back(mac: &Mac, one: &Learned) -> Did {
     mac.later(MINUTE);
-    act(mac, &mut Held::default(), &seen(one), &Do::PutBack).unwrap()
+    let did = act(mac, &mut Held::default(), &seen(one), &back(one)).unwrap();
+    let now = open(mac).unwrap().learned.into_iter();
+    let mut now = now.filter(|now| now.row.fact == one.row.fact);
+    assert_eq!(now.next().unwrap().row.private, one.row.private);
+    did
 }
 
 fn log(home: &Home) -> String {
@@ -596,6 +608,52 @@ async fn no_undo_of_their_mark() {
     }
 }
 
+/// AC-116 (owner, 1 January 2027): a mark typed and its line deleted before HyperMe looked again was never
+/// seen. The row says that it comes back without one, and so it does.
+#[tokio::test]
+async fn a_mark_never_seen() {
+    let mac = knows_two().await;
+    by_hand(&mac, ANA, |t| {
+        let line = t.lines().find(|l| l.contains("signs the offer")).unwrap();
+        t.replace(line, &line.replace(" ^", " #private ^"))
+    });
+    assert!(cut(&mac, ANA, "signs the offer").contains("#private"));
+    let one = learned(&mac, SIGNS);
+    assert!(!one.row.private);
+    assert!(put_back(&mac, &one).left.is_empty());
+    let ana = read(&mac, ANA);
+    assert!(ana.contains("signs the offer") && !ana.contains("#private"));
+}
+
+/// AC-116: a row read before the line came back without its mark and went again. It had said private, so its
+/// press writes nothing.
+#[tokio::test]
+async fn a_row_that_said_otherwise() {
+    let mac = knows_two().await;
+    by_hand(&mac, ANA, |t| {
+        let line = t.lines().find(|l| l.contains("signs the offer")).unwrap();
+        t.replace(line, &line.replace(" ^", " #private ^"))
+    });
+    open(&mac).unwrap();
+    let line = cut(&mac, ANA, "signs the offer");
+    let old = learned(&mac, SIGNS);
+    assert!(old.row.private);
+    by_hand(&mac, ANA, |t| {
+        let line = line.replace(" #private ^", " ^");
+        t.replace("## Now\n\n", &format!("## Now\n\n{line}\n"))
+    });
+    open(&mac).unwrap();
+    cut(&mac, ANA, "signs the offer");
+    let now = learned(&mac, SIGNS);
+    assert!(!now.row.private);
+    let before = files(&mac.0.home.0.join("kb"));
+    mac.later(MINUTE);
+    let did = act(&mac, &mut Held::default(), &seen(&old), &back(&old)).unwrap();
+    assert_eq!(did.what, What::Changed);
+    assert_eq!(files(&mac.0.home.0.join("kb")), before);
+    assert!(put_back(&mac, &now).left.is_empty());
+}
+
 /// AC-116 (R-26): on a page where the user has other words for it, Put back leaves them and the mark.
 #[tokio::test]
 async fn a_mark_beside_their_own_words() {
@@ -1081,9 +1139,8 @@ async fn any_run() {
                     };
                     let mut store = KnowledgeStore::with_disk(&root, "this-mac", disk);
                     let change = &one.unwrap().row.change;
-                    store
-                        .undo(change, &format!("stops{step:0>5}"), &at)
-                        .is_err()
+                    let undone = store.undo(change, &format!("stops{step:0>5}"), &at);
+                    undone.is_err_and(|why| format!("{why:?}").contains("stopped"))
                 }
                 // "Hyper, remember …", and what it replaces.
                 8 | 9 => {
@@ -1115,11 +1172,11 @@ async fn any_run() {
                     Some(change) => {
                         let mut folder = mac.0.home.folder();
                         let id = format!("unmerge{step:0>3}");
-                        let before = mac.0.home.texts();
+                        let before = files(&root);
                         match folder.undo(&change, &id, &at) {
                             // A line of it was changed since: all stays as it is.
                             Err(StoreError::ChangedMeanwhile(_)) => {
-                                assert_eq!(mac.0.home.texts(), before, "seed {seed}: {ran:?}");
+                                assert_eq!(files(&root), before, "seed {seed}: {ran:?}");
                             }
                             undone => {
                                 undone.unwrap();

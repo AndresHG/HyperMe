@@ -2450,9 +2450,9 @@ export type EventRow_Serialize = {
 
 export type FactAct = FactAct_Serialize | FactAct_Deserialize;
 
-export type FactAct_Deserialize = { act: "undo" } | { act: "wrong" } | { act: "link"; said: string; was?: string | null; to?: string | null } | { act: "not_private" } | { act: "put_back" };
+export type FactAct_Deserialize = { act: "undo" } | { act: "wrong" } | { act: "link"; said: string; was?: string | null; to?: string | null } | { act: "not_private" } | { act: "put_back"; private: boolean };
 
-export type FactAct_Serialize = { act: "undo" } | { act: "wrong" } | { act: "link"; said: string; was: string | null; to: string | null } | { act: "not_private" } | { act: "put_back" };
+export type FactAct_Serialize = { act: "undo" } | { act: "wrong" } | { act: "link"; said: string; was: string | null; to: string | null } | { act: "not_private" } | { act: "put_back"; private: boolean };
 
 /**  A name in the words, and the page it leads to. */
 export type FactName = FactName_Serialize | FactName_Deserialize;

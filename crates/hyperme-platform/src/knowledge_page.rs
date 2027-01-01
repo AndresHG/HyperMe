@@ -170,8 +170,10 @@ pub enum Do {
         to: Option<String>,
     },
     NotPrivate,
-    /// A line deleted by hand goes back to its page (R-141).
-    PutBack,
+    /// A line deleted by hand goes back to its page (R-141), private or not as its row had said.
+    PutBack {
+        private: bool,
+    },
 }
 
 /// What a click did.
@@ -961,7 +963,7 @@ pub fn act(app: &impl App, held: &mut Held, seen: &Seen, act: &Do) -> Result<Did
     let did = turn(app, |store, folder| {
         store.finish(folder, &now.at)?;
         let is = match act {
-            Do::PutBack => State::Deleted,
+            Do::PutBack { .. } => State::Deleted,
             _ => State::Current,
         };
         let same = |row: &Row| {
@@ -969,6 +971,7 @@ pub fn act(app: &impl App, held: &mut Held, seen: &Seen, act: &Do) -> Result<Did
                 && row.state == is
                 && row.words == seen.words
                 && seen.page.as_ref() == Some(&row.page.1)
+                && !matches!(act, Do::PutBack { private } if *private != row.private)
         };
         let row = learned::one(folder, &seen.fact)?.filter(same);
         let Some(row) = &row else {
@@ -983,7 +986,7 @@ pub fn act(app: &impl App, held: &mut Held, seen: &Seen, act: &Do) -> Result<Did
                     ..Did::only(What::Done)
                 });
             }
-            Do::PutBack => {
+            Do::PutBack { .. } => {
                 let left = learned::put_back(folder, row, moment)?;
                 return Ok(Did {
                     left,
