@@ -3021,11 +3021,11 @@ fi
 # text in the last one alone, only the second's card says it was left out, and the one that was not
 # understood sends it by its button and not before.
 # The selected text sent with the first, second and last (0 or 1), each one's note (0 or 1), and
-# whether the button sends it (1, the default) -> line
+# whether the button sends it (1, the default), whether the third's card names the agent's switch (1) -> line
 selected_with() {
   (
     setup "selected-$RANDOM" > /dev/null
-    sent_with=("$1" "$2" 0 "$3") noted=("$4" "$5" 1 "$6") button="${7:-1}"
+    sent_with=("$1" "$2" 0 "$3") noted=("$4" "$5" 1 "$6") button="${7:-1}" names_switch="${8:-0}"
     titles=("$SELECTED_NONE" "$SELECTED_MAYBE" "$SELECTED_LOST" "$SELECTED_THIS")
     : > "$work/presses"
     rm -f "$work/included"
@@ -3056,18 +3056,23 @@ selected_with() {
       esac
     }
     pill_text() { :; }
-    page_has() { [ "${noted[$(($(presses) - 1))]}" = 1 ]; }
+    page_has() {
+      case "$2" in
+        *"has no model yet") [ "$names_switch" = 1 ] ;;
+        *) [ "${noted[$(($(presses) - 1))]}" = 1 ] ;;
+      esac
+    }
     the_selected_text_goes_only_when_the_words_refer_to_it > /dev/null 2>&1
     grep -E '^(not )?ok the_selected_text_goes_only_when_the_words_refer_to_it$' "$tap" | cut -c1-2
   )
 }
 verdicts="$(selected_with 0 0 1 0 1 0) $(selected_with 1 0 1 0 1 0) $(selected_with 0 1 1 0 1 0)"
 verdicts="$verdicts $(selected_with 0 0 0 0 1 0) $(selected_with 0 0 1 0 0 0) $(selected_with 0 0 1 1 1 0)"
-verdicts="$verdicts $(selected_with 0 0 1 0 1 0 0)"
-if [ "$verdicts" = "ok no no no no no no" ]; then
+verdicts="$verdicts $(selected_with 0 0 1 0 1 0 0) $(selected_with 0 0 1 0 1 0 1 1)"
+if [ "$verdicts" = "ok no no no no no no no" ]; then
   pass "the selected text's check needs it in the last command alone, and the second's card to say so"
 else
-  fail "the selected text's check needs it in the last command alone, and the second's card to say so ($verdicts, not ok no no no no no no)"
+  fail "the selected text's check needs it in the last command alone, and the second's card to say so ($verdicts, not ok no no no no no no no)"
 fi
 
 # Spec 1037 AC-13 (review of PR 1105): the Advanced test reads the config of the start it runs in
