@@ -345,6 +345,12 @@ jobs:
             ${{ runner.temp }}/live-lock/real-lock/*.json*
             ${{ runner.temp }}/live-lock/real-lock/*.txt
             ${{ runner.temp }}/live/menu-keys
+            # Run 2l (spec 922, AC-18a), on the retry too: only what the stand-in window's text field
+            # held after "Paste as text", invented words, on a throwaway Mac.
+            ${{ runner.temp }}/live/run2l/words.txt
+            ${{ runner.temp }}/live/run2l/placed.txt
+            ${{ runner.temp }}/live-retry/run2l/words.txt
+            ${{ runner.temp }}/live-retry/run2l/placed.txt
             # The ask box's run: the app's logs and the panel's trees (panel_ask_box_cursor,
             # panel_click_outside), on the retry too.
             ${{ runner.temp }}/live/ask-box/logs
