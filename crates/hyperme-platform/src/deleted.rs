@@ -18,7 +18,7 @@ struct Found {
     page: String,
     line: Placed,
     /// For one that is back, the change that saw it deleted and the pages that showed it then.
-    seen: Option<(String, Vec<String>)>,
+    seen: Option<(String, Vec<(String, bool)>)>,
     /// The pages with its id anywhere.
     on: Vec<String>,
 }

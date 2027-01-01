@@ -641,8 +641,13 @@ impl<D: Disk> KnowledgeStore<D> {
             } else if one.details.iter().any(ends) {
                 ended.extend(one.edits);
             } else if part.is_some() {
-                let wrote = |e: &PageEdit| e.edit.fact == fact && !left.contains(&e.path);
-                later.extend(one.edits.into_iter().filter(wrote));
+                let of_it = |e: &PageEdit| e.edit.fact == fact;
+                let stayed = |e: &PageEdit| of_it(e) && left.contains(&e.path);
+                // What its own page did not take went to no other.
+                if !one.edits.iter().any(|e| at_home(e) && stayed(e)) {
+                    let wrote = |e: &PageEdit| of_it(e) && !stayed(e);
+                    later.extend(one.edits.into_iter().filter(wrote));
+                }
             }
         })?;
         let Some(mut part) = part else {
@@ -1095,6 +1100,7 @@ impl<D: Disk> KnowledgeStore<D> {
         let homeless = change.undoes.is_some() && !done.left.is_empty();
         // A fact that its own page did not take goes to no other.
         let mut not_home: HashSet<&str> = HashSet::new();
+        let mut still: Vec<&str> = Vec::new();
         for edit in edits(change) {
             if let Edit::Line(line) = edit
                 && edit.is_copy()
@@ -1102,7 +1108,7 @@ impl<D: Disk> KnowledgeStore<D> {
             {
                 // Where it was, it still is.
                 if line.edit.from.is_some() {
-                    done.note(&line.path, Wrote::Left);
+                    still.push(&line.path);
                 }
                 continue;
             }
@@ -1132,6 +1138,10 @@ impl<D: Disk> KnowledgeStore<D> {
         }
         self.log(&json!({ "done": change.id, "left": done.left }))
             .map_err(|e| open(StoreError::Disk(e)))?;
+        // For the user only: in the log it would put in doubt the other facts of that page.
+        for path in still {
+            done.note(path, Wrote::Left);
+        }
         done.stayed = self.stayed(change).ok();
         Ok(done)
     }

@@ -229,6 +229,36 @@ fn a_locked_page() {
     assert_eq!(home.texts(), before);
 }
 
+/// R-141: an undo that left one fact on two pages, as its own was locked, puts no other fact of the
+/// second page in doubt: the one it brought back there is seen when the user deletes it.
+#[test]
+fn a_locked_page_and_the_others_of_the_next() {
+    let home = home();
+    let (asked, old) = home.read("m0 Acme has a plan", &[("Acme", "has a plan", false)]);
+    home.store().keep(&asked, &old, "c0", AT).unwrap();
+    home.store().finish(&mut home.folder(), AT).unwrap();
+    let (asked, mut facts) = home.read(TEXT, &MIXED);
+    facts[1].1.ends = Some(old[0].0.clone());
+    home.store().keep(&asked, &facts, "c1", AT).unwrap();
+    home.store().finish(&mut home.folder(), AT).unwrap();
+    assert!(!page_now(&home.page("organisations/Acme.md")).contains("has a plan"));
+
+    let undone = home
+        .store()
+        .undo_read(&mut home.locked(), &asked.read, AT)
+        .unwrap();
+    assert_eq!(undone.left, ["organisations/Acme.md", "people/Ana Ruiz.md"]);
+    let acme = home.page("organisations/Acme.md");
+    let line = acme.lines().find(|l| l.contains("has a plan")).unwrap();
+    assert!(page_now(&acme).contains(line));
+    let without = acme.replace(&format!("{line}\n"), "");
+    std::fs::write(home.0.join("kb/organisations/Acme.md"), without).unwrap();
+    hyperme_platform::deleted::look(&mut home.folder(), LATER.at).unwrap();
+    let rows = learned::list(&home.folder()).unwrap();
+    let row = rows.iter().find(|r| r.words == "has a plan").unwrap();
+    assert_eq!(row.state, State::Deleted);
+}
+
 /// R-75: a page that is gone, or cannot be read, does not stop the undo of the others.
 #[test]
 fn undo_without_a_page() {

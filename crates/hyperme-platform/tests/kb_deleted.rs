@@ -363,6 +363,58 @@ async fn a_copy_taken_off_stays_off() {
     }
 }
 
+/// AC-112 (R-26): a private mark that the user put only on the other page's line is there again with it.
+#[tokio::test]
+async fn a_mark_on_the_other_page_comes_back() {
+    for reword in [false, true] {
+        let mac = knows_two().await;
+        by_hand(&mac, ACME, |t| {
+            let line = t.lines().find(|l| l.contains("signs the offer")).unwrap();
+            t.replace(line, &line.replace(" ^", " #private ^"))
+        });
+        let acme = read(&mac, ACME);
+        open(&mac).unwrap();
+        assert_eq!(read(&mac, ACME), acme);
+        let line = cut(&mac, ANA, "signs the offer");
+        assert!(!line.contains("#private"));
+        assert_eq!(state(&mac, SIGNS), Some(State::Deleted));
+        assert!(!read(&mac, ACME).contains("signs the offer"));
+        let line = line.replace("signs", if reword { "has signed" } else { "signs" });
+        by_hand(&mac, ANA, |t| {
+            t.replace("## Now\n\n", &format!("## Now\n\n{line}\n"))
+        });
+        open(&mac).unwrap();
+        let marked = line.replace(" ^", " #private ^");
+        assert!(read(&mac, ACME).contains(&marked), "{reword}");
+        assert!(read(&mac, ANA).contains(&line), "{reword}");
+    }
+}
+
+/// AC-112 (R-26): a private line that is typed again without its mark is still private on the other page.
+#[tokio::test]
+async fn back_without_its_mark() {
+    for reword in [false, true] {
+        let mac = mac();
+        let acme = json!({"said": "Acme", "whole": "Acme", "other": ""});
+        let more = json!({ "names": [acme], "sensitive": true });
+        keep(&mac, vec![fact(Some("Ana Ruiz"), SIGNS, &more)]).await;
+        let line = cut(&mac, ANA, "signs the offer");
+        assert!(line.contains(" #private"), "{line}");
+        open(&mac).unwrap();
+        assert!(!read(&mac, ACME).contains("signs the offer"));
+        let line = line.replace(" #private", "");
+        let line = line.replace("signs", if reword { "has signed" } else { "signs" });
+        by_hand(&mac, ANA, |t| {
+            t.replace("## Now\n\n", &format!("## Now\n\n{line}\n"))
+        });
+        open(&mac).unwrap();
+        let acme = read(&mac, ACME);
+        let there = acme.lines().find(|l| l.contains("the offer")).unwrap();
+        assert!(there.contains("#private"), "{there}");
+        assert!(read(&mac, ANA).contains(&line), "{reword}");
+    }
+}
+
 /// AC-112: two lines of it at home are the user's, and neither is touched, also when they differ.
 #[tokio::test]
 async fn comes_back_twice() {

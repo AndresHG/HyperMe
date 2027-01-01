@@ -280,11 +280,16 @@ pub fn deleted(
     Some(change)
 }
 
-/// The pages that a change took a fact's line from, where it was another page's.
-pub fn showed(change: &Change, fact: &str) -> Vec<String> {
+/// The pages that a change took a fact's line from, where it was another page's, and whether the
+/// line there was private: only the user takes that mark off, in Learned (R-26).
+pub fn showed(change: &Change, fact: &str) -> Vec<(String, bool)> {
     let of_it = |e: &&PageEdit| e.edit.fact == fact && e.edit.to.is_none() && !at_home(e);
+    let private = |e: &PageEdit| {
+        let was = e.edit.from.as_ref().and_then(|was| Fact::read(&was.line));
+        was.is_some_and(|was| was.private)
+    };
     let edits = change.edits.iter().filter(of_it);
-    edits.map(|e| e.page.clone()).collect()
+    edits.map(|e| (e.page.clone(), private(e))).collect()
 }
 
 /// The same for a line that is there again. `seen` is the change that saw it deleted, with the pages
@@ -292,7 +297,7 @@ pub fn showed(change: &Change, fact: &str) -> Vec<String> {
 /// every page with a line of it. `None` when none is its own.
 pub fn back(
     fact: &str,
-    (seen, showed): (&str, &[String]),
+    (seen, showed): (&str, &[(String, bool)]),
     pages: &[Page<'_>],
     names: &Names,
 ) -> Option<Change> {
@@ -311,8 +316,22 @@ pub fn back(
     // With two lines of it at home, one of them would be taken for another page's.
     if lines.next().is_none() {
         spread(&mut change, pages, names);
-        let stays = |e: &PageEdit| at_home(e) || e.edit.from.is_some() || showed.contains(&e.page);
-        change.edits.retain(stays);
+        change.edits.retain_mut(|e| {
+            if at_home(e) || e.edit.from.is_some() {
+                return true;
+            }
+            let Some((_, private)) = showed.iter().find(|(page, _)| *page == e.page) else {
+                return false;
+            };
+            if *private && let Some(to) = &mut e.edit.to {
+                let marked = Fact::read(&to.line).and_then(|fact| {
+                    let private = true;
+                    Fact { private, ..fact }.placed(to.section)
+                });
+                *to = marked.unwrap_or_else(|| to.clone());
+            }
+            true
+        });
     }
     Some(change)
 }
