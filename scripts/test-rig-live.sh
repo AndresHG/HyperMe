@@ -3867,15 +3867,26 @@ status_is 3 "1364: no look said is not measured" changed good_held : black_pill_
 status_is 1 "1364 AC-14: a pill's window with the glass look is red" changed good_held : black_pill_verdict held glass 77 "$bp"
 status_is 0 "1364 AC-14: none with the glass look is green" changed good_held 'rm held.tsv' black_pill_verdict held glass 77 "$bp"
 
-# 77's pill at so many ms of the sampler, whose 0 is 5000 on the uptime clock, and three presses 2 s
-# apart from 6000 (1000 of the sampler's) on, each with its Escape that long after Fn.
+# 77's pill at so many ms of the first sampler, whose 0 is 5000 on the uptime clock, and three presses 2 s
+# apart from 6000 (1000 of the sampler's) on, each with its Escape that long after Fn and the app's marks.
 short_up() { # <from> <to>…: a sample at each, and one without the pill after it
   while [ $# -gt 0 ]; do
     printf '%s\t464\t569\t96\t96\t452\t601\t120\t32\n%s\t464\t569\t96\t96\t452\t601\t120\t32\n%s\t464\t569\t96\t96\t-\t-\t-\t-\n' "$1" "$2" "$(($2 + 16))"
     shift 2
   done >> frames.tsv
 }
-short_frames() { printf '# clock 1700000005000\n# uptime 5000.0\n0\t464\t569\t96\t96\t-\t-\t-\t-\n' > frames.tsv; short_up "$@"; }
+# Three samplers, one after another: the second's 0 is 1000 later than the first's, the third's 2000.
+short_frames() { # <from> <to> of each dictation, all on the first's clock; `-` `-` for one never seen
+  local n
+  : > frames.tsv
+  for n in 0 1 2; do
+    printf '# clock 170000000%s000\n# uptime %s000.0\n0\t464\t569\t96\t96\t-\t-\t-\t-\n' "$((5 + n))" "$((5 + n))" >> frames.tsv
+    if [ $# -gt 1 ]; then
+      if [ "$1" != - ]; then short_up "$(($1 - n * 1000))" "$(($2 - n * 1000))"; fi
+      shift 2
+    fi
+  done
+}
 short_cuts() { # <escape after Fn>…
   local down=6000 after
   : > cuts.txt
@@ -3885,78 +3896,79 @@ short_cuts() { # <escape after Fn>…
     down=$((down + 2000))
   done
 }
-good_short() {
-  pill_list held.tsv 452 120
-  pill_list after.tsv - 0
-  (cd "$bp" && short_cuts 60 100 140 && short_frames 1040 1250 3040 3290 5040 5330)
-  printf 'cancelled\ncancelled\ncancelled\n' > "$bp/outcomes.txt"
-  put hyper-after.txt 90
-}
-# A pill seen 40 ms after Fn that always finishes opening: 360 ms and more, whatever Escape did.
-whole='short_frames 1040 1410 3040 3410 5040 5410'
-status_is 0 "1435 AC-3: Hyper alone after the changes cut short" changed good_short : black cut_short
-status_is 1 "1435 AC-3: a pill that stays is red" changed good_short 'cp held.tsv after.tsv' black cut_short
-status_is 1 "1435 AC-3: neither of them is red" changed good_short 'put hyper-after.txt 1' black cut_short
-status_is 1 "1435 AC-3: a pill that always finishes opening is red" changed good_short "$whole" black cut_short
-expect 0 "1435 AC-3: and says when each Escape was posted" says_is "370 (seen 40 after Fn, Escape at 60) 370 (seen 40 after Fn, Escape at 100) 370 (seen 40 after Fn, Escape at 140)" changed good_short "$whole" black cut_short
-status_is 1 "1435 AC-3: so is one whose Escape came before it was seen: that one cancels too" changed good_short 'short_frames 1200 1570 3200 3570 5200 5570' black cut_short
-status_is 3 "1435 AC-3: one that finished in spite of it is not enough" changed good_short 'short_frames 1040 1410' black cut_short
-status_is 1 "1435 AC-3: an Escape 60 ms after the pill was seen was in time" changed good_short "short_cuts 100 100 300; $whole" black cut_short
-status_is 3 "1435 AC-3: one 61 ms after may have come late" changed good_short "short_cuts 101 101 300; $whole" black cut_short
-status_is 3 "1435 AC-3: Escapes that came late are not measured" changed good_short "short_cuts 250 250 250; short_frames 1040 1430 3040 3430 5040 5430" black cut_short
-status_is 0 "1435 AC-3: a pill seen for 269 ms was cut short" changed good_short 'short_frames 1040 1309 3040 3410 5040 5410' black cut_short
-status_is 3 "1435 AC-3: one seen for 270 ms may have opened" changed good_short 'short_frames 1040 1310' black cut_short
-status_is 3 "1435 AC-3: pills seen for 319 ms may have turned back late" changed good_short 'short_frames 1040 1359 3040 3359 5040 5359' black cut_short
-status_is 1 "1435 AC-3: pills seen for 320 ms had opened" changed good_short 'short_frames 1040 1360 3040 3360 5040 5360' black cut_short
-status_is 3 "1435 AC-3: pills that went with a failed dictation were not cut short by Escape" changed good_short 'printf "failed\nfailed\nfailed\n" > outcomes.txt' black cut_short
-status_is 3 "1435 AC-3: nor with one of them failed" changed good_short 'printf "cancelled\nfailed\ncancelled\n" > outcomes.txt' black cut_short
-status_is 3 "1435 AC-3: nor with no word on how they ended" changed good_short 'rm outcomes.txt' black cut_short
-status_is 1 "1435 AC-3: pills that opened whole are red whatever is said of them" changed good_short "rm outcomes.txt; $whole" black cut_short
-status_is 3 "1435 AC-3: a flash is not a pill cut short" changed good_short 'short_frames 1040 1056 3040 3056 5040 5056' black cut_short
-status_is 3 "1435 AC-3: nor is one gone 149 ms after its Escape" changed good_short 'short_frames 1040 1209 3040 3249 5040 5289' black cut_short
-status_is 0 "1435 AC-3: one gone 150 ms after it is" changed good_short 'short_frames 1040 1210' black cut_short
-status_is 3 "1435 AC-3: a pill that never came is not measured" changed good_short 'short_frames' black cut_short
-status_is 3 "1435 AC-3: a pill of no press counts for neither" changed good_short 'short_frames 200 600 2200 2600' black cut_short
-status_is 3 "1435 AC-3: no times of the presses is not measured" changed good_short 'rm cuts.txt' black cut_short
-status_is 3 "1435 AC-3: nor with one press's missing" changed good_short 'short_cuts 60 100' black cut_short
-status_is 3 "1435 AC-3: nor with a time cut off" changed good_short 'sed -i.old 9d cuts.txt' black cut_short
-status_is 3 "1435 AC-3: nor without the sampler's uptime" changed good_short 'sed -i.old "/uptime/d" frames.tsv' black cut_short
-status_is 3 "1435 AC-3: nor with its clock 11 ms off" changed good_short 'sed -i.old "s/^# clock .*/# clock 1700000005011/" frames.tsv' black cut_short
-status_is 0 "1435 AC-3: 10 ms off is near enough" changed good_short 'sed -i.old "s/^# clock .*/# clock 1700000005010/" frames.tsv' black cut_short
-# The six pills of run 53128107231, which had no times of its Escapes.
-status_is 3 "1435 AC-3: run 53128107231 stays not measured" changed good_short 'rm cuts.txt; short_frames 1086 1453 2969 3351 4853 5254' black cut_short
-status_is 3 "1435 AC-3: Hyper not captured is not measured" changed good_short 'rm hyper-after.txt' black cut_short
-# Where the time went: the three cuts of short_cuts 60 100 140 (Escape at 6060, 8100 and 10140 on the
-# uptime clock), each with its turn back so long after Escape and its window off so long after that.
-way_back() { # <turn back> <window off>…, three pairs
-  local escape=6060
-  printf 'press\t6000000000\n' > marks.txt
+short_marks() { # <recording> <turn back> <window off>… after Fn
+  local down=6000
+  # The held dictation before the three has its marks too.
+  printf 'recording\t2000000000\npill turned back\t5000000000\npill window gone\t5180000000\n' > marks.txt
   while [ $# -gt 0 ]; do
-    printf 'pill turned back\t%s000000\npill window gone\t%s000000\n' "$((escape + $1))" "$((escape + $1 + $2))" >> marks.txt
-    escape=$((escape + 2040)); shift 2
+    printf 'tap\t%s000000\nrecording\t%s000000\npill turned back\t%s000000\npill window gone\t%s000000\n' \
+      "$((down + 2))" "$((down + $1))" "$((down + $2))" "$((down + $3))" >> marks.txt
+    down=$((down + 2000)); shift 3
   done
 }
-# Gone at 6387, 8426 and 10440, as in run 53142919165.
-late_short() { good_short; (cd "$bp" && short_frames 1039 1371 3030 3410 5022 5424); }
-went() { [ "$(pill_way_back "$bp" | tail -1)" = "$1" ] || { pill_way_back "$bp"; return 1; }; }
-for case in \
-  "a|way_back 140 180 140 180 115 180|a late turn back" \
-  "b|way_back 5 315 5 315 5 290|a window that stays" \
-  "c|way_back 5 185 5 185 5 185|a window gone that is still listed" \
-  "mixed|way_back 65 245 65 245 60 240|both halves" \
-  "mixed|way_back 140 180 5 315 5 290|one cut of each" \
-  "b|way_back 5 240 5 240 5 180; short_frames 1039 1290 3030 3330 5022 5310|60 ms in two cuts is enough" \
-  "no delay|way_back 5 239 5 239 5 239; short_frames 1039 1290 3030 3330 5022 5370|59 is not" \
-  "no delay|way_back 5 240 5 180 5 180; short_frames 1039 1290 3030 3270 5022 5310|nor is one cut" \
-  "not measured|way_back 5 315 5 315|a cut without marks" \
-  "not measured|way_back 5 315 5 315 5 290; sed -i.old '/window gone/d' marks.txt|no window off" \
-  "not measured|way_back 5 315 5 315 5 290; sed -i.old 2p marks.txt|a mark twice" \
-  "not measured|way_back -10 315 5 315 5 290|a turn back before Escape" \
-  "not measured|way_back 5 315 5 315 5 290; short_frames 1039 1371 3030 3410|a pill that never came" \
-  "not measured: a file is missing|rm -f marks.txt|no marks"; do
-  IFS='|' read -r said change name <<< "$case"
-  expect 0 "#1435: where the time went, $name: $said" changed late_short "$change" went "$said"
-done
+good_short() {
+  pill_list held.tsv 452 120
+  local n
+  for n in 1 2 3; do pill_list "after-$n.tsv" - 0; put "hyper-after-$n.txt" 90; done
+  (cd "$bp" && short_cuts 40 60 80 && short_marks 10 90 280 10 110 300 10 130 320 && short_frames 1030 1270 3030 3290 5030 5310)
+  printf 'cancelled\ncancelled\ncancelled\n' > "$bp/outcomes.txt"
+}
+# Turned back 163, 170 and 180 ms after `recording`.
+whole='short_marks 10 173 363 10 180 370 10 190 380; short_frames 1030 1350 3030 3360 5030 5370'
+# Each with its window there until after Fn is let go.
+stuck='short_marks 10 90 990 10 110 300 10 130 320; short_frames 1030 1980 3030 3290 5030 5310'
+while IFS='|' read -r want change name; do
+  status_is "$want" "1435 AC-3: $name" changed good_short "$change" black cut_short
+done << 'EOF'
+0|:|three changes cut short, and Hyper alone after them
+3|eval "$whole"|a pill that never turned back while it opened is not measured
+0|short_marks 10 172 362 10 180 370 10 190 380; short_frames 1030 1350 3030 3360 5030 5370|one turned back 162 ms after recording was cut short, and one is enough
+1|eval "$stuck"|a pill still there when Fn is let go is red
+1|eval "$stuck"; sed -i.old "/window gone/d" marks.txt|so is one whose marks were lost
+1|short_frames 1030 1900 3030 3290 5030 5310|so is one seen just as Fn is let go
+3|short_frames 1030 1899 3030 3290 5030 5310; short_marks 10 90 900 10 110 300 10 130 320|one seen until then, with its window off as Fn is let go, is not measured
+3|eval "$stuck"; printf "cancelled\ncancelled\nfailed\n" > outcomes.txt|one that stays after a dictation that failed is not Escape's
+1|eval "$stuck"; printf "failed\ncancelled\ncancelled\n" > outcomes.txt|the newest outcome is the last cut's
+3|sed -i.old "10d" marks.txt|a lost turn back is not measured
+3|sed -i.old "/window gone/d" marks.txt|nor a lost going of the window
+3|sed -i.old "/^recording/d" marks.txt|nor a lost recording
+3|sed -i.old 6p marks.txt|nor a mark twice there
+3|rm marks.txt|nor no marks at all
+3|short_marks 10 90 280 10 110 300 140 130 320|nor a turn back before recording
+3|short_marks 10 39 280 10 110 300 10 130 320|nor one before its Escape
+3|short_marks 10 90 80 10 110 300 10 130 320|nor a window gone before the turn back
+3|short_frames 1090 1270 3110 3290 5130 5310|a turn back before the pill was seen cuts nothing
+0|short_frames 1090 1270 3110 3290 5129 5310|one seen 1 ms before it does
+3|short_frames|a pill that was never seen is not measured
+0|short_cuts 5 60 80|an Escape before recording can still cut one short
+1|cp held.tsv after-3.tsv|a pill that does not go is red
+1|cp held.tsv after-1.tsv|so is one that the next dictation took away
+1|put hyper-after-3.txt 1|neither of them is red
+1|put hyper-after-1.txt 1|so is a Hyper that the next dictation brought back
+3|rm hyper-after-2.txt|Hyper not captured is not measured
+3|: > after-2.tsv|nor no list of the windows
+1|cp held.tsv after-2.tsv; rm marks.txt hyper-after-3.txt|a pill that does not go is red whatever else was lost
+1|cp held.tsv after-2.tsv; rm cuts.txt|also with no times of the presses
+1|short_frames 1030 1270 3030 3290 5030 5980; short_marks 10 90 280 10 110 300 10 130 990|so is the third when it stays
+1|short_frames 1030 1980 3030 3290 5030 5310; short_marks 10 540 990 10 110 300 10 130 320|so is one that turned back 360 ms before Fn was let go
+3|short_frames 1030 1980 3030 3290 5030 5310; short_marks 10 541 990 10 110 300 10 130 320|one that turned back 359 ms before may be on its way
+3|short_frames 1030 1980 3030 3290 5030 5310; short_marks 10 950 1140 10 110 300 10 130 320|nor is one that turned back once Fn was let go
+0|short_frames - - 3030 3290 5030 5310; sed -i.old "5,7d" marks.txt|one never shown, with no marks of a pill, does not stop the other two
+3|short_frames - - 3030 3290 5030 5310; sed -i.old "6d" marks.txt|one never seen that has half its marks does
+3|short_frames - - 3030 3290 5030 5310; sed -i.old "7d" marks.txt|so does one with the other half
+3|short_frames - - 3030 3290 5030 5310; sed -i.old "6,7d" marks.txt|so does one that recorded and never had a pill
+3|printf "cancelled\nfailed\ncancelled\n" > outcomes.txt|one dictation that failed is not measured
+3|rm outcomes.txt|nor no word on how they ended
+3|rm cuts.txt|no times of the presses is not measured
+3|short_cuts 40 60|nor with one press's missing
+3|sed -i.old 9d cuts.txt|nor with a time cut off
+3|rm frames.tsv|nor without the sampler
+3|sed -i.old "/uptime/d" frames.tsv|nor without its uptime
+3|sed -i.old "/# clock 1700000006000/d" frames.tsv|nor without one sampler's clock
+3|sed -i.old "s/^# clock 1700000007000/# clock 1700000007011/" frames.tsv|nor with the third's clock 11 ms off
+0|sed -i.old "s/^# clock 1700000007000/# clock 1700000007010/" frames.tsv|10 ms off is near enough
+EOF
+expect 0 "1435 AC-3: a green one says how soon the app acted on each Escape" says_is "short cut 1, Escape 40 after Fn: 50.0 from Escape to the turn back, 80.0 from recording to it, 190.0 from it to the window off, seen from 30.0 to 270.0 after Fn" changed good_short : black cut_short
 printf 'x\0pill turned back\0pill window gone\0' > "$scratch/with-marks"
 printf 'x\0pill turned back\0' > "$scratch/one-mark"
 expect 0 "#1435: a build with the pill's marks is started" pill_marks_in "$scratch/with-marks"

@@ -3411,7 +3411,7 @@ report_check panel_idle_waits_for_the_pointer idle_pointer_verdict "$panel6/idle
 # reads in a folder under look/black-pill, which the workflow keeps on both tries, with a picture of
 # the pill (pill.png). The app says its look at start and each verdict asserts that one (section 8):
 #   held/      AC-2     one held dictation, and Hyper's own window during it and after
-#   short/     #1435    Escape 60, 100 and 140 ms after Fn goes down
+#   short/     #1435    Escape 40, 60 and 80 ms after Fn goes down
 #   buttons/   AC-3     hands-free twice: a click between the buttons, then ✓ (finish) or ✕ (cancel)
 #   second/    AC-5     full/ and reduced/: two quick clicks on ✓ and on ✕, and one a second later
 #   beside/    AC-8     Hyper at the right edge, the panel open, the cursor in its box: a dictation
@@ -3452,7 +3452,7 @@ pill_ended() {
   until_n 5 pill_off "$work/windows.tsv" || say "#   run 2i: the pill still on screen after Escape"
 }
 # shellcheck disable=SC2329 # called through until_n
-three_traced() { [ "$(sql "SELECT count(*) FROM trace WHERE kind = 'dictation' AND id > ${traced:-0}")" -ge 3 ] 2> /dev/null; }
+cuts_traced() { [ "$(sql "SELECT count(*) FROM trace WHERE kind = 'dictation' AND id > ${traced:-0}")" -ge "$1" ] 2> /dev/null; }
 # shellcheck disable=SC2329 # called through until_n
 done_over() { [ "$(done_count)" -gt "${1:-0}" ] 2> /dev/null; }
 # shellcheck disable=SC2329 # called through until_n
@@ -3522,7 +3522,7 @@ delay_ms = 120
 text = \"$cleaned\""
 motion_was=$(rw motion 2> /dev/null) || motion_was=full
 ask_motion full
-# marks.txt: when the app turned the pill back and took its window away (pill_way_back). Swift only adds to
+# marks.txt: when the app turned the pill back and took its window away (pill_cuts). Swift only adds to
 # a file that is there. A build without the marks is not started: its checks are not measured.
 : > "$pills/marks.txt"
 if ! pill_marks_in "$binary"; then
@@ -3557,28 +3557,31 @@ elif HYPERME_NO_WALKTHROUGH=1 HYPERME_PERF_LOG="$pills/marks.txt" start_app blac
   # #1435 AC-3: cut short by Escape: a short tap keeps recording for the double press, so it cuts
   # nothing. One program presses Fn and then Escape, so that Escape comes while the pill opens: one
   # started once the pill was seen came after it had opened, six times of six (run 53128107231). The
-  # three times were set before the first run with them.
+  # three times say when to press and are no limit: early, for more chances to find the pill opening.
   d="$pills/short"
   cp "$pills/held/held.tsv" "$d/held.tsv" 2> /dev/null
-  rw frames "$pid" 8 "$d/frames.tsv" "Dictation pill" > "$d/sampler.txt" 2>&1 &
-  sampler=$!
-  sleep 1
   traced=$(sql "SELECT coalesce(max(id), 0) FROM trace")
-  for after in 60 100 140; do
+  cut=0
+  for after in 40 60 80; do
+    cut=$((cut + 1))
+    rw frames "$pid" 4 "$d/frames-$cut.tsv" "Dictation pill" >> "$d/sampler.txt" 2>&1 &
+    sampler=$!
+    sleep 1
     "$gesture" cut 900 "$after" >> "$d/cuts.txt" 2>> "$pills/hold.txt" || say "#   run 2i: a cut at $after ms failed"
-    sleep 0.8
+    wait "$sampler"
+    until_n 10 cuts_traced "$cut" || say "#   run 2i: cut $cut not traced in 10 s"
+    # Before the next press: a later dictation brings back a Hyper that this one lost.
+    pill_ended "$d/after-$cut.tsv"
+    sleep 1
+    hyper_colours "$d" "after-$cut"
   done
-  wait "$sampler"
+  cat "$d"/frames-[123].tsv > "$d/frames.tsv" 2> /dev/null
   # How each ended: a dictation that failed takes the pill away as soon as Escape does.
-  until_n 10 three_traced || say "#   run 2i: the three cuts not all traced in 10 s"
   # The newest three: the trace of the held dictation before them may be written after `traced` was read.
   sql "SELECT outcome FROM trace WHERE kind = 'dictation' AND id > ${traced:-0} ORDER BY id DESC LIMIT 3" > "$d/outcomes.txt" 2>&1 || true
   cp "$pills/marks.txt" "$d/marks.txt" 2> /dev/null
-  pill_way_back "$d" > "$d/way-back.txt"
-  while IFS= read -r line; do say "#   the pill's way back: $line"; done < "$d/way-back.txt"
-  pill_ended "$d/after.tsv"
-  sleep 1
-  hyper_colours "$d" after
+  # Said whatever the verdict, green too: nothing else tells how soon the app acts on Escape.
+  while IFS= read -r line; do say "#   run 2i: $line"; done <<< "$(pill_cuts "$d")"
 
   # AC-3.
   if field_under_hyper; then

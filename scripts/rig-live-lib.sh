@@ -2559,113 +2559,103 @@ pill_held_verdict() {
   return "$bad"
 }
 
-# #1435 AC-3: frames.tsv (`rig-windows frames`) has the pill each time Escape ended it; after.tsv has
-# Hyper alone, and hyper-after.txt counts his colours: he is drawn. The way back takes 180 ms, so a
-# pill that had opened first is up 360 ms at least. The sampler sees it again within one slow list
-# (tens of ms) and a frame, and its going within a frame: seen for less than 270 ms, it was cut short.
-# cuts.txt (`gesture cut`) says when Fn went down, Escape was posted and Fn went up, on the sampler's
-# uptime clock. Escape pressed any time after Fn cancels the dictation (spec 25, R-6), also one
-# pressed before the pill is seen: it waits behind the press in the engine's queue. So a pill up 320 ms
-# or more (the 360, less two frames and some) whose Escape was posted before it was seen, or up to
-# 60 ms after, finished opening in spite of it. Two of those with none cut short is red. One between
-# the two says nothing, nor does one that never came. A dictation that fails takes its pill away the
-# same way: one counts as cut short only when it went 150 ms or more after its Escape (the way back,
-# less two frames), and only with outcomes.txt saying `cancelled` for all three. Not measured without
-# the three times, or when the two programs' clocks are more than 10 ms apart.
-pill_cut_short_verdict() {
-  local pid=$1 d=$2 bad=0 cut whole clocks seen ended
-  IFS='|' read -r cut whole clocks seen <<< "$(awk -F'\t' '
-    function ends(   i, c, ms) {
-      if (!up) return
-      up = 0; ms = int(last - first); seen = seen " " ms; c = 0
-      for (i = 1; i <= cuts; i++) if (base + first >= down[i] && base + first <= let_go[i]) c = i
-      if (!c) { seen = seen " (no press)"; return }
-      seen = seen sprintf(" (seen %d after Fn, Escape at %d)", base + first - down[c], escape[c] - down[c])
-      if (ms < 270 && base + last - escape[c] >= 150) cut++
-      if (ms >= 320 && escape[c] - (base + first) <= 60) whole++
-    }
-    FILENAME ~ /cuts.txt$/ {
-      if (NF != 3) { broken = 1; next }
-      if ($1 == "fn down") down[++cuts] = $2
-      else if ($1 == "escape") { escape[cuts] = $2; n++ }
-      else if ($1 == "fn up") { let_go[cuts] = $2; m++ }
-      apart[++lines] = $3 - $2
-      next
-    }
-    /^# clock / { split($0, a, " "); wall = a[3]; next }
-    /^# uptime / { split($0, a, " "); base = a[3]; next }
-    /^#/ || NF < 9 { next }
-    $6 == "-" { ends(); next }
-    { if (!up) first = $1; up = 1; last = $1 }
-    END {
-      ends()
-      said = "ok"
-      if (broken || cuts != 3 || n != 3 || m != 3) said = "the times of the three presses are not all there"
-      else if (wall == "" || base == "") said = "the sampler did not say its clocks"
-      else for (i = 1; i <= lines; i++) { off = apart[i] - (wall - base); if (off > 10 || off < -10) said = "the two clocks are " int(off) " ms apart" }
-      print cut + 0 "|" whole + 0 "|" said "|" seen
-    }' "$d/cuts.txt" "$d/frames.tsv" 2> /dev/null)"
-  seen="the pill seen for ms:${seen:- never}"
-  if [ "${clocks:-}" != ok ]; then echo "not measured: ${clocks:-no times of the presses, or no samples} ($seen)"; return 3; fi
-  if [ "$cut" = 0 ] && [ "$whole" -ge 2 ]; then echo "$whole pills finished opening after an Escape in time, and none was cut short ($seen)"; return 1; fi
-  ended=$(tr '\n' ' ' < "$d/outcomes.txt" 2> /dev/null)
-  if [ "$ended" != "cancelled cancelled cancelled " ]; then echo "not measured: the three dictations ended '${ended% }', not each cancelled ($seen)"; return 3; fi
-  if [ "$cut" = 0 ]; then echo "not measured: no change was cut short ($seen)"; return 3; fi
-  echo "$cut cut short ($seen)"
-  no_pill "$d/after.tsv" "$pid" || bad=1
-  if ! is_count "$(cat "$d/hyper-after.txt" 2> /dev/null)"; then echo "not measured: Hyper's window was not captured"; [ "$bad" = 1 ] || return 3; return 1; fi
-  if [ "$(cat "$d/hyper-after.txt")" -le 2 ]; then echo "Hyper is not back after the changes cut short"; bad=1; fi
-  return "$bad"
-}
-
-# #1435: a rig build that holds the pill's two marks, which pill_way_back reads.
+# #1435: a rig build that holds the pill's two marks, which pill_cuts reads.
 pill_marks_in() { # <binary>
   grep -aq 'pill turned back' "$1" && grep -aq 'pill window gone' "$1"
 }
 
-# #1435: where the time from Escape to the pill's going went, in the three cuts of pill_cut_short_verdict.
-# It decides nothing there. marks.txt has the rig build's two marks: "pill turned back" as `end()`
-# begins, "pill window gone" once `go()` has taken the window off. In ms, each part's delay is
-#   a  from Escape to the turn back: macOS bringing the key and the app acting on it, not told apart;
-#   b  from the turn back to the window off, less the 180 of the way back;
-#   c  from the window off to the first sample without the pill.
-# A part carries the delay of a cut with 60 ms or more: half the least seen, 120 (run 53142919165).
-# In the last line `a`, `b` or `c` is the part that carried it alone in two cuts or more, with no other
-# part carrying any; "mixed" when more than one part did; "no delay" when none did in two cuts or more.
-# Not measured unless each of the three cuts has its Escape, one of each mark after it, in order, and a
-# pill that was seen and went.
-pill_way_back() { # <dir>
+# #1435 AC-3: each of the three dictations that Escape ended, one line each: a word, then its times in ms.
+# cuts.txt (`gesture cut`): when Fn went down, Escape was posted and Fn went up. marks.txt: the app's
+# `recording`, written just before the bubble is told, so never after the opening began; "pill turned back",
+# as `end()` begins; "pill window gone", once `go()` has taken the window off. frames.tsv (`rig-windows
+# frames`, one after another): the samples that saw the pill. outcomes.txt: how each dictation was traced,
+# the newest first. All on the uptime clock. The word is the first of these that fits:
+#   ended   not traced as cancelled: a dictation that fails takes its pill away the same way
+#   slow    the pill was still seen when Fn was let go, and turned back less than 360 ms before that, or
+#           after: it may be on its way, which takes 180, twice that on a slow Mac
+#   stays   it was still seen then and turned back earlier, or never: Escape did not take it away
+#   never   it was not seen, and there is no mark, `recording` either: Escape came before all of them.
+#           After `recording` the app shows the pill and ends it, so that one alone is `lost`
+#   lost    a mark missing, twice there or out of order
+#   unseen  it turned back before the pill was seen: nothing known to be on screen was cut
+#   short   it turned back less than 163 ms after `recording`: opening takes 180, less one 60 Hz frame
+#   late    it turned back later than that: it may have opened whole
+# "clocks" alone, with why, when the times cannot be compared.
+pill_cuts() { # <dir>
+  local d=$1 name
+  set --
+  for name in cuts.txt marks.txt outcomes.txt frames.tsv; do if [ -r "$d/$name" ]; then set -- "$@" "$d/$name"; fi; done
   awk -F'\t' '
-    FILENAME ~ /cuts.txt$/ { if ($1 == "fn down") down[++cuts] = $2; else if ($1 == "escape") escape[cuts] = $2; next }
-    FILENAME ~ /marks.txt$/ {
-      if ($1 == "pill turned back") { back[++backs] = $2 / 1e6 } else if ($1 == "pill window gone") { off[++offs] = $2 / 1e6 }
+    FILENAME ~ /cuts.txt$/ {
+      if (NF != 3) { broken = 1; next }
+      if ($1 == "fn down") down[++cuts] = $2
+      else if ($1 == "escape") { escape[cuts] = $2; n++ }
+      else if ($1 == "fn up") { up[cuts] = $2; m++ }
+      apart[++lines] = $3 - $2
       next
     }
-    /^# uptime / { split($0, u, " "); base = u[3]; next }
-    /^#/ || NF < 9 { next }
-    $6 == "-" { if (up) went[++wents] = base + $1; up = 0; next }
-    { up = 1 }
-    # The one time of `at` in this cut: after its Fn, before the next.
-    function one(at, n, i,   j, found, count) {
-      for (j = 1; j <= n; j++) if (at[j] >= down[i] && (i == cuts || at[j] < down[i + 1])) { found = at[j]; count++ }
+    FILENAME ~ /marks.txt$/ { mark[++marks] = $1; at[marks] = $2 / 1e6; next }
+    FILENAME ~ /outcomes.txt$/ { outcome[++outcomes] = $0; next }
+    /^# clock / { split($0, a, " "); wall = a[3]; base = ""; next }
+    /^# uptime / { split($0, a, " "); base = a[3]; if (wall != "") gap[++samplers] = wall - base; next }
+    /^#/ || NF < 9 || $6 == "-" { next }
+    { pill[++pills] = base + $1 }
+    # The time of the mark in this dictation, from its Fn to the next; 0 unless it is there once.
+    function one(name, i,   j, found, count) {
+      for (j = 1; j <= marks; j++)
+        if (mark[j] == name && at[j] >= down[i] && (i == cuts || at[j] < down[i + 1])) { found = at[j]; count++ }
       return count == 1 ? found : 0
     }
     END {
-      if (cuts != 3 || base == "") { print "not measured: no times of the three cuts, or no clock of the sampler"; exit }
+      said = ""
+      if (broken || cuts != 3 || n != 3 || m != 3) said = "the times of the three presses are not all there"
+      else if (samplers != 3) said = "the three samplers did not all say their clocks"
+      else for (i = 1; i <= lines; i++) { off = apart[i] - gap[int((i + 2) / 3)]; if (off > 10 || off < -10) said = "the two clocks are " int(off) " ms apart" }
+      if (said != "") { print "clocks " said; exit }
       for (i = 1; i <= cuts; i++) {
-        t = one(back, backs, i); g = one(off, offs, i); w = one(went, wents, i)
-        if (!escape[i] || !t || !g || !w || t < escape[i] || g < t) { print "cut " i ": not measured: a time is missing, twice there or out of order"; lost = 1; continue }
-        a = t - escape[i]; b = g - t - 180; c = w - g
-        printf "cut %d: a %.1f, b %.1f, c %.1f ms (Escape to turn back %.1f, turn back to window off %.1f)\n", i, a, b, c, a, g - t
-        with["a"] += a >= 60; with["b"] += b >= 60; with["c"] += c >= 60
+        first = last = 0
+        for (j = 1; j <= pills; j++) {
+          t = pill[j]
+          if (t >= down[i] && (i == cuts || t < down[i + 1])) { if (!first) first = t; last = t }
+        }
+        r = one("recording", i); b = one("pill turned back", i); g = one("pill window gone", i)
+        if (outcomes != 3 || outcome[4 - i] != "cancelled") word = "ended"
+        else if (last && last >= up[i]) word = b > up[i] - 360 ? "slow" : "stays"
+        else if (!first && !r && !b && !g) word = "never"
+        else if (!r || !b || !g || b < r || b < escape[i] || g < b || g >= up[i]) word = "lost"
+        else if (!first || first >= b) word = "unseen"
+        else word = b - r < 163 ? "short" : "late"
+        printf "%s cut %d, Escape %.0f after Fn:", word, i, escape[i] - down[i]
+        if (b) printf " %.1f from Escape to the turn back,", b - escape[i]
+        if (b && r) printf " %.1f from recording to it,", b - r
+        if (b && g) printf " %.1f from it to the window off,", g - b
+        if (first) printf " seen from %.1f to %.1f after Fn", first - down[i], last - down[i]
+        else printf " never seen"
+        print ""
       }
-      if (lost) { print "not measured"; exit }
-      parts = (with["a"] > 0) + (with["b"] > 0) + (with["c"] > 0)
-      said = "no delay"
-      if (parts > 1) said = "mixed"
-      else for (p in with) if (with[p] >= 2) said = p
-      print said
-    }' "$1/cuts.txt" "$1/marks.txt" "$1/frames.tsv" 2> /dev/null || echo "not measured: a file is missing"
+    }' "$@" < /dev/null 2> /dev/null
+}
+
+# #1435 AC-3, on pill_cuts' lines: at least one short and nothing wrong with the others is green. Red: one
+# stays, or after one of the three the pill does not go (after-N.tsv) or Hyper is not drawn (hyper-after-N.txt
+# counts his colours); red comes first, whatever else could not be read. Anything else is not measured. How
+# soon the app acts on Escape is printed and judged by nobody: no document gives it a limit. That a change
+# keeps its bars and goes on from what is on screen is the Swift tests' part.
+pill_cut_short_verdict() {
+  local pid=$1 d=$2 bad=0 unread="" cuts i n
+  cuts=$(pill_cuts "$d")
+  echo "$cuts"
+  if grep -q '^stays ' <<< "$cuts"; then echo "a cancelled dictation's pill was still there when Fn was let go"; bad=1; fi
+  for i in 1 2 3; do
+    # No list at all says nothing of the pill.
+    if [ -s "$d/after-$i.tsv" ]; then no_pill "$d/after-$i.tsv" "$pid" || bad=1; else unread="the windows after cut $i were not listed"; fi
+    n=$(cat "$d/hyper-after-$i.txt" 2> /dev/null)
+    if ! is_count "$n"; then unread="Hyper's window was not captured after cut $i"; elif [ "$n" -le 2 ]; then echo "Hyper is not back after cut $i"; bad=1; fi
+  done
+  [ "$bad" = 0 ] || return 1
+  if [ -n "$unread" ]; then echo "not measured: $unread"; return 3; fi
+  if [ -z "$cuts" ] || grep -qE '^(clocks|ended|slow|lost) ' <<< "$cuts"; then echo "not measured: not every cut can be read"; return 3; fi
+  if ! grep -q '^short ' <<< "$cuts"; then echo "not measured: no change was cut short"; return 3; fi
 }
 
 # AC-3: <text>: in finish/ and cancel/ the pill is 140 pt (free.tsv) and still there after a click
