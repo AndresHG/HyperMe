@@ -1554,7 +1554,7 @@ async fn each_note_of_marks_is_its_own_change() {
 }
 
 /// AC-113 (R-145): of the facts that are gone, a search lists those with the word, also when the name of
-/// their page has it too.
+/// their page has it too. A newer one without the word takes no place in a short list.
 #[tokio::test]
 async fn a_search_of_the_gone_ones() {
     const SAILS: &str = "sails with the Marsh crew";
@@ -1566,9 +1566,10 @@ async fn a_search_of_the_gone_ones() {
     cut(&mac, renamed, SAILS);
     cut(&mac, ACME, DOOR);
     assert_eq!(open(&mac).unwrap().gone, 2);
-    let page = view(&mac, "marsh", 50, true).unwrap();
+    let page = view(&mac, "marsh", 1, true).unwrap();
     let found: Vec<_> = page.learned.iter().map(|one| &*one.row.words).collect();
     assert_eq!(found, [SAILS]);
+    assert!(!page.more);
 }
 
 /// AC-108 (R-142): after a merge was undone, the row of a fact whose page then goes says the page that
