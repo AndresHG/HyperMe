@@ -150,6 +150,7 @@ jobs:
             HYPERME_NO_WALKTHROUGH=1 "$RUNNER_TEMP/apps/$1/HyperMe Dev.app/Contents/MacOS/hyperme" > /dev/null 2>&1 &
             pid=$!
             sleep "$2"
+            kill -0 "$pid" || { echo "$1: the app EXITED by itself while its to-dos were made" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; }
             kill "$pid"
             wait "$pid" || true
           }
@@ -168,10 +169,10 @@ jobs:
               planned=$(sqlite3 "$store" "SELECT count(*) FROM alert WHERE key LIKE 'task:%' AND at > (unixepoch() + 14400) * 1000")
               echo "point: $planned alerts planned" | tee -a "$GITHUB_STEP_SUMMARY"
               [ "$planned" -ge "$TODOS" ]
-              for f in hyperme.sqlite3 dictionary.sqlite; do
-                [ "$(sqlite3 "$data/$f" 'PRAGMA application_id')" = 1215909221 ] || { echo "point: $f was not rebuilt and marked before the rounds" >&2; exit 1; }
-              done
             fi
+            for f in hyperme.sqlite3 dictionary.sqlite; do
+              [ "$(sqlite3 "$data/$f" 'PRAGMA application_id')" = 1215909221 ] || { echo "$1: $f was not rebuilt and marked before the rounds" >&2; exit 1; }
+            done
             mv "$data" "$RUNNER_TEMP/stores/$2"
           }
           fill base before

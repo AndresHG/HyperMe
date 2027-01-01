@@ -258,10 +258,19 @@ real_round() {
   [ "$home" = 0 ] || home_line=$(home_once "$pid")
   sleep "$settle"
   kill -0 "$pid" 2>/dev/null || { echo "exited"; return 0; }
-  c0=$(hm_cpu_seconds "$pid"); f0=$(hm_footprint_kib "$pid"); w0=$(hm_idle_wakeups "$pid")
+  c0=$(hm_cpu_seconds "$pid"); f0=$(hm_footprint_exact_kib "$pid"); w0=$(hm_idle_wakeups "$pid")
+  # Throwaway measure of spec 922: the processor time of WebKit's helpers, where the pages run.
+  helpers=""; h0=""
+  [ "$whole" = 0 ] || { helpers=$(hm_responsible_pids "$pid" | tr '\n' ' '); h0=$(hm_cpu_seconds $helpers); }
   sleep "$seconds"
   if ! kill -0 "$pid" 2>/dev/null; then echo "exited"; return 0; fi
-  c1=$(hm_cpu_seconds "$pid"); f1=$(hm_footprint_kib "$pid"); w1=$(hm_idle_wakeups "$pid")
+  c1=$(hm_cpu_seconds "$pid"); f1=$(hm_footprint_exact_kib "$pid"); w1=$(hm_idle_wakeups "$pid")
+  if [ "$whole" = 1 ]; then
+    h1=$(hm_cpu_seconds $helpers)
+    now=$(hm_responsible_pids "$pid" | tr '\n' ' ')
+    if [ -z "$helpers" ] || [ "$now" != "$helpers" ] || [ -z "$h0" ] || [ -z "$h1" ]; then echo "Helpers, $2, round $3: not read (then: $helpers; now: $now)" >&2
+    else echo "Helpers, $2, round $3: $(echo "$h0 $h1 $seconds" | awk '{ printf "%.3f", ($2 - $1) / $3 * 100 }')% of a core" >&2; fi
+  fi
   whole_line=""
   [ "$whole" = 0 ] || whole_line=$(whole_reading "$pid")
   held_line=""
@@ -300,7 +309,7 @@ round() { # SIDE BUNDLE N
 
 results=$(mktemp)
 wholes=$(mktemp)
-trap 'rm -f "$results" "$wholes"' EXIT
+trap 'code=$?; if [ "$code" = 2 ]; then echo "Rounds read before it stopped (side, round, CPU s, KiB at start, KiB at end, wake-ups):"; cat "$results"; echo "Whole app (side, round, KiB, each):"; cat "$wholes"; fi >&2; rm -f "$results" "$wholes"; exit "$code"' EXIT
 if [ -z "${HM_IDLE_SAMPLER:-}" ]; then
   for side in before after; do
     if [ "$side" = before ]; then b="$before"; else b="$after"; fi
@@ -326,6 +335,7 @@ while [ $i -le "$rounds" ]; do
     echo "Round $i, $side: idle for $seconds s…" >&2
     out_lines=$(round "$side" "$b" "$i")
     line=$(echo "$out_lines" | sed -n 1p)
+    [ "$line" != exited ] || { echo "NOT MEASURED: round $i of $side: the app EXITED by itself" >&2; exit 2; }
     if [ "$home" = 1 ]; then
       h=$(echo "$out_lines" | sed -n 's/^home //p')
       [ "$h" = closed ] || { echo "NOT MEASURED: round $i of $side: Home ${h:-gave no state} (--home)" >&2; exit 2; }
