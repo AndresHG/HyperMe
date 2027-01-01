@@ -140,6 +140,11 @@ async fn gone_from_both_and_back_on_both() {
     assert_eq!(one.row.page, ("Ana Ruiz".to_owned(), "ana".to_owned()));
     assert!(one.row.deleted.as_ref().unwrap().1.is_empty());
     assert!(!read(&mac, ACME).contains("signs the offer"));
+    // A note that only links to the line does not show the fact.
+    let link = format!("see [[Ana Ruiz#^{}]]\n", one.row.fact);
+    std::fs::write(path(&mac, "people/Shopping.md"), link).unwrap();
+    let linked = learned(&mac, SIGNS).row.deleted.unwrap();
+    assert!(linked.1.is_empty());
     assert_eq!(state(&mac, LEADS), Some(State::Current));
 
     // Looked at again: nothing more is written.
@@ -734,6 +739,8 @@ async fn forgotten_and_back() {
     let (acme, before) = (read(&mac, ACME), log(&mac.0.home));
     let page = open(&mac).unwrap();
     assert_eq!(page.not_gone.len(), 1);
+    // It is not in Learned, so it cannot be forgotten again from there.
+    assert!(!page.not_gone[0].again);
     assert_eq!(read(&mac, ACME), acme);
     assert_eq!(log(&mac.0.home), before);
     assert!(!before.contains("signs the offer"));
@@ -1544,4 +1551,53 @@ async fn each_note_of_marks_is_its_own_change() {
     let ids: Vec<_> = noted.iter().map(|c| c["id"].as_str().unwrap()).collect();
     assert!(ids.iter().all(|id| id.len() == 10), "{ids:?}");
     assert_ne!(ids[0], ids[1]);
+}
+
+/// AC-113 (R-145): of the facts that are gone, a search lists those with the word, also when the name of
+/// their page has it too.
+#[tokio::test]
+async fn a_search_of_the_gone_ones() {
+    const SAILS: &str = "sails with the Marsh crew";
+    const DOOR: &str = "has a new door";
+    let mac = knows_two().await;
+    keep(&mac, vec![plain("Ana Ruiz", SAILS), plain("Acme", DOOR)]).await;
+    let renamed = "people/Bo Marsh.md";
+    std::fs::rename(path(&mac, ANA), path(&mac, renamed)).unwrap();
+    cut(&mac, renamed, SAILS);
+    cut(&mac, ACME, DOOR);
+    assert_eq!(open(&mac).unwrap().gone, 2);
+    let page = view(&mac, "marsh", 50, true).unwrap();
+    let found: Vec<_> = page.learned.iter().map(|one| &*one.row.words).collect();
+    assert_eq!(found, [SAILS]);
+}
+
+/// AC-108 (R-142): after a merge was undone, the row of a fact whose page then goes says the page that
+/// has it, not the one it was on in the merge.
+#[tokio::test]
+async fn the_page_of_one_after_an_undone_merge() {
+    let mac = knows_two().await;
+    let change = merged(&mac);
+    let mut folder = mac.0.home.folder();
+    folder
+        .undo(&change.id, "unmerge001", "2026-03-05T11:00:00Z")
+        .unwrap();
+    std::fs::remove_file(path(&mac, ANA)).unwrap();
+    let one = learned(&mac, SIGNS);
+    assert_eq!(one.row.state, State::NoPage);
+    assert_eq!(one.row.page, ("Ana Ruiz".to_owned(), "ana".to_owned()));
+}
+
+/// AC-104 (R-141): Put back works on a deleted line while two other facts do not agree.
+#[tokio::test]
+async fn put_back_beside_two_that_disagree() {
+    const BOAT: &str = "has a boat";
+    let mac = knows_two().await;
+    let more = json!({"kind": "preference", "replaces": "old0000ana"});
+    keep(&mac, vec![fact(Some("Ana Ruiz"), "runs nothing", &more)]).await;
+    keep(&mac, vec![plain("Ana Ruiz", BOAT)]).await;
+    assert_eq!(open(&mac).unwrap().disagree.len(), 1);
+    cut(&mac, ANA, BOAT);
+    let did = put_back(&mac, &learned(&mac, BOAT));
+    assert_eq!(did.what, What::Done);
+    assert_eq!(state(&mac, BOAT), Some(State::Current));
 }
