@@ -5511,6 +5511,8 @@ test('knowledge-small', async ({ page }) => {
   await page.evaluate(() => (window.__mockOverrides.knowledge_act = () => { throw 'Your knowledge folder cannot be read'; }));
   await sheet.getByRole('button', { name: 'Not this one' }).click();
   await expect(sheet.getByRole('alert')).toHaveText('Your knowledge folder cannot be read');
+  // The line above moved the button from under the pointer.
+  await sheet.getByRole('button', { name: 'Not this one' }).hover();
   await expect(page).toHaveScreenshot('home-knowledge-small-fact.png');
   expect(await layoutProblems(page, '.sheet')).toEqual([]);
   expect(await edgeProblems(page)).toEqual([]);
