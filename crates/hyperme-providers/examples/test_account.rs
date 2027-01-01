@@ -60,7 +60,8 @@
 //! deletion", [scopes](https://developers.google.com/workspace/gmail/api/auth/scopes)) and
 //! `calendar.events`. No call sends mail: the tool has no code for any send endpoint.
 //!
-//! Output is counts and yes or no only: never an id, a subject, a sender or a token.
+//! Output is counts, yes or no, and the key names and types of an answer that differs: never an id, a
+//! subject, a sender or a token.
 
 #[path = "support/shapes.rs"]
 mod shapes;
@@ -179,7 +180,8 @@ fn oauth_failure(error: OAuthError) -> Failure {
     }
 }
 
-/// What the tool prints: fixed labels with a number or a yes or no.
+/// What the tool prints: fixed labels with a number or a yes or no, and the key names and types of
+/// `check`'s differences.
 #[derive(Debug, Default)]
 struct Out(Vec<String>);
 
@@ -1484,6 +1486,9 @@ async fn run_check(
     let answers = live.values().map(Vec::len).sum();
     out.count("answers compared with the committed shapes", answers);
     out.count("shape differences", differences.len());
+    // Said here too, so that one run settles each: key names and types, never a value.
+    let said = differences.iter().map(|one| format!("difference: {one}"));
+    out.0.extend(said);
     passed &= differences.is_empty();
     if let Some(dir) = record {
         let written = record_shapes(dir, &live, &differences);
@@ -2995,8 +3000,10 @@ exit 0
         let differences = std::fs::read_to_string(dir.join("differences.txt")).unwrap();
         assert_eq!(
             differences,
-            "search_threads: newKey: not in the committed shape"
+            "search_threads: newKey: string, not in the committed shape"
         );
+        assert!(out.0.contains(&format!("difference: {differences}")));
+        assert!(!out.0.join("\n").contains("planted-value-xyz"));
         let written = std::fs::read_to_string(dir.join("search_threads.json")).unwrap();
         assert!(written.contains("newKey") && !written.contains("planted-value-xyz"));
     }

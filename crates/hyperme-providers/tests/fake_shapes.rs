@@ -89,9 +89,9 @@ fn ac8_differences_are_new_keys_missing_keys_and_types() {
         found,
         vec![
             "date: boolean, committed string|number",
-            "extra: not in the committed shape",
+            "extra: string, not in the committed shape",
             "id: number, committed string",
-            "items[].z: not in the committed shape",
+            "items[].z: string, not in the committed shape",
         ]
     );
     assert_eq!(

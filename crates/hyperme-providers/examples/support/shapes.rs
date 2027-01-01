@@ -138,7 +138,11 @@ fn compare_objects(
     for (key, live) in have {
         match want.get(key).or_else(|| want.get(&format!("{key}?"))) {
             Some(committed) => compare(committed, live, &join(key), found),
-            None => found.push(format!("{}: not in the committed shape", join(key))),
+            None => found.push(format!(
+                "{}: {}, not in the committed shape",
+                join(key),
+                type_name(live)
+            )),
         }
     }
     for key in want.keys() {
