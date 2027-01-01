@@ -613,6 +613,63 @@ pub(super) fn is_it(name: &str) -> bool {
     IT.contains(&spoken(name).join(" ").as_str())
 }
 
+/// Before the name of a to-do the person already has (R-41): "of the budget", "lo del presupuesto".
+const OF: [&str; 11] = [
+    "of the",
+    "of my",
+    "about the",
+    "about my",
+    "lo del",
+    "lo de",
+    "lo de la",
+    "lo de los",
+    "lo de las",
+    "lo de el",
+    "lo de mi",
+];
+
+/// What may be left of "remind me of the budget at 5" besides the to-do and the time.
+const COURTESY: [&str; 8] = [
+    "please", "por", "favor", "can", "could", "you", "puedes", "hyper",
+];
+
+/// Whether `said` is only "remind me of the X" ("recuérdame lo del X") and `times`, X being what a
+/// new to-do is called (R-41). "Remind me to X", "of a X" or one more word is not.
+pub(super) fn is_of(title: &str, times: &[String], said: &str) -> bool {
+    if times.iter().any(|words| is_deadline(words, said)) {
+        return false;
+    }
+    let mut name = spoken(title);
+    let lead = |word: &String| {
+        let article = matches!(
+            word.as_str(),
+            "the" | "my" | "la" | "el" | "los" | "las" | "mi"
+        );
+        article || matches!(word.as_str(), "lo" | "de" | "del")
+    };
+    name.drain(..name.iter().take_while(|word| lead(word)).count());
+    if name.is_empty() {
+        return false;
+    }
+    let name = name.join(" ");
+    let said = format!(" {} ", spoken(said).join(" "));
+    let times = spoken(&times.join(" "));
+    let rest = |ask: &str, of: &str| {
+        let (before, after) = said.split_once(&format!(" {ask} "))?;
+        let (between, after) = format!(" {after}")
+            .split_once(&format!(" {of} {name} "))
+            .map(|(between, after)| (between.to_owned(), after.to_owned()))?;
+        Some(format!("{before} {between} {after}"))
+    };
+    let only_times = |rest: String| {
+        let mut rest = rest.split_whitespace();
+        rest.all(|word| COURTESY.contains(&word) || times.iter().any(|time| time == word))
+    };
+    ["remind me", "recuerdame", "recordarme"]
+        .iter()
+        .any(|ask| (OF.iter().filter_map(|of| rest(ask, of))).any(only_times))
+}
+
 /// One line of "Remind me later" (R-20).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Choice {

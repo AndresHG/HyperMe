@@ -6,6 +6,29 @@ All notable changes to HyperMe are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- What you delete from History now leaves all of HyperMe's files, usually about a second later; until
+  now its words could still be read in a file beside History's own. This covers a dictation, a command
+  or a chat you delete, what goes by age, by size or because you turned History off, and Reset stats.
+  What you deleted before goes too, shortly after the first start. While that file is in use HyperMe
+  tries again, and in rare cases a copy stays until its space is used again (#1438).
+- A very short tap of the dictation key is cancelled as a tap also when the Mac stalls just as you let
+  go. It could count as a dictation and be sent and pasted.
+- A double tap starts hands-free also when the Mac stalls between the two presses. The second one could
+  count as a new dictation, which ended as you let go.
+- A reply's draft is no longer addressed to an address that holds a character nobody can see, and a
+  card's title shows the sender's name without such characters.
+- "Hyper, remind me of the budget at 5" puts off the to-do you already have, such as "Review the budget".
+  It could add a second one and leave the first where it was. When it is not clear which one you mean,
+  Hyper asks or adds a new one (#1291).
+- The "Transcribe?" card of a call keeps its 20 seconds. A card that came up on its own meanwhile, such
+  as the morning card, took its place, and HyperMe did not ask again in that call. Now it waits, and
+  comes after (#1293).
+- An Enter meant for the app you are typing in no longer answers a card that has just come up. In a
+  card's first half second Enter goes to that app, and you then confirm the card with a click. Without
+  Input Monitoring, cards take clicks only.
+
 ## [0.4.0] - 2026-12-31
 
 HyperMe can turn a call into text and notes, with your yes, and the sound never leaves your Mac. It

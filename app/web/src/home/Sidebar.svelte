@@ -10,8 +10,9 @@
     sections,
     current,
     attention,
+    homeAsked,
     dictationKey,
-  }: { sections: Section[]; current: string; attention: boolean; dictationKey: string } = $props();
+  }: { sections: Section[]; current: string; attention: boolean; homeAsked: () => void; dictationKey: string } = $props();
 
 
   function open(e: MouseEvent, section: string) {
@@ -26,7 +27,7 @@
   <div class="brand"><i aria-hidden="true"></i>HyperMe</div>
   <div id="sections">
     {#each sections as s (s.id)}
-      <a href="#{s.id}" data-id={s.id} class:on={s.id === current}>
+      <a href="#{s.id}" data-id={s.id} class:on={s.id === current} onclick={() => s.id === 'home' && homeAsked()}>
         <Icon name={s.id} />
         <span class="label">{s.title}</span>
         {#if s.id === 'home' && attention}<span class="dot" aria-label="Something is waiting for you"></span>{/if}

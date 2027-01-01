@@ -892,6 +892,55 @@ async fn ac12_the_deadline_pauses_while_a_card_is_open() {
     );
 }
 
+/// Who a reply goes to reads on the card as it is saved: an address holding a character nobody sees
+/// is no address, typed ones too, whose refusal shows it by its number.
+#[test]
+fn an_address_with_a_character_nobody_sees_is_refused() {
+    for hidden in ['\u{200b}', '\u{202e}', '\u{2066}', '\u{fe0f}', '\u{e0041}'] {
+        let odd = format!("al{hidden}ex@example.test");
+        let mail = from(&format!("Alex <{odd}>"), &["me@example.test"], "Hi");
+        assert!(
+            fields(std::slice::from_ref(&mail)).to.is_empty(),
+            "{hidden:?}"
+        );
+
+        // A Reply-To like that is not followed: the reply goes to the sender.
+        let answered = ThreadMessage {
+            sender: "Alex <alex@example.test>".to_owned(),
+            reply_to: Some(odd.clone()),
+            ..mail
+        };
+        assert_eq!(fields(&[answered]).to, ["alex@example.test"]);
+
+        let refused = draft::parse_to(&odd).unwrap_err();
+        assert!(
+            refused.contains(&hidden.escape_unicode().to_string()),
+            "{refused}"
+        );
+    }
+    // Any script is fine, and so is an accent kept apart from its letter.
+    for seen in ["zo\u{eb}@b\u{fc}cher.test", "zoe\u{308}@example.test"] {
+        let mail = from(seen, &["me@example.test"], "Hi");
+        assert_eq!(fields(&[mail]).to, [seen]);
+    }
+}
+
+/// A sender's name as a card shows it: what nobody sees is gone, and a name that holds an address is
+/// no name.
+#[test]
+fn a_name_on_a_card_is_clean_and_never_an_address() {
+    let rows = [
+        ("Nora Vidal", Some("Nora Vidal")),
+        ("Nora\u{202e} Vi\u{200b}dal\n", Some("Nora Vidal")),
+        ("Nora Vidal, nora@example.test", None),
+        ("nora\u{ff20}example.test", None),
+        ("\u{200b} ", None),
+    ];
+    for (name, shown) in rows {
+        assert_eq!(draft::shown_name(name).as_deref(), shown, "{name:?}");
+    }
+}
+
 /// AC-9 (R-17 as amended, owner, 4 December 2026): Edit fills To with what the user typed,
 /// any shape, each address once; anything that is not an address is refused; the subject is
 /// one line; the thread stays; the Reply-To warning goes once To changed.

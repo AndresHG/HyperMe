@@ -296,7 +296,7 @@ unsafe extern "C" {
 
 /// When the system says `event` happened: its own stamp, in nanoseconds on `uptime_ns`'s clock,
 /// which on macOS is `Instant`'s too.
-fn press_time(event: &CGEvent) -> Option<Instant> {
+fn key_time(event: &CGEvent) -> Option<Instant> {
     // SAFETY: the event is alive for the call, which only reads its stamp.
     #[allow(unsafe_code)]
     let stamp = unsafe { CGEventGetTimestamp(event.as_ptr()) };
@@ -331,12 +331,18 @@ fn run(
                 CGEventType::KeyUp,
             ],
             move |_proxy, event_type, event| {
+                let user_data = event.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA);
+                if matches!(
+                    event_type,
+                    CGEventType::FlagsChanged | CGEventType::KeyDown | CGEventType::KeyUp
+                ) {
+                    crate::card_keys::note_heard(user_data);
+                }
                 // A key HyperMe posted itself (the paste's ⌘V) is never the hotkey; its key-down
                 // still counts as typing for a card that rises just after it, as before the tag
                 // (review of PR 1143: no change to the cards' typing grace).
-                if crate::card_keys::is_ours(
-                    event.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA),
-                ) && matches!(event_type, CGEventType::KeyDown | CGEventType::KeyUp)
+                if crate::card_keys::is_ours(user_data)
+                    && matches!(event_type, CGEventType::KeyDown | CGEventType::KeyUp)
                 {
                     if matches!(event_type, CGEventType::KeyDown) {
                         crate::card_keys::note_key_down();
@@ -371,7 +377,7 @@ fn run(
                     if matches!(event_out, Event::KeyDown) {
                         crate::perf_marks::mark("tap");
                     }
-                    super::deliver(event_out, || press_time(event), &send);
+                    super::deliver(event_out, || key_time(event), &send);
                 }
                 CallbackResult::Keep
             },
@@ -457,13 +463,13 @@ mod tests {
         let age = Duration::from_millis(43);
         let before = Instant::now();
         stamp(crate::perf_marks::uptime_ns() - 43_000_000);
-        let at = press_time(&event).unwrap();
+        let at = key_time(&event).unwrap();
         // However long the calls take: no later than 43 ms before now, no earlier than 43 ms
         // before the stamp (a millisecond for the two clocks' rounding).
         assert!(at <= Instant::now() - age);
         assert!(at + age + Duration::from_millis(1) >= before);
 
         stamp(0);
-        assert_eq!(press_time(&event), None);
+        assert_eq!(key_time(&event), None);
     }
 }

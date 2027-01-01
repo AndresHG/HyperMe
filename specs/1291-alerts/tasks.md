@@ -331,7 +331,8 @@ From the review of 3a, for 3b (what is still open of them is in the next section
   - Holding ↵ on a row below the line in the panel can pick Bring back now by the key's own repeat.
   - Home's ⌘Z, after a later put-off of the same to-do in the panel, undoes the panel's first.
 - A sync, the roll-over or a voice command redraws an open Home from scratch, so what is being typed there is lost,
-  and Hyper's mark for what waited clears, as before this slice. The alert that is up stays (`today-redrawn`).
+  as before this slice. The alert that is up stays (`today-redrawn`), and so does Hyper's mark for a card nobody
+  saw (since #1293).
 
 ## Slice 4: Later on the alert itself
 
@@ -454,6 +455,11 @@ Readings taken where the spec left a choice open:
   One finished by voice is not "it".
 - "It" means a to-do only in a reminder. "Move it to Monday" and "done with it" are as before.
 - "Remind me of the budget" with no such to-do says that no task matches and adds none, as any other change.
+  When the model calls it a new to-do, as Haiku 5.5 does (AC-26), the app looks at the list itself. Only "remind me
+  of the X" ("recuérdame lo del X") and one time, with a to-do on the list that is X or one word and X ("Review the
+  budget"), is that to-do; two or three that fit are asked; anything else is added, as before
+  (`task_actions::known`). A name with more words ("Review the yearly budget") is added too: better one to-do twice
+  than the wrong one put off.
 - The day's count of moved to-dos does not count those put off by voice, as it does not count a day given by voice.
 - Offline nothing changes: the words are saved as a to-do, with "Check the date".
 

@@ -220,6 +220,9 @@ live::dictation_during_a_check
 # dictation, and by who comes back to the Mac reaches the fixture and records nothing, while another card
 # takes a real ↵ as its yes; with "Call ended" up ↵ and Esc reach the fixture and change nothing.
 live::meeting_card_takes_no_stray_return
+# docs/UX.md, "keys until you type": a real ↵ in the first half second of an event's card reaches the fixture,
+# adds nothing and leaves the card to a click, which adds it; one a second later is the card's.
+live::early_enter_goes_to_the_app
 # Spec 1293 AC-5 (R-7, R-8): with Hyper hidden, the red sign and the red icon show on the screen over the
 # fixture's window and over it in full screen, from the yes to the end; a real click opens the sign and the
 # fixture keeps the focus; a real Esc is the fixture's and does not stop the recording.

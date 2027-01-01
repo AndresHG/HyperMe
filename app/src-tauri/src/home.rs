@@ -128,6 +128,11 @@ pub fn move_script(resolved: &str) -> String {
     }
 }
 
+/// Tells an open Home that the user asked for it: on its own page already, it does not open, and says
+/// that it was looked at (`homeAsked` in `Home.svelte`; spec 391, R-13).
+#[cfg(target_os = "macos")]
+const ASKED_SCRIPT: &str = "window.homeAsked && window.homeAsked()";
+
 // ---- Row actions (slice 4): the decisions, pure and tested on every platform ----
 
 use hyperme_core::dictation::Status;
@@ -420,9 +425,9 @@ mod window {
     use crate::events;
 
     use super::{
-        Action, Block, FixOutcome, Focuser, FrontApp, HOME, PasteOutcome, Section, actions,
-        audio_ms, blocks, byte_range, dictation_hash, edit_actions, edited, fix_word, hash,
-        move_script, paste_again, resolve, sections, thread_hash,
+        ASKED_SCRIPT, Action, Block, FixOutcome, Focuser, FrontApp, HOME, PasteOutcome, Section,
+        actions, audio_ms, blocks, byte_range, dictation_hash, edit_actions, edited, fix_word,
+        hash, move_script, paste_again, resolve, sections, thread_hash,
     };
 
     const DEFAULT_SIZE: (f64, f64) = (900.0, 600.0);
@@ -618,6 +623,9 @@ mod window {
             if !window.is_focused().unwrap_or(false) {
                 record_front_app(app);
             }
+            if resolved.split('/').next() == Some("home") {
+                let _ = window.eval(ASKED_SCRIPT);
+            }
             let _ = window.eval(move_script(&resolved));
             let _ = window.show();
             let _ = window.set_focus();
@@ -674,6 +682,15 @@ mod window {
             }
             Err(_) => closed(app),
         }
+    }
+
+    /// The app was opened again with Home open (a Dock click): it comes back as it was left (#1028),
+    /// and the user looks at the page it is on.
+    pub fn back_as_left(app: &AppHandle) {
+        if let Some(window) = app.get_webview_window(HOME) {
+            let _ = window.eval(ASKED_SCRIPT);
+        }
+        bring_to_front(app);
     }
 
     /// Brings an open Home to the front without changing its section.

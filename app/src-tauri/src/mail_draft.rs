@@ -907,7 +907,7 @@ fn title_of(to: &[String], thread: &[ThreadMessage]) -> String {
         .flat_map(|m| std::iter::once(&m.sender).chain(&m.to).chain(&m.cc))
         .map(|header| Mailbox::parse(header))
         .filter(|m| is(m, address))
-        .find_map(|m| m.name.filter(|n| !n.trim().is_empty()))
+        .find_map(|m| m.name.as_deref().and_then(draft::shown_name))
         .unwrap_or_else(|| address.split('@').next().unwrap_or(address).to_owned());
     format!("Reply to {name}")
 }
@@ -1869,6 +1869,11 @@ mod tests {
         let mut edited = card(&["carol@example.test"], false, "x");
         edited.thread[0].sender = "Alex Rivera <alex.rivera@example.test>".to_owned();
         assert_eq!(title_of(&edited), "Reply to carol");
+
+        // A name that holds an address is no name: the title says the one it goes to.
+        let mut posing = card(&["carol@example.test"], false, "x");
+        posing.thread[0].sender = r#""Alex, alex@example.test" <carol@example.test>"#.to_owned();
+        assert_eq!(title_of(&posing), "Reply to carol");
 
         // A group form in From is no name.
         let mut group = card(&["alex.rivera@example.test"], false, "x");

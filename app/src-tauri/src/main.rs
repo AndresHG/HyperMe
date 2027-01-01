@@ -1152,7 +1152,9 @@ mod tests {
         let read = &read[..read.find("\n    };\n").expect("the read's block")];
         assert!(read.contains("is_current(serial)"));
         assert!(read.contains("card.answer("));
-        assert!(read.contains("command.current()"));
+        // Its command is the shown card's, never the last one armed, whose card may not be up yet.
+        assert!(read.contains("card.and_then(pill::command_serial)"));
+        assert!(!read.contains("command.current()"));
         for head in ["if let ", "while let ", "match "] {
             for (at, _) in keys.match_indices(head) {
                 let condition = &keys[at..];
@@ -1631,6 +1633,9 @@ mod tests {
             assert!(body.contains("hold_ask_keys(") && !body.contains("hold_card_keys("));
         }
         assert!(runtime.contains("hold_card_keys_if(app, |shared| !shared.busy)"));
+        // Every card takes its keys in the one place that asks whether typing can be heard at all.
+        assert_eq!(runtime.matches(".hold_keys(").count(), 1);
+        assert!(runtime.contains("card_keys::typing_now() || crate::global_keys::deaf()"));
         assert!(!runtime.contains("resign_key_window"));
         // Issue 1266: every holder is counted as a claim before and after it is stored, in the one
         // place that stores one, and the native box asks before it takes the keyboard.
