@@ -35,8 +35,8 @@ fn makes(page: NewPage) -> Change {
     }
 }
 
-/// AC-107, R-141: a merge takes a page away with its facts. One that could not be taken away still has them,
-/// so a line that the user deletes there is still missed.
+/// AC-107, R-141: a merge takes a page away with its facts. One that could not be taken away still has those
+/// that the merge did not move, so a line that the user had deleted there is still missed.
 #[test]
 fn a_page_that_a_merge_could_not_take_away_keeps_its_facts() {
     let page = ana(ANA, &line("likes green tea", TEA));
