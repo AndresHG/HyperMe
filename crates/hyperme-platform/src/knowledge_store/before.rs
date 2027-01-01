@@ -3,32 +3,6 @@
 use super::*;
 
 impl<D: Disk> KnowledgeStore<D> {
-    /// Writes the log anew without what was forgotten, whole and swapped at once.
-    pub(crate) fn cut_log_before(&mut self, forgot: &Forgot) -> Result<(), StoreError> {
-        let path = self.own_file(LOG)?.ok_or(StoreError::BrokenLog)?;
-        let was = std::fs::read(&path).map_err(StoreError::Disk)?;
-        let mut new = Vec::with_capacity(was.len());
-        for line in was.split_inclusive(|b| *b == b'\n') {
-            let entry = serde_json::from_slice::<Value>(line).ok();
-            let change = entry.and_then(|mut e| e.get_mut("change").map(Value::take));
-            let change = change.map(serde_json::from_value::<Change>);
-            let change = change.transpose().map_err(|_| StoreError::BrokenLog)?;
-            match change.and_then(|change| forgot.cut(&change)) {
-                Some(cut) => new.extend(format!("{}\n", json!({ "change": cut })).into_bytes()),
-                None => new.extend(line),
-            }
-        }
-        if new == was {
-            return Ok(());
-        }
-        let same = || std::fs::read(&path).is_ok_and(|now| now == was);
-        match self.disk.replace(&path, &new, &same) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(StoreError::ChangedMeanwhile(LOG.to_owned())),
-            Err(e) => Err(StoreError::Disk(e)),
-        }
-    }
-
     /// What was forgotten and may still be read here (R-128). When no page has a fact any more and
     /// all can be read, as after the user took its last line away by hand, the log is cut now.
     pub(crate) fn not_gone_before(&mut self) -> Result<Vec<NotGone>, StoreError> {

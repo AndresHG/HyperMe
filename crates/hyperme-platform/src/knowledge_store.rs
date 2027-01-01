@@ -1707,14 +1707,18 @@ mod tests {
         )
     }
 
-    /// AC-8b, R-18: the log that is cut line by line is the one that was cut whole, byte for byte, with every
-    /// kind of line in it and whatever its last one is.
+    /// AC-8b, R-18: the lines that have it lose it, and every other stays byte for byte, with every kind of
+    /// line in it and whatever the last one is.
     #[test]
     fn a_cut_log_is_the_same_bytes() {
         let odd = "\n  \r\n{ \"done\" : \"c0\" }\r\n{\"other\":1}\n";
         let (ours, other) = (logged("f1", "c1"), logged("f2", "c2"));
         // As somebody else would write it: HyperMe's own way is not put on it.
         let spaced = other.replace(':', " : ");
+        let mut emptied: Value = serde_json::from_str(&ours).unwrap();
+        let mut change: Change = serde_json::from_value(emptied["change"].take()).unwrap();
+        change.edits[0].edit.to = None;
+        let emptied = format!("{}\n", json!({ "change": change }));
         for start in ["", odd, &other] {
             for end in [
                 "",
@@ -1726,14 +1730,12 @@ mod tests {
                 "{\"change\":{\"id",
             ] {
                 let log = format!("{start}{ours}{odd}{spaced}{ours}{end}");
-                let [mut was, mut is] = ["was", "is"].map(|name| folder(name, &log));
-                was.cut_log_before(&forgot()).unwrap();
-                is.cut_log(&forgot()).unwrap();
-                let [was, is] =
-                    [was, is].map(|s| std::fs::read(s.root.join(OWN).join(LOG)).unwrap());
+                let mut store = folder("cut", &log);
+                store.cut_log(&forgot()).unwrap();
+                let end = if end == ours.trim_end() { &ours } else { end };
                 assert_eq!(
-                    String::from_utf8(is).unwrap(),
-                    String::from_utf8(was).unwrap()
+                    std::fs::read_to_string(store.root.join(OWN).join(LOG)).unwrap(),
+                    format!("{start}{ours}{odd}{spaced}{ours}{end}").replace(&ours, &emptied)
                 );
             }
         }

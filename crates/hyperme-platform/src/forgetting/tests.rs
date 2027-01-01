@@ -1,7 +1,7 @@
 //! That reading less at once changes nothing of what Forget shows and erases (#1689): over a folder with
 //! every hard case, the plan of each fact, whole. All invented.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -393,48 +393,20 @@ fn whole(plan: &Plan) -> Value {
     })
 }
 
-type Look = fn(&mut KnowledgeStore, &mut IntakeStore, &str, Moment<'_>) -> Result<Plan, Stop>;
-
-/// AC-8: for each fact of each folder, the same plan as with everything in memory, field by field, or the
-/// same reason to stop; and the same files after it, since a look finishes what a stop had left.
-#[test]
-fn the_same_plan() {
-    let (mut plans, mut stops) = (0, 0);
-    for (name, differs) in FOLDERS {
-        for fact in FACTS {
-            let run = |look: Look| {
-                let home = hard();
-                differs(&home);
-                let made = look(&mut home.folder(), &mut home.waits(), fact, NOW);
-                (made, home.all())
-            };
-            let (was, files_were) = run(before::look);
-            let (is, files_are) = run(look);
-            match (&was, &is) {
-                (Ok(was), Ok(is)) => {
-                    plans += 1;
-                    assert_eq!(whole(is), whole(was), "{name}, {fact}");
-                }
-                _ => stops += 1,
-            }
-            assert_eq!(is, was, "{name}, {fact}");
-            assert!(files_are == files_were, "{name}, {fact}: other files");
-        }
-    }
-    assert!(plans > 40 && stops > 20, "{plans} plans, {stops} stops");
-}
-
-/// The same, written down: it stays when the old way is gone. Of each other folder, the plans that are
-/// not as in the first. `HYPERME_UPDATE_PLANS=1` writes it anew.
+/// AC-8: for each fact of each folder, the whole plan or the reason to stop, as it was with everything in
+/// memory (#1689), and the files that looking wrote. Of each other folder, only the plans that are not as in
+/// the first. `HYPERME_UPDATE_PLANS=1` writes it anew.
 #[test]
 fn the_plans_as_written() {
     let mut all = String::new();
     let mut first = BTreeMap::new();
     for (name, differs) in FOLDERS {
         writeln!(all, "## {name}\n").unwrap();
+        let mut wrote = BTreeSet::new();
         for fact in FACTS {
             let home = hard();
             differs(&home);
+            let was = home.all();
             let plan = match look(&mut home.folder(), &mut home.waits(), fact, NOW) {
                 Ok(plan) => serde_json::to_string_pretty(&whole(&plan)).unwrap(),
                 Err(stop) => stop.to_string(),
@@ -443,7 +415,14 @@ fn the_plans_as_written() {
                 writeln!(all, "# {fact}\n{plan}\n").unwrap();
             }
             first.entry(fact).or_insert(plan);
+            let now = home.all();
+            wrote.extend(
+                now.into_iter()
+                    .filter(|(at, is)| was.get(at) != Some(is))
+                    .map(|(at, _)| at),
+            );
         }
+        writeln!(all, "# looking wrote\n{wrote:?}\n").unwrap();
     }
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/forgetting/plans.txt");
     if std::env::var_os("HYPERME_UPDATE_PLANS").is_some() {
@@ -550,7 +529,7 @@ fn changed_in_the_middle() {
                 if text_only && !what.contains("one ") {
                     continue;
                 }
-                let now = before::look(&mut home.folder(), &mut home.waits(), fact, NOW);
+                let now = look(&mut home.folder(), &mut home.waits(), fact, NOW);
                 assert_eq!(made, now, "{what}, {fact}, before pass {pass}");
                 whole_ones += 1;
             }
