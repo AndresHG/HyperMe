@@ -43,15 +43,13 @@ the gates check them.
 - `docs/COORDINATOR.md` if you coordinate or start threads: the role, the routine, the brief
 - `docs/DESIGN.md` before any UI work; a test holds every page to its tokens
 - `docs/VISION.md`, `docs/PRD.md` (the source of truth for scope), `docs/SPEC.md` and
-  `docs/RELEASES.md` for what HyperMe is, where it goes and what each version brings
+  `docs/RELEASES.md` for what HyperMe is and each version brings
 - `CONTRIBUTING.md` and `specs/README.md`: how a change is sized, specified and tested
 - [docs/README.md](docs/README.md): the index of the other documents, plans, specs and research notes
 
 ## Current phase
 
-0.4.0 is the last release (31 December 2026), and 0.5 is in hand. What is in hand, what each version brought and what
-comes next are in `docs/RELEASES.md`; the coordinator keeps it true. The owner's feedback list was
-started by him on 17 December 2026 and goes out in the 0.3.x versions.
+0.4.0 is the last release (31 December 2026), and 0.5 is in hand. What comes next: `docs/RELEASES.md`.
 
 A week of daily use in a gate is an important check, but development does not stop to wait for it
 (owner, 27 November 2026). Otherwise, do not start a phase before the gate of the previous one has
@@ -98,6 +96,9 @@ passed. When a gate passes, record the evidence in `docs/results/`.
   search holds only its query, and never comes from a request that read any of it, or from its follow-ups. In a whole request, at most three words of what
   was read in one connected service may be searched for in another, shown as it happens; never copied passages, addresses, phone
   numbers or keys, and never in a connector the user added themselves (owner, 24 December 2026, spec 922; 0.5, off by default).
+  When the user turns on learning from Chat, the questions of a chat that names somebody or something Hyper knows may go to the
+  provider they chose for learning, with what Hyper knows about them and about the user, except what is marked private
+  (owner, 28 December 2026, spec 12).
 - The versions are dictation (0.1), voice commands and the to-do list (0.2), email (0.3), meetings
   (0.4), agents (0.5) and the personal knowledge base (0.6), all before 1.0 (owner, 27 November, 21
   and 22 December 2026). The core of the knowledge base opens 0.5 (owner, 28 December 2026). The
