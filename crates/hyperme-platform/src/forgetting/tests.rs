@@ -631,7 +631,7 @@ fn what_waits_is_said_as_the_card_said_it() {
     assert!(!left.has.iter().any(|stay| stay.place == "Bea Lin"));
 }
 
-/// R-18, R-127: a page that left the folder since is said only if the fact was on it.
+/// R-18, R-127: a page that left the folder since is said only if the fact or its words were on it.
 #[test]
 fn a_page_that_left_is_said_if_the_fact_was_on_it() {
     let cases = [
