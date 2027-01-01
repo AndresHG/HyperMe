@@ -29,6 +29,9 @@ All notable changes to HyperMe are recorded here. The format follows
 - Chat about your day also gets the names of the people invited to your meetings, never their email
   addresses. Settings → Privacy says so (#922).
 - On a mail draft, a long address, name or subject wraps and is read whole (#922).
+- On macOS 27.3 and later, the walkthrough's permissions step, Setup check and the missing-permission
+  card call the permission to paste by its new name, System & App Protection Override, and the first two
+  say how to give it. HyperMe has not been tested on macOS 27.3 yet (#1550).
 
 ### Fixed
 

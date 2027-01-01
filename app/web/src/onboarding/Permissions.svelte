@@ -4,17 +4,19 @@
   // dialog never comes back by itself.
   import { onDestroy, onMount } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { commands, type Permissions, type Step } from '../lib/ipc';
+  import { commands, type Permissions, type Step, type WritingPermission } from '../lib/ipc';
   import { thisCopy } from '../lib/this-copy';
   import Status from './Status.svelte';
 
   let { step, checked }: { step: Step; checked: (p: Permissions) => void } = $props();
 
   type What = 'accessibility' | 'input-monitoring';
-  const rows: { what: What; glyph: string; name: string; why: string; id: string }[] = [
-    { what: 'accessibility', glyph: '⌘', name: 'Accessibility', why: 'To paste your words where you type', id: 'ax-state' },
+  // What this macOS calls the permission to paste (#1550).
+  let writing = $state<WritingPermission | null>(null);
+  const rows: { what: What; glyph: string; name: string; why: string; id: string }[] = $derived([
+    { what: 'accessibility', glyph: '⌘', name: writing?.name ?? 'Accessibility', why: `To paste your words where you type${writing?.steps ? `. ${writing.steps}` : ''}`, id: 'ax-state' },
     { what: 'input-monitoring', glyph: 'fn', name: 'Input Monitoring', why: 'To notice when you hold the dictation key', id: 'im-state' },
-  ];
+  ]);
 
   let perms = $state<Permissions | null>(null);
   let error = $state('');
@@ -24,7 +26,7 @@
   let visitedSettings = $state(false);
   // The name to find in System Settings: "HyperMe Dev" in the dev app (#849).
   let name = $state('');
-  thisCopy().then((c) => (name = c.name), () => {});
+  thisCopy().then((c) => ({ name, writing } = c), () => {});
 
   const allowed = (what: What) => (what === 'accessibility' ? perms?.accessibility : perms?.input_monitoring) ?? false;
   const relaunch = $derived(visitedSettings && !!perms && !(perms.accessibility && perms.input_monitoring));
