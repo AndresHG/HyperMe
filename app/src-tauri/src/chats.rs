@@ -3083,7 +3083,7 @@ mod tests {
             let (thread, turn) = threads.ask(None, "last lunch?", None).unwrap();
             let first =
                 CardStream::begin(&panel, &slot, &made, None, "last lunch?", None, false).unwrap();
-            let mut run = Box::pin(first.run(&threads, async {
+            let mut run = std::pin::pin!(first.run(&threads, async {
                 first.kept(TurnKept { thread, turn });
                 first.alone(true);
                 comes.await.unwrap();
@@ -3133,7 +3133,7 @@ mod tests {
             let (thread, turn) = threads.ask(None, "last lunch?", None).unwrap();
             let stream = CardStream::begin(&panel, &slot, &made, None, "last lunch?", None, false);
             let stream = stream.unwrap();
-            let mut run = Box::pin(stream.run(&threads, async {
+            let mut run = std::pin::pin!(stream.run(&threads, async {
                 stream.kept(TurnKept { thread, turn });
                 if agent {
                     stream.alone(true);
@@ -3195,7 +3195,7 @@ mod tests {
 
         let stream =
             CardStream::begin(&panel, &slot, &made, None, "last lunch?", None, false).unwrap();
-        let mut run = Box::pin(stream.run(&threads, async {
+        let mut run = std::pin::pin!(stream.run(&threads, async {
             stream.kept(TurnKept { thread, turn });
             stream.alone(true);
             stream.text("Looking at your calendar\n");
@@ -3243,7 +3243,7 @@ mod tests {
             let stream =
                 CardStream::begin(&panel, &slot, &made, None, "ask Marta", None, agent).unwrap();
             assert_eq!(offered(), agent, "the first card");
-            let mut run = Box::pin(stream.run(&threads, async {
+            let mut run = std::pin::pin!(stream.run(&threads, async {
                 stream.kept(TurnKept { thread, turn });
                 if agent {
                     stream.alone(true);
@@ -3262,7 +3262,7 @@ mod tests {
                 kind: hyperme_core::traits::ErrorKind::Other,
                 message: "No connection".to_owned(),
             };
-            let mut run = Box::pin(stream.run(&threads, async {
+            let mut run = std::pin::pin!(stream.run(&threads, async {
                 Ok(hyperme_core::chat::AnswerOutcome::Failed(failure))
             }));
             assert!(poll(run.as_mut()).is_ready());
@@ -3287,7 +3287,7 @@ mod tests {
         let pending = std::future::pending::<Result<hyperme_core::chat::AnswerOutcome, String>>;
         let (thread, turn) = threads.ask(None, "ask Marta", None).unwrap();
         let stream = begin("ask Marta", true);
-        let mut run = Box::pin(stream.run(&threads, async {
+        let mut run = std::pin::pin!(stream.run(&threads, async {
             stream.kept(TurnKept { thread, turn });
             // It would end in Chat if another card took its place: a close still stops it.
             stream.alone(true);
@@ -3325,7 +3325,7 @@ mod tests {
         let (thread, turn) = threads.ask(None, "ask Marta", None).unwrap();
         let stream = CardStream::begin(&panel, &slot, &made, None, "ask Marta", None, true);
         let stream = stream.unwrap();
-        let mut run = Box::pin(stream.run(&threads, async {
+        let mut run = std::pin::pin!(stream.run(&threads, async {
             stream.kept(TurnKept { thread, turn });
             stream.alone(true);
             std::future::pending().await
