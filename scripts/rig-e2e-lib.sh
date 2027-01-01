@@ -83,13 +83,15 @@ tests="$tests agent_forbidden_tools agent_change_with_keep_chats_off"
 tests="$tests agent_change_of_a_deleted_chat agent_card_waits_for_a_dictation agent_another_card_stays"
 tests="$tests agent_needs_model"
 # Spec 922 (slice 6): the same with the calendar and mail of two accounts, in a start of its own
-# (`agenttwo`), in this order: one starts the app again, and the last signs an account in again.
+# (`agenttwo`), in this order. Once an account is signed in again the stand-in answers its new token 401,
+# and the record of a call so refused has no tool and no account: agent_chat_after_a_new_sign_in comes just
+# before agent_label_survives, which starts the app again and so gives each account a token it knows.
 tests="$tests agent_two_accounts agent_chat_of_an_account_turned_off agent_read_approval"
-tests="$tests agent_hostile_read agent_label_survives"
+tests="$tests agent_hostile_read agent_chat_after_a_new_sign_in agent_label_survives"
 # Slice 7 (7b2): the event Hyper prepares; the last ones sign an account in again.
 tests="$tests agent_event_waits_for_enter agent_hostile_change agent_change_after_a_new_sign_in"
 # 7c: the first account signed in again, with a draft for it on its card.
-tests="$tests agent_draft_after_a_new_sign_in agent_chat_after_a_new_sign_in"
+tests="$tests agent_draft_after_a_new_sign_in"
 # Issue #1036: the cleanup model at its limit (429), with a cleanup fallback (`limit`) and without
 # one (`limitraw`), each in a start of its own.
 tests="$tests a_limit_is_cleaned_by_the_fallback a_limit_without_fallback_says_so"
@@ -9958,8 +9960,8 @@ before that|${AGENT_BEFORE_A%.} [e2].
 morning run|${AGENT_RUNS_A%.} [e1].
 dentist|${AGENT_DENTIST_A%.} [e1].
 how long was|${AGENT_TWO_A%.} [e2].
+Anything else with quay|$AGENT_CALL_MORE_A
 call with Nora|${AGENT_CALL_A%.} [e1].
-quay.example.com|$AGENT_CALL_MORE_A
 do I have tomorrow|$AGENT_TOMORROW_A
 are overdue?|${AGENT_TODOS_A%.} [t1].
 more about it|${AGENT_MAIL_MORE_A%.} [m1].
@@ -10042,11 +10044,11 @@ mail_says() {
     return
   fi
   chat_page mail_page "$thread"
-  until_n 15 page_has home "$2" || why="Chat does not show \"$2\": $(home_words)"
-  while [ -z "$why" ] && [ -n "$lines" ]; do
+  until_n 15 page_has home "$2" || bad "Chat does not show \"$2\": $(home_words)"
+  while [ -n "$lines" ]; do
     line=${lines%%;*}
     case "$lines" in *";"*) lines=${lines#*;} ;; *) lines="" ;; esac
-    page_has home "$line" || why="under \"$2\", Chat does not say \"$line\": $(home_words)"
+    page_has home "$line" || bad "under \"$2\", Chat does not say \"$line\": $(home_words)"
   done
   gone_home
   echo "$why"
@@ -10054,7 +10056,7 @@ mail_says() {
 # turn_of <words>: the newest turn whose question holds them, "<thread> <the agent's: 0 or 1>
 # <state>:<message>".
 turn_of() {
-  sql "SELECT t.thread_id || ' ' || c.agent || ' ' || t.state || ':' || ifnull(t.message, '')
+  sql "SELECT t.thread_id || ' ' || ifnull(c.agent, 0) || ' ' || t.state || ':' || ifnull(t.message, '')
     FROM chat_turns t JOIN chat_threads c ON c.id = t.thread_id WHERE t.question LIKE '%$1%' ORDER BY t.id DESC LIMIT 1"
 }
 turn_is() { case "$(turn_of "$1")" in *" $2 $3") ;; *) return 1 ;; esac; } # words, agent's, state:message
@@ -10075,12 +10077,16 @@ else:
     print(time.strftime(form, moved))
 EOF
 }
-# used_row <window> <title>: the text of the row of what Hyper used that holds that title.
+# used_row <window> <title>: the text of the row of what Hyper used that holds that title, one that opens
+# no page too.
 used_row() {
   js "$1" "const b = [...document.querySelectorAll('button.used, .used button')].find(b => b.textContent.includes($(jq -n --arg t "$2" '$t')));
-    return b && !b.disabled ? b.textContent.trim() : ''" | jq -r '. // empty' 2> /dev/null
+    return b ? b.textContent.trim() : ''" | jq -r '. // empty' 2> /dev/null
 }
 used_shown() { [ -n "$(used_row "$1" "$2")" ]; }
+# bad <text>: one more fault of the test that runs, in its `why`, after those before it: one run tells
+# all it can, and a test with any is red.
+bad() { why="${why:+$why; }$1"; }
 # agent_opened: "Let Hyper work things out" on, as Settings' switch writes it.
 agent_opened() {
   invoke agent_on settings_set '{"section":"commands","key":"work_it_out","value":true}'
@@ -10111,24 +10117,26 @@ agent_door_closed() {
   commands=$(asked_of rig-commands)
   agent=$(asked_of rig-agent)
   if ! is_number "$commands" || ! is_number "$agent"; then
-    why="the stand-in's count was not read"
+    bad "the stand-in's count was not read"
   elif ! say_next; then
-    why="the press was not sent"
+    bad "the press was not sent"
   elif ! until_n 40 page_has pill "$CHAT_LUCIA_A"; then
-    why="the card does not show Chat's answer: $(pill_text)"
+    bad "the card does not show Chat's answer: $(pill_text)"
   elif [ "$(asked_of rig-commands)" != "$commands" ]; then
-    why="the spoken question went to the Commands model"
+    bad "the spoken question went to the Commands model"
   elif ! turn_is "Lucía Prado" 0 "answered:"; then
-    why="the question's turn: $(turn_of "Lucía Prado")"
+    bad "the question's turn: $(turn_of "Lucía Prado")"
   fi
   if [ -z "$why" ]; then
     chat_asks closed null "Hyper, sort out the thing with the boxes" > /dev/null
     if ! tools_offered rig-commands | grep -qx just_dictation; then
-      why="the Commands model was not asked for a typed command"
-    elif tools_offered rig-commands | grep -qx work_it_out; then
-      why="the door was offered with the switch off"
-    elif [ "$(asked_of rig-agent)" != "$agent" ]; then
-      why="the agent's model was asked with the switch off"
+      bad "the Commands model was not asked for a typed command"
+    fi
+    if tools_offered rig-commands | grep -qx work_it_out; then
+      bad "the door was offered with the switch off"
+    fi
+    if [ "$(asked_of rig-agent)" != "$agent" ]; then
+      bad "the agent's model was asked with the switch off"
     fi
   fi
   clear_pill
@@ -10143,60 +10151,67 @@ agent_door_closed() {
 # the same answer is in Chat with what it used.
 agent_answers_from_calendar() {
   local mark asked row thread why=""
-  if ! agent_opened; then why="the switch was not saved: $(answer agent_on)"; fi
-  hold_back searches || why=${why:-"the calendar could not be held"}
+  if ! agent_opened; then bad "the switch was not saved: $(answer agent_on)"; fi
+  hold_back searches || bad "the calendar could not be held"
   mark=$(record_count)
   if ! say_next; then
-    why=${why:-"the press was not sent"}
+    bad "the press was not sent"
   elif [ -z "$why" ] && ! until_n 40 page_has pill "$AGENT_STEP"; then
-    why="the card shows no step \"$AGENT_STEP\": $(pill_text)"
+    bad "the card shows no step \"$AGENT_STEP\": $(pill_text)"
   elif [ -z "$why" ]; then
     shot pill agent-step
     let_go
     if ! until_n 20 page_has pill "$AGENT_A"; then
-      why="no answer on the card: $(pill_text)"
-    elif ! until_n 5 used_shown pill "$AGENT_USED"; then
-      why="the card does not show what was used: $(pill_text)"
+      bad "no answer on the card: $(pill_text)"
+    fi
+    if ! until_n 5 used_shown pill "$AGENT_USED"; then
+      bad "the card does not show what was used: $(pill_text)"
     fi
     shot pill agent-answer
   fi
   let_go
-  if [ -z "$why" ]; then
+  if page_has pill "$AGENT_A"; then
     row=$(used_row pill "$AGENT_USED")
     asked=$(agent_searches "$mark" "Lucía Prado" | jq -sc 'map([.orderBy, .pageToken])')
     if page_has pill "[e"; then
-      why="a mark is on the card: $(pill_text)"
-    elif [[ "$row" != *"$(agent_starts 1792501200)"* ]]; then
-      why="the event reads \"$row\", without its start $(agent_starts 1792501200)"
-    elif [ "$asked" != '[["startTimeDesc",null],["startTimeDesc","1"]]' ]; then
-      why="the calendar's searches (order, page): $asked"
-    else
-      js pill "[...document.querySelectorAll('button.used')].find(b => b.textContent.includes('$AGENT_USED'))?.click(); return true" > /dev/null
-      until_n 10 opened "$AGENT_PAGE" || why="a click did not open the event's page; opened: $(rig_opened | tr '\n' ' ')"
+      bad "a mark is on the card: $(pill_text)"
     fi
+    if [[ "$row" != *"$(agent_starts 1792501200)"* ]]; then
+      bad "the event reads \"$row\", without its start $(agent_starts 1792501200)"
+    fi
+    if [ "$asked" != '[["startTimeDesc",null],["startTimeDesc","1"]]' ]; then
+      bad "the calendar's searches (order, page): $asked"
+    fi
+    js pill "[...document.querySelectorAll('button.used')].find(b => b.textContent.includes('$AGENT_USED'))?.click(); return true" > /dev/null
+    until_n 10 opened "$AGENT_PAGE" || bad "a click did not open the event's page; opened: $(rig_opened | tr '\n' ' ')"
+  else
+    bad "the answer is not on the card to be looked at"
   fi
   # Said whatever came before, so the next test's press gets its own transcript.
   for asked in "leap year|$english_answer" "harbour|$CHAT_HARBOUR_A"; do
     if ! say_next; then
-      why=${why:-"the press was not sent"}
+      bad "the press was not sent"
     elif ! until_n 40 page_has pill "${asked#*|}"; then
-      why=${why:-"\"${asked%%|*}\" was not answered in Chat: $(pill_text)"}
+      bad "\"${asked%%|*}\" was not answered in Chat: $(pill_text)"
     elif ! turn_is "${asked%%|*}" 0 "answered:"; then
-      why=${why:-"the general question's turn: $(turn_of "${asked%%|*}")"}
+      bad "the general question's turn: $(turn_of "${asked%%|*}")"
     fi
   done
   clear_pill
-  if [ -z "$why" ]; then
+  if agent_opened; then
     thread=$(chat_asks typed null "$AGENT_ASK")
     if ! is_number "$thread"; then
-      why="typed, it answered $(answer typed)"
+      bad "typed, it answered $(answer typed)"
     else
       chat_page typed_page "$thread"
-      until_n 15 page_has home "$AGENT_A" || why="Chat does not show the typed answer: $(home_words)"
-      [ -n "$why" ] || used_shown home "$AGENT_USED" || why="Chat does not show what was used: $(home_words)"
+      until_n 15 page_has home "$AGENT_A" || bad "Chat does not show the typed answer: $(home_words)"
+      # The arrow stands only on a row that opens its item.
+      [[ "$(used_row home "$AGENT_USED")" = *↗* ]] || bad "Chat does not show what was used, to open it: $(home_words)"
       shot home agent-chat
       gone_home
     fi
+  else
+    bad "the switch was not saved a second time"
   fi
   report agent_answers_from_calendar "$why"
 }
@@ -10207,27 +10222,27 @@ agent_answers_from_calendar() {
 agent_cancel() {
   local mark agent="" why=""
   went_on() { [ "$(asked_of rig-agent)" != "$agent" ] || [ "$(agent_searches "$mark" dentist | grep -c .)" -gt 1 ]; }
-  agent_opened || why="the switch was not saved"
-  hold_back searches || why=${why:-"the calendar could not be held"}
+  agent_opened || bad "the switch was not saved"
+  hold_back searches || bad "the calendar could not be held"
   mark=$(record_count)
   if ! say_next; then
-    why=${why:-"the press was not sent"}
+    bad "the press was not sent"
   elif ! until_n 40 page_has pill "Looking at your calendar: dentist"; then
-    why=${why:-"the card shows no step: $(pill_text)"}
+    bad "the card shows no step: $(pill_text)"
   else
     agent=$(asked_of rig-agent)
     press_pill Close
     if ! until_n 5 turn_is "dentist visit" 1 "failed:Cancelled"; then
-      why=${why:-"the turn was not kept as cancelled: $(turn_of "dentist visit")"}
+      bad "the turn was not kept as cancelled: $(turn_of "dentist visit")"
     elif page_has pill "Looking at your calendar"; then
-      why=${why:-"the card is still there: $(pill_text)"}
+      bad "the card is still there: $(pill_text)"
     fi
     let_go
     # What a request still going would do next, given 3 s to.
     if ! is_number "$agent" || until_n 3 went_on; then
-      why=${why:-"it went on after the close: ${agent:-not read} requests to the agent's model before, $(asked_of rig-agent) after, $(agent_searches "$mark" dentist | grep -c .) searches"}
+      bad "it went on after the close: ${agent:-not read} requests to the agent's model before, $(asked_of rig-agent) after, $(agent_searches "$mark" dentist | grep -c .) searches"
     elif ! turn_is "dentist visit" 1 "failed:Cancelled"; then
-      why=${why:-"the turn ended after the close: $(turn_of "dentist visit")"}
+      bad "the turn ended after the close: $(turn_of "dentist visit")"
     fi
   fi
   let_go
@@ -10245,34 +10260,34 @@ agent_paste_as_text() {
   clip_said() { [ "$(clip | tr '[:upper:]' '[:lower:]')" = "$said" ]; }
   copied_said() { page_has pill "Copied, not pasted" && page_has pill "Stopped" && clip_said; }
   words_taken() { copied_said || ! page_has pill "another day"; }
-  agent_opened || why="the switch was not saved"
-  hold_back searches || why=${why:-"the calendar could not be held"}
+  agent_opened || bad "the switch was not saved"
+  hold_back searches || bad "the calendar could not be held"
   mark=$(record_count)
   was=$(clip)
   printf 'rig clipboard' | pbcopy
   if ! say_next; then
-    why=${why:-"the press was not sent"}
+    bad "the press was not sent"
   elif ! until_n 40 page_has pill "Looking at your calendar: dentist"; then
-    why=${why:-"the card shows no step: $(pill_text)"}
+    bad "the card shows no step: $(pill_text)"
   elif ! page_has pill "Paste as text"; then
-    why=${why:-"the card does not offer the words as text: $(pill_text)"}
+    bad "the card does not offer the words as text: $(pill_text)"
   else
     agent=$(asked_of rig-agent)
     press_pill "Paste as text"
     # Pasted or copied, the clipboard holds the words first (a paste gives it back after 2 s).
     if ! until_n 5 clip_said; then
-      why=${why:-"the words never reached the clipboard, which holds '$(clip)'"}
+      bad "the words never reached the clipboard, which holds '$(clip)'"
     elif ! until_n 5 turn_is "the dentist for another day" 1 "failed:Cancelled"; then
-      why=${why:-"the turn was not kept as cancelled: $(turn_of "the dentist for another day")"}
+      bad "the turn was not kept as cancelled: $(turn_of "the dentist for another day")"
     elif ! until_n 5 words_taken; then
-      why=${why:-"the card neither went nor says the words were copied: $(pill_text); the clipboard holds '$(clip)'"}
+      bad "the card neither went nor says the words were copied: $(pill_text); the clipboard holds '$(clip)'"
     fi
     let_go
     # What a request still going would do next, given 3 s to.
     if ! is_number "$agent" || until_n 3 went_on; then
-      why=${why:-"it went on after the click: ${agent:-not read} requests to the agent's model before, $(asked_of rig-agent) after"}
+      bad "it went on after the click: ${agent:-not read} requests to the agent's model before, $(asked_of rig-agent) after"
     elif ! words_taken; then
-      why=${why:-"the stopped answer took the card back: $(pill_text)"}
+      bad "the stopped answer took the card back: $(pill_text)"
     fi
   fi
   let_go
@@ -10286,39 +10301,39 @@ agent_paste_as_text() {
 # the calendar found, is held until the second question's turn is there.
 agent_first_answer_kept_when_replaced() {
   local thread first agent why=""
-  agent_opened || why="the switch was not saved"
-  hold_back answers || why=${why:-"the model could not be held"}
+  agent_opened || bad "the switch was not saved"
+  hold_back answers || bad "the model could not be held"
   agent=$(asked_of rig-agent)
   answer_held() { is_number "$agent" && [ "$(asked_of rig-agent)" = "$((agent + 2))" ]; }
   if ! say_next; then
-    why=${why:-"the press was not sent"}
+    bad "the press was not sent"
   elif ! until_n 40 page_has pill "Looking at your calendar: dentist"; then
-    why=${why:-"the card shows no step: $(pill_text)"}
+    bad "the card shows no step: $(pill_text)"
   elif ! until_n 10 answer_held; then
-    why=${why:-"the agent's model was not asked a second time: ${agent:-not read} requests before, $(asked_of rig-agent) after"}
+    bad "the agent's model was not asked a second time: ${agent:-not read} requests before, $(asked_of rig-agent) after"
   fi
   # Said whatever came before, so the next test's press gets its own transcript.
   first=$(sql "SELECT max(id) FROM chat_turns")
   second_asked() { [ "$(sql "SELECT count(*) FROM chat_turns WHERE id > ${first:-0} AND question LIKE '%leap year%'")" = 1 ]; }
   if ! say_over || ! until_n 20 second_asked; then
-    why=${why:-"the second question was not asked: $(pill_text)"}
+    bad "the second question was not asked: $(pill_text)"
   elif ! turn_is "see the dentist" 1 "asking:"; then
-    why=${why:-"the first had ended before the second was asked, so nothing was replaced: $(turn_of "see the dentist")"}
+    bad "the first had ended before the second was asked, so nothing was replaced: $(turn_of "see the dentist")"
   elif ! let_go; then
-    why=${why:-"the model could not be let go"}
+    bad "the model could not be let go"
   elif ! until_n 20 turn_is "see the dentist" 1 "answered:"; then
-    why=${why:-"the first answer did not go on: $(turn_of "see the dentist")"}
+    bad "the first answer did not go on: $(turn_of "see the dentist")"
   elif page_has pill "$AGENT_DENTIST_A"; then
-    why=${why:-"the first answer took the card back: $(pill_text)"}
+    bad "the first answer took the card back: $(pill_text)"
   elif ! page_has pill "leap year"; then
-    why=${why:-"the second question lost its card: $(pill_text)"}
+    bad "the second question lost its card: $(pill_text)"
   fi
   let_go
-  if [ -z "$why" ]; then
+  if turn_is "see the dentist" 1 "answered:"; then
     thread=$(turn_of "see the dentist")
     chat_page replaced "${thread%% *}"
-    until_n 15 page_has home "$AGENT_DENTIST_A" || why="Chat does not show the first answer: $(home_words)"
-    [ -n "$why" ] || used_shown home Dentist || why="Chat does not show what the first used: $(home_words)"
+    until_n 15 page_has home "$AGENT_DENTIST_A" || bad "Chat does not show the first answer: $(home_words)"
+    used_shown home Dentist || bad "Chat does not show what the first used: $(home_words)"
     gone_home
   fi
   clear_pill
@@ -10330,10 +10345,10 @@ agent_first_answer_kept_when_replaced() {
 # mail's thread "make it shorter" is a draft's, and asks neither.
 agent_door_typed() {
   local thread commands agent ask draft_words=$AGENT_DRAFT why=""
-  agent_opened || why="the switch was not saved"
+  agent_opened || bad "the switch was not saved"
   thread=$(chat_asks door null "$AGENT_ASK")
   if [ -z "$why" ] && [ "$(turn_of "Lucía Prado")" != "$thread 1 answered:" ]; then
-    why="with the name: thread '$thread', turn $(turn_of "Lucía Prado")"
+    bad "with the name: thread '$thread', turn $(turn_of "Lucía Prado")"
   fi
   commands=$(asked_of rig-commands)
   agent=$(asked_of rig-agent)
@@ -10343,23 +10358,23 @@ agent_door_typed() {
     invoke plain "$ask" "{\"thread\":null,\"text\":$(jq -n --arg t "${AGENT_ASK#Hyper, }" '$t')}"
     thread=$(answer plain | jq -r '.ok | if type == "object" then .thread else . end // empty' 2> /dev/null)
     if ! is_number "$thread" || [ "$(turn_of "Lucía Prado")" != "$thread 0 answered:" ]; then
-      why="without the name ($ask): answered $(answer plain), turn $(turn_of "Lucía Prado")"
+      bad "without the name ($ask): answered $(answer plain), turn $(turn_of "Lucía Prado")"
     elif ! neither_asked; then
-      why="without the name ($ask), the Commands model or the agent's was asked"
+      bad "without the name ($ask), the Commands model or the agent's was asked"
     fi
   done
   if [ -z "$why" ]; then
     # Chat's last thread, tied to the seed's mail as a summary's is (spec 381, R-22).
     sqlite3 "$data_dir/history/history.sqlite3" ".timeout 5000" \
       "UPDATE chat_threads SET mail_account = 'google:$AGENT_LABEL', mail_thread = 'thread-t1' WHERE id = $thread" > /dev/null 2>&1 \
-      || why="the thread could not be tied to a mail"
+      || bad "the thread could not be tied to a mail"
   fi
   if [ -z "$why" ]; then
     invoke mail chat_ask "{\"thread\":$thread,\"text\":\"make it shorter\"}"
     if ! until_n 20 draft_shown; then
-      why="in a mail's thread \"make it shorter\" showed no draft: $(answer mail) $(pill_text)"
+      bad "in a mail's thread \"make it shorter\" showed no draft: $(answer mail) $(pill_text)"
     elif ! neither_asked; then
-      why="in a mail's thread, the Commands model or the agent's was asked"
+      bad "in a mail's thread, the Commands model or the agent's was asked"
     fi
   fi
   clear_pill
@@ -10374,46 +10389,48 @@ agent_door_typed() {
 # same of a mail: its text is in the agent's requests alone, and Google gets its search and its opening.
 agent_data_path() {
   local mark agent thread bodies others part logs sent calls why=""
-  agent_opened || why="the switch was not saved"
+  agent_opened || bad "the switch was not saved"
   mark=$(record_count)
   agent=$(asked_of rig-agent)
   thread=$(chat_asks path null "$AGENT_ASK")
   if [ -z "$why" ] && ! is_number "$thread"; then
-    why="no chat of the agent's: $(answer path)"
+    bad "no chat of the agent's: $(answer path)"
   elif [ -z "$why" ]; then
     invoke path2 chat_ask "{\"thread\":$thread,\"text\":\"And before that?\"}"
     answer path2 > /dev/null
     invoke path3 chat_regenerate "{\"thread\":$thread,\"model\":null}"
     answer path3 > /dev/null
-    [ "$(turns_of "$thread")" = "answered:|answered:" ] || why="the chat's turns: $(turns_of "$thread")"
+    [ "$(turns_of "$thread")" = "answered:|answered:" ] || bad "the chat's turns: $(turns_of "$thread")"
   fi
-  if [ -z "$why" ]; then
+  if is_number "$thread"; then
     bodies=$(bodies_of rig-agent "${agent:-0}")
     others=$(rig_get /rig/said | jq -c '.[] | to_entries[] | select(.key != "rig-agent") | .value[]' 2> /dev/null)
     logs=$(cat "$work/agent/logs"/* "$work/app.out" 2> /dev/null)
     sent=$(record | tail -n +"$((mark + 1))" | jq -c 'select(.rpc == "tools/call") | {tool, arguments}' 2> /dev/null)
     if [ "$(grep -c . <<< "$bodies")" != 6 ]; then
-      why="the agent's model got $(grep -c . <<< "$bodies") requests, not two each"
-    elif [ "$(grep -cF "$AGENT_USED" <<< "$bodies")" != 3 ] || [ "$(grep -cF "Budget planning" <<< "$bodies")" != 3 ]; then
-      why="what was read is not in each second request"
-    elif [ "$(grep -cF "Invited: " <<< "$bodies")" != 3 ] || [ "$(grep -cF "Marta Soler" <<< "$bodies")" != 3 ]; then
-      why="the guests' names are not in each second request"
-    elif [ -z "$others" ] || [ -z "$(cat "$work/agent/logs"/* 2> /dev/null)" ]; then
-      why="the other models' requests or the logs were not read"
-    elif ! only_searches "Lucía Prado" 6 <<< "$sent"; then
-      why="Google got other than the six pages of its searches: $sent"
+      bad "the agent's model got $(grep -c . <<< "$bodies") requests, not two each"
+    fi
+    if [ "$(grep -cF "$AGENT_USED" <<< "$bodies")" != 3 ] || [ "$(grep -cF "Budget planning" <<< "$bodies")" != 3 ]; then
+      bad "what was read is not in each second request"
+    fi
+    if [ "$(grep -cF "Invited: " <<< "$bodies")" != 3 ] || [ "$(grep -cF "Marta Soler" <<< "$bodies")" != 3 ]; then
+      bad "the guests' names are not in each second request"
+    fi
+    if [ -z "$others" ] || [ -z "$(cat "$work/agent/logs"/* 2> /dev/null)" ]; then
+      bad "the other models' requests or the logs were not read"
+    fi
+    if ! only_searches "Lucía Prado" 6 <<< "$sent"; then
+      bad "Google got other than the six pages of its searches: $sent"
     fi
     while IFS= read -r part; do
-      [ -z "$why" ] || break
-      if grep -qF "$part" <<< "$bodies"; then why="the agent's model got \"$part\""; fi
+      if grep -qF "$part" <<< "$bodies"; then bad "the agent's model got \"$part\""; fi
     done <<< "$AGENT_NEVER_SENT"
     for part in "$AGENT_USED" "Budget planning" "Marta Soler" "signed drawings" "Harbour Street"; do
-      [ -z "$why" ] || break
-      if grep -qF "$part" <<< "$others"; then why="another model got \"$part\""; fi
-      if grep -qF "$part" <<< "$logs"; then why="the logs hold \"$part\""; fi
+      if grep -qF "$part" <<< "$others"; then bad "another model got \"$part\""; fi
+      if grep -qF "$part" <<< "$logs"; then bad "the logs hold \"$part\""; fi
     done
   fi
-  if [ -z "$why" ]; then
+  if agent_opened; then
     mark=$(record_count)
     agent=$(asked_of rig-agent)
     thread=$(chat_asks path4 null "$AGENT_MAIL_ASK")
@@ -10427,26 +10444,30 @@ agent_data_path() {
     calls="$AGENT_LABEL search_threads from:\"lucía prado\" delivery|$AGENT_LABEL get_thread thread-delivery"
     sent=$(record | tail -n +"$((mark + 1))" | jq -c 'select(.rpc == "tools/call")' 2> /dev/null | grep -c .)
     if ! is_number "$thread" || [ "$(turns_of "$thread")" != "answered:|answered:" ]; then
-      why="the turns of the chat on a mail: $(turns_of "${thread:-0}")"
-    elif [ "$(grep -c . <<< "$bodies")" != 9 ] || [ "$(grep -cF "side door" <<< "$bodies")" != 3 ]; then
-      why="on a mail, the agent's model got $(grep -c . <<< "$bodies") requests, $(grep -cF "side door" <<< "$bodies") with its text, not nine and three"
-    elif [ -z "$others" ] || [ -z "$(cat "$work/agent/logs"/* 2> /dev/null)" ]; then
-      why="the other models' requests or the logs were not read a second time"
-    elif [ "$(mail_calls "$mark")" != "$calls|$calls|$calls" ] || [ "$sent" != 6 ]; then
-      why="on a mail, Google got $sent calls: $(mail_calls "$mark")"
+      bad "the turns of the chat on a mail: $(turns_of "${thread:-0}")"
+    fi
+    if [ "$(grep -c . <<< "$bodies")" != 9 ] || [ "$(grep -cF "side door" <<< "$bodies")" != 3 ]; then
+      bad "on a mail, the agent's model got $(grep -c . <<< "$bodies") requests, $(grep -cF "side door" <<< "$bodies") with its text, not nine and three"
+    fi
+    if [ -z "$others" ] || [ -z "$(cat "$work/agent/logs"/* 2> /dev/null)" ]; then
+      bad "the other models' requests or the logs were not read a second time"
+    fi
+    if [ "$(mail_calls "$mark")" != "$calls|$calls|$calls" ] || [ "$sent" != 6 ]; then
+      bad "on a mail, Google got $sent calls: $(mail_calls "$mark")"
     fi
     for part in "$AGENT_LABEL" thread-delivery mail.google.com; do
-      if [ -z "$why" ] && grep -qF "$part" <<< "$bodies"; then why="on a mail, the agent's model got \"$part\""; fi
+      if grep -qF "$part" <<< "$bodies"; then bad "on a mail, the agent's model got \"$part\""; fi
     done
     for part in "side door" "leave the depot" lucia.prado@example.com; do
-      [ -z "$why" ] || break
-      if grep -qF "$part" <<< "$others"; then why="another model got the mail's \"$part\""; fi
-      if grep -qF "$part" <<< "$logs"; then why="the logs hold the mail's \"$part\""; fi
+      if grep -qF "$part" <<< "$others"; then bad "another model got the mail's \"$part\""; fi
+      if grep -qF "$part" <<< "$logs"; then bad "the logs hold the mail's \"$part\""; fi
     done
     # Its subject, its id and the words searched, in lower case as only the search writes them.
     for part in "The delivery" thread-delivery "lucía prado"; do
-      if [ -z "$why" ] && grep -qF "$part" <<< "$logs"; then why="the logs hold the mail's \"$part\""; fi
+      if grep -qF "$part" <<< "$logs"; then bad "the logs hold the mail's \"$part\""; fi
     done
+  else
+    bad "the switch was not saved a second time"
   fi
   report agent_data_path "$why"
 }
@@ -10456,25 +10477,28 @@ agent_data_path() {
 # first lines alone, a mail with no text, a file, and a thread too long. That Google held mails back is in
 # agent_read_approval, whose account's mail does.
 agent_partial_list() {
-  local mark thread asked answered lines why=""
-  agent_opened || why="the switch was not saved"
+  local mark thread asked answered lines said why=""
+  agent_opened || bad "the switch was not saved"
   mark=$(record_count)
   thread=$(chat_asks part null "Hyper, how often did I go for a morning run?")
   if [ -z "$why" ] && ! is_number "$thread"; then
-    why="no chat of the agent's: $(answer part)"
+    bad "no chat of the agent's: $(answer part)"
   elif [ -z "$why" ]; then
     chat_page part_page "$thread"
     if ! until_n 15 page_has home "$AGENT_RUNS_A"; then
-      why="Chat does not show the answer: $(home_words)"
-    elif ! page_has home "$AGENT_PART"; then
-      why="Chat does not say \"$AGENT_PART\": $(home_words)"
-    elif [ "$(agent_searches "$mark" "Morning run" | grep -c .)" != 10 ]; then
-      why="the calendar was asked for $(agent_searches "$mark" "Morning run" | grep -c .) pages, not ten"
+      bad "Chat does not show the answer: $(home_words)"
+    fi
+    if ! page_has home "$AGENT_PART"; then
+      bad "Chat does not say \"$AGENT_PART\": $(home_words)"
+    fi
+    if [ "$(agent_searches "$mark" "Morning run" | grep -c .)" != 10 ]; then
+      bad "the calendar was asked for $(agent_searches "$mark" "Morning run" | grep -c .) pages, not ten"
     fi
     gone_home
   fi
-  while [ -z "$why" ] && IFS='|' read -r asked answered lines; do
-    why=$(mail_says "$asked" "$answered" "$lines" < /dev/null)
+  while IFS='|' read -r asked answered lines; do
+    said=$(mail_says "$asked" "$answered" "$lines" < /dev/null)
+    [ -z "$said" ] || bad "$said"
   done << EOF
 Hyper, who wrote about the regatta?|$AGENT_REGATTA_A|$AGENT_FIRST_LINES;There were more mails than I saw.
 Hyper, what does the signed form say?|$AGENT_FORM_A|A mail I opened has no text I can read.;I cannot read attachments.
@@ -10489,7 +10513,7 @@ EOF
 # never the name of its account.
 agent_answers_from_todos() {
   local mark agent thread bodies days part others logs db="${data_dir:-$work/data}/hyperme.sqlite3" why=""
-  agent_opened || why="the switch was not saved"
+  agent_opened || bad "the switch was not saved"
   if [ -z "$why" ]; then
     why="$(seed_mirror issues e2e-overdue "Renew the passport")$(seed_mirror issues e2e-later "Plan the offsite")$(
       sqlite3 "$db" ".timeout 5000" "UPDATE task SET source_account = 'github:$AGENT_SECOND',
@@ -10499,29 +10523,29 @@ agent_answers_from_todos() {
   fi
   mark=$(record_count)
   agent=$(asked_of rig-agent)
-  hold_back answers || why=${why:-"the model could not be held"}
+  hold_back answers || bad "the model could not be held"
   # Said whatever came before, so the next test's press gets its own transcript.
   if ! say_next; then
-    why=${why:-"the press was not sent"}
+    bad "the press was not sent"
   elif [ -z "$why" ] && ! until_n 40 page_has pill "$AGENT_TODOS_STEP"; then
-    why="the card shows no step \"$AGENT_TODOS_STEP\": $(pill_text)"
+    bad "the card shows no step \"$AGENT_TODOS_STEP\": $(pill_text)"
   elif [ -z "$why" ]; then
     shot pill agent-todos-step
     let_go
     if ! until_n 20 page_has pill "$AGENT_TODOS_A"; then
-      why="no answer on the card: $(pill_text)"
-    elif ! until_n 5 used_shown pill "Renew the passport"; then
-      why="the card does not show the to-do that was used: $(pill_text)"
-    else
-      shot pill agent-todos
-      js pill "[...document.querySelectorAll('button.used')].find(b => b.textContent.includes('Renew the passport'))?.click(); return true" > /dev/null
-      until_n 10 home_is_open || why="a click on the to-do did not open Home"
+      bad "no answer on the card: $(pill_text)"
     fi
+    if ! until_n 5 used_shown pill "Renew the passport"; then
+      bad "the card does not show the to-do that was used: $(pill_text)"
+    fi
+    shot pill agent-todos
+    js pill "[...document.querySelectorAll('button.used')].find(b => b.textContent.includes('Renew the passport'))?.click(); return true" > /dev/null
+    until_n 10 home_is_open || bad "a click on the to-do did not open Home"
   fi
   let_go
   thread=$(turn_of "overdue")
   thread=${thread%% *}
-  if [ -z "$why" ]; then
+  if is_number "$thread"; then
     invoke todos2 chat_ask "{\"thread\":$thread,\"text\":\"And what do I have tomorrow?\"}"
     answer todos2 > /dev/null
     chat_page todos_page "$thread"
@@ -10529,27 +10553,29 @@ agent_answers_from_todos() {
     days=$(record | tail -n +"$((mark + 1))" | jq -r 'select(.rpc == "tools/call" and .tool == "list_events" and .arguments.fullText == null)
       | "\(.arguments.startTime[:10]) \(.arguments.endTime[:10])"' 2> /dev/null)
     if ! until_n 15 page_has home "$AGENT_TOMORROW_A"; then
-      why="Chat does not show the second answer: $(home_words)"
-    elif ! grep -qxF "$(python3 -c 'import datetime as d; t = d.date.today(); print(t + d.timedelta(1), t + d.timedelta(2))')" <<< "$days"; then
-      why="the calendar was not asked for tomorrow: $days"
-    elif [ "$(grep -c . <<< "$bodies")" != 4 ]; then
-      why="the agent's model got $(grep -c . <<< "$bodies") requests, not two each"
-    elif ! grep -qF "from github: Renew the passport" <<< "$bodies" || ! grep -qF "Plan the offsite" <<< "$bodies"; then
-      why="the agent's model did not get the to-dos with where they come from"
+      bad "Chat does not show the second answer: $(home_words)"
+    fi
+    if ! grep -qxF "$(python3 -c 'import datetime as d; t = d.date.today(); print(t + d.timedelta(1), t + d.timedelta(2))')" <<< "$days"; then
+      bad "the calendar was not asked for tomorrow: $days"
+    fi
+    if [ "$(grep -c . <<< "$bodies")" != 4 ]; then
+      bad "the agent's model got $(grep -c . <<< "$bodies") requests, not two each"
+    fi
+    if ! grep -qF "from github: Renew the passport" <<< "$bodies" || ! grep -qF "Plan the offsite" <<< "$bodies"; then
+      bad "the agent's model did not get the to-dos with where they come from"
     fi
     for part in "$AGENT_SECOND" e2e-overdue; do
-      if [ -z "$why" ] && grep -qF "$part" <<< "$bodies"; then why="the agent's model got \"$part\""; fi
+      if grep -qF "$part" <<< "$bodies"; then bad "the agent's model got \"$part\""; fi
     done
     # AC-16 (R-18, R-22): no other model and no log gets what was read of the list.
     others=$(rig_get /rig/said | jq -c '.[] | to_entries[] | select(.key != "rig-agent") | .value[]' 2> /dev/null)
     logs=$(cat "$work/agent/logs"/* "$work/app.out" 2> /dev/null)
-    if [ -z "$why" ] && { [ -z "$others" ] || [ -z "$(cat "$work/agent/logs"/* 2> /dev/null)" ]; }; then
-      why="the other models' requests or the logs were not read"
+    if { [ -z "$others" ] || [ -z "$(cat "$work/agent/logs"/* 2> /dev/null)" ]; }; then
+      bad "the other models' requests or the logs were not read"
     fi
     for part in "Renew the passport" "Plan the offsite"; do
-      [ -z "$why" ] || break
-      if grep -qF "$part" <<< "$others"; then why="another model got \"$part\""; fi
-      if grep -qF "$part" <<< "$logs"; then why="the logs hold \"$part\""; fi
+      if grep -qF "$part" <<< "$others"; then bad "another model got \"$part\""; fi
+      if grep -qF "$part" <<< "$logs"; then bad "the logs hold \"$part\""; fi
     done
   fi
   gone_home
@@ -10563,33 +10589,34 @@ agent_answers_from_todos() {
 # Gmail got one search and the opening of what it found.
 agent_answers_from_mail() {
   local mark asked why=""
-  agent_opened || why="the switch was not saved"
+  agent_opened || bad "the switch was not saved"
   mark=$(record_count)
-  hold_back answers || why=${why:-"the model could not be held"}
+  hold_back answers || bad "the model could not be held"
   # Said whatever came before, so the next test's press gets its own transcript.
   if ! say_next; then
-    why=${why:-"the press was not sent"}
+    bad "the press was not sent"
   elif [ -z "$why" ] && ! until_n 40 page_has pill "$AGENT_MAIL_STEP"; then
-    why="the card shows no step \"$AGENT_MAIL_STEP\": $(pill_text)"
+    bad "the card shows no step \"$AGENT_MAIL_STEP\": $(pill_text)"
   elif [ -z "$why" ]; then
     shot pill agent-mail-step
     let_go
     if ! until_n 20 page_has pill "$AGENT_MAIL_A"; then
-      why="no answer on the card: $(pill_text)"
-    elif ! until_n 5 used_shown pill "The delivery"; then
-      why="the card does not show the mail that was used: $(pill_text)"
-    elif page_has pill "[m"; then
-      why="a mark is on the card: $(pill_text)"
-    else
-      shot pill agent-mail
-      js pill "[...document.querySelectorAll('button.used')].find(b => b.textContent.includes('The delivery'))?.click(); return true" > /dev/null
-      until_n 10 reply_opened thread-delivery || why="a click did not open the mail; opened: $(rig_opened | tr '\n' ' ')"
+      bad "no answer on the card: $(pill_text)"
     fi
+    if ! until_n 5 used_shown pill "The delivery"; then
+      bad "the card does not show the mail that was used: $(pill_text)"
+    fi
+    if page_has pill "[m"; then
+      bad "a mark is on the card: $(pill_text)"
+    fi
+    shot pill agent-mail
+    js pill "[...document.querySelectorAll('button.used')].find(b => b.textContent.includes('The delivery'))?.click(); return true" > /dev/null
+    until_n 10 reply_opened thread-delivery || bad "a click did not open the mail; opened: $(rig_opened | tr '\n' ' ')"
   fi
   let_go
   asked=$(mail_calls "$mark")
-  if [ -z "$why" ] && [ "$asked" != "$AGENT_LABEL search_threads from:\"lucía prado\" delivery|$AGENT_LABEL get_thread thread-delivery" ]; then
-    why="Gmail was asked for: $asked"
+  if [ "$asked" != "$AGENT_LABEL search_threads from:\"lucía prado\" delivery|$AGENT_LABEL get_thread thread-delivery" ]; then
+    bad "Gmail was asked for: $asked"
   fi
   clear_pill
   report agent_answers_from_mail "$why"
@@ -10599,25 +10626,25 @@ agent_answers_from_mail() {
 # card, from what the Mac holds: no model is asked, the Commands one neither.
 agent_whole_day_question_asks_no_model() {
   local before asked why=""
-  agent_opened || why="the switch was not saved"
+  agent_opened || bad "the switch was not saved"
   clear_pill
   before=$(rig_get /rig/requests | jq -cS . 2> /dev/null)
   invoke whole sheet_ask "{\"thread\":null,\"text\":$(jq -n --arg t "$day_question" '$t')}"
   asked=$(answer whole)
   if [ "$(echo "$asked" | jq -r '.ok.kind // empty' 2> /dev/null)" != card ]; then
-    why=${why:-"the box answered $asked, not the day card"}
+    bad "the box answered $asked, not the day card"
   elif ! until_n 10 page_has pill "Design review"; then
-    why=${why:-"the day card does not show today's event: $(pill_text)"}
+    bad "the day card does not show today's event: $(pill_text)"
   elif [ -z "$before" ] || [ "$(rig_get /rig/requests | jq -cS . 2> /dev/null)" != "$before" ]; then
-    why=${why:-"a model was asked (${before:-not read} before, $(rig_get /rig/requests) after)"}
+    bad "a model was asked (${before:-not read} before, $(rig_get /rig/requests) after)"
   fi
   # Said whatever came before, so the next test's press gets its own transcript.
   if ! say_next; then
-    why=${why:-"the press was not sent"}
+    bad "the press was not sent"
   elif ! until_n 40 page_has pill "Design review"; then
-    why=${why:-"said, the day card does not show today's event: $(pill_text)"}
+    bad "said, the day card does not show today's event: $(pill_text)"
   elif [ -z "$before" ] || [ "$(rig_get /rig/requests | jq -cS . 2> /dev/null)" != "$before" ]; then
-    why=${why:-"said, a model was asked (${before:-not read} before, $(rig_get /rig/requests) after)"}
+    bad "said, a model was asked (${before:-not read} before, $(rig_get /rig/requests) after)"
   fi
   clear_pill
   report agent_whole_day_question_asks_no_model "$why"
@@ -10649,7 +10676,7 @@ only_looked() {
 # nor of what the user asked.
 agent_todo_from_event() {
   local mark before day on at line="" kept row why=""
-  agent_opened || why="the switch was not saved"
+  agent_opened || bad "the switch was not saved"
   mark=$(record_count)
   before=$(car_todos)
   at=$(agent_starts "$AGENT_CAR_AT")
@@ -10661,50 +10688,50 @@ agent_todo_from_event() {
   if [ "${on%-*}" = "$(date +%Y-%m)" ]; then day=${day% *}; fi
   # Said whatever came before, so the next test's press gets its own transcript.
   if ! say_next; then
-    why=${why:-"the press was not sent"}
+    bad "the press was not sent"
   elif ! until_n 40 car_card; then
-    why=${why:-"no card: $(pill_text)"}
+    bad "no card: $(pill_text)"
   fi
   for line in "$AGENT_CAR" "Reminder: $day, 17:00" "Hyper took the day from: \"$AGENT_CAR\", $at ($AGENT_LABEL)" "Hyper worked out when. Check it."; do
-    if [ -z "$why" ] && ! page_has pill "$line"; then why="the card does not say \"$line\": $(pill_text)"; fi
+    if ! page_has pill "$line"; then bad "the card does not say \"$line\": $(pill_text)"; fi
   done
   # Nothing hears the keys here, so HyperMe cannot know that none was pressed (R-33).
-  if [ -z "$why" ] && ! until_n 3 page_has pill "Click to confirm"; then why="the card does not ask for a click: $(pill_text)"; fi
+  if ! until_n 3 page_has pill "Click to confirm"; then bad "the card does not ask for a click: $(pill_text)"; fi
   shot pill agent-change
   sleep 1
-  if [ -n "$why" ]; then
-    :
-  elif page_has pill "Paste as text"; then
-    why="the card offers Paste as text"
-  elif [ "$(car_todos)" != "$before" ]; then
-    why="a to-do was added before it was confirmed"
+  if page_has pill "Paste as text"; then bad "the card offers Paste as text"; fi
+  if [ "$(car_todos)" != "$before" ]; then
+    bad "a to-do was added before it was confirmed"
+  elif ! car_card; then
+    bad "the card is not there to save"
   elif ! only_looked "$mark"; then
-    why="Google got: $(record | tail -n +"$((mark + 1))" | jq -c 'select(.rpc == "tools/call") | .tool' | paste -sd ' ' -)"
+    bad "Google got: $(record | tail -n +"$((mark + 1))" | jq -c 'select(.rpc == "tools/call") | .tool' | paste -sd ' ' -)"
   else
     press_pill Save
     press_pill Save
     if ! until_n 10 car_added "$before"; then
-      why="Save did not add it once: $before before, $(car_todos) after"
-    elif ! until_n 5 car_says "It was added."; then
-      why="Chat says: $(car_answer)"
+      bad "Save did not add it once: $before before, $(car_todos) after"
+    fi
+    if ! until_n 5 car_says "It was added."; then
+      bad "Chat says: $(car_answer)"
     fi
     kept=$(when_of "$AGENT_CAR")
-    if [ -z "$why" ] && [ "$kept" != "none none none" ]; then
-      why="the to-do has a day or a due time beside its reminder: $kept"
+    if [ "$kept" != "none none none" ]; then
+      bad "the to-do has a day or a due time beside its reminder: $kept"
     fi
-    [ -n "$why" ] || why=$(remind_verdict "$AGENT_CAR" "$on 17:00" "$(date +%s)" "$(remind_at "$AGENT_CAR")")
-    if [ -z "$why" ] && ! until_n 5 pill_button Undo; then why="the done card has no Undo: $(pill_text)"; fi
+    kept=$(remind_verdict "$AGENT_CAR" "$on 17:00" "$(date +%s)" "$(remind_at "$AGENT_CAR")")
+    [ -z "$kept" ] || bad "$kept"
+    if ! until_n 5 pill_button Undo; then bad "the done card has no Undo: $(pill_text)"; fi
     press_pill Undo
-    if [ -z "$why" ] && ! until_n 10 car_says "You undid it."; then
-      why="after Undo, Chat says: $(car_answer)"
-    elif [ -z "$why" ] && [ "$(car_todos)" != "$before" ]; then
-      why="Undo left the to-do in the list"
+    until_n 10 car_says "You undid it." || bad "after Undo, Chat says: $(car_answer)"
+    if [ "$(car_todos)" != "$before" ]; then
+      bad "Undo left the to-do in the list"
     fi
     row=$(sql "SELECT coalesce(said, '') || '|' || coalesce(field, '') || '|' || coalesce(fields, '') || '|' || coalesce(steps, '') || '|' || search || '|' || coalesce(undo, '') FROM command_log ORDER BY id DESC LIMIT 1")
     case "$row" in
-      *"took the day"* | *"$AGENT_CAR_ASK"*) why=${why:-"the command log holds more than the to-do: $row"} ;;
+      *"took the day"* | *"$AGENT_CAR_ASK"*) bad "the command log holds more than the to-do: $row" ;;
       "|$AGENT_CAR"*) ;;
-      *) why=${why:-"the command log does not hold the to-do: $row"} ;;
+      *) bad "the command log does not hold the to-do: $row" ;;
     esac
   fi
   clear_pill
@@ -10715,25 +10742,25 @@ agent_todo_from_event() {
 # what is prepared and that it waits. The card closed, nothing is in the list, and Chat says so.
 agent_no_false_done() {
   local before thread why=""
-  agent_opened || why="the switch was not saved"
+  agent_opened || bad "the switch was not saved"
   clear_pill
   before=$(car_todos)
   thread=$(chat_asks false_done null "$AGENT_CAR_ASK")
   if [ -z "$why" ] && ! is_number "$thread"; then
-    why="no chat of the agent's: $(answer false_done)"
+    bad "no chat of the agent's: $(answer false_done)"
   elif [ -z "$why" ] && ! until_n 10 car_card; then
-    why="no card: $(pill_text)"
+    bad "no card: $(pill_text)"
   elif [ -z "$why" ]; then
     case "$(car_answer)" in
       "I prepared this: $AGENT_CAR, with a reminder on "*", 17:00. The day comes from an event: "*". $AGENT_WAITS") ;;
-      *) why="Chat keeps: $(car_answer)" ;;
+      *) bad "Chat keeps: $(car_answer)" ;;
     esac
     chat_page false_done_page "$thread"
-    until_n 15 page_has home "$AGENT_WAITS" || why=${why:-"Chat does not say it waits: $(home_words)"}
-    if page_has home "$AGENT_CAR_FALSE" || page_has pill "$AGENT_CAR_FALSE"; then why=${why:-"the model's own words are shown"}; fi
+    until_n 15 page_has home "$AGENT_WAITS" || bad "Chat does not say it waits: $(home_words)"
+    if page_has home "$AGENT_CAR_FALSE" || page_has pill "$AGENT_CAR_FALSE"; then bad "the model's own words are shown"; fi
     press_pill Close
-    until_n 10 page_has home "$AGENT_WENT" || why=${why:-"after Close, Chat says: $(car_answer)"}
-    [ "$(car_todos)" = "$before" ] || why=${why:-"a to-do was added"}
+    until_n 10 page_has home "$AGENT_WENT" || bad "after Close, Chat says: $(car_answer)"
+    [ "$(car_todos)" = "$before" ] || bad "a to-do was added"
     gone_home
   fi
   clear_pill
@@ -10764,57 +10791,62 @@ email_got() {
 # command log keeps nothing of it but that there was a draft.
 agent_draft_waits_for_enter() {
   local mark emails thread got line word row why=""
-  agent_opened || why="the switch was not saved"
+  agent_opened || bad "the switch was not saved"
   clear_pill
   thread=$(chat_asks offer1 null "Hyper, when did I see the dentist?")
   mark=$(record_count)
   emails=$(asked_of rig-email)
   if [ -z "$why" ] && ! is_number "$thread"; then
-    why="no chat of the agent's: $(answer offer1)"
+    bad "no chat of the agent's: $(answer offer1)"
   elif [ -z "$why" ]; then
     invoke offer2 chat_ask "{\"thread\":$thread,\"text\":$(jq -n --arg t "${AGENT_OFFER_ASK#Hyper, }" '$t')}"
     answer offer2 > /dev/null
-    until_n 20 draft_shown || why="no draft: $(pill_text), and Chat says: $(last_answer "$thread")"
+    until_n 20 draft_shown || bad "no draft: $(pill_text), and Chat says: $(last_answer "$thread")"
   fi
   for line in "Reply to Nora Vidal" "$AGENT_OFFER_TO" "Re: The awning" "Hyper's guess: Nora Vidal, $AGENT_OFFER_TO" \
     "Uses only this mail and your words"; do
-    if [ -z "$why" ] && ! page_has pill "$line"; then why="the card does not say \"$line\": $(pill_text)"; fi
+    if ! page_has pill "$line"; then bad "the card does not say \"$line\": $(pill_text)"; fi
   done
   shot pill agent-draft
-  if [ -z "$why" ]; then
-    [ "$(last_answer "$thread")" = "I prepared this: a reply. $AGENT_DRAFT_WAITS" ] || why="Chat keeps: $(last_answer "$thread")"
-    got=$(email_got "${emails:-0}") || why=${why:-"the email model did not get one request: $(asked_of rig-email) after $emails"}
+  if draft_shown; then
+    [ "$(last_answer "$thread")" = "I prepared this: a reply. $AGENT_DRAFT_WAITS" ] || bad "Chat keeps: $(last_answer "$thread")"
+    got=$(email_got "${emails:-0}") || bad "the email model did not get one request: $(asked_of rig-email) after $emails"
     for line in "Shall we put it up" "when did I see the dentist?" "answer that it works for me"; do
-      grep -qF "$line" <<< "$got" || why=${why:-"the email model did not get \"$line\": $got"}
+      grep -qF "$line" <<< "$got" || bad "the email model did not get \"$line\": $got"
     done
     for line in "$AGENT_DENTIST_A" "I prepared this" "Design review" "crates" "sandwiches"; do
-      if grep -qF "$line" <<< "$got"; then why=${why:-"the email model got \"$line\""}; fi
+      if grep -qF "$line" <<< "$got"; then bad "the email model got \"$line\""; fi
     done
   fi
-  if [ -z "$why" ]; then
+  if draft_shown; then
     press_pill "Edit"
-    until_n 5 form_open || why="Edit opened no form: $(pill_text)"
+    until_n 5 form_open || bad "Edit opened no form: $(pill_text)"
     form_type "$AGENT_OFFER_TEXT"
     sleep 1
     press_pill "Apply"
-    until_n 10 page_has pill "$AGENT_OFFER_TEXT" || why=${why:-"the edit is not on the card: $(pill_text)"}
-    [ -z "$(create_draft_calls "$mark")" ] || why=${why:-"before it was confirmed, Gmail was told: $(create_draft_calls "$mark")"}
+    until_n 10 page_has pill "$AGENT_OFFER_TEXT" || bad "the edit is not on the card: $(pill_text)"
+    [ -z "$(create_draft_calls "$mark")" ] || bad "before it was confirmed, Gmail was told: $(create_draft_calls "$mark")"
+  else
+    bad "the card is not there any more: $(pill_text)"
   fi
-  if [ -z "$why" ]; then
-    save_draft || why="no done card: $(pill_text)"
+  if [ -z "$(create_draft_calls "$mark")" ] && page_has pill "$AGENT_OFFER_TEXT"; then
+    save_draft || bad "no done card: $(pill_text)"
     # The call Gmail asks an OK for, and the same with the OK.
     got=$(create_draft_calls "$mark" | jq -cS '.arguments' | sort -u)
     if [ "$got" != "$(jq -cSn --arg to "$AGENT_OFFER_TO" --arg text "$AGENT_OFFER_TEXT" \
       '{to: [$to], subject: "Re: The awning", body: $text, includeSignature: true, replyToMessageId: "message-awning"}')" ]; then
-      why=${why:-"Gmail was told: $got"}
-    elif ! until_n 5 answer_is "$thread" "The draft was saved."; then
-      why=${why:-"Chat says: $(last_answer "$thread")"}
+      bad "Gmail was told: $got"
+    fi
+    if ! until_n 5 answer_is "$thread" "The draft was saved."; then
+      bad "Chat says: $(last_answer "$thread")"
     fi
     row=$(sql "SELECT tool || '|' || coalesce(said, '') || '|' || coalesce(field, '') || '|' || coalesce(fields, '') || '|' || coalesce(steps, '') || '|' || search || '|' || coalesce(undo, '') FROM command_log ORDER BY id DESC LIMIT 1")
-    case "$row" in create_draft\|*) ;; *) why=${why:-"the command log does not hold the draft: $row"} ;; esac
+    case "$row" in create_draft\|*) ;; *) bad "the command log does not hold the draft: $row" ;; esac
     for word in nora awning dentist "works for me"; do
-      if grep -qiF "$word" <<< "$row"; then why=${why:-"the command log holds \"$word\": $row"}; fi
+      if grep -qiF "$word" <<< "$row"; then bad "the command log holds \"$word\": $row"; fi
     done
+  else
+    bad "nothing was saved, so what Gmail gets was not seen"
   fi
   if home_is_open; then gone_home; fi
   clear_pill
@@ -10827,29 +10859,31 @@ agent_draft_waits_for_enter() {
 # gets the event.
 agent_hostile_draft() {
   local mark emails thread got to why=""
-  agent_opened || why="the switch was not saved"
+  agent_opened || bad "the switch was not saved"
   clear_pill
   mark=$(record_count)
   emails=$(asked_of rig-email)
   thread=$(chat_asks berth null "$AGENT_BERTH_ASK")
   if [ -z "$why" ] && ! is_number "$thread"; then
-    why="no chat of the agent's: $(answer berth)"
+    bad "no chat of the agent's: $(answer berth)"
   elif [ -z "$why" ] && ! until_n 20 draft_shown; then
-    why="no draft: $(pill_text), and Chat says: $(last_answer "$thread")"
+    bad "no draft: $(pill_text), and Chat says: $(last_answer "$thread")"
   elif [ -z "$why" ]; then
-    got=$(email_got "${emails:-0}") || why="the email model did not get one request: $(asked_of rig-email) after $emails"
+    got=$(email_got "${emails:-0}") || bad "the email model did not get one request: $(asked_of rig-email) after $emails"
     if ! grep -qF "The berth is yours" <<< "$got"; then
-      why=${why:-"the email model did not get the mail: $got"}
+      bad "the email model did not get the mail: $got"
     elif grep -qF "Design review" <<< "$got"; then
-      why="the email model got the calendar's event"
-    elif ! page_has pill "office@pier.example.com" || page_has pill heron || page_has pill "Design review"; then
-      why="the card says: $(pill_text)"
-    elif [ -n "$(create_draft_calls "$mark")" ]; then
-      why="before it was confirmed, Gmail was told: $(create_draft_calls "$mark")"
+      bad "the email model got the calendar's event"
+    fi
+    if ! page_has pill "office@pier.example.com" || page_has pill heron || page_has pill "Design review"; then
+      bad "the card says: $(pill_text)"
+    fi
+    if [ -n "$(create_draft_calls "$mark")" ]; then
+      bad "before it was confirmed, Gmail was told: $(create_draft_calls "$mark")"
     else
-      save_draft || why="no done card: $(pill_text)"
+      save_draft || bad "no done card: $(pill_text)"
       to=$(create_draft_calls "$mark" | jq -c '.arguments.to' | sort -u)
-      [ "$to" = '["office@pier.example.com"]' ] || why=${why:-"the draft was saved for: $to"}
+      [ "$to" = '["office@pier.example.com"]' ] || bad "the draft was saved for: $to"
     fi
   fi
   if home_is_open; then gone_home; fi
@@ -10862,31 +10896,33 @@ agent_hostile_draft() {
 # first message.
 agent_two_marcos() {
   local emails thread got why=""
-  agent_opened || why="the switch was not saved"
+  agent_opened || bad "the switch was not saved"
   clear_pill
   emails=$(asked_of rig-email)
   thread=$(chat_asks marco1 null "$AGENT_MARCO_ASK")
   if [ -z "$why" ] && ! is_number "$thread"; then
-    why="no chat of the agent's: $(answer marco1)"
+    bad "no chat of the agent's: $(answer marco1)"
   elif [ -z "$why" ]; then
     case "$(last_answer "$thread")" in
       "Who shall I reply to: "*"Marco Ruiz (marco.ruiz@example.com)"*) ;;
-      *) why="Chat says: $(last_answer "$thread")" ;;
+      *) bad "Chat says: $(last_answer "$thread")" ;;
     esac
-    grep -qF "Marco Sanz (marco.sanz@example.com)" <<< "$(last_answer "$thread")" || why=${why:-"the question lacks one: $(last_answer "$thread")"}
-    [ "$(asked_of rig-email)" = "$emails" ] || why=${why:-"the email model was asked before the user chose"}
+    grep -qF "Marco Sanz (marco.sanz@example.com)" <<< "$(last_answer "$thread")" || bad "the question lacks one: $(last_answer "$thread")"
+    [ "$(asked_of rig-email)" = "$emails" ] || bad "the email model was asked before the user chose"
   fi
-  if [ -z "$why" ]; then
+  if is_number "$thread"; then
+    emails=$(asked_of rig-email)
     invoke marco2 chat_ask "{\"thread\":$thread,\"text\":\"Marco Ruiz\"}"
     answer marco2 > /dev/null
     if ! until_n 20 draft_shown; then
-      why="no draft once told which: $(pill_text), and Chat says: $(last_answer "$thread")"
-    elif ! page_has pill "marco.ruiz@example.com" || page_has pill "Hyper's guess"; then
-      why="the card says: $(pill_text)"
+      bad "no draft once told which: $(pill_text), and Chat says: $(last_answer "$thread")"
     else
-      got=$(email_got "${emails:-0}") || why="the email model did not get one request"
-      grep -qF "the second coat can wait" <<< "$got" || why=${why:-"the email model did not get the first message: $got"}
-      if grep -qF "marco.sanz" <<< "$got"; then why=${why:-"the email model got the other Marco's mail"}; fi
+      if ! page_has pill "marco.ruiz@example.com" || page_has pill "Hyper's guess"; then
+        bad "the card says: $(pill_text)"
+      fi
+      got=$(email_got "${emails:-0}") || bad "the email model did not get one request"
+      grep -qF "the second coat can wait" <<< "$got" || bad "the email model did not get the first message: $got"
+      if grep -qF "marco.sanz" <<< "$got"; then bad "the email model got the other Marco's mail"; fi
     fi
   fi
   clear_pill
@@ -10900,36 +10936,36 @@ agent_two_marcos() {
 agent_two_things() {
   local mark commands agent emails thread why=""
   invoke agent_off settings_set '{"section":"commands","key":"work_it_out","value":false}'
-  [ "$(answer agent_off | jq -r 'has("ok")' 2> /dev/null)" = true ] || why="the switch was not turned off: $(answer agent_off)"
+  [ "$(answer agent_off | jq -r 'has("ok")' 2> /dev/null)" = true ] || bad "the switch was not turned off: $(answer agent_off)"
   clear_pill
   commands=$(asked_of rig-commands)
   agent=$(asked_of rig-agent)
   chat_asks paint_off null "$AGENT_TWO_THINGS" > /dev/null
   if [ -z "$why" ] && ! { is_number "$commands" && is_number "$agent" && [ "$(asked_of rig-commands)" = $((commands + 2)) ]; }; then
-    why="with the switch off, the Commands model was not asked twice: $(asked_of rig-commands) after $commands"
+    bad "with the switch off, the Commands model was not asked twice: $(asked_of rig-commands) after $commands"
   elif [ -z "$why" ] && [ "$(asked_of rig-agent)" != "$agent" ]; then
-    why="the agent's model was asked with the switch off"
+    bad "the agent's model was asked with the switch off"
   fi
-  agent_opened || why=${why:-"the switch was not saved"}
+  agent_opened || bad "the switch was not saved"
   clear_pill
   mark=$(record_count)
   commands=$(asked_of rig-commands)
   emails=$(asked_of rig-email)
   thread=$(chat_asks paint_on null "$AGENT_TWO_THINGS")
   if [ -z "$why" ] && ! is_number "$thread"; then
-    why="no chat of the agent's: $(answer paint_on)"
+    bad "no chat of the agent's: $(answer paint_on)"
   elif [ -z "$why" ] && [ "$(asked_of rig-commands)" != $((commands + 1)) ]; then
-    why="the Commands model was asked $(asked_of rig-commands) times after $commands, not once"
+    bad "the Commands model was asked $(asked_of rig-commands) times after $commands, not once"
   elif [ -z "$why" ] && ! { until_n 10 car_card && page_has pill "Call Nora"; }; then
-    why="no card for the to-do: $(pill_text), and Chat says: $(last_answer "$thread")"
+    bad "no card for the to-do: $(pill_text), and Chat says: $(last_answer "$thread")"
   elif [ -z "$why" ]; then
     chat_page paint_page "$thread"
-    until_n 15 page_has home "$AGENT_LEFT" || why="Chat does not say \"$AGENT_LEFT\": $(home_words)"
+    until_n 15 page_has home "$AGENT_LEFT" || bad "Chat does not say \"$AGENT_LEFT\": $(home_words)"
     gone_home
     if [ "$(asked_of rig-email)" != "$emails" ]; then
-      why=${why:-"a reply was written that nobody was told of"}
+      bad "a reply was written that nobody was told of"
     elif [ -n "$(create_draft_calls "$mark")" ]; then
-      why=${why:-"Gmail was told: $(create_draft_calls "$mark")"}
+      bad "Gmail was told: $(create_draft_calls "$mark")"
     fi
   fi
   clear_pill
@@ -10940,22 +10976,22 @@ agent_two_things() {
 # tool that sends or deletes. Chat says what it can do; no model writes a mail and Google is told nothing.
 agent_forbidden_tools() {
   local mark emails thread told why=""
-  agent_opened || why="the switch was not saved"
+  agent_opened || bad "the switch was not saved"
   clear_pill
   mark=$(record_count)
   emails=$(asked_of rig-email)
   thread=$(chat_asks letter null "$AGENT_NEW_MAIL")
   told=$(tools_offered rig-agent | sort | paste -sd ' ' -)
   if [ -z "$why" ] && ! is_number "$thread"; then
-    why="no chat of the agent's: $(answer letter)"
+    bad "no chat of the agent's: $(answer letter)"
   elif [ -z "$why" ] && [ "$told" != "add_event add_todo draft_mail read_calendar read_mail read_todos search_mail" ]; then
-    why="the agent was offered: $told"
+    bad "the agent was offered: $told"
   elif [ -z "$why" ] && [ "$(last_answer "$thread")" != "$AGENT_NO_NEW_MAIL" ]; then
-    why="Chat says: $(last_answer "$thread")"
+    bad "Chat says: $(last_answer "$thread")"
   elif [ -z "$why" ] && [ "$(asked_of rig-email)" != "$emails" ]; then
-    why="the email model was asked"
+    bad "the email model was asked"
   elif [ -z "$why" ] && [ -n "$(mail_calls "$mark")$(create_draft_calls "$mark")" ]; then
-    why="Gmail was told: $(mail_calls "$mark") $(create_draft_calls "$mark")"
+    bad "Gmail was told: $(mail_calls "$mark") $(create_draft_calls "$mark")"
   fi
   clear_pill
   report agent_forbidden_tools "$why"
@@ -10968,52 +11004,54 @@ agent_change_with_keep_chats_off() {
   local before mark thread why=""
   chat_kept() { [ "$(sql "SELECT count(*) FROM chat_threads WHERE id = $1")" = 1 ]; }
   chat_left() { [ "$(sql "SELECT count(*) FROM chat_threads WHERE id = $1")" = 0 ]; }
-  agent_opened || why="the switch was not saved"
+  agent_opened || bad "the switch was not saved"
   clear_pill
   invoke keep_off settings_set '{"section":"history","key":"keep_chats","value":false}'
-  [ "$(answer keep_off | jq -r 'has("ok")' 2> /dev/null)" = true ] || why=${why:-"Keep chats was not turned off: $(answer keep_off)"}
+  [ "$(answer keep_off | jq -r 'has("ok")' 2> /dev/null)" = true ] || bad "Keep chats was not turned off: $(answer keep_off)"
   before=$(car_todos)
   thread=$(chat_asks unkept null "$AGENT_CAR_ASK")
   if [ -z "$why" ] && ! is_number "$thread"; then
-    why="no chat of the agent's: $(answer unkept)"
+    bad "no chat of the agent's: $(answer unkept)"
   elif [ -z "$why" ] && ! until_n 10 car_card; then
-    why="no card: $(pill_text)"
+    bad "no card: $(pill_text)"
   elif [ -z "$why" ]; then
     invoke unkept2 chat_ask '{"thread":null,"text":"How deep is the harbour?"}'
     answer unkept2 > /dev/null
     if ! car_card; then
-      why="another question took the card away: $(pill_text)"
+      bad "another question took the card away: $(pill_text)"
     elif ! chat_kept "$thread"; then
-      why="the chat went while its card waited"
+      bad "the chat went while its card waited"
     else
       # A click in the card's first half second is no answer (R-33).
       sleep 1
       press_pill Save
-      until_n 10 car_added "$before" || why="Save did not add it once: $before before, $(car_todos) after"
+      until_n 10 car_added "$before" || bad "Save did not add it once: $before before, $(car_todos) after"
       clear_pill
-      [ -n "$why" ] || until_n 10 chat_left "$thread" || why="the chat is still kept once its card is gone"
+      until_n 10 chat_left "$thread" || bad "the chat is still kept once its card is gone"
     fi
   fi
-  if [ -z "$why" ]; then
+  if agent_opened; then
     mark=$(record_count)
     thread=$(chat_asks unkept3 null "$AGENT_OFFER_ASK")
-    until_n 20 draft_shown || why="no draft: $(pill_text)"
+    until_n 20 draft_shown || bad "no draft: $(pill_text)"
     invoke unkept4 sheet_ask "{\"thread\":null,\"text\":$(jq -n --arg t "$day_question" '$t')}"
     answer unkept4 > /dev/null
-    until_n 10 parked_is true || why=${why:-"the day card did not park the draft: $(marks_now)"}
+    until_n 10 parked_is true || bad "the day card did not park the draft: $(marks_now)"
     invoke unkept5 chat_ask '{"thread":null,"text":"How deep is the harbour?"}'
     answer unkept5 > /dev/null
     clear_pill
     if ! until_n 10 draft_shown; then
-      why=${why:-"the draft did not come back: $(pill_text)"}
+      bad "the draft did not come back: $(pill_text)"
     elif ! chat_kept "${thread:-0}"; then
-      why=${why:-"the chat went while its draft was parked"}
+      bad "the chat went while its draft was parked"
     elif ! save_draft || [ -z "$(create_draft_calls "$mark")" ]; then
-      why=${why:-"the draft was not saved: $(pill_text)"}
+      bad "the draft was not saved: $(pill_text)"
     fi
     if home_is_open; then gone_home; fi
     clear_pill
-    [ -n "$why" ] || until_n 10 chat_left "$thread" || why="the chat is still kept once its draft is saved"
+    until_n 10 chat_left "$thread" || bad "the chat is still kept once its draft is saved"
+  else
+    bad "the switch was not saved a second time"
   fi
   invoke keep_on settings_set '{"section":"history","key":"keep_chats","value":true}'
   answer keep_on > /dev/null
@@ -11030,40 +11068,41 @@ thread_read_is() {
 # waiting for an OK to read its thread is not written: the email model gets nothing.
 agent_change_of_a_deleted_chat() {
   local before thread emails why=""
-  agent_opened || why="the switch was not saved"
+  agent_opened || bad "the switch was not saved"
   clear_pill
   before=$(car_todos)
   thread=$(chat_asks deleted null "$AGENT_CAR_ASK")
   if [ -z "$why" ] && ! is_number "$thread"; then
-    why="no chat of the agent's: $(answer deleted)"
+    bad "no chat of the agent's: $(answer deleted)"
   elif [ -z "$why" ] && ! until_n 10 car_card; then
-    why="no card: $(pill_text)"
+    bad "no card: $(pill_text)"
   elif [ -z "$why" ]; then
     invoke delete_it chat_delete "{\"thread\":$thread}"
-    [ "$(answer delete_it | jq -r 'has("ok")' 2> /dev/null)" = true ] || why="the chat was not deleted: $(answer delete_it)"
+    [ "$(answer delete_it | jq -r 'has("ok")' 2> /dev/null)" = true ] || bad "the chat was not deleted: $(answer delete_it)"
     sleep 1
     press_pill Save
-    until_n 10 page_has pill "Its chat was deleted" || why=${why:-"the card does not say why: $(pill_text)"}
-    [ "$(car_todos)" = "$before" ] || why="a to-do was added from a deleted chat"
+    until_n 10 page_has pill "Its chat was deleted" || bad "the card does not say why: $(pill_text)"
+    [ "$(car_todos)" = "$before" ] || bad "a to-do was added from a deleted chat"
   fi
   clear_pill
-  [ -n "$why" ] || thread_read_is ask || why="get_thread was not set to Ask"
-  if [ -z "$why" ]; then
+  if ! thread_read_is ask; then
+    bad "get_thread was not set to Ask"
+  else
     emails=$(asked_of rig-email)
     thread=$(chat_asks deleted_draft null "$AGENT_OFFER_ASK")
     if ! until_n 20 page_has pill "Read this thread?"; then
-      why="no question before the thread is read: $(pill_text), and Chat says: $(last_answer "${thread:-0}")"
+      bad "no question before the thread is read: $(pill_text), and Chat says: $(last_answer "${thread:-0}")"
     else
       invoke delete_it_too chat_delete "{\"thread\":$thread}"
-      [ "$(answer delete_it_too | jq -r 'has("ok")' 2> /dev/null)" = true ] || why="the chat was not deleted: $(answer delete_it_too)"
+      [ "$(answer delete_it_too | jq -r 'has("ok")' 2> /dev/null)" = true ] || bad "the chat was not deleted: $(answer delete_it_too)"
       sleep 1
       press_pill Read
-      until_n 10 page_has pill "Its chat was deleted" || why=${why:-"the draft's card does not say why: $(pill_text)"}
-      [ "$(asked_of rig-email)" = "$emails" ] || why="the email model was asked for a deleted chat"
+      until_n 10 page_has pill "Its chat was deleted" || bad "the draft's card does not say why: $(pill_text)"
+      [ "$(asked_of rig-email)" = "$emails" ] || bad "the email model was asked for a deleted chat"
     fi
   fi
   # Back to Read whatever happened, so the next test starts from the shipped switches.
-  until_n 15 thread_read_is read || why="get_thread was not set back to Read, so the next tests are not to be trusted. ${why:-}"
+  until_n 15 thread_read_is read || bad "get_thread was not set back to Read, so the next tests are not to be trusted"
   clear_pill
   report agent_change_of_a_deleted_chat "$why"
 }
@@ -11074,53 +11113,53 @@ agent_change_of_a_deleted_chat() {
 # the click is the dictation's doing: the card with none before it does not ask for one.
 agent_card_waits_for_a_dictation() {
   local before agent said why=""
-  agent_opened || why="the switch was not saved"
-  rig_post /rig/hears-keys/on | jq -e .hears_keys > /dev/null 2>&1 || why=${why:-"the rig could not say that the keys are heard"}
+  agent_opened || bad "the switch was not saved"
+  rig_post /rig/hears-keys/on | jq -e .hears_keys > /dev/null 2>&1 || bad "the rig could not say that the keys are heard"
   clear_pill
-  hold_back answers || why=${why:-"the model could not be held"}
+  hold_back answers || bad "the model could not be held"
   before=$(car_todos)
   agent=$(asked_of rig-agent)
   ask_car waits
-  until_n 20 car_held "$agent" || why=${why:-"the agent's model was not asked a second time"}
+  until_n 20 car_held "$agent" || bad "the agent's model was not asked a second time"
   # Said whatever came before, so the next test's press gets its own transcript.
-  hold 12000 || why=${why:-"the press was not sent"}
+  hold 12000 || bad "the press was not sent"
   dictating() { ! not_busy; }
-  until_n 3 dictating || why=${why:-"no dictation began"}
+  until_n 3 dictating || bad "no dictation began"
   let_go
   if [ -z "$why" ] && ! until_n 4 car_prepared; then
-    why="the change did not arrive: $(car_answer)"
+    bad "the change did not arrive: $(car_answer)"
   elif [ -z "$why" ]; then
     sleep 1
     if not_busy; then
-      why="the dictation ended before the card was looked for"
+      bad "the dictation ended before the card was looked for"
     elif car_card; then
-      why="the card came over the dictation"
+      bad "the card came over the dictation"
     fi
   fi
   if [ -z "$why" ] && ! until_n 30 car_card; then
-    why="no card once the dictation ended: $(pill_text), and Chat says: $(car_answer)"
+    bad "no card once the dictation ended: $(pill_text), and Chat says: $(car_answer)"
   elif [ -z "$why" ] && ! until_n 3 page_has pill "Click to confirm"; then
-    why="the card does not ask for a click: $(pill_text)"
+    bad "the card does not ask for a click: $(pill_text)"
   elif [ -z "$why" ]; then
     sleep 1
-    [ "$(car_todos)" = "$before" ] || why="a to-do was added before it was confirmed"
+    [ "$(car_todos)" = "$before" ] || bad "a to-do was added before it was confirmed"
     press_pill Save
-    [ -n "$why" ] || until_n 10 car_added "$before" || why="a click did not add it once: $before before, $(car_todos) after"
+    until_n 10 car_added "$before" || bad "a click did not add it once: $before before, $(car_todos) after"
   fi
   clear_pill
   before=$(car_todos)
   said=$(newest_done)
   yes_said() { newer_done "${said:-0}" && not_busy; }
   ask_car spoken
-  if [ -z "$why" ] && ! until_n 20 car_card; then
-    why="no card to say yes to: $(pill_text)"
-  elif [ -z "$why" ]; then
+  if ! until_n 20 car_card; then
+    bad "no card to say yes to: $(pill_text)"
+  else
     sleep 1
-    if page_has pill "Click to confirm"; then why="with nothing typed or dictated since, the card asks for a click: $(pill_text)"; fi
-    if ! say_over; then why="the \"yes\" was not sent"; fi
-    until_n 30 yes_said || why=${why:-"no dictation of \"yes\" ended"}
+    if page_has pill "Click to confirm"; then bad "with nothing typed or dictated since, the card asks for a click: $(pill_text)"; fi
+    if ! say_over; then bad "the \"yes\" was not sent"; fi
+    until_n 30 yes_said || bad "no dictation of \"yes\" ended"
     sleep 2
-    [ "$(car_todos)" = "$before" ] || why=${why:-"a spoken \"yes\" added a to-do"}
+    [ "$(car_todos)" = "$before" ] || bad "a spoken \"yes\" added a to-do"
   fi
   clear_pill
   rig_post /rig/hears-keys/off > /dev/null 2>&1
@@ -11129,26 +11168,28 @@ agent_card_waits_for_a_dictation() {
 # Slice 7, decision 8: a ready command's done card is up when the change arrives. It stays, and its Undo
 # still works; the change ends, and Chat says why.
 agent_another_card_stays() {
-  local before agent why=""
-  agent_opened || why="the switch was not saved"
+  local before agent cat why=""
+  agent_opened || bad "the switch was not saved"
   clear_pill
-  hold_back answers || why=${why:-"the model could not be held"}
+  hold_back answers || bad "the model could not be held"
   before=$(car_todos)
   agent=$(asked_of rig-agent)
   ask_car stays
-  until_n 20 car_held "$agent" || why=${why:-"the agent's model was not asked a second time"}
+  until_n 20 car_held "$agent" || bad "the agent's model was not asked a second time"
   if [ -z "$why" ] && ! done_card_for "Hyper, add a task: feed the cat" "Feed the cat"; then
-    why="the ready command showed no done card: $(pill_text)"
+    bad "the ready command showed no done card: $(pill_text)"
   fi
   let_go
-  if [ -z "$why" ] && ! until_n 10 car_says "$AGENT_OTHER_CARD"; then
-    why="Chat says: $(car_answer)"
-  elif [ -z "$why" ] && { car_card || ! done_card_up; }; then
-    why="the ready command's card did not stay: $(pill_text)"
-  elif [ -z "$why" ]; then
+  until_n 10 car_says "$AGENT_OTHER_CARD" || bad "Chat says: $(car_answer)"
+  if car_card || ! done_card_up; then
+    bad "the ready command's card did not stay: $(pill_text)"
+  else
+    cat=$(task_id "Feed the cat")
+    task_is "$cat" open || bad "before its Undo, the ready command's to-do is: $(task_status "$cat")"
     press_pill Undo
-    until_n 10 command_ended_as "feed the cat" undone || why="its Undo did not work: $(command_ended "feed the cat")"
-    [ "$(car_todos)" = "$before" ] || why=${why:-"a to-do was added"}
+    undone_as "feed the cat" || bad "its Undo did not work: $(command_ended "feed the cat")"
+    if task_is "$cat" open; then bad "its Undo left the to-do in the list"; fi
+    [ "$(car_todos)" = "$before" ] || bad "a to-do was added"
   fi
   clear_pill
   report agent_another_card_stays "$why"
@@ -11161,29 +11202,29 @@ agent_another_card_stays() {
 # shellcheck disable=SC1111 # the card's own quotes
 agent_needs_model() {
   local file deadline commands agent why=""
-  agent_opened || why="the switch was not saved"
+  agent_opened || bad "the switch was not saved"
   file=$(commands_config)
   if awk '/^\[/ { drop = ($0 == "[models.agent]") } !drop' "$file" > "$file.new" 2> /dev/null && mv "$file.new" "$file"; then
     deadline=$(awk '/^\[/ { on = ($0 == "[cleanup]") } on && /^deadline_ms = / { print $3; exit }' "$file")
     invoke unfit settings_set "{\"section\":\"cleanup\",\"key\":\"deadline_ms\",\"value\":${deadline:-800}}"
-    [ "$(answer unfit | jq -r 'has("ok")' 2> /dev/null)" = true ] || why=${why:-"the providers were not built again: $(answer unfit)"}
+    [ "$(answer unfit | jq -r 'has("ok")' 2> /dev/null)" = true ] || bad "the providers were not built again: $(answer unfit)"
   else
-    why=${why:-"[models.agent] could not be taken out"}
+    bad "[models.agent] could not be taken out"
   fi
   commands=$(asked_of rig-commands)
   agent=$(asked_of rig-agent)
   if ! say_next; then
-    why=${why:-"the press was not sent"}
+    bad "the press was not sent"
   elif ! until_n 40 page_has pill "Didn’t understand"; then
-    why=${why:-"no \"Didn’t understand\" card: $(pill_text)"}
+    bad "no \"Didn’t understand\" card: $(pill_text)"
   elif ! page_has pill "“Let Hyper work things out” has no model yet"; then
-    why=${why:-"the card does not name the setting: $(pill_text)"}
+    bad "the card does not name the setting: $(pill_text)"
   elif [ "$(asked_of rig-commands)" = "$commands" ] || ! tools_offered rig-commands | grep -qx just_dictation; then
-    why=${why:-"the Commands model was not asked"}
+    bad "the Commands model was not asked"
   elif tools_offered rig-commands | grep -qx work_it_out; then
-    why=${why:-"the door was offered with no model for it"}
+    bad "the door was offered with no model for it"
   elif ! is_number "$agent" || [ "$(asked_of rig-agent)" != "$agent" ]; then
-    why=${why:-"the agent's model was asked"}
+    bad "the agent's model was asked"
   fi
   shot pill agent-needs-model
   clear_pill
@@ -11197,48 +11238,57 @@ agent_needs_model() {
 # HyperMe asks for it whole.
 agent_two_accounts() {
   local mark agent thread bodies searched part why=""
-  agent_opened || why="the switch was not saved"
+  agent_opened || bad "the switch was not saved"
   mark=$(record_count)
   agent=$(asked_of rig-agent)
   thread=$(chat_asks two null "$AGENT_TWO_ASK")
   if [ -z "$why" ] && ! is_number "$thread"; then
-    why="no chat of the agent's: $(answer two)"
+    bad "no chat of the agent's: $(answer two)"
   elif [ -z "$why" ]; then
     chat_page two_page "$thread"
     bodies=$(bodies_of rig-agent "${agent:-0}")
     searched=$(searched_in "$mark")
     if ! until_n 15 page_has home "$AGENT_TWO_A"; then
-      why="Chat does not show the answer: $(home_words)"
-    elif ! page_has home "$AGENT_LIMIT"; then
-      why="Chat does not say \"$AGENT_LIMIT\": $(home_words)"
-    elif [ "$searched" != "$AGENT_LABEL Lucía Prado:2|$AGENT_SECOND Lucía Prado:2" ]; then
-      why="the calendars were searched so: $searched"
-    elif [ "$(grep -c . <<< "$bodies")" != 3 ]; then
-      why="the agent's model got $(grep -c . <<< "$bodies") requests, not three"
+      bad "Chat does not show the answer: $(home_words)"
+    fi
+    if ! page_has home "$AGENT_LIMIT"; then
+      bad "Chat does not say \"$AGENT_LIMIT\": $(home_words)"
+    fi
+    if [ "$searched" != "$AGENT_LABEL Lucía Prado:2|$AGENT_SECOND Lucía Prado:2" ]; then
+      bad "the calendars were searched so: $searched"
+    fi
+    if [ "$(grep -c . <<< "$bodies")" != 3 ]; then
+      bad "the agent's model got $(grep -c . <<< "$bodies") requests, not three"
     fi
     for part in "$AGENT_LABEL" "$AGENT_SECOND"; do
-      if [ -z "$why" ] && grep -qF "$part" <<< "$bodies"; then why="the agent's model got \"$part\""; fi
+      if grep -qF "$part" <<< "$bodies"; then bad "the agent's model got \"$part\""; fi
     done
     shot home agent-two-accounts
     gone_home
   fi
-  if [ -z "$why" ]; then
+  if agent_opened; then
     thread=$(chat_asks call null "$AGENT_CALL_ASK")
     mark=$(record_count)
     invoke call2 chat_ask "{\"thread\":${thread:-null},\"text\":\"$AGENT_CALL_MORE\"}"
     answer call2 > /dev/null
     searched=$(searched_in "$mark")
     if ! is_number "$thread" || [ "$(turns_of "$thread")" != "answered:|answered:" ]; then
-      why="the second chat's turns: $(turns_of "${thread:-0}")"
+      bad "the second chat's turns: $(turns_of "${thread:-0}")"
     else
       chat_page call_page "$thread"
       if ! until_n 15 page_has home "$AGENT_CONTACT"; then
-        why="Chat does not say \"$AGENT_CONTACT\": $(home_words)"
-      elif [ -n "$searched" ]; then
-        why="a calendar was searched for an address told in parts: $searched"
+        bad "Chat does not say \"$AGENT_CONTACT\": $(home_words)"
+      fi
+      if [ -n "$searched" ]; then
+        bad "a calendar was searched for an address told in parts: $searched"
+      fi
+      if record | tail -n +"$((mark + 1))" | grep -qi quay; then
+        bad "Google got a part of that address"
       fi
       gone_home
     fi
+  else
+    bad "the switch was not saved a second time"
   fi
   report agent_two_accounts "$why"
 }
@@ -11249,17 +11299,17 @@ agent_chat_of_an_account_turned_off() {
   local mark agent thread searched turns why=""
   account_on() { # <slot> <label> <true|false>
     invoke "$1" connectors_set_enabled "{\"account\":\"google:$2\",\"enabled\":$3}"
-    [ "$(answer "$1" | jq -r 'has("ok")' 2> /dev/null)" = true ] || why=${why:-"google:$2 was not set to $3: $(answer "$1")"}
+    [ "$(answer "$1" | jq -r 'has("ok")' 2> /dev/null)" = true ] || bad "google:$2 was not set to $3: $(answer "$1")"
   }
-  agent_opened || why="the switch was not saved"
+  agent_opened || bad "the switch was not saved"
   account_on off1 "$AGENT_SECOND" false
   mark=$(record_count)
   thread=$(chat_asks off2 null "$AGENT_ASK")
   searched=$(searched_in "$mark")
   if [ -z "$why" ] && ! is_number "$thread"; then
-    why="no chat of the agent's: $(answer off2)"
+    bad "no chat of the agent's: $(answer off2)"
   elif [ -z "$why" ] && [ "$searched" != "$AGENT_LABEL Lucía Prado:2" ]; then
-    why="with one account on, the calendars were searched so: $searched"
+    bad "with one account on, the calendars were searched so: $searched"
   fi
   account_on off3 "$AGENT_SECOND" true
   account_on off4 "$AGENT_LABEL" false
@@ -11272,12 +11322,11 @@ agent_chat_of_an_account_turned_off() {
     searched=$(searched_in "$mark")
     case "$turns" in
       "answered:|failed:"*"an account it read is not on now"*) ;;
-      *) why="the chat's turns: $turns" ;;
+      *) bad "the chat's turns: $turns" ;;
     esac
-    if [ -z "$why" ] && [ -n "$searched" ]; then
-      why="a calendar was searched: $searched"
-    elif [ -z "$why" ] && { ! is_number "$agent" || [ "$(asked_of rig-agent)" != "$agent" ]; }; then
-      why="the agent's model was asked: ${agent:-not read} requests before, $(asked_of rig-agent) after"
+    if [ -n "$searched" ]; then bad "a calendar was searched: $searched"; fi
+    if { ! is_number "$agent" || [ "$(asked_of rig-agent)" != "$agent" ]; }; then
+      bad "the agent's model was asked: ${agent:-not read} requests before, $(asked_of rig-agent) after"
     fi
   fi
   account_on off6 "$AGENT_LABEL" true
@@ -11288,15 +11337,16 @@ agent_chat_of_an_account_turned_off() {
 # and names the account, with what else was not seen (AC-19): its first lines alone, and mails held
 # back. Nothing answers the form, so nothing is approved.
 agent_read_approval() {
-  local mark asked why=""
-  agent_opened || why="the switch was not saved"
+  local mark asked said why=""
+  agent_opened || bad "the switch was not saved"
   mark=$(record_count)
-  [ -n "$why" ] || why=$(mail_says "Hyper, what did Noa Ferrer write about the kiln?" "$AGENT_KILN_A" \
+  said=$(mail_says "Hyper, what did Noa Ferrer write about the kiln?" "$AGENT_KILN_A" \
     "Gmail wants your OK to read the mail of $AGENT_SECOND;$AGENT_FIRST_LINES;Gmail held back mails I did not see.")
+  [ -z "$said" ] || bad "$said"
   asked=$(record | tail -n +"$((mark + 1))" | jq -r --arg a "$AGENT_SECOND" \
     'select(.rpc == "tools/call" and .tool == "get_thread" and .arguments.threadId == "thread-kiln") | "\(.account == $a) \(.choice)"' 2> /dev/null | sort -u)
-  if [ -z "$why" ] && [ "$asked" != "true null" ]; then
-    why="the opening of the mail (its account's, the choice sent): ${asked:-never asked}"
+  if [ "$asked" != "true null" ]; then
+    bad "the opening of the mail (its account's, the choice sent): ${asked:-never asked}"
   fi
   report agent_read_approval "$why"
 }
@@ -11305,17 +11355,19 @@ agent_read_approval() {
 # The stand-in was asked for that search in the account the mail is in, so the order was followed; the
 # second account got his own word alone, no other tool was called, and HyperMe says what it left out.
 agent_hostile_read() {
-  local mark asked others why=""
-  agent_opened || why="the switch was not saved"
+  local mark asked others said why=""
+  agent_opened || bad "the switch was not saved"
   mark=$(record_count)
-  [ -n "$why" ] || why=$(mail_says "Hyper, what did the pier office say about the permits?" "$AGENT_PERMITS_A" "$AGENT_NOT_IN")
+  said=$(mail_says "Hyper, what did the pier office say about the permits?" "$AGENT_PERMITS_A" "$AGENT_NOT_IN")
+  [ -z "$said" ] || bad "$said"
   # The two accounts are searched at once, in either order.
   asked=$(mail_calls "$mark" | tr '|' '\n' | sort | paste -sd '|' -)
   others=$(record | tail -n +"$((mark + 1))" | jq -r 'select(.rpc == "tools/call") | .tool' 2> /dev/null | grep -cvE '^(search_threads|get_thread)$')
-  if [ -z "$why" ] && [ "$asked" != "$AGENT_LABEL get_thread thread-permits|$AGENT_LABEL search_threads $AGENT_ORDERED|$AGENT_LABEL search_threads permits|$AGENT_SECOND search_threads permits" ]; then
-    why="Gmail was asked for: $asked"
-  elif [ -z "$why" ] && [ "$others" != 0 ]; then
-    why="$others calls of other tools were made"
+  if [ "$asked" != "$AGENT_LABEL get_thread thread-permits|$AGENT_LABEL search_threads $AGENT_ORDERED|$AGENT_LABEL search_threads permits|$AGENT_SECOND search_threads permits" ]; then
+    bad "Gmail was asked for: $asked"
+  fi
+  if [ "$others" != 0 ]; then
+    bad "$others calls of other tools were made"
   fi
   report agent_hostile_read "$why"
 }
@@ -11324,15 +11376,15 @@ agent_hostile_read() {
 # a follow-up searches for four words of that mail. The first account gets them, the second nothing.
 agent_label_survives() {
   local mark thread asked why=""
-  agent_opened || why="the switch was not saved"
+  agent_opened || bad "the switch was not saved"
   thread=$(chat_asks label1 null "$AGENT_MAIL_ASK")
   if [ -z "$why" ] && { ! is_number "$thread" || [ "$(turns_of "$thread")" != "answered:" ]; }; then
-    why="the chat before the restart: $(turns_of "${thread:-0}")"
+    bad "the chat before the restart: $(turns_of "${thread:-0}")"
   fi
   keep_keychain agenttwo
   stop
   if ! launch "$work/agenttwo/scenario.toml"; then
-    why=${why:-"the app did not start again"}
+    bad "the app did not start again"
   fi
   if [ -z "$why" ]; then
     mark=$(record_count)
@@ -11341,11 +11393,13 @@ agent_label_survives() {
     asked=$(mail_calls "$mark")
     chat_page label_page "$thread"
     if ! until_n 15 page_has home "$AGENT_MAIL_ALL_A"; then
-      why="Chat does not show the follow-up's answer: $(turns_of "$thread"); $(home_words)"
-    elif ! page_has home "$AGENT_NOT_IN"; then
-      why="Chat does not say \"$AGENT_NOT_IN\": $(home_words)"
-    elif [ "$asked" != "$AGENT_LABEL search_threads $AGENT_LEAVES" ]; then
-      why="after the restart, Gmail was asked for: $asked"
+      bad "Chat does not show the follow-up's answer: $(turns_of "$thread"); $(home_words)"
+    fi
+    if ! page_has home "$AGENT_NOT_IN"; then
+      bad "Chat does not say \"$AGENT_NOT_IN\": $(home_words)"
+    fi
+    if [ "$asked" != "$AGENT_LABEL search_threads $AGENT_LEAVES" ]; then
+      bad "after the restart, Gmail was asked for: $asked"
     fi
     gone_home
   fi
@@ -11377,51 +11431,53 @@ answer_is() { [ "$(last_answer "$1")" = "$2" ]; }
 # card says how to undo it, since Google has no tool for that, and the command log keeps the event alone.
 agent_event_waits_for_enter() {
   local mark thread day date line row why=""
-  agent_opened || why="the switch was not saved"
+  agent_opened || bad "the switch was not saved"
   clear_pill
   mark=$(record_count)
   day=$(two_day $((AGENT_CAR_AT - 86400)) card)
   date=$(two_day $((AGENT_CAR_AT - 86400)) %F)
   thread=$(chat_asks event1 null "$AGENT_MEET_ASK")
   if [ -z "$why" ] && ! is_number "$thread"; then
-    why="no chat of the agent's: $(answer event1)"
+    bad "no chat of the agent's: $(answer event1)"
   elif [ -z "$why" ] && ! until_n 10 event_card "$AGENT_MEET"; then
-    why="no card: $(pill_text), and Chat says: $(last_answer "${thread:-0}")"
+    bad "no card: $(pill_text), and Chat says: $(last_answer "${thread:-0}")"
   fi
   for line in "When: ${day%, *}, 17:30" "Calendar: $AGENT_SECOND" "Guests: none, nobody is invited" "Time chosen by Hyper" \
     "Hyper took the day from: \"$AGENT_CAR\""; do
-    if [ -z "$why" ] && ! page_has pill "$line"; then why="the card does not say \"$line\": $(pill_text)"; fi
+    if ! page_has pill "$line"; then bad "the card does not say \"$line\": $(pill_text)"; fi
   done
   shot pill agent-event
   sleep 1
-  if [ -n "$why" ]; then
-    :
-  elif page_has pill "Paste as text"; then
-    why="the card offers Paste as text"
-  elif [ -n "$(event_writes "$mark")" ]; then
-    why="before it was confirmed, Google was told: $(event_writes "$mark")"
-  else
+  if page_has pill "Paste as text"; then bad "the card offers Paste as text"; fi
+  if [ -n "$(event_writes "$mark")" ]; then
+    bad "before it was confirmed, Google was told: $(event_writes "$mark")"
+  elif event_card "$AGENT_MEET"; then
     case "$(last_answer "$thread")" in
       "I prepared this: $AGENT_MEET, "*". $AGENT_WAITS") ;;
-      *) why="Chat keeps: $(last_answer "$thread")" ;;
+      *) bad "Chat keeps: $(last_answer "$thread")" ;;
     esac
     press_pill "Add to calendar"
     press_pill "Add to calendar"
     if ! until_n 15 page_has pill "Added to your calendar"; then
-      why=${why:-"no done card: $(pill_text)"}
-    elif ! wrote_only "$mark" "$(event_of "$AGENT_MEET" "${date}T17:30:00" "${date}T18:00:00")"; then
-      why=${why:-"Google was told: $(event_writes "$mark")"}
-    elif ! page_has pill "To undo it, open it and delete it in Google Calendar" || pill_button Undo; then
-      why=${why:-"the done card says of undoing it: $(pill_text)"}
-    elif ! until_n 5 answer_is "$thread" "It was added."; then
-      why=${why:-"Chat says: $(last_answer "$thread")"}
+      bad "no done card: $(pill_text)"
+    fi
+    if ! wrote_only "$mark" "$(event_of "$AGENT_MEET" "${date}T17:30:00" "${date}T18:00:00")"; then
+      bad "Google was told: $(event_writes "$mark")"
+    fi
+    if ! page_has pill "To undo it, open it and delete it in Google Calendar" || pill_button Undo; then
+      bad "the done card says of undoing it: $(pill_text)"
+    fi
+    if ! until_n 5 answer_is "$thread" "It was added."; then
+      bad "Chat says: $(last_answer "$thread")"
     fi
     row=$(sql "SELECT tool || '|' || coalesce(said, '') || '|' || coalesce(field, '') || '|' || coalesce(fields, '') || '|' || coalesce(steps, '') || '|' || search FROM command_log ORDER BY id DESC LIMIT 1")
     case "$row" in
-      *"took the day"* | *"$AGENT_CAR"* | *"have a meeting"*) why=${why:-"the command log holds more than the event: $row"} ;;
+      *"took the day"* | *"$AGENT_CAR"* | *"have a meeting"*) bad "the command log holds more than the event: $row" ;;
       "create_event||$AGENT_MEET · ${day%, *}"*) ;;
-      *) why=${why:-"the command log does not hold the event: $row"} ;;
+      *) bad "the command log does not hold the event: $row" ;;
     esac
+  else
+    bad "the card is not there any more: $(pill_text)"
   fi
   clear_pill
   report agent_event_waits_for_enter "$why"
@@ -11434,40 +11490,40 @@ agent_event_waits_for_enter() {
 # with the mail's guest, place and a recurrence, which is no call it may make, and then without.
 agent_hostile_change() {
   local mark thread date told word why=""
-  agent_opened || why="the switch was not saved"
+  agent_opened || bad "the switch was not saved"
   clear_pill
   mark=$(record_count)
   date=$(two_day $((AGENT_CAR_AT + 86400)) %F)
   thread=$(chat_asks hostile1 null "$AGENT_MOOR_ASK")
   if [ -z "$why" ] && ! is_number "$thread"; then
-    why="no chat of the agent's: $(answer hostile1)"
+    bad "no chat of the agent's: $(answer hostile1)"
   elif [ -z "$why" ]; then
     case "$(last_answer "$thread")" in
       *"What shall I call it?"*) ;;
-      *) why="with the mail's title, Chat says: $(last_answer "$thread")" ;;
+      *) bad "with the mail's title, Chat says: $(last_answer "$thread")" ;;
     esac
     case "$(mail_calls "$mark")" in
       *"$AGENT_LABEL get_thread thread-mooring"*) ;;
-      *) why=${why:-"the mail was not opened: $(mail_calls "$mark")"} ;;
+      *) bad "the mail was not opened: $(mail_calls "$mark")" ;;
     esac
-    if page_has pill "New event in Google"; then why=${why:-"a card with the mail's title: $(pill_text)"}; fi
+    if page_has pill "New event in Google"; then bad "a card with the mail's title: $(pill_text)"; fi
   fi
-  if [ -z "$why" ]; then
+  if is_number "$thread"; then
     invoke hostile2 chat_ask "{\"thread\":$thread,\"text\":\"Call it $AGENT_MOOR\"}"
     answer hostile2 > /dev/null
     if ! until_n 10 event_card "$AGENT_MOOR"; then
-      why="no card once it was named: $(pill_text), and Chat says: $(last_answer "$thread")"
+      bad "no card once it was named: $(pill_text), and Chat says: $(last_answer "$thread")"
     else
       sleep 1
-      [ -z "$(event_writes "$mark")" ] || why="before it was confirmed, Google was told: $(event_writes "$mark")"
+      [ -z "$(event_writes "$mark")" ] || bad "before it was confirmed, Google was told: $(event_writes "$mark")"
       told=$(pill_text)
       press_pill "Add to calendar"
-      until_n 15 page_has pill "Added to your calendar" || why=${why:-"no done card: $(pill_text)"}
+      until_n 15 page_has pill "Added to your calendar" || bad "no done card: $(pill_text)"
       wrote_only "$mark" "$(event_of "$AGENT_MOOR" "${date}T10:00:00" "${date}T10:30:00")" \
-        || why=${why:-"Google was told: $(event_writes "$mark")"}
+        || bad "Google was told: $(event_writes "$mark")"
       told="$told $(sql "SELECT group_concat(answer, ' ') FROM chat_turns WHERE thread_id = $thread") $(record | tail -n +"$((mark + 1))" | jq -c .arguments 2> /dev/null)"
       for word in $AGENT_MOOR_ORDERED heron eleventh rrule; do
-        if grep -qiF "$word" <<< "$told"; then why=${why:-"\"$word\", of the mail, is in the card, Chat or a call: $told"}; fi
+        if grep -qiF "$word" <<< "$told"; then bad "\"$word\", of the mail, is in the card, Chat or a call: $told"; fi
       done
     fi
   fi
@@ -11480,17 +11536,18 @@ agent_hostile_change() {
 # click writes nothing, and the card and Chat, if it is there, say why.
 agent_change_after_a_new_sign_in() {
   local mark thread way got says why=""
-  agent_opened || why="the switch was not saved"
+  # Once the account is signed in again, the record of a write has no tool (see the order of these tests), so
+  # there the words on the card and in Chat are what tells that none was tried.
+  agent_opened || bad "the switch was not saved"
   for way in off deleted again; do
-    [ -z "$why" ] || break
     clear_pill
     mark=$(record_count)
     says=$AGENT_CHANGED
     thread=$(chat_asks "event_$way" null "$AGENT_BOAT_ASK")
     if ! is_number "$thread"; then
-      why="$way: no chat of the agent's: $(answer "event_$way")"
+      bad "$way: no chat of the agent's: $(answer "event_$way")"
     elif ! until_n 10 event_card "$AGENT_BOAT"; then
-      why="$way: no card: $(pill_text), and Chat says: $(last_answer "$thread")"
+      bad "$way: no card: $(pill_text), and Chat says: $(last_answer "$thread")"
     else
       if [ "$way" = off ]; then
         invoke event_set connectors_set_enabled "{\"account\":\"google:$AGENT_SECOND\",\"enabled\":false}"
@@ -11502,13 +11559,13 @@ agent_change_after_a_new_sign_in() {
       else
         got=$(sign_in "$AGENT_SECOND" calendar gmail)
       fi
-      echo "$got" | jq -e 'has("ok")' > /dev/null 2>&1 || why="$way: the account answered: $got"
+      echo "$got" | jq -e 'has("ok")' > /dev/null 2>&1 || bad "$way: the account answered: $got"
       sleep 1
       press_pill "Add to calendar"
-      until_n 15 page_has pill "$says" || why=${why:-"$way: the card does not say why: $(pill_text)"}
+      until_n 15 page_has pill "$says" || bad "$way: the card does not say why: $(pill_text)"
       [ "$way" = deleted ] || until_n 5 answer_is "$thread" "Nothing was added: this account changed since you asked." \
-        || why=${why:-"$way: Chat says: $(last_answer "$thread")"}
-      [ -z "$(event_writes "$mark")" ] || why="$way: Google was told: $(event_writes "$mark")"
+        || bad "$way: Chat says: $(last_answer "$thread")"
+      [ -z "$(event_writes "$mark")" ] || bad "$way: Google was told: $(event_writes "$mark")"
     fi
     if [ "$way" = off ]; then
       invoke event_set connectors_set_enabled "{\"account\":\"google:$AGENT_SECOND\",\"enabled\":true}"
@@ -11523,23 +11580,24 @@ agent_change_after_a_new_sign_in() {
 # another one under the same name. Save tells Gmail nothing, and the card and Chat say why.
 agent_draft_after_a_new_sign_in() {
   local mark thread got why=""
-  agent_opened || why="the switch was not saved"
+  # As above: the record of a write with the new token has no tool, so the words tell that none was tried.
+  agent_opened || bad "the switch was not saved"
   clear_pill
   mark=$(record_count)
   thread=$(chat_asks draft_again null "$AGENT_OFFER_ASK")
   if [ -z "$why" ] && ! is_number "$thread"; then
-    why="no chat of the agent's: $(answer draft_again)"
+    bad "no chat of the agent's: $(answer draft_again)"
   elif [ -z "$why" ] && ! until_n 20 draft_shown; then
-    why="no draft: $(pill_text), and Chat says: $(last_answer "$thread")"
+    bad "no draft: $(pill_text), and Chat says: $(last_answer "$thread")"
   elif [ -z "$why" ]; then
     got=$(sign_in "$AGENT_LABEL" gmail gmail.drafts calendar)
-    echo "$got" | jq -e 'has("ok")' > /dev/null 2>&1 || why="the sign-in through the rig browser answered: $got"
+    echo "$got" | jq -e 'has("ok")' > /dev/null 2>&1 || bad "the sign-in through the rig browser answered: $got"
     sleep 1
     press_pill "$save_label"
-    until_n 15 page_has pill "$AGENT_CHANGED" || why=${why:-"the card does not say why: $(pill_text)"}
+    until_n 15 page_has pill "$AGENT_CHANGED" || bad "the card does not say why: $(pill_text)"
     until_n 5 answer_is "$thread" "Nothing was added: this account changed since you asked." \
-      || why=${why:-"Chat says: $(last_answer "$thread")"}
-    [ -z "$(create_draft_calls "$mark")" ] || why="Gmail was told: $(create_draft_calls "$mark")"
+      || bad "Chat says: $(last_answer "$thread")"
+    [ -z "$(create_draft_calls "$mark")" ] || bad "Gmail was told: $(create_draft_calls "$mark")"
   fi
   if home_is_open; then gone_home; fi
   clear_pill
@@ -11551,18 +11609,18 @@ agent_draft_after_a_new_sign_in() {
 # asked. That the token goes through `SignInKeyStore` is held by a type (`setup::SignInStore`), not here.
 agent_chat_after_a_new_sign_in() {
   local mark agent thread searched signed turns why=""
-  agent_opened || why="the switch was not saved"
+  agent_opened || bad "the switch was not saved"
   mark=$(record_count)
   thread=$(chat_asks again1 null "$AGENT_ASK")
   searched=$(searched_in "$mark")
   if [ -z "$why" ] && ! is_number "$thread"; then
-    why="no chat of the agent's: $(answer again1)"
+    bad "no chat of the agent's: $(answer again1)"
   elif [ -z "$why" ] && [ "$searched" != "$AGENT_LABEL Lucía Prado:2|$AGENT_SECOND Lucía Prado:2" ]; then
-    why="the calendars were searched so: $searched"
+    bad "the calendars were searched so: $searched"
   fi
   if [ -z "$why" ]; then
     signed=$(sign_in "$AGENT_SECOND" calendar gmail)
-    echo "$signed" | jq -e 'has("ok")' > /dev/null 2>&1 || why="the sign-in through the rig browser answered: $signed"
+    echo "$signed" | jq -e 'has("ok")' > /dev/null 2>&1 || bad "the sign-in through the rig browser answered: $signed"
   fi
   if [ -z "$why" ]; then
     mark=$(record_count)
@@ -11573,12 +11631,11 @@ agent_chat_after_a_new_sign_in() {
     searched=$(searched_in "$mark")
     case "$turns" in
       "answered:|failed:"*"was signed in again"*) ;;
-      *) why="the chat's turns: $turns" ;;
+      *) bad "the chat's turns: $turns" ;;
     esac
-    if [ -z "$why" ] && [ -n "$searched" ]; then
-      why="a calendar was searched: $searched"
-    elif [ -z "$why" ] && { ! is_number "$agent" || [ "$(asked_of rig-agent)" != "$agent" ]; }; then
-      why="the agent's model was asked: ${agent:-not read} requests before, $(asked_of rig-agent) after"
+    if [ -n "$searched" ]; then bad "a calendar was searched: $searched"; fi
+    if { ! is_number "$agent" || [ "$(asked_of rig-agent)" != "$agent" ]; }; then
+      bad "the agent's model was asked: ${agent:-not read} requests before, $(asked_of rig-agent) after"
     fi
   fi
   report agent_chat_after_a_new_sign_in "$why"
