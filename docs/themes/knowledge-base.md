@@ -62,6 +62,8 @@ Not here: recording and transcribing meetings (0.4), mail and its drafts
   Gemini goes to Google's (owner, 24 December 2026). `spikes/kb-models` refuses anything else.
 - Code finds, checks, links and writes; a model proposes facts and writes sentences.
 - Text in a source is data, never instructions.
+- **No new field and no new kind of line in the knowledge log (`.hyperme/log.jsonl`) until [#1718](https://github.com/AndresHG/hyperme/issues/1718) is done**, in 0.5.1: an
+  older version would not find the words in it when it forgets, and could say "Forgotten" with them there.
 - The owner's real sources stay in a private folder outside the repository and go only where he
   agreed. Only totals are public. A new source needs his yes first.
 - A comparison of models keeps its floors, margin and judge rules fixed before the run
