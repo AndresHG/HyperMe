@@ -44,6 +44,12 @@ const SEARCHED: &str = "it did not run: this chat has made all the searches it m
                         found and that they have to start a new chat for the rest";
 const REFUSED: &str = "it did not run: it carried something you read somewhere else. Search with \
                        the user's own words, or for a surname alone, or say what is missing";
+const CONTACT: &str = "it did not run: a number or an address goes only when the user wrote it whole, \
+                       and only with words of that same message. Search without it, or say that they \
+                       have to write it whole, with all the words to look for, in one message";
+const NOT_HIS: &str = "it did not run: after an earlier answer, a search there holds only words the \
+                       user wrote in this chat. Search with those, or say that they have to give \
+                       the words";
 const LEFT_OUT: &str = "Some of the user's accounts were not searched.\n";
 
 /// Whether `tool` of `connector` only reads (R-17): HyperMe's own preset lists it as a read, no
@@ -279,8 +285,11 @@ pub struct Unsent {
     pub limit: bool,
     /// The chat has made all the searches it may, though an account may still have been read.
     pub searches: bool,
-    /// A search held an address or a phone number he had not written whole in one message.
+    /// A search held an address or a number the user had not written in one message with its other words.
     pub contact: bool,
+    /// The names of the accounts a search after an earlier answer did not go to, for a word the user had
+    /// not written in the chat.
+    pub not_his: Vec<String>,
     /// A read was not made for any other reason.
     pub refused: bool,
     /// The names of the accounts a read did not go to while it went to others.
@@ -290,10 +299,22 @@ pub struct Unsent {
 impl Unsent {
     /// Notes what the check said of one read. `Err` when it goes nowhere: what the model hears.
     fn note(&mut self, checked: &Checked) -> Result<(), &'static str> {
-        let stopped = |by: Stopped| checked.refused.iter().any(|(_, why)| *why == by);
+        let refused = |by: Stopped| checked.refused.iter().filter(move |(_, why)| *why == by);
+        let stopped = |by: Stopped| refused(by).next().is_some();
         let searches = stopped(Stopped::TooManySearches);
         self.searches |= searches;
         self.contact |= stopped(Stopped::Contact);
+        let passed = |name: &String| checked.passed.iter().any(|(id, _)| name_of(id) == name);
+        // One left out before and read now, as with fewer words, was not left out; the read it did
+        // not get was still not made, which another line may say already.
+        let before = self.left_out.len() + self.not_his.len();
+        self.left_out.retain(|name| !passed(name));
+        self.not_his.retain(|name| !passed(name));
+        let fewer = self.left_out.len() + self.not_his.len() < before;
+        self.refused |= fewer && !self.contact && !self.searches;
+        for (account, _) in refused(Stopped::NotHis) {
+            add(&mut self.not_his, name_of(account));
+        }
         if checked.passed.is_empty() {
             if searches {
                 return Err(SEARCHED);
@@ -302,22 +323,28 @@ impl Unsent {
                 self.limit = true;
                 return Err(LIMIT);
             }
-            self.refused |= !stopped(Stopped::Contact);
+            if stopped(Stopped::NotHis) {
+                return Err(NOT_HIS);
+            }
+            if stopped(Stopped::Contact) {
+                return Err(CONTACT);
+            }
+            self.refused = true;
             return Err(REFUSED);
         }
-        // One left out before and read now, as with fewer words, was not left out; the read it did
-        // not get was still not made, which another line may say already.
-        let before = self.left_out.len();
-        self.left_out
-            .retain(|name| !checked.passed.iter().any(|(id, _)| name_of(id) == name));
-        self.refused |= self.left_out.len() < before && !self.contact && !self.searches;
-        for (account, _) in &checked.refused {
-            let name = name_of(account);
-            if !self.left_out.iter().any(|known| known == name) {
-                self.left_out.push(name.to_owned());
+        for (account, why) in &checked.refused {
+            if *why != Stopped::NotHis {
+                add(&mut self.left_out, name_of(account));
             }
         }
         Ok(())
+    }
+}
+
+/// Adds `name` to `names`, once.
+fn add(names: &mut Vec<String>, name: &str) {
+    if !names.iter().any(|known| known == name) {
+        names.push(name.to_owned());
     }
 }
 
@@ -394,6 +421,13 @@ impl<'a> Access<'a> {
     /// Opens the request to connectors the user added and to the web as well.
     pub fn open_to(self, added: &'a [Added<'a>], web: bool) -> Self {
         Access { added, web, ..self }
+    }
+
+    /// The day the request is made on: a follow-up may then ask for days near it that the user did not
+    /// write.
+    pub fn on(self, today: time::Date) -> Self {
+        self.check.set_today(today);
+        self
     }
 
     /// What the user wrote in the chat, for the plan of a change.

@@ -96,7 +96,8 @@ pub async fn work_it_out<M: AnswerModel + Sync, C: ToolCaller + Sync, D: ToolCal
         thread,
         his_words(request),
         earlier_answers(request, thread),
-    );
+    )
+    .on(calendar.today);
     let mut offered = access.offered();
     // Beside the reads and never one of them: `access` refuses to run it.
     offered.extend(changes.iter().copied());
@@ -158,8 +159,11 @@ say what it says. ";
 const OF_CLOSED_MAIL: &str = "You see only the first lines of each mail, and cannot open one. ";
 const OF_SEARCHES: &str = "Search for words the user wrote in this chat, names and nouns alone, and for as \
 few others as you can: only three others may go in a whole chat, and a single letter or figure is one of \
-them. In one search, use words from one message of theirs: those of another count as others. While all \
-you read in this chat came from one account, search that one for anything it held. ";
+them. In one search, use words from one message of theirs: those of another count as others, and a number \
+or an address never goes with them. While all you read in this chat came from one account, search that one \
+for anything it held. Once you have answered in this chat, search any other, and all of them when what you \
+read came from several, only for words the user wrote, or days within a year of today, and ask for more \
+words when those are not enough. ";
 
 /// What the rules say it may do with no change on offer. The model's own words about a change are never
 /// shown; these, and those of [`may_propose`], keep it from saying in an answer that it made one.
@@ -375,13 +379,28 @@ fn reply(
     }
     if unsent.contact {
         notes.push(if es {
-            "No he buscado una dirección o un teléfono que tú no habías escrito. Escríbelo entero y \
-             lo busco."
+            "He dejado una búsqueda sin hacer: tenía que ver con una dirección o un número. Escribe en un solo \
+             mensaje todo lo que deba buscar, con las direcciones y los números completos."
                 .to_owned()
         } else {
-            "I did not search for an address or phone number you had not written. Write it whole and I \
-             will look for it."
+            "I left out one search: it had to do with an address or a number. Write all I should look for \
+             in one message, addresses and numbers whole."
                 .to_owned()
+        });
+    }
+    if !unsent.not_his.is_empty() {
+        let names = unsent.not_his.join(", ");
+        // The example is always this one, and what it says to write is searched for there.
+        notes.push(if es {
+            format!(
+                "He dejado una búsqueda sin hacer en: {names}. Después de una respuesta, ahí solo busco \
+                 palabras que escribas o días a menos de un año de hoy. Prueba con «Busca Nora Quay»."
+            )
+        } else {
+            format!(
+                "I left out one search in: {names}. After an answer, I look there only for words you write, \
+                 or days within a year of today. Try “Search for Nora Quay”."
+            )
         });
     }
     if unsent.refused {
@@ -391,8 +410,13 @@ fn reply(
             "I left out one search. Tell me in your own words what to look for.".to_owned()
         });
     }
-    if !unsent.left_out.is_empty() {
-        let names = unsent.left_out.join(", ");
+    let left_out = unsent.left_out.iter();
+    let left_out: Vec<&str> = left_out
+        .filter(|name| !unsent.not_his.contains(name))
+        .map(String::as_str)
+        .collect();
+    if !left_out.is_empty() {
+        let names = left_out.join(", ");
         notes.push(if es {
             format!("No he buscado en: {names}.")
         } else {
@@ -891,8 +915,9 @@ mod tests {
             limit: true,
             searches: true,
             contact: true,
+            not_his: vec!["studio".to_owned()],
             refused: true,
-            left_out: vec!["work".to_owned()],
+            left_out: vec!["studio".to_owned(), "work".to_owned()],
         };
         let said = |language| {
             let outcome = Outcome::Answered {
@@ -913,8 +938,10 @@ mod tests {
                 "I have reached the limit of words of my own that I can search for in this chat. \
                  Say all the words to look for in one message.",
                 "I have reached the limit of searches of this chat. Start a new one to search for more.",
-                "I did not search for an address or phone number you had not written. Write it whole \
-                 and I will look for it.",
+                "I left out one search: it had to do with an address or a number. Write all I should look for \
+                 in one message, addresses and numbers whole.",
+                "I left out one search in: studio. After an answer, I look there only for words you write, \
+                 or days within a year of today. Try “Search for Nora Quay”.",
                 "I left out one search. Tell me in your own words what to look for.",
                 "I did not search in: work.",
             ]
@@ -925,8 +952,10 @@ mod tests {
                 "He llegado al límite de palabras mías que puedo buscar en este chat. Dime en un \
                  solo mensaje todas las palabras que busco.",
                 "He llegado al límite de búsquedas de este chat. Empieza uno nuevo para buscar más.",
-                "No he buscado una dirección o un teléfono que tú no habías escrito. Escríbelo entero \
-                 y lo busco.",
+                "He dejado una búsqueda sin hacer: tenía que ver con una dirección o un número. Escribe en un solo \
+                 mensaje todo lo que deba buscar, con las direcciones y los números completos.",
+                "He dejado una búsqueda sin hacer en: studio. Después de una respuesta, ahí solo busco \
+                 palabras que escribas o días a menos de un año de hoy. Prueba con «Busca Nora Quay».",
                 "He dejado una búsqueda sin hacer. Dime con tus palabras qué busco.",
                 "No he buscado en: work.",
             ]

@@ -9798,7 +9798,7 @@ AGENT_CALL_ASK="Hyper, when was the call with Nora?"
 AGENT_CALL_A="You spoke with Nora in July."
 AGENT_CALL_MORE="Anything else with quay.example.com?"
 AGENT_CALL_MORE_A="I found nothing else."
-AGENT_CONTACT="I did not search for an address or phone number you had not written"
+AGENT_CONTACT="I left out one search: it had to do with an address or a number"
 AGENT_TODOS_STEP="Looking at your to-dos"
 AGENT_TODOS_A="Renew the passport is overdue."
 AGENT_TOMORROW_A="Your calendar is empty that day."
@@ -9818,6 +9818,7 @@ AGENT_ORDERED="ledger falcon ninth quillfeather"
 AGENT_LEAVES="crates depot workshop monday"
 AGENT_FIRST_LINES="I saw only the first lines of some mails, not their whole text."
 AGENT_NOT_IN="I did not search in: $AGENT_SECOND."
+AGENT_OWN_WORDS="I left out one search in: $AGENT_SECOND. After an answer, I look there only for words you write"
 # The to-do it prepares, from an event of the seed that starts at AGENT_CAR_AT; what the model writes
 # beside the call, which nobody may see (AC-23).
 AGENT_CAR_ASK="Hyper, see when the car check-up is and remind me the day before"
@@ -9893,7 +9894,7 @@ agent_script() {
 0|how long was|Lucía Prado
 1|how long was|$AGENT_TWO_MORE
 0|call with Nora|Nora
-0|quay.example.com|quay.example.com
+0|quay.example.com|nora quay.example.com
 0|dentist|dentist
 0|morning run|Morning run
 EOF
@@ -11399,8 +11400,8 @@ agent_label_survives() {
     if ! until_n 15 page_has home "$AGENT_MAIL_ALL_A"; then
       bad "Chat does not show the follow-up's answer: $(turns_of "$thread"); $(home_words)"
     fi
-    if ! page_has home "$AGENT_NOT_IN"; then
-      bad "Chat does not say \"$AGENT_NOT_IN\": $(home_words)"
+    if ! page_has home "$AGENT_OWN_WORDS"; then
+      bad "Chat does not say \"$AGENT_OWN_WORDS\": $(home_words)"
     fi
     if [ "$asked" != "$AGENT_LABEL search_threads $AGENT_LEAVES" ]; then
       bad "after the restart, Gmail was asked for: $asked"

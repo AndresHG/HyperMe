@@ -1,7 +1,8 @@
 //! What Hyper's agent may put in the arguments of a read once it has read another source (spec 922,
 //! R-19): in one call the words of one message of his, and at most three others in the whole chat. The
 //! model's own text never leaves: [`Request::check`] writes it again, each word in one spelling, and
-//! returns that.
+//! returns that. In a follow-up none of the others, but a near day, go anywhere but the one place the
+//! earlier answers came from ([`Request::follow`]).
 //!
 //! Known limits: three words can matter by themselves, and text the user pasted counts as their own words,
 //! so a search may carry some of what was read to their other account. [`SEARCHES`] bounds how much in a
@@ -21,9 +22,11 @@
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
+use time::Date;
 use unicode_normalization::UnicodeNormalization;
 
 use super::{Kept, Outgoing, decoded, emails, is_date, parts, phones, plain, unescaped, unseen};
+use crate::sync::day_of;
 
 /// How many words he did not say may leave in one chat.
 pub const OTHERS: usize = 3;
@@ -45,6 +48,8 @@ const OPERATORS: &[&str] = &[
     "from", "to", "subject", "label", "is", "in", "author", "assignee", "state", "status", "type",
     "after", "before", "created", "updated", "closed",
 ];
+/// How many days from today, before or after, a date worked out in a follow-up may lie: a year.
+const DAYS: i64 = 366;
 /// What may stand between an operator and a figure.
 const SIGNS: &[&str] = &[">", "<", ">=", "<="];
 /// The marks a word that was read may keep (`C++`, `R&D`), which make it another word, and those that
@@ -79,6 +84,8 @@ pub enum Stopped {
     TooManyWords,
     /// The chat has made its [`SEARCHES`].
     TooManySearches,
+    /// In a follow-up, a word he did not write, for a place the earlier answers did not come from alone.
+    NotHis,
 }
 
 /// An id that a source gave, after the one field it goes back in: anywhere else it is a word.
@@ -136,12 +143,15 @@ struct Said {
     /// Its words, and what he wrote with marks (`C++`), as they are compared: how he wrote each first,
     /// and how often he said it.
     words: HashMap<String, (String, usize)>,
+    /// Those that stood in an address or a domain: in a word with an `@`, or with a dot inside.
+    addressed: HashSet<String>,
 }
 
 impl Said {
     fn new(message: &str) -> Self {
         let text = clean(message);
         let mut words: HashMap<String, (String, usize)> = HashMap::new();
+        let mut addressed = HashSet::new();
         for token in text.split_whitespace().map(bare) {
             let whole = token
                 .contains(|c: char| !c.is_alphanumeric())
@@ -149,8 +159,20 @@ impl Said {
             for word in runs(token).chain(whole) {
                 words.entry(folded(word)).or_insert((word.to_owned(), 0)).1 += 1;
             }
+            let ends = |end: Option<char>| end.is_some_and(char::is_alphanumeric);
+            let mut dots = token.match_indices('.');
+            let dotted = dots.any(|(at, _)| {
+                ends(token[..at].chars().next_back()) && ends(token[at + 1..].chars().next())
+            });
+            if dotted || token.contains('@') {
+                addressed.extend(runs(token).map(folded));
+            }
         }
-        Self { text, words }
+        Self {
+            text,
+            words,
+            addressed,
+        }
     }
 }
 
@@ -170,6 +192,10 @@ pub struct Request {
     /// Each id's source, field and text.
     ids: HashSet<(String, &'static str, String)>,
     left: Left,
+    /// Where the earlier answers the model is given came from, None when that is not known.
+    follows: Vec<Option<String>>,
+    /// The day the request is made. Without it no date passes as one.
+    today: Option<Date>,
 }
 
 /// What has left. The caller can take it back: a call that passed counts only once it is noted with
@@ -311,6 +337,8 @@ struct Sent {
     texts: Vec<String>,
     /// Its words as they are compared.
     words: Vec<String>,
+    /// Which of them are a near day, in a field that holds only one.
+    days: Vec<usize>,
 }
 
 impl Request {
@@ -326,7 +354,20 @@ impl Request {
             marked: HashMap::new(),
             ids: HashSet::new(),
             left: Left::of_chat(Some(Vec::new()), Some(0), Vec::new()),
+            follows: Vec::new(),
+            today: None,
         }
+    }
+
+    /// It is a follow-up: the model is given answers that came from these sources, None for one that
+    /// cannot be told.
+    pub fn follow(&mut self, sources: Vec<Option<String>>) {
+        self.follows = sources;
+    }
+
+    /// The day it is made on.
+    pub fn set_today(&mut self, today: Date) {
+        self.today = Some(today);
     }
 
     /// What has left so far.
@@ -423,6 +464,7 @@ impl Request {
         if self.copied(call.source, &compared) || self.joined(call.source, &text) {
             return Err(Stopped::Copied);
         }
+        self.only_his(call.source, &sent)?;
         if !fits {
             return Err(Stopped::TooManyWords);
         }
@@ -459,7 +501,11 @@ impl Request {
             }
             Value::String(text) if id(text) => {}
             Value::String(text) => {
+                let before = sent.words.len();
                 let text = self.text(text, sent)?;
+                if self.is_near_day(&text, schema) {
+                    sent.days.extend(before..sent.words.len());
+                }
                 sent.texts.push(text.clone());
                 return Ok(Value::String(text));
             }
@@ -643,6 +689,42 @@ impl Request {
             }
         }
         (others, new.join(" "))
+    }
+
+    /// In a follow-up, what goes anywhere but the one place the earlier answers came from holds only
+    /// words he wrote in the chat. Those with a figure, or that stood in an address or a domain, go only
+    /// with words of one message of his. Near days of a field for days are left to the count.
+    fn only_his(&self, source: &str, sent: &Sent) -> Result<(), Stopped> {
+        if self.follows.iter().all(|of| of.as_deref() == Some(source)) {
+            return Ok(());
+        }
+        let words = sent.words.iter().enumerate();
+        let words = words.filter(|(at, _)| !sent.days.contains(at));
+        let words: Vec<&String> = words.map(|(_, word)| word).collect();
+        if words.iter().any(|word| self.his(word).is_none()) {
+            return Err(Stopped::NotHis);
+        }
+        let parts: Vec<&str> = words.iter().flat_map(|word| runs(word)).collect();
+        let addressed = |part: &str| self.messages().any(|said| said.addressed.contains(part));
+        let apart = |part: &&str| part.contains(char::is_numeric) || addressed(part);
+        let whole = |said: &Said| parts.iter().all(|part| said.words.contains_key(*part));
+        if parts.iter().any(apart) && !self.messages().any(whole) {
+            return Err(Stopped::Contact);
+        }
+        Ok(())
+    }
+
+    /// Whether `text` is `now` or a day near today, in a field whose schema takes only those.
+    fn is_near_day(&self, text: &str, schema: &Value) -> bool {
+        let of_days = schema["pattern"].as_str();
+        if !of_days.is_some_and(|pattern| pattern.contains(r"\d{4}-\d{2}-\d{2}")) {
+            return false;
+        }
+        let near = |day: Date| {
+            let days = self.today.map(|today| (day - today).whole_days());
+            days.is_some_and(|days| days.abs() <= DAYS)
+        };
+        text.eq_ignore_ascii_case("now") || day_of(text).is_some_and(near)
     }
 
     /// Every message he wrote in the chat, the one being answered first.

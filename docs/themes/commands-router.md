@@ -208,7 +208,8 @@ Not here: the tools a command calls on a connector
   read skips the check of R-19 (`agent::check`, with the rules in `outgoing::Request`). Each account is a source. Every message the user wrote in the chat
   gives words of theirs, an answer never; an address only when it is whole in one message, or all its parts are in the one being answered (a default
   the owner can veto). In one search the free words are of one message. While the chat has read one account alone, a read of that account is not checked (`Check::ask` asks the stored chat each time). The question reaches the agent as `HisWords` (`his_words.rs`), made only from what holds one: a new way in needs its own constructor there. The words the user did not write
-  are three for the whole chat, stored with it before they are sent (`SqliteHistory::reserve_words`).
+  are three for the whole chat, stored with it before they are sent (`SqliteHistory::reserve_words`), and none in a follow-up that searches anywhere but the
+  one place the earlier answers came from (`Request::follow`).
 - Signing in to an account again adds `<account>#earlier` to the sources of the chats that read it, before the token is saved (`connectors::SignInKeyStore`): they
   can be read, not gone on with. It is Google's alone, the one connector the agent reads: a new way to sign in to one it reads must save its token through that
   keychain. `setup::sign_in_account` takes only a `SignInStore`, which the plain Keychain store is not. `take_new_token` closes them once more after the token is saved and before the settings are, and both stop the agent's answers, never Chat's (`chats::cancel_agent_answers`).

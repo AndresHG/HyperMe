@@ -1186,13 +1186,19 @@ async fn todos_count_as_read() {
         gave: Mutex::new(Some(vec!["#todos".to_owned()])),
         ..Chat::default()
     };
-    for (chat, rounds, earlier) in [
+    for (chat, rounds, earlier, line) in [
         (
             Chat::default(),
             vec![read, search.clone(), say("No.")],
             &[][..],
+            "I have reached the limit of words",
         ),
-        (later, vec![search, say("No.")], &earlier[..]),
+        (
+            later,
+            vec![search, say("No.")],
+            &earlier[..],
+            "I left out one search in: personal. After an answer, I look there only for words you write, or days within a year of today.",
+        ),
     ] {
         let todos = vec![mirrored(1, title, "github", "github:studio")];
         let model = Scripted::new(rounds);
@@ -1200,7 +1206,7 @@ async fn todos_count_as_read() {
         let went = go_with(todos, chat, &connector, &model, personal, "When?", earlier).await;
         assert_eq!(searched(&went), [("personal", vec![])]);
         let note = note(&went.reply).unwrap();
-        assert!(note.starts_with("I have reached the limit of words"));
+        assert!(note.starts_with(line), "{note}");
         assert_eq!(went.gave, Some(vec!["#todos".to_owned()]));
     }
 }
@@ -1315,7 +1321,7 @@ async fn and_before_that_with_a_full_name() {
         question: "When did I last see Lucía Prado?".to_owned(),
         answer: "You saw Lucía Prado on 19 November.".to_owned(),
     }];
-    let dates = json!({"words": "Lucía Prado", "from": "2024-12-22", "to": "2026-11-18"});
+    let dates = json!({"words": "Lucía Prado", "from": "2025-12-22", "to": "2026-11-18"});
     let period = json!({"words": "Lucía Prado", "period": "past_2_years"});
     for days in [dates, period] {
         let calendar = PagedCalendar::new(vec![vec![event("a", "Lunch", "2026-03-02")]]);
@@ -1387,6 +1393,65 @@ fn spent(gave: Option<Vec<String>>) -> Chat {
         gave: Mutex::new(gave),
         left: Mutex::new(Some(words.to_vec())),
         ..Chat::default()
+    }
+}
+
+/// AC-17a (R-19): the line on a search that was not made names the account, and what it says to write is
+/// then searched for there. The model does not hear the line.
+#[tokio::test]
+async fn what_the_line_says_to_write_is_searched_for() {
+    let connector = google(&Connectors::default());
+    let days = |words: &str| {
+        let asked = json!({"words": words, "period": "past_2_years"});
+        call("read_calendar", asked)
+    };
+    let chat = || Chat {
+        label: Label::Private,
+        sources: Some(vec!["google:personal".to_owned()]),
+        gave: Mutex::new(Some(vec!["google:personal".to_owned()])),
+        ..Chat::default()
+    };
+    for (asks, again, name) in [
+        (
+            "When did I last see Alex?",
+            "And who was there?",
+            "I left out one search in: studio. ",
+        ),
+        (
+            "¿Cuándo vi a Alex por última vez?",
+            "¿Y quién estaba?",
+            "He dejado una búsqueda sin hacer en: studio. ",
+        ),
+    ] {
+        let mut earlier = vec![Earlier {
+            question: asks.to_owned(),
+            answer: "María.".to_owned(),
+        }];
+        let model = Scripted::new(vec![days("María"), say("No.")]);
+        let accounts = two_accounts(vec![]);
+        let went = go_in(chat(), &connector, &model, accounts, again, &earlier).await;
+        let asked = vec!["María".to_owned()];
+        assert_eq!(searched(&went), [("personal", asked), ("studio", vec![])]);
+        let line = note(&went.reply).unwrap();
+        assert!(line.starts_with(name), "{line}");
+        assert!(!model.sent().concat().contains("Nora Quay"));
+
+        let example = line.split(['“', '”', '«', '»']).nth(1).unwrap();
+        let (_, words) = example.split_once("Nora").unwrap();
+        let words = format!("Nora{words}");
+        earlier.push(Earlier {
+            question: again.to_owned(),
+            answer: "No.".to_owned(),
+        });
+        let model = Scripted::new(vec![days(&words), say("No.")]);
+        let accounts = two_accounts(vec![]);
+        let went = go_in(chat(), &connector, &model, accounts, example, &earlier).await;
+        let asked = vec!["Nora Quay".to_owned()];
+        assert_eq!(
+            searched(&went),
+            [("personal", asked.clone()), ("studio", asked)]
+        );
+        assert_eq!(note(&went.reply), None);
     }
 }
 

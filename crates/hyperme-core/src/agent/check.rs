@@ -6,6 +6,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::Value;
+use time::Date;
 
 use super::access::{Piece, Stored, Thread};
 use crate::outgoing::{Id, Left, ReadCall, Request, Stopped};
@@ -47,6 +48,7 @@ impl Check {
     pub(super) fn new(his: &str, earlier: Vec<(Option<String>, String)>, left: Left) -> Self {
         let mut request = Request::new(his);
         request.set_left(left);
+        request.follow(earlier.iter().map(|(source, _)| source.clone()).collect());
         let earlier = earlier.into_iter().map(|(source, text)| Text {
             source,
             text,
@@ -59,6 +61,12 @@ impl Check {
             fresh: Mutex::default(),
             turn: tokio::sync::Mutex::default(),
         }
+    }
+
+    /// The day the request is made on.
+    pub(super) fn set_today(&self, today: Date) {
+        let mut request = self.request.lock().unwrap_or_else(PoisonError::into_inner);
+        request.set_today(today);
     }
 
     /// A read gave `pieces`. Those of one account count as one text, and ours as none. The accounts, each
