@@ -3008,6 +3008,37 @@ exit 0
         assert!(written.contains("newKey") && !written.contains("planted-value-xyz"));
     }
 
+    /// AC-4, AC-8 (issue #884): an object keyed by data is a difference, and its keys are neither
+    /// printed nor written down.
+    #[tokio::test]
+    async fn ac8_a_key_that_is_data_is_never_said() {
+        let rig = CheckRig::new().await;
+        let mut answer = seeded_threads();
+        answer["people"] = json!({"planted@example.com": {"19planted7": true}});
+        answer["19planted8"] = json!(1);
+        rig.gmail.answer_tool("search_threads", &answer.to_string());
+        let dir = std::env::temp_dir().join(format!("hyperme-keys-{}", std::process::id()));
+        let _cleanup = Cleanup(dir.clone());
+        let (out, passed) = rig
+            .check_with(&env(Some(TEST), Some(OWNER)), dir.to_str())
+            .await
+            .expect("check");
+        assert!(!passed);
+        assert!(
+            out.0.contains(&"shape differences: 2".to_owned()),
+            "{:?}",
+            out.0
+        );
+        let mut said = out.0.join("\n");
+        for file in ["differences.txt", "search_threads.json"] {
+            said += &std::fs::read_to_string(dir.join(file)).unwrap();
+        }
+        assert!(
+            said.contains("people") && !said.contains("planted"),
+            "{said}"
+        );
+    }
+
     /// AC-8 (issue #884): keys that Google's page lists for a mail search pass, and the body it says
     /// a search never sends is a difference.
     #[tokio::test]

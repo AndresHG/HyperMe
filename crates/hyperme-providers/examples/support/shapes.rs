@@ -9,12 +9,26 @@
 
 use serde_json::{Map, Value};
 
+/// `key` when it looks like the name of a field, else fixed words: an object may be keyed by data, such
+/// as an address or an id, and a shape is printed and written down. In no committed shape, so still a
+/// difference.
+fn field_name(key: &str) -> &str {
+    let named = key.len() <= 40
+        && key.starts_with(|c: char| c.is_ascii_lowercase())
+        && key.chars().all(|c| c.is_ascii_alphabetic());
+    if named {
+        key
+    } else {
+        "(a key that is no field name)"
+    }
+}
+
 /// The shape of `value`.
 pub fn shape(value: &Value) -> Value {
     match value {
         Value::Object(map) => Value::Object(
             map.iter()
-                .map(|(key, value)| (key.clone(), shape(value)))
+                .map(|(key, value)| (field_name(key).to_owned(), shape(value)))
                 .collect(),
         ),
         Value::Array(items) => {
