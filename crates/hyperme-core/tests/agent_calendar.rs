@@ -1000,6 +1000,30 @@ async fn a_stopped_request_says_what_was_read() {
     );
 }
 
+/// R-9: a request a limit ended says that nothing was prepared only when a change was on offer.
+#[tokio::test]
+async fn nothing_prepared_is_said_only_when_a_change_was_offered() {
+    for offered in [true, false] {
+        let look = |n: u8| {
+            call(
+                "read_calendar",
+                json!({"words": format!("word{n}"), "from": "2026-01-01", "to": "now"}),
+            )
+        };
+        let mut rounds: Vec<_> = (0..5).map(look).collect();
+        rounds.push(vec![]);
+        let model = Scripted::new(rounds);
+        let google = google(&Connectors::default());
+        let personal = vec![account("personal", Some(PagedCalendar::default()))];
+        let (offers, chat) = ((offered, None), Chat::default());
+        let went = go_adding(offers, vec![], chat, &google, &model, personal, ASKED, &[]).await;
+        let said = note(&went.reply).unwrap_or_default();
+        let why = "I prepared nothing: I needed too many look-ups.";
+        assert_eq!(said.contains(why), offered, "{said}");
+        assert_eq!(said.contains("I prepared nothing"), offered, "{said}");
+    }
+}
+
 /// R-22, R-23: a follow-up sends its own thread's earlier turns.
 #[tokio::test]
 async fn a_follow_up_sends_its_threads_turns() {
@@ -1871,4 +1895,24 @@ async fn an_event_is_prepared_or_the_reason_is_said() {
         assert_eq!(account.is_some(), prepared);
         assert!(account.is_none_or(|account| account == "google:personal"));
     }
+}
+
+/// AC-24, AC-24a (R-31): a time that has passed is said in the language of the request.
+#[tokio::test]
+async fn a_time_already_past_is_said_in_his_language() {
+    let connectors = calendars::two();
+    let events = Events {
+        registry: &cs::registry(None, &connectors).unwrap(),
+        connectors: &connectors,
+        time_zone: "Europe/Madrid",
+        cache: &MemoryEvents::default(),
+    };
+    let past = json!({"title": "Alex", "start": "2026-12-21T17:30"});
+    let model = Scripted::new(vec![call(ADD_EVENT, past)]);
+    let google = google(&Connectors::default());
+    let personal = vec![account("personal", None)];
+    let (offers, chat) = ((false, Some(&events)), Chat::default());
+    let asked = "Pon la comida con Alex en mi calendario";
+    let went = go_adding(offers, vec![], chat, &google, &model, personal, asked, &[]).await;
+    assert_eq!(answered(&went.reply).0, "Esa hora ya ha pasado. Dime otra.");
 }

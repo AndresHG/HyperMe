@@ -52,6 +52,8 @@ struct Gmail {
     found: Value,
     threads: Vec<(&'static str, Value)>,
     fails: Option<SyncError>,
+    /// The search answers, and no thread opens.
+    unopened: Option<SyncError>,
     /// The first call is never answered.
     hangs: Mutex<bool>,
     calls: Mutex<Vec<(String, Value)>>,
@@ -70,6 +72,9 @@ impl ToolCaller for Gmail {
         }
         if tool == "search_threads" {
             return Ok(self.found.clone());
+        }
+        if let Some(error) = &self.unopened {
+            return Err(error.clone());
         }
         let known = self.threads.iter().find(|(id, _)| *id == thread);
         known
@@ -1110,4 +1115,114 @@ async fn todos_do_not_close_the_mail() {
         }
         assert_eq!(calls(&mail, 0).len(), 2, "{todos_first}");
     }
+}
+
+/// AC-19 (R-14): a mailbox that failed is told of, and only when one did.
+#[tokio::test]
+async fn a_mailbox_that_failed_is_told_and_none_when_all_answered() {
+    let told_of = "Another mailbox of the user's could not be read.";
+    let good = |label: &str| account(label, with_mails(&["t-1"], "On Tuesday."));
+    for accounts in [vec![good("work")], vec![good("work"), good("home")]] {
+        let told = found(accounts, &Seen::default()).await.unwrap();
+        assert!(!told.contains(told_of), "{told}");
+    }
+    let failed = Gmail::fails(SyncError::Failed("no answer".to_owned()));
+    let accounts = vec![good("work"), account("home", failed)];
+    let told = found(accounts, &Seen::default()).await.unwrap();
+    assert!(told.contains(told_of), "{told}");
+}
+
+/// AC-14a (R-16): an opened mail says who it is to and in copy, when it came and its subject.
+#[tokio::test]
+async fn an_opened_mail_has_who_it_is_to_and_when() {
+    let mut sent = message(LUCIA, "On Tuesday.");
+    sent["ccRecipients"] = json!(["bruno@example.test"]);
+    let told = opened(vec![sent], &Seen::default()).await;
+    for line in [
+        "to: me@example.test",
+        "cc: bruno@example.test",
+        "date: Thu 2026-12-17 10:05",
+        "subject: The delivery",
+    ] {
+        assert!(told.contains(&format!("\n{line}\n")), "{line}: {told}");
+    }
+}
+
+/// AC-19 (R-14): a mail that the service wants approved first says so when it is opened.
+#[tokio::test]
+async fn a_mail_that_waits_for_his_yes_says_so() {
+    let google = google();
+    let seen = Seen::default();
+    let mut gmail = with_mails(&["t-1"], "On Tuesday.");
+    gmail.unopened = Some(SyncError::NeedsUser(ServerState::NeedsOk));
+    let mail = mail(&google, vec![account("work", gmail)], &quiet, &seen);
+    let (searching, reading) = reads(&google, &mail);
+    let sources: [&dyn Source; 2] = [&searching, &reading];
+    let chat = Chat::default();
+    let access = access_over(&google, &sources, &chat, "", Vec::new());
+    search(&access, "delivery").await.unwrap();
+    let approve = "no mail could be read: the mail service asks the user to approve it first";
+    assert_eq!(open(&access, "m1").await, Err(approve.to_owned()));
+}
+
+/// What one read of mail may give: `READ_LIMIT` less what is kept for the words around it.
+const ROOM: usize = READ_LIMIT - 600;
+
+/// The characters that were read, from after `line` to the end of the fence.
+fn chars_after(told: &str, line: &str) -> usize {
+    let start = told.find(line).unwrap() + line.len();
+    told[start..told.rfind("\n</").unwrap()].chars().count()
+}
+
+/// AC-19 (R-14): mails that fill what one read may give, to the character, are all given.
+#[tokio::test]
+async fn a_list_that_fits_exactly_is_given_whole() {
+    // One search that finds a mail for each length, which its subject and first lines share.
+    let listing = async |lengths: &[usize]| {
+        let thread = |(n, &length): (usize, &usize)| {
+            let subject = "s".repeat(length / 2);
+            let first = "f".repeat(length - length / 2);
+            listed(&format!("t-{n}"), "x@example.test", &subject, &first)
+        };
+        let gmail = Gmail::finds(lengths.iter().enumerate().map(thread).collect());
+        let told = found(vec![account("work", gmail)], &Seen::default()).await;
+        told.unwrap()
+    };
+    let more = "There are more mails than these.";
+    let mut lengths = [2; 35];
+    let spare = ROOM - chars_after(&listing(&lengths).await, "Mails:\n");
+    for (n, length) in lengths.iter_mut().enumerate() {
+        *length += spare / 35 + usize::from(n < spare % 35);
+    }
+    let told = listing(&lengths).await;
+    assert!(told.contains("[m35]") && !told.contains(more), "{told}");
+    assert_eq!(chars_after(&told, "Mails:\n"), ROOM);
+    lengths[34] += 1;
+    let told = listing(&lengths).await;
+    assert!(!told.contains("[m35]") && told.contains(more), "{told}");
+}
+
+/// AC-19 (R-14): a thread that fills what one read may give, to the character, is given whole.
+#[tokio::test]
+async fn a_thread_that_fits_exactly_is_given_whole() {
+    // A thread of one message for each letter, the oldest first, its text that letter repeated.
+    let thread = async |bodies: &[(&str, usize)]| {
+        let one = |&(letter, length): &(&str, usize)| message(LUCIA, &letter.repeat(length));
+        opened(bodies.iter().map(one).collect(), &Seen::default()).await
+    };
+    let start = "starts with >.\n";
+    let part = "The rest of this message is left out.";
+    let exact = 1 + ROOM - chars_after(&thread(&[("b", 1)]).await, start);
+    let told = thread(&[("b", exact)]).await;
+    assert!(!told.contains(part), "{told}");
+    assert_eq!(chars_after(&told, start), ROOM);
+    assert!(thread(&[("b", exact + 1)]).await.contains(part));
+
+    let left_out = "Older messages of the thread left out: 1";
+    let older = 1 + ROOM - chars_after(&thread(&[("a", 1), ("b", 1)]).await, start);
+    let told = thread(&[("a", older), ("b", 1)]).await;
+    assert!(told.contains("> a") && !told.contains(left_out), "{told}");
+    assert_eq!(chars_after(&told, start), ROOM);
+    let told = thread(&[("a", older + 1), ("b", 1)]).await;
+    assert!(!told.contains("> a") && told.contains(left_out), "{told}");
 }

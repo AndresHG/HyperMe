@@ -1035,6 +1035,39 @@ mod tests {
         assert!(draft.contains("only from that mail and what the user wrote in this chat"));
     }
 
+    /// R-16, R-17: how mail is read and searched is told only for what is offered.
+    #[test]
+    fn what_it_is_told_of_mail_follows_what_is_offered() {
+        let context = Context {
+            now: time::macros::datetime!(2026-12-22 09:00),
+            rules: crate::tasks::DayRules::default(),
+            time_zone: "Europe/Madrid".to_owned(),
+            app: None,
+            dictionary: String::new(),
+            selection: None,
+        };
+        let request = Request {
+            text: "When?",
+            earlier: &[],
+            context: &context,
+            may_add_todo: false,
+            events: None,
+            may_draft: false,
+        };
+        // Whether the rules hold OF_MAIL, OF_CLOSED_MAIL and OF_SEARCHES.
+        let told = |offered: &[&str]| match messages(&request, offered).swap_remove(0) {
+            Message::System(rules) => {
+                [OF_MAIL, OF_CLOSED_MAIL, OF_SEARCHES].map(|how| rules.contains(how))
+            }
+            other => panic!("{other:?}"),
+        };
+        let opens = told(&[SEARCH_MAIL, READ_MAIL, "read_todos"]);
+        assert_eq!(opens, [true, false, true]);
+        assert_eq!(told(&[SEARCH_MAIL, "read_todos"]), [false, true, true]);
+        assert_eq!(told(&[READ_CALENDAR, "read_todos"]), [false, false, true]);
+        assert_eq!(told(&["read_todos"]), [false, false, false]);
+    }
+
     /// AC-19, AC-20 (R-14, R-15): what of the mail was not seen is said by HyperMe, in the language of
     /// the request.
     #[test]
