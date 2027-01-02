@@ -1492,6 +1492,9 @@ remember_unknown_name() {
 # Commands page.
 remember_a_fact() {
   local why="" before after words="prefers a call" page="people/Alex Example.md"
+  # Its own request, by its sentence: the rig keeps every request of the start, and the form that goes
+  # with each of them has "prefers a call to email" as an example.
+  local asked="Alex Example $words"
   before=$(model_requests)
   remember_said "Hyper, remember that Alex Example prefers a call"
   if ! until_n 15 known_has "$page" "- $words"; then
@@ -1502,9 +1505,9 @@ remember_a_fact() {
     after=$(model_requests)
     if [ "$((${after:-0} - ${before:-0}))" != 1 ]; then
       why="it took $((${after:-0} - ${before:-0})) model requests, not one"
-    elif ! rig_get /rig/said | jq -e --arg w "$words" '[.[][][] | select(contains($w))] | length > 0' > /dev/null 2>&1; then
+    elif ! rig_get /rig/said | jq -e --arg w "$asked" '[.[][][] | select(contains($w))] | length > 0' > /dev/null 2>&1; then
       why="the rig does not show the request, so what it held is not known"
-    elif rig_get /rig/said | jq -e --arg w "$words" '[.[][][] | select(contains($w) and contains("likes tea"))] | length > 0' > /dev/null 2>&1; then
+    elif rig_get /rig/said | jq -e --arg w "$asked" '[.[][][] | select(contains($w) and contains("likes tea"))] | length > 0' > /dev/null 2>&1; then
       why="the request had a fact of the page"
     elif ! card_press "Undo" || ! until_n 10 known_lacks "$page" "$words"; then
       why="Undo on the card left the fact on the page"
@@ -2550,7 +2553,7 @@ forget_let_go() { rig_post /rig/hold-forget/off > /dev/null; }
 forget_waits() { [ "$(rig_get /rig/hold-answer | jq -r '.forget_waits' 2> /dev/null)" = true ]; }
 forget_says() { js home 'return document.querySelector("#forget")?.innerText'; }
 forget_while_chat_is_used() {
-  local why="" page="people/Alex Example.md" thread said agent left pasted failed
+  local why="" page="people/Alex Example.md" thread said agent left pasted failed got
   went_on() { [ "$(asked_of rig-agent)" != "$agent" ] || [ "$(turns_of "$thread")" != "answered:|answered:" ]; }
   if ! learn_restart forget_config || ! agent_opened; then
     why="the app did not start again with the agent"
@@ -2628,7 +2631,8 @@ forget_while_chat_is_used() {
   fi
   if [ -z "$why" ]; then
     agent=$(asked_of rig-agent)
-    if ! is_number "$agent" || ! forget_hold || ! forget_press Forget all || ! until_n 10 forget_held; then
+    # A card made again keeps its Forget off for a second (R-126).
+    if ! is_number "$agent" || ! forget_hold || ! until_n 4 forget_press Forget all || ! until_n 10 forget_held; then
       why="Forget was not kept back again: $(js home 'return document.querySelector("#forget")?.innerText')"
     else
       invoke music3 chat_ask "{\"thread\":$thread,\"text\":\"And when is it free?\"}"
@@ -2642,7 +2646,9 @@ forget_while_chat_is_used() {
       why="the question that waited had no answer: $(answer music3)"
     elif [ -z "$why" ] && [ "$(asked_of rig-agent)" = "$agent" ]; then
       why="the agent's model did not get the question that waited"
-    elif [ -z "$why" ] && bodies_of rig-agent "$agent" | grep -qiF "$FORGET_WORD"; then
+    elif [ -z "$why" ] && ! got=$(bodies_of rig-agent "$agent" | grep .); then
+      why="the rig does not show what the agent's model got"
+    elif [ -z "$why" ] && grep -qiF "$FORGET_WORD" <<< "$got"; then
       why="the agent's model got its word after Forget"
     elif [ -z "$why" ]; then
       left=$(forget_kept)
