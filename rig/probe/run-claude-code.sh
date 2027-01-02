@@ -40,6 +40,10 @@ claude="$bin/claude"
 stop="$(uuidgen)"
 user="$(id -un)"
 
+trap 'looks_end; watch_ends' EXIT
+# Before the download and the build, so that the first look is long before the first Claude Code.
+looks_start
+
 echo "== Claude Code, from its maker"
 set -e
 from=https://downloads.claude.ai/claude-code-releases
@@ -111,18 +115,8 @@ on_purpose() {
 # The watch: the recording that is judged.
 watch_starts() { # [the interfaces]
   record_starts network "$@"
-  # And every program there is, with what started it, so that a sender can be told whose it was.
-  touch "$out/looking"
-  while [ -e "$out/looking" ]; do
-    date "+at %T"
-    LC_ALL=C ps -axwwo pid=,ppid=,pgid=,lstart=,comm=
-    sleep 0.2
-  done | sed -lE 's/^( *[0-9]+ +[0-9]+ +[0-9]+ +)([A-Z][a-z]+) +([A-Z][a-z]+) +([0-9]+) +([0-9:]+) +([0-9]+) */\1\2-\3-\4-\5-\6 /' |
-    awk '$1 == "at" { at = $2; next } !seen[$0]++ { print at " " $0; fflush() }' >> "$out/programs.txt" &
-  # Added to, never begun again: the first look must be the one before Claude Code's first start.
   sleep 3
 }
-trap watch_ends EXIT
 
 # left: the programs and folders of a check that are there now.
 left() {
@@ -220,6 +214,7 @@ signed_out; given=("given=$given_key"); pays "a key given by HyperMe itself, as 
 signed_out
 on_purpose "$control_last"
 sleep 3
+looks_end
 watch_ends
 
 {

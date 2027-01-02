@@ -166,10 +166,12 @@ leaks() { of_claude "$1" | grep -vF -e "$control_first." -e "$control_last." -e 
 # strangers FILE: "number name" of every program that sent something, or for which it was sent, and is
 # neither Claude Code nor known. A line that left this Mac and whose sender can't be read, because it has
 # none or a name with a sign of tcpdump's own in it, is `0 unreadable`: nothing excuses that.
+# An empty name before a number is one of those: the system writes it when it knows the program that a packet
+# was sent for by an identifier only, and the number is then the sender's own.
 strangers() {
   # Read to its end: a grep that stops at the first one breaks the pipe, which `pipefail` takes for a no.
   if [ "$(grep -aE ', out[,)]' "$1" 2> /dev/null | grep -av '^[^ ]* (lo0,' |
-    grep -avcE '^[^ ]+ \([^ ,():]+(, e?proc ([^:,)]+:[0-9]+|:0))+(, svc [^ ,)]+)?, out[,)]')" != 0 ]; then echo "0 unreadable"; fi
+    grep -avcE '^[^ ]+ \([^ ,():]+((, e?proc [^:,)]+:[0-9]+)+|, proc :0(, eproc :0)?)(, svc [^ ,)]+)?, out[,)]')" != 0 ]; then echo "0 unreadable"; fi
   sent "$1" | grep -oE 'proc [^:,)]+:[0-9]+' | sed 's/^proc \(.*\):\([0-9]*\)$/\2 \1/' | LC_ALL=C sort -u |
     while read -r number program; do
       case " claude $(echo "$known_programs" | tr -s ' \n' '  ') " in
@@ -200,9 +202,12 @@ excused() {
 # Or it is GitHub's agent at its one path, or the one exception: the helper that the agent starts through
 # sudo from a temporary folder, `provjobd` and digits. Both must have been there at the watch's first
 # look, before Claude Code was started for the first time on that Mac.
+# Or it is a widget of one of macOS's own apps, at its one kind of path and in a group of its own, which launchd
+# itself started and which was there at that first look too. The app's main program is not excused.
 # A program is its number and its start time, so a later one with the number or the name is another.
 # Known limit: a program of macOS that Claude Code asked for through the system is started by launchd,
 # and so is one that let go of its starter between two looks. Neither can be told from macOS's own.
+# Nor can it be told whether something asked a widget that was there first to connect.
 excuse() {
   [ -r "$3" ] || return 0
   awk -v number="$1" -v name="$2" '
@@ -213,6 +218,12 @@ excuse() {
         path !~ /\/(\.\.?)?\// && path !~ /\/(bin|sbin|Applications)\//
     }
     function before(n) { return (n in at) && !(n in moved) && since[n] == first && claude && !early }
+    function widget(n,  inside, app) {
+      inside = "/Contents/PlugIns/" base(at[n]) ".appex/Contents/MacOS/" base(at[n])
+      app = substr(at[n], 1, length(at[n]) - length(inside))
+      return app inside == at[n] && app ~ /^\/System\/Applications\/[^\/]+\.app$/ &&
+        before(n) && parent[n] == 1 && !(n in elsewhere)
+    }
     function agent(n) { return before(n) && at[n] == "/opt/hca/hosted-compute-agent" }
     function general(path) {
       path = tolower(path)
@@ -230,6 +241,7 @@ excuse() {
       if (parent[n] != $3 || start[n] != $5) moved[n] = 1
       # launchd starts a program in its own group, and one that ends has only its short name left.
       if ($4 != n && $4 != 1) grouped[n] = 1
+      if ($4 != n) elsewhere[n] = 1
       if (!(n in at)) at[n] = path
       else if (path != at[n] && path != "<defunct>" && path != "(" substr(base(at[n]), 1, length(path) - 2) ")") moved[n] = 1
     }
@@ -246,7 +258,7 @@ excuse() {
       for (step = 0; step < 20; step++) {
         if (!(number in at) || (number in moved)) exit
         if (number == 1) { if (step && at[1] == "/sbin/launchd" && parent[1] == 0) print line; exit }
-        if (!kept(at[number]) || general(at[number]) || (number in grouped)) exit
+        if (!kept(at[number]) && !(step == 0 && widget(number)) || general(at[number]) || (number in grouped)) exit
         number = parent[number]
         line = line " < " ((number in at) ? at[number] : "")
       }

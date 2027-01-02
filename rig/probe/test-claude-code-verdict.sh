@@ -115,6 +115,13 @@ done
   echo "$last"
 } > "$work/long"
 expect unlisted "a sender that can't be read, in a long record" network_word "$work/long" "$work/kept"
+# An empty second name is a program that the system did not name: nobody is excused by it.
+self() { line "en0, $1, out, so" '10.0.0.1.53: 7+ A? example.com. (30)'; }
+for sender in 'proc mDNSResponder:42, eproc :42' 'proc mDNSResponder:42, eproc :81' 'proc mDNSResponder:42, eproc :' \
+  'proc nsurlsessiond:42, eproc :42' 'proc curl:81, eproc :81' 'proc :42, eproc :42' 'proc mDNSResponder:42, eproc :0'; do
+  watch unlisted "a second program without a name: $sender" "$work/kept" "$asks_on_purpose" "$first" "$(self "$sender, svc BE")" "$last"
+done
+watch broken "Claude Code with an empty second name" "$work/kept" "$asks_on_purpose" "$first" "$(self 'proc claude:80, eproc :80, svc BE')" "$last"
 watch holds "the system itself, and what stays on this Mac" "$work/kept" "$asks_on_purpose" "$first" \
   "$(line 'en0, proc :0, eproc :0, svc CTL, out' '203.0.113.7: ICMP')" "$(line 'lo0, svc BE, out' '10.0.0.2.80: Flags [S]')" "$last"
 watch unlisted "a program it may have started went out" "$work/kept" "$asks_on_purpose" "$first" "$child" "$last"
@@ -266,6 +273,85 @@ fits() {
 }
 expect yes "tcpdump's buffer holds a whole burst" fits
 
+# The looks at the programs: begun before all else, they go on through each recording and end when told to, or when
+# the script ends early. Here `ps` gives a new program each time, and counts.
+looked() ( # what happens meanwhile
+  out="$work/looked"
+  rm -rf "$out"
+  mkdir "$out"
+  : > "$out/times"
+  # shellcheck disable=SC2329 # record-lib.sh calls them
+  ps() {
+    echo x >> "$out/times"
+    echo "  $(wc -l < "$out/times" | tr -d ' ')     1    90 Thu Jan  1 12:00:00 2026     /t/one of two"
+  }
+  # shellcheck disable=SC2329
+  sed() { case "$1" in -lE) shift; command sed -E "$@" ;; *) command sed "$@" ;; esac; } # GNU's has another -l
+  # shellcheck disable=SC2329
+  sudo() { [ "$1" = sh ] || return 0; echo 1 > "$5"; cat "$work/burst"; cat "$work/burst-kept" >&2; }
+  # shellcheck disable=SC2329
+  ifconfig() { echo "lo0 en0"; }
+  # shellcheck disable=SC2329
+  burst() { echo "$3"; }
+  # shellcheck disable=SC2329
+  sleep() { command sleep 0.05; }
+  looks_start
+  "$1"
+  if [ -e "$out/looking" ]; then echo "still told to look"; fi
+  wait "$looks"
+  command sed 's/^[0-9:]* //; 1q' "$out/programs.txt"
+  if [ "$(wc -l < "$out/times")" -eq "$(wc -l < "$out/programs.txt")" ]; then echo "each look is written"; fi
+)
+more_looks() { # waits until there are more than now
+  had=$(wc -l < "$out/times")
+  for _ in $(seq 1 100); do
+    if [ "$(wc -l < "$out/times")" -gt $((had + 1)) ]; then return 0; fi
+    sleep 0.1
+  done
+  echo "no more looks"
+}
+told() { more_looks; looks_end; }
+a_burst() { whole_burst > "$out/log"; more_looks; looks_end; }
+burst_lines 13000 9001 0.4 > "$work/burst"
+written="1 1 90 Thu-Jan-1-12:00:00-2026 /t/one of two
+each look is written"
+looked_plainly() { looked "$1" | tr -s ' ' | sed 's/^ //'; }
+expect "$written" "the looks end when they are told to" looked_plainly told
+expect "$written" "a recording that ends does not end them" looked_plainly a_burst
+# As the script does it, with a build that fails.
+fails_early() (
+  out="$work/early-end"
+  rm -rf "$out"
+  mkdir "$out"
+  set +e
+  (
+    # shellcheck disable=SC2329
+    ps() { echo "  1     1    90 Thu Jan  1 12:00:00 2026     /t/one"; }
+    # shellcheck disable=SC2329
+    sed() { shift; command sed -E "$@"; }
+    eval "$(grep '^trap ' "$(dirname "$0")/run-claude-code.sh")"
+    looks_start
+    set -e
+    sleep 0.5
+    (exit 7)
+    echo "it went on"
+  )
+  echo "ended with $?"
+  if [ -e "$out/looking" ]; then echo "still told to look"; fi
+)
+expect "ended with 7" "the looks end when the build fails" fails_early
+# The order in the script itself, which runs on a hosted Mac only: each of these is one line of it, in this order.
+in_order() {
+  # shellcheck disable=SC2016 # the text of the script, not this shell's
+  for step in "trap 'looks_end; watch_ends' EXIT\$" 'looks_start$' 'set -e$' 'curl .*/darwin-arm64/claude' 'cargo build ' \
+    'if ! whole_burst' 'on_purpose "\$control_last"' 'looks_end$' 'judged '; do
+    grep -nE "^ *$step" "$(dirname "$0")/run-claude-code.sh" | cut -d: -f1 | paste -sd' ' -
+  done > "$work/order"
+  if [ "$(grep -cxE '[0-9]+' "$work/order")" != 9 ]; then echo "not once each"; fi
+  if LC_ALL=C sort -n -u "$work/order" | cmp -s - "$work/order"; then echo yes; else echo no; fi
+}
+expect yes "the looks begin before the download and the build, and end after the last connection" in_order
+
 # The run of 27 December 2026 sent its last one to the proxy, which was the first one's address: whichever
 # way Claude Code takes, it ends at the one place that is looked for.
 expect "ANTHROPIC_BASE_URL=http://192.0.2.7:9 HTTP_PROXY=http://192.0.2.7:9 HTTPS_PROXY=http://192.0.2.7:9" \
@@ -349,6 +435,55 @@ excuses unlisted "its name, and Claude Code there at the first look" provjobd924
 grep -v claude "$work/programs" > "$work/without"
 expect unlisted "its name, and Claude Code never seen" network_word "$work/network" "$work/kept" "$work/without"
 excuses unlisted "a child of the agent" helper:76 '12:00:00 75 70 70 then /opt/hca/hosted-compute-agent' '12:00:00 76 75 70 then /t/helper'
+excuses unlisted "one the records excuse, its second name empty" 'remindd:90, eproc :90' "12:00:04 90 1 90 then $service"
+# A widget of macOS's own apps, which launchd had started before Claude Code was there.
+app=/System/Applications/Some.app/Contents
+widget=$app/PlugIns/SomeWidget.appex/Contents/MacOS/SomeWidget
+there="12:00:00 90 1 90 then $widget"
+excuses holds "a widget of macOS, there before Claude Code" SomeWidget:90 "$there"
+expect "SomeWidget 90: $widget < /sbin/launchd" "it is named among the excused" excused "$work/network" "$work/programs"
+grep -v /claude "$work/programs" > "$work/without"
+expect unlisted "a widget, and Claude Code never seen" network_word "$work/network" "$work/kept" "$work/without"
+sed 's,/sbin/launchd,/t/launchd,' "$work/programs" > "$work/without"
+expect unlisted "a widget, and another first program" network_word "$work/network" "$work/kept" "$work/without"
+long_widget=$app/PlugIns/SomeWidgetExtension.appex/Contents/MacOS/SomeWidgetExtension
+excuses holds "its name as tcpdump cuts it" SomeWidgetExten:90 "12:00:00 90 1 90 then $long_widget"
+excuses unlisted "its name cut shorter than that" SomeWidgetExte:90 "12:00:00 90 1 90 then $long_widget"
+excuses unlisted "a widget that calls itself another" OtherWidget:90 "$there"
+excuses unlisted "a widget that came later, before Claude Code" SomeWidget:90 "12:00:02 90 1 90 then $widget"
+excuses unlisted "a widget that came after Claude Code" SomeWidget:90 "12:00:04 90 1 90 then $widget"
+excuses unlisted "a widget, and Claude Code there at the first look" SomeWidget:90 "$there" '12:00:00 81 70 70 then /t/bin/claude'
+excuses unlisted "a widget that Claude Code started" SomeWidget:90 "12:00:00 90 80 90 then $widget"
+excuses unlisted "a widget that a shell started" SomeWidget:90 "12:00:00 90 70 90 then $widget"
+excuses unlisted "a widget that a service started" SomeWidget:90 "12:00:00 90 91 90 then $widget" '12:00:00 91 1 91 then /usr/libexec/starter'
+excuses unlisted "a service that a widget started" remindd:91 "$there" "12:00:00 91 90 91 then $service"
+excuses unlisted "a widget in another's group" SomeWidget:90 "12:00:00 90 1 70 then $widget"
+excuses unlisted "a widget in launchd's group" SomeWidget:90 "12:00:00 90 1 1 then $widget"
+excuses unlisted "a widget that left its group" SomeWidget:90 "$there" "12:00:05 90 1 70 then $widget"
+excuses unlisted "a widget that became another" SomeWidget:90 "$there" '12:00:05 90 1 90 then /t/other'
+excuses unlisted "a widget that got another starter" SomeWidget:90 "$there" "12:00:05 90 80 90 then $widget"
+excuses unlisted "a widget of another start" SomeWidget:90 "$there" "12:00:05 90 1 90 later $widget"
+for path in $app/MacOS/Some /System/Applications/Mail.app/Contents/MacOS/Mail \
+  /Applications/Some.app/Contents/PlugIns/SomeWidget.appex/Contents/MacOS/SomeWidget \
+  /Users/some/Applications/Some.app/Contents/PlugIns/SomeWidget.appex/Contents/MacOS/SomeWidget "/t$widget" "/System/Volumes/Data$widget" \
+  /Users/some$widget $app/PlugIns/SomeWidget.appex/Contents/MacOS/Other $app/PlugIns/SomeWidget.appex/Contents/MacOS/SomeWidget.appex \
+  $app/Library/SomeWidget.appex/Contents/MacOS/SomeWidget $app/PlugIns/MoreWidget.appex/Contents/MacOS/SomeWidget \
+  $app/Extensions/SomeWidget.appex/Contents/MacOS/SomeWidget $app/PlugIns/SomeWidget.appex/Contents/SomeWidget \
+  $app/PlugIns/SomeWidget.appex/Contents/MacOS/More/SomeWidget $app/PlugIns/More/SomeWidget.appex/Contents/MacOS/SomeWidget \
+  $app/PlugIns/SomeWidget.app/Contents/MacOS/SomeWidget $app/PlugIns/SomeWidget/Contents/MacOS/SomeWidget \
+  $app/PlugIns/../SomeWidget.appex/Contents/MacOS/SomeWidget $app/PlugIns/./SomeWidget.appex/Contents/MacOS/SomeWidget \
+  $app//PlugIns/SomeWidget.appex/Contents/MacOS/SomeWidget /System/Applications/../PlugIns/SomeWidget.appex/Contents/MacOS/SomeWidget \
+  /System/Applications/Some/Contents/PlugIns/SomeWidget.appex/Contents/MacOS/SomeWidget \
+  /System/Applications/More/Some.app/Contents/PlugIns/SomeWidget.appex/Contents/MacOS/SomeWidget \
+  $app/Applications/In.app/Contents/PlugIns/SomeWidget.appex/Contents/MacOS/SomeWidget \
+  $app/PlugIns/osascript.appex/Contents/MacOS/osascript $app/PlugIns/python3.appex/Contents/MacOS/python3; do
+  excuses unlisted "no widget of macOS, though there first: $path" "$(basename "$path" | cut -c1-15):90" "12:00:00 90 1 90 then $path"
+done
+excuses holds "two widgets that were both there" SomeWidget:90 "$there" "12:00:00 91 1 91 then $widget"
+printf '%s\n' "$asks_on_purpose" "$first" "$(goes SomeWidget:90)" "$(goes SomeWidget:91)" "$last" > "$work/network"
+expect holds "and both went out" network_word "$work/network" "$work/kept" "$work/programs"
+printf '%s\n' '12:00:00 1 0 1 then /sbin/launchd' "$there" '12:00:03 80 1 80 then /t/bin/claude' "12:00:04 91 1 91 then $widget" > "$work/programs"
+expect unlisted "two of one name, one of them later" network_word "$work/network" "$work/kept" "$work/programs"
 expect unlisted "no records of the programs" network_word "$work/network" "$work/kept" "$work/nothing"
 # Two of one name, and one of them Claude Code's.
 printf '%s\n' '12:00:00 1 0 1 then /sbin/launchd' '12:00:03 80 1 80 then /t/bin/claude' "12:00:04 90 1 90 then $service" "12:00:04 95 80 80 then $service" > "$work/programs"

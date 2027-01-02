@@ -2,7 +2,8 @@
 # shellcheck disable=SC2154 # `out`, the folder for the records, is set by the script that reads this
 # Issue 507: tcpdump's recordings and the made-up burst that shows it loses nothing, for run-claude-code.sh
 # and for run-burst.sh, so that both record in the same way. Sourced after guard.sh has been asked and after
-# claude-code-verdict.sh; tested by test-claude-code-verdict.sh. Who reads it says `trap watch_ends EXIT`.
+# claude-code-verdict.sh; tested by test-claude-code-verdict.sh. Who reads it says `trap watch_ends EXIT`,
+# with `looks_end` before it where the looks are begun.
 
 # The watch, as capture_start in scripts/rig-e2e-lib.sh does it: every packet with the program that
 # sent it, on every interface but this Mac's own, whose traffic made it lose some there. Only
@@ -23,8 +24,7 @@ record_starts() { # the files' name [the interfaces]
 }
 watch_ends() {
   local number before=0 now
-  rm -f "$out/looking"
-  number="$(cat "$out/tcpdump.pid" 2> /dev/null)"
+  number="$(cat "$out/tcpdump.pid" 2> /dev/null)" || number=""
   [ -n "$watch" ] && [ -n "$number" ] || return 0
   # What waits in the buffer is written first: until fewer than 50 lines come in a second.
   for _ in $(seq 1 30); do
@@ -42,6 +42,23 @@ watch_ends() {
   sudo kill -KILL "$number" 2> /dev/null
   watch=""
 }
+
+# The looks: every program there is, five times a second, with what started it, so that a sender can be told
+# whose it was. Begun once, before all else, and never again: the first look must be one before Claude Code's
+# first start. The end of a recording does not end them.
+looks=""
+looks_start() {
+  touch "$out/looking"
+  while [ -e "$out/looking" ]; do
+    date "+at %T"
+    LC_ALL=C ps -axwwo pid=,ppid=,pgid=,lstart=,comm=
+    sleep 0.2
+  done | sed -lE 's/^( *[0-9]+ +[0-9]+ +[0-9]+ +)([A-Z][a-z]+) +([A-Z][a-z]+) +([0-9]+) +([0-9:]+) +([0-9]+) */\1\2-\3-\4-\5-\6 /' |
+    awk '$1 == "at" { at = $2; next } !seen[$0]++ { print at " " $0; fflush() }' > "$out/programs.txt" &
+  # shellcheck disable=SC2034 # the test waits for it
+  looks=$!
+}
+looks_end() { rm -f "$out/looking"; }
 
 # whole_burst: three tries, one a port, in a recording of their own. True when the recording holds one.
 # `burst_found` has its numbers, and says of which try not all was sent.
