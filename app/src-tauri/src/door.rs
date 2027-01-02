@@ -154,7 +154,9 @@ mod tests {
         static DOOR: Door = Door::new();
         let _within = DOOR.enter().await;
         let since = tokio::time::Instant::now();
-        assert!(DOOR.close(|| (), LONGEST).await.is_none());
+        let gives_up = DOOR.close(|| (), LONGEST);
+        let gave_up = tokio::time::timeout(LONGEST * 3, gives_up).await;
+        assert!(gave_up.expect("it waits for ever").is_none());
         assert!(since.elapsed() < LONGEST * 2);
         assert!(DOOR.try_enter().is_ok());
         assert_eq!(DOOR.times_closed(), 0);
@@ -173,8 +175,9 @@ mod tests {
         assert!(DOOR.try_enter().is_ok());
     }
 
-    /// Spec 12 AC-97 (R-130): each way to an answer goes in once. What it calls then has no way back to one
-    /// that goes in: with Forget waiting it would wait for itself.
+    /// Spec 12 AC-97 (R-130): each way to an answer goes in once. Neither it nor what every answer runs calls
+    /// one that goes in, or that leads to one: with Forget waiting it would wait for itself. A new function
+    /// between the two has to be added here.
     #[test]
     fn nobody_goes_in_twice() {
         let files = [
@@ -188,8 +191,29 @@ mod tests {
         ];
         // Each function that goes in, with what it does from there on.
         let mut ways: Vec<(&str, &str)> = Vec::new();
+        // And what every answer runs when it is in.
+        let inside = [
+            "answer_any",
+            "ask_in_page",
+            "stream_into_card",
+            "run_turn",
+            "answer",
+            "show_change",
+        ];
+        let mut runs: Vec<(&str, &str)> = Vec::new();
         for file in files {
             let file = file.split("\n#[cfg(test)]\nmod tests").next().unwrap();
+            for name in inside {
+                for (at, _) in file.match_indices(&format!("fn {name}")) {
+                    let after = &file[at + 3 + name.len()..];
+                    if after.starts_with(['(', '<']) {
+                        let line = file[..at].rfind('\n').unwrap() + 1;
+                        let indent = file[line..].len() - file[line..].trim_start().len();
+                        let end = format!("\n{}}}\n", " ".repeat(indent));
+                        runs.push((name, &after[..after.find(&end).unwrap()]));
+                    }
+                }
+            }
             for (at, _) in file
                 .match_indices("DOOR.enter()")
                 .chain(file.match_indices("DOOR.try_enter()"))
@@ -221,12 +245,28 @@ mod tests {
                 "work_it_out",
             ]
         );
-        let word = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
+        // What is spoken never waits: the next dictation would wait with it.
         for (way, then) in &ways {
+            let waits = then.starts_with("DOOR.enter()");
+            assert_eq!(waits, *way != "ask_from_voice", "{way}");
+        }
+        for name in inside {
+            assert!(runs.iter().any(|(run, _)| *run == name), "{name}");
+        }
+        names.extend([
+            "ask_typed",
+            "ask_typed_new",
+            "summarize",
+            "summarize_in_page",
+        ]);
+        let word = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
+        for (way, then) in ways.iter().chain(&runs) {
             for name in &names {
                 let calls = then.match_indices(&format!("{name}(")).any(|(at, _)| {
                     let hands_on = then[at..].split(')').next().unwrap().contains("door");
-                    !then[..at].ends_with(word) && !hands_on
+                    // `Threads::ask` keeps a question.
+                    let another = then[..at].ends_with(word) || then[..at].ends_with("Threads::");
+                    !another && !hands_on
                 });
                 assert!(!calls, "{way} calls {name} when it is in");
             }
@@ -235,6 +275,9 @@ mod tests {
         for name in ["chat_regenerate", "regenerate_answer"] {
             let (_, then) = ways.iter().find(|(way, _)| *way == name).unwrap();
             assert!(then.contains("regenerated("), "{name}");
+            // Which is read, or read again, once it is in.
+            let reads = ["h.turns(view.thread)", "still_last(pressed, last()?)"];
+            assert!(reads.iter().any(|reads| then.contains(reads)), "{name}");
         }
     }
 }

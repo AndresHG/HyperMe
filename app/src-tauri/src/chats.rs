@@ -2789,9 +2789,9 @@ mod tests {
         }
     }
 
-    /// Spec 12 AC-97 (R-130, R-131): the yes runs on a thread that may wait for the async ones, and an answer
-    /// needs nothing that it holds there, the page's state and the turn at the folder, to end: Forget does
-    /// not wait until its limit.
+    /// Spec 12 AC-97 (R-130, R-131): the yes runs on a thread that may wait for the async ones, and its stop
+    /// reaches an answer while it holds the page's state and the turn at the folder. The answer is a stand-in:
+    /// that a real one needs neither of the two is by reading.
     #[test]
     fn an_answer_ends_while_the_yes_waits_for_it() {
         use crate::door::{Door, LONGEST};

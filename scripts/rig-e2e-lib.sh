@@ -2104,6 +2104,7 @@ LEARN_OFF="runs the night shift"
 LEARN_FACT="leads the design team"
 FORGET_WORD="cello"
 FORGET_FACT="plays the $FORGET_WORD"
+FORGET_SPOKEN="Hyper, sort out the music room"
 FORGET_TASK="Hyper, sort out the music room now that Alex Example $FORGET_FACT"
 GONE_WORD="harpsichord"
 GONE_FACT="tunes the $GONE_WORD at Birch Works"
@@ -2534,14 +2535,24 @@ forget_a_to_do_that_speaks() {
 # AC-97 (R-130, R-131): first an answer that does not end: Forget waits for it, a dictation begun meanwhile
 # is pasted, and Forget then says that it did nothing. Then Forget is kept back just before it looks. A
 # dictation is pasted and kept meanwhile as ever, and is found; a follow-up in the agent's chat waits, and what its model then gets has nothing of it.
-forget_config() { agent_config "${data_dir:-$work/data}/config.toml"; }
+# The third press of this start says a request for the agent; the two before it, the start's own words.
+forget_config() {
+  local words file="$work/knowledge/scenario.toml"
+  agent_config "${data_dir:-$work/data}/config.toml" || return 1
+  words=$(sed -n 's/^transcript = //p' "$file")
+  awk -v words="$words" -v asks="$FORGET_SPOKEN" '{ print }
+    /^transcript = / { print "transcripts = [" words ", " words ", \"" asks "\"]" }' "$file" > "$file.new" \
+    && mv "$file.new" "$file"
+}
+newest_failed() { sql "SELECT ifnull(max(id), 0) FROM dictations WHERE state = 'failed'"; }
+a_newer_failed() { [ "$(newest_failed)" -gt "$1" ] 2> /dev/null; }
 forget_held() { [ "$(rig_get /rig/hold-forget | jq -r '.held' 2> /dev/null)" = true ]; }
 forget_hold() { [ "$(rig_post /rig/hold-forget/on | jq -r '.hold_forget' 2> /dev/null)" = true ]; }
 forget_let_go() { rig_post /rig/hold-forget/off > /dev/null; }
 forget_waits() { [ "$(rig_get /rig/hold-answer | jq -r '.forget_waits' 2> /dev/null)" = true ]; }
 forget_says() { js home 'return document.querySelector("#forget")?.innerText'; }
 forget_while_chat_is_used() {
-  local why="" page="people/Alex Example.md" thread said agent left pasted
+  local why="" page="people/Alex Example.md" thread said agent left pasted failed
   went_on() { [ "$(asked_of rig-agent)" != "$agent" ] || [ "$(turns_of "$thread")" != "answered:|answered:" ]; }
   if ! learn_restart forget_config || ! agent_opened; then
     why="the app did not start again with the agent"
@@ -2593,8 +2604,22 @@ forget_while_chat_is_used() {
       why="a dictation did not end while Forget was under way: $(pill_text)"
     elif ! until_n 10 inserts_kept $((pasted + 1)) || ! why=$(insert_verdict $((pasted + 1)) 1500); then
       why="a dictation while Forget was under way: ${why:-it was not pasted}"
-    elif ! forget_held; then
-      why="Forget went on before the dictation had ended"
+    else
+      # A spoken question is refused at once, and kept with its sound.
+      failed=$(newest_failed)
+      agent=$(asked_of rig-agent)
+      if ! key_pressed || ! until_n 30 a_newer_failed "$failed" || ! until_n 10 not_busy; then
+        why="a spoken question was not refused: $(pill_text)"
+      elif ! until_n 5 page_has pill "Your knowledge is changing right now. Try again in a moment."; then
+        why="the refusal of a spoken question says: $(pill_text)"
+      elif ! kept_with_its_sound "$(newest_failed)"; then
+        why="a refused question was not kept with its sound"
+      elif [ "$(asked_of rig-agent)" != "$agent" ]; then
+        why="a refused question went to the agent's model"
+      elif ! forget_held; then
+        why="Forget went on before they had ended"
+      fi
+      clear_pill
     fi
     forget_let_go
     if [ -z "$why" ] && ! until_n 20 page_has home "Something changed. Look again"; then
