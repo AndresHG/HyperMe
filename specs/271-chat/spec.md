@@ -119,7 +119,8 @@ EARS form. "The app" is HyperMe on macOS. Everything here is behind the 0.2 prev
   needs the calendar and only for the provider they chose: a guest with no name, or whose name holds or
   looks like an address or a phone, is only counted ("1 not named"), the user and the rooms are left out, at most eight are named and the
   rest counted, and the names go inside the same wrapper as the titles. Events kept by a version before
-  this one still hold the user, by name, until the account's next sync. For today it returns the tasks Today in Home holds (open ones
+  this one still hold the user, by name, until the account's next sync that works. A day that Google withholds keeps its
+  events for longer, and so does an account whose sync is off or that needs signing in again. No address is sent. For today it returns the tasks Today in Home holds (open ones
   with no day, or planned or due before today and not yet rolled over, as well as today's own),
   not only those planned or due today ([#902](https://github.com/AndresHG/hyperme/issues/902)).
 - R-16. Web search shall be used only through a search connector the user added (an MCP server

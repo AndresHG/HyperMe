@@ -284,6 +284,21 @@ async fn the_pull_keeps_the_type_and_the_own_answer() {
     assert_eq!(events[1].response.as_deref(), Some("declined"));
 }
 
+/// What Chat sends to a model of the 27th, from the events in `store`.
+fn sent_of_the_27th(store: &MemoryEvents) -> String {
+    let meetings = sync::events_on(store, date(27), &Plus1).unwrap();
+    let meetings = meetings
+        .into_iter()
+        .map(|m| DayMeeting {
+            title: m.title,
+            start: m.start.time(),
+            end: m.end.time(),
+            guests: m.attendees,
+        })
+        .collect();
+    day_context("today", date(27), 0, &[], &[(date(27), meetings)]).to_string()
+}
+
 /// Issue #353, AC-3: a pull keeps each event's organiser and attendees, address and display name
 /// apart, in the answer's order, without rooms and without the user. Spec 271, R-15 (owner, 30 December
 /// 2026): of them, the day context Chat sends to a model holds the guests' names, never an address.
@@ -346,18 +361,8 @@ async fn the_pull_keeps_people_apart_and_sends_their_names_never_addresses() {
     assert_eq!(stored[1].organizer, None);
     assert!(stored[1].attendees.is_empty());
 
-    let meetings = sync::events_on(&store, date(27), &Plus1).unwrap();
-    assert_eq!(meetings.len(), 2);
-    let meetings = meetings
-        .into_iter()
-        .map(|m| DayMeeting {
-            title: m.title,
-            start: m.start.time(),
-            end: m.end.time(),
-            guests: m.attendees,
-        })
-        .collect();
-    let sent = day_context("today", date(27), 0, &[], &[(date(27), meetings)]).to_string();
+    assert_eq!(sync::events_on(&store, date(27), &Plus1).unwrap().len(), 2);
+    let sent = sent_of_the_27th(&store);
     assert!(sent.contains("Planning"), "{sent}");
     assert!(sent.contains(">Host Person; 1 not named<"), "{sent}");
     assert_eq!(sent.matches("invited").count(), 1, "none for Focus: {sent}");
@@ -367,6 +372,59 @@ async fn the_pull_keeps_people_apart_and_sends_their_names_never_addresses() {
             "{private} reached the model: {sent}"
         );
     }
+}
+
+/// Spec 271, R-15: a known limit, not the behaviour wanted. An event saved by a version before this
+/// one still has the user among its guests, so their name can be sent until the account's next sync
+/// that works. Their address never is.
+#[tokio::test]
+async fn known_limit_an_event_saved_before_names_the_user_until_the_next_sync() {
+    let calendar = FakeCalendar::default();
+    let mut planning = event(
+        "a1",
+        "Planning",
+        "2026-11-27T10:00:00+01:00",
+        "2026-11-27T10:30:00+01:00",
+    );
+    planning["attendees"] = json!([
+        { "email": "guest@example.test", "displayName": "Guest Person" },
+        { "email": "me@example.test", "displayName": "Synthetic Me", "self": true },
+    ]);
+    calendar.set(vec![planning]);
+    let (store, tasks, pull) = (
+        MemoryEvents::default(),
+        MemoryTaskStore::default(),
+        google_pull(),
+    );
+    let sync = || {
+        sync::pull_events(
+            &calendar,
+            &store,
+            &tasks,
+            "google:personal",
+            &pull,
+            utc(27, 8, 0),
+            &Plus1,
+        )
+    };
+    sync().await.unwrap();
+    // As the version before kept it: the user too, with name and address.
+    let (from, to) = (utc(26, 0, 0), utc(30, 0, 0));
+    let mut saved = store.between(None, from, to).unwrap();
+    saved[0].attendees.push(Mailbox {
+        address: Some("me@example.test".to_owned()),
+        name: Some("Synthetic Me".to_owned()),
+    });
+    store.replace("google:personal", from, to, &saved).unwrap();
+
+    let before = sent_of_the_27th(&store);
+    assert!(before.contains(">Guest Person; Synthetic Me<"), "{before}");
+    assert!(!before.contains("example.test"), "{before}");
+
+    sync().await.unwrap();
+    let after = sent_of_the_27th(&store);
+    assert!(after.contains(">Guest Person<"), "{after}");
+    assert!(!after.contains("example.test"), "{after}");
 }
 
 /// R-25: the daily rhythm gets today's meetings as {title, start, end, account, url}, from
