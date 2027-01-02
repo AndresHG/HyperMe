@@ -376,7 +376,7 @@ async fn the_pull_keeps_people_apart_and_sends_their_names_never_addresses() {
 
 /// Spec 271, R-15: a known limit, not the behaviour wanted. An event saved by a version before this
 /// one still has the user among its guests, so their name can be sent until the account's next sync
-/// that works. Their address never is.
+/// that works (R-15 names the longer cases). Their address never is.
 #[tokio::test]
 async fn known_limit_an_event_saved_before_names_the_user_until_the_next_sync() {
     let calendar = FakeCalendar::default();
