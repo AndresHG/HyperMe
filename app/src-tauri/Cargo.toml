@@ -117,6 +117,8 @@ tauri-plugin-wdio-webdriver = { version = "=1.5.1", optional = true }
 [dev-dependencies]
 # The pure modules (pill, onboarding, geometry) are tested on every platform.
 hyperme-core = { workspace = true, features = ["specta"] }
+# permission_notice.rs takes the permission's name from it (#1550); macOS-only above.
+hyperme-platform = { path = "../../crates/hyperme-platform" }
 serde.workspace = true
 # The morning card tests in pill.rs build dates; time is macOS-only above. The calendar tests
 # write dates with its macros (time-macros, already in the tree).

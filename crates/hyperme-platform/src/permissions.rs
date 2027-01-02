@@ -191,9 +191,7 @@ pub fn request_input_monitoring() -> bool {
 /// The System Settings page for a permission, to open with `open`.
 pub fn settings_url(permission: &str) -> Option<&'static str> {
     match permission {
-        "accessibility" => {
-            Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-        }
+        "accessibility" => Some(crate::permission_names::writing().link),
         "input-monitoring" => {
             Some("x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")
         }
@@ -286,11 +284,7 @@ mod tests {
 
     #[test]
     fn settings_pages_are_known() {
-        assert!(
-            settings_url("accessibility")
-                .unwrap()
-                .contains("Privacy_Accessibility")
-        );
+        assert!(settings_url("accessibility").unwrap().contains("?Privacy"));
         assert!(
             settings_url("input-monitoring")
                 .unwrap()

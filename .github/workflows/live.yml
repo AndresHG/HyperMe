@@ -59,7 +59,7 @@ on:
         default: false
 
       only:
-        description: Only these checks, by name, with a space between (about 35 minutes; no soak, no retry)
+        description: Only these checks, by name, with a space between, and agent_card_picture beside one (about 35 minutes; no soak, no retry)
         type: string
         default: ""
 

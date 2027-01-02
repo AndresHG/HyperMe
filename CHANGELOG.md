@@ -29,6 +29,9 @@ All notable changes to HyperMe are recorded here. The format follows
 - Chat about your day also gets the names of the people invited to your meetings, never their email
   addresses. Settings → Privacy says so (#922).
 - On a mail draft, a long address, name or subject wraps and is read whole (#922).
+- On macOS 27.3 and later, the walkthrough's permissions step, Setup check and the missing-permission
+  card call the permission to paste by its new name, System & App Protection Override, and the first two
+  say how to give it. HyperMe has not been tested on macOS 27.3 yet (#1550).
 
 ### Fixed
 
@@ -53,6 +56,8 @@ All notable changes to HyperMe are recorded here. The format follows
   card's first half second Enter, or the number of one of its choices, goes to that app, and you then
   answer the card with a click. A card that your own key draws again takes its keys at once. Without Input Monitoring, cards take clicks only.
 - An event said with "9 p. m." is in the evening, and its card shows the year when it is not this one (#922).
+- The card of Chat's answer goes on naming its keys while the answer is written and once it is there. The
+  keys worked before too; only their names went away.
 
 ## [0.4.0] - 2026-12-31
 

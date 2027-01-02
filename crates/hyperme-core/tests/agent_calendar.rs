@@ -1273,7 +1273,7 @@ async fn todos_count_as_read() {
             later,
             vec![search, say("No.")],
             &earlier[..],
-            "I left out one search in: personal. After an answer, I look there only for words you write, or days within a year of today.",
+            "I left out one search in: personal. After an answer, I use only your words there.",
         ),
     ] {
         let todos = vec![mirrored(1, title, "github", "github:studio")];
@@ -1523,6 +1523,57 @@ async fn what_the_line_says_to_write_is_searched_for() {
         let accounts = two_accounts(vec![]);
         let went = go_in(chat(), &connector, &model, accounts, example, &earlier).await;
         let asked = vec!["Nora Quay".to_owned()];
+        assert_eq!(
+            searched(&went),
+            [("personal", asked.clone()), ("studio", asked)]
+        );
+        assert_eq!(note(&went.reply), None);
+    }
+}
+
+/// Issue 1695 AC-2 (R-19): the line says how to write a day over a year away, and a day written so is
+/// searched for in the account it names. One that the user did not write is not.
+#[tokio::test]
+async fn a_far_day_written_as_the_line_says_is_searched_for() {
+    let connector = google(&Connectors::default());
+    let chat = || Chat {
+        label: Label::Private,
+        sources: Some(vec!["google:personal".to_owned()]),
+        gave: Mutex::new(Some(vec!["google:personal".to_owned()])),
+        ..Chat::default()
+    };
+    let far = || {
+        let day = json!({"words": "Nora Quay", "from": "2024-03-05"});
+        Scripted::new(vec![call("read_calendar", day), say("No.")])
+    };
+    for (asks, without, with) in [
+        (
+            "When did I last see Alex?",
+            "Search for Nora Quay two years ago",
+            "Search for Nora Quay on 2024-03-05",
+        ),
+        (
+            "¿Cuándo vi a Alex por última vez?",
+            "Busca Nora Quay hace dos años",
+            "Busca Nora Quay el 2024-03-05",
+        ),
+    ] {
+        let earlier = [Earlier {
+            question: asks.to_owned(),
+            answer: "María.".to_owned(),
+        }];
+        let accounts = two_accounts(vec![]);
+        let went = go_in(chat(), &connector, &far(), accounts, without, &earlier).await;
+        let asked = vec!["Nora Quay".to_owned()];
+        assert_eq!(
+            searched(&went),
+            [("personal", asked.clone()), ("studio", vec![])]
+        );
+        let line = note(&went.reply).unwrap();
+        assert!(line.contains("2024-03-05"), "{line}");
+
+        let accounts = two_accounts(vec![]);
+        let went = go_in(chat(), &connector, &far(), accounts, with, &earlier).await;
         assert_eq!(
             searched(&went),
             [("personal", asked.clone()), ("studio", asked)]

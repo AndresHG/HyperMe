@@ -7,10 +7,12 @@
 //! A chord that must not reach it is also registered with macOS ([`HeldChord`], #1493).
 
 use std::ffi::c_void;
+use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use block2::RcBlock;
 use core_foundation::runloop::{CFRunLoop, kCFRunLoopCommonModes, kCFRunLoopDefaultMode};
 use core_graphics::event::{
     CGEvent, CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType,
@@ -21,6 +23,13 @@ use hyperme_core::config::Hotkey;
 use hyperme_core::dictation::Event;
 use hyperme_core::traits::{Error, ErrorKind};
 use objc2::MainThreadMarker;
+use objc2_app_kit::{
+    NSApplication, NSApplicationDidBecomeActiveNotification,
+    NSApplicationDidResignActiveNotification, NSMenuDidBeginTrackingNotification,
+    NSMenuDidEndTrackingNotification, NSWindowDidBecomeKeyNotification,
+    NSWindowDidResignKeyNotification,
+};
+use objc2_foundation::{NSNotification, NSNotificationCenter};
 use tokio::sync::mpsc;
 
 use super::{HeldPress, Kind, Matcher, RawKey};
@@ -303,6 +312,41 @@ fn key_time(event: &CGEvent) -> Option<Instant> {
     super::pressed_at(stamp, crate::perf_marks::uptime_ns(), Instant::now())
 }
 
+/// Tells the card keys from now on whether HyperMe has the keyboard
+/// ([`crate::card_keys::keyboard_in_ours`]), for as long as the app runs. It asks for no permission.
+/// Called once, on the main thread; off it nothing is known, which counts as having it.
+#[allow(unsafe_code)]
+pub fn follow_the_keyboard() {
+    use crate::card_keys::{Ours, keyboard_in_ours};
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let center = NSNotificationCenter::defaultCenter();
+    // SAFETY: AppKit's constant strings.
+    let news = unsafe {
+        [
+            (NSWindowDidBecomeKeyNotification, Ours::Window, true),
+            (NSWindowDidResignKeyNotification, Ours::Window, false),
+            (NSApplicationDidBecomeActiveNotification, Ours::App, true),
+            (NSApplicationDidResignActiveNotification, Ours::App, false),
+            (NSMenuDidBeginTrackingNotification, Ours::Menu, true),
+            (NSMenuDidEndTrackingNotification, Ours::Menu, false),
+        ]
+    };
+    for (name, how, on) in news {
+        let block = RcBlock::new(move |_: NonNull<NSNotification>| keyboard_in_ours(how, on));
+        // SAFETY: with no queue the block runs where AppKit posts it, the main thread, and it only
+        // writes atomics. The observer is never removed, so its token is let go.
+        let _ = unsafe {
+            center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &block)
+        };
+    }
+    let app = NSApplication::sharedApplication(mtm);
+    keyboard_in_ours(Ours::Window, app.keyWindow().is_some());
+    keyboard_in_ours(Ours::App, app.isActive());
+    keyboard_in_ours(Ours::Menu, false);
+}
+
 fn run(
     matcher: Matcher,
     events: mpsc::Sender<Event>,
@@ -345,7 +389,7 @@ fn run(
                     && matches!(event_type, CGEventType::KeyDown | CGEventType::KeyUp)
                 {
                     if matches!(event_type, CGEventType::KeyDown) {
-                        crate::card_keys::note_key_down();
+                        crate::card_keys::note_key_down(user_data);
                     }
                     return CallbackResult::Keep;
                 }
@@ -353,7 +397,7 @@ fn run(
                     CGEventType::FlagsChanged => Kind::FlagsChanged,
                     CGEventType::KeyDown => {
                         // A card that rises now must not catch the user's next ↵ (card keys).
-                        crate::card_keys::note_key_down();
+                        crate::card_keys::note_key_down(user_data);
                         Kind::KeyDown
                     }
                     CGEventType::KeyUp => Kind::KeyUp,

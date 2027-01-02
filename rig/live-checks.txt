@@ -39,7 +39,8 @@ live::agent_words_placed
 live::agent_answer_after_typing
 # Spec 922 AC-24 (slice 7): a real key pressed while the agent works makes its card say "Click to confirm",
 # and a real Return then goes to the app in front and adds nothing. With no key pressed, Return is the
-# card's and adds the to-do, once.
+# card's and adds the to-do, once. In a start of its own, a key typed in Home alone leaves it a card to click,
+# and one typed in the fixture after it gives the next card its keys.
 live::agent_card_after_typing
 # Spec 922 AC-24 (slice 7): Google is told of nothing while the card of an event is up; a real Return in the
 # card's first half second goes to the app in front and adds nothing, and a real click on that card then adds

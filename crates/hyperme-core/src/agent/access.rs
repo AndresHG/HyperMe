@@ -285,7 +285,8 @@ pub struct Unsent {
     pub limit: bool,
     /// The chat has made all the searches it may, though an account may still have been read.
     pub searches: bool,
-    /// A search held an address or a number the user had not written in one message with its other words.
+    /// A search held an address, or a word with a figure, a dot or an `@`, that the user had not written in
+    /// one message with its other words.
     pub contact: bool,
     /// The names of the accounts a search after an earlier answer did not go to, for a word the user had
     /// not written in the chat.

@@ -3382,7 +3382,7 @@ test('onboarding', async ({ page }) => {
 
 // #849: the walkthrough names the copy macOS lists. The installed app's texts are exactly as
 // before (AC-3); the dev app says "HyperMe Dev" wherever the person must find it.
-const DEV_COPY = { name: 'HyperMe Dev', listens_to_keys: false };
+const DEV_COPY = { name: 'HyperMe Dev', listens_to_keys: false, writing: { name: 'Accessibility', steps: null } };
 
 test('onboarding-permissions-installed-texts', async ({ page }) => {
   await open(page, 'onboarding.html#permissions', { width: 640, height: 620 });
@@ -3458,7 +3458,7 @@ test('setup-names-wait-for-this-copy', async ({ page }) => {
   });
   await open(page, 'home.html#home');
   await page.evaluate(() => window.openSettings('setup'));
-  await expect(page.locator('#setup .row[data-words^="accessibility"]')).toBeVisible();
+  await expect(page.locator('#setup .row[data-words^="accessibility"]')).toContainText('Accessibility');
   await expect(page.locator('#setup .row[data-words^="microphone"] small')).toHaveText('');
   await expect(page.locator('#setup #reopen-row')).toHaveCount(0);
 });
@@ -3469,6 +3469,7 @@ test('onboarding-permissions-lead-waits-for-this-copy', async ({ page }) => {
   await page.addInitScript(() => { window.__mockOverrides = { this_copy: () => new Promise(() => {}) }; });
   await open(page, 'onboarding.html#permissions', { width: 640, height: 620 });
   await expect(page.locator('#im-state')).toBeVisible();
+  await expect(page.locator('.perm').first()).toContainText('Accessibility');
   await expect(page.locator('#host-note')).toHaveText('');
 });
 
@@ -3489,7 +3490,7 @@ for (const [label, copy, name] of [['installed', null, 'HyperMe'], ['dev', DEV_C
 test('this-copy-asks-again-after-a-failure', async ({ page }) => {
   await page.addInitScript(() => {
     let asks = 0;
-    window.__mockOverrides = { this_copy: () => (++asks === 1 ? Promise.reject(new Error('no answer')) : { name: 'HyperMe Dev', listens_to_keys: false }) };
+    window.__mockOverrides = { this_copy: () => (++asks === 1 ? Promise.reject(new Error('no answer')) : { name: 'HyperMe Dev', listens_to_keys: false, writing: { name: 'Accessibility', steps: null } }) };
   });
   await open(page, 'onboarding.html#microphone', { width: 640, height: 620 });
   await expect(page.locator('[data-step="microphone"] .lead')).toHaveText('Say a few words.');
@@ -6016,6 +6017,7 @@ test('pill-answer-card', async ({ page }) => {
   // Spec 391, AC-13: an answer of one line offers Open in Chat too; ⌘O shows only while the card
   // holds its keys, like every other button.
   await page.evaluate((c) => window.__mockEmit('card', c), card({ text: 'Lima.' }));
+  await page.evaluate(() => window.__mockEmit('card-keys', 'none'));
   await expect(page.locator('#card .more')).toHaveText('Open in Chat');
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
   await expect(page.locator('#card .more')).toHaveText('Open in Chat⌘O');
@@ -6029,10 +6031,72 @@ test('pill-answer-card', async ({ page }) => {
   await page.evaluate((c) => window.__mockEmit('card', c), card({ text: '', done: false, failed: 'Took too long' }));
   await expect(page.locator('#card .answer')).toHaveText('Took too long');
   // Review of PR 398: a failed answer takes ⌘O, so it shows Open in Chat too (R-29, "always").
+  await page.evaluate(() => window.__mockEmit('card-keys', 'none'));
   await expect(page.locator('#card .more')).toHaveText('Open in Chat');
   await page.locator('#card button', { hasText: 'Retry' }).click();
   await expect(page.locator('#card button', { hasText: 'Paste as text' })).toBeVisible();
   expect(await page.evaluate(() => window.__mockCalls)).toContain('answer_retry');
+});
+
+// Spec 391 R-29 and spec 922 R-13a: Chat's own card names its keys while it holds them, from the
+// first piece of the answer to the whole one, though Copy and Paste wait for the end. A note takes
+// the place of ⌘O, and a card of another kind names no key until its own keys are told.
+test('pill-chat-answer-keys', async ({ page }) => {
+  const card = (over) => ({ kind: 'answer', thread: 7, title: 'What do I need for the trip?', text: 'Thinking…', done: false, failed: null, note: null, working: false, added: [], turn: 0, used: [], by_agent: false, ...over });
+  const show = (over) => page.evaluate((c) => window.__mockEmit('card', c), card(over));
+  const emitKeys = (state) => page.evaluate((k) => window.__mockEmit('card-keys', k), state);
+  const names = page.locator('#card .keys button');
+  const more = page.locator('#card .more');
+  const copy = page.locator('#card .keys button', { hasText: 'Copy' });
+  await open(page, 'pill.html', { width: 360, height: 206 });
+  await show({});
+  await emitKeys('held');
+  for (const text of ['A passport', 'A passport and a charger']) {
+    await show({ text });
+    await expect(page.locator('#card .answer')).toHaveText(text);
+    await expect(names).toHaveText(['Copy↵', 'Paste⌘↵', 'Closeesc']);
+    await expect(more).toHaveText('Open in Chat⌘O');
+    await expect(copy).toBeDisabled();
+  }
+  await expect(page).toHaveScreenshot('pill-chat-answer-writing.png');
+
+  const whole = 'A passport and a charger. Take a coat too: the evenings are cold.';
+  await show({ text: whole, done: true });
+  await expect(page.locator('#card .answer')).toHaveText(whole);
+  await expect(names).toHaveText(['Copy↵', 'Paste⌘↵', 'Closeesc']);
+  await expect(more).toHaveText('Open in Chat⌘O');
+  await expect(copy).toBeEnabled();
+  await expect(page).toHaveScreenshot('pill-chat-answer-done.png');
+  expect(await layoutProblems(page)).toEqual([]);
+
+  const why = 'Copied, not pasted: another app is in front';
+  await show({ text: whole, done: true, note: why });
+  const note = page.locator('#card .more-row .note');
+  await expect(note).toHaveText(why);
+  await expect(more).toHaveText('Open in Chat');
+  await expect(names).toHaveText(['Copy↵', 'Paste⌘↵', 'Closeesc']);
+  expect(await note.evaluate((el) => el.scrollWidth > el.clientWidth + 1)).toBe(false);
+  await expect(page).toHaveScreenshot('pill-chat-answer-note.png');
+
+  await emitKeys('click');
+  await show({ text: whole, done: true });
+  await expect(page.locator('#card kbd')).toHaveCount(0);
+  await expect(page.locator('#card')).toContainText('Click to confirm');
+
+  // A failed answer keeps the line on its keys too; the longest one lies over none of its buttons.
+  await emitKeys('unavailable');
+  await show({ text: '', failed: 'Took too long' });
+  await expect(page.locator('#card .keys .hint')).toHaveText('Keys need Accessibility · click');
+  expect(await layoutProblems(page)).toEqual([]);
+
+  await show({ text: whole, done: true });
+  await emitKeys('held');
+  await expect(page.locator('#card kbd')).not.toHaveCount(0);
+  await page.evaluate((c) => window.__mockEmit('card', c), { kind: 'alert', title: 'Weekly planning in 2 min', detail: '10:30–11:00', action: 'Join', link: null, copy: null });
+  await expect(names).toHaveText(['Join', 'Close']);
+  await expect(page.locator('#card kbd')).toHaveCount(0);
+  await emitKeys('held');
+  await expect(names).toHaveText(['Join↵', 'Closeesc']);
 });
 
 // Spec 922 AC-14 (R-14, R-21): the agent's card shows its steps, quietly, then the answer with what
@@ -6109,6 +6173,53 @@ test('pill-agent-answer', async ({ page }) => {
   await expect(page.locator('#card img, #card a, #card b')).toHaveCount(0);
 });
 
+// Spec 922: the lines under an answer that say a search was left out are read whole on the card,
+// in English and in Spanish. The words are request.rs's own, for an account called "studio" and for one
+// with the longest name there can be, 20 letters (connector_setup.rs).
+test('pill-agent-left-out', async ({ page }) => {
+  const card = (over) => ({ kind: 'answer', thread: 7, title: '', text: '', done: true, failed: null, note: null, working: false, added: [], turn: 0, used: [], by_agent: true, ...over });
+  const fits = () => page.evaluate(() => document.querySelector('#card').getBoundingClientRect().bottom <= window.innerHeight + 0.5
+    && document.querySelector('#card').scrollHeight <= document.querySelector('#card').clientHeight + 1);
+  const en = { title: 'Where is Nora Quay now?', text: 'I found nothing about Nora Quay.' };
+  const es = { title: '¿Dónde está Nora Quay?', text: 'No he encontrado nada sobre Nora Quay.' };
+  const lines = [
+    ['words-en', en, 'I left out one search in: studio. After an answer, I use only your words there. Write days over a year away like 2024-03-05. Try “Search for Nora Quay”.'],
+    ['words-es', es, 'He dejado una búsqueda sin hacer en: studio. Después de una respuesta, ahí solo uso palabras tuyas. Escribe los días a más de un año así: 2024-03-05. Prueba con «Busca Nora Quay».'],
+    ['long-name-en', en, 'I left out one search in: nora-quay-and-family. After an answer, I use only your words there. Write days over a year away like 2024-03-05. Try “Search for Nora Quay”.'],
+    ['long-name-es', es, 'He dejado una búsqueda sin hacer en: nora-quay-and-family. Después de una respuesta, ahí solo uso palabras tuyas. Escribe los días a más de un año así: 2024-03-05. Prueba con «Busca Nora Quay».'],
+    ['address-en', en, 'I left out one search: it had to do with an address, a number or a word with a digit, a dot or @ in it. Write all I should look for in one message, with nothing cut.'],
+    ['address-es', es, 'He dejado una búsqueda sin hacer: tenía que ver con una dirección, un número o una palabra con cifras, punto o @. Escribe en un solo mensaje todo lo que deba buscar, sin cortar nada.'],
+  ];
+  // As pill.rs `Card::size` counts it: 206, 20 for each 46 letters of the line begun, then 20 for the
+  // heading and 20 for the one used row: 326, and 346 for the longest, the long name in Spanish.
+  const height = (line) => 206 + (Math.ceil([...line].length / 46) + 2) * 20;
+  expect(lines.map(([, , line]) => height(line))).toEqual([326, 326, 326, 346, 326, 326]);
+  await open(page, 'pill.html', { width: 360, height: 326 });
+  const added = page.locator('#card .added');
+  for (const [name, answer, line] of lines) {
+    await page.setViewportSize({ width: 360, height: height(line) });
+    await page.evaluate((c) => window.__mockEmit('card', c), card({ ...answer, added: [line], used: [{ title: 'Lunch with Nora Quay', ...usedWhen.days, opens: true }] }));
+    await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
+    await expect(added).toHaveText(line);
+    await expect(page.locator('#card .keys button')).toHaveText(['Copy↵', 'Paste⌘↵', 'Closeesc']);
+    expect(await fits(), name).toBe(true);
+    expect(await layoutProblems(page), name).toEqual([]);
+    // Where a line breaks depends on the font, and the app's own is only on a Mac: pages-look.yml runs
+    // this on macos-26 for a pull request that changes a page, once it is ready. In Linux's they broke in two.
+    if (process.platform === 'darwin' && name.endsWith('-es') && line.includes('«')) {
+      const rows = await added.evaluate((el, words) => {
+        const node = [...el.childNodes].find((n) => n.nodeType === 3 && n.textContent.includes(words));
+        const range = document.createRange();
+        range.setStart(node, node.textContent.indexOf(words));
+        range.setEnd(node, node.textContent.indexOf(words) + words.length);
+        return range.getClientRects().length;
+      }, '«Busca Nora Quay»');
+      expect(rows).toBe(1);
+    }
+    await expect(page).toHaveScreenshot(`pill-agent-left-out-${name}.png`);
+  }
+});
+
 // Spec 922 AC-18a (R-13a): "Paste as text" sends the person's words, the card's title, from the first
 // card on. A line that says something was copied is read whole in its place, on a stopped card too.
 // Chat's own answer does not offer it.
@@ -6145,12 +6256,13 @@ test('pill-agent-paste-as-text', async ({ page }) => {
   await show({ text: 'Thursday is free.', done: true, note: 'Copied, not pasted: another app is in front' });
   await expect(offer).toHaveCount(0);
   expect(await cut()).toBe(false);
-  // Another answer keeps its key beside a note (spec 391, R-29).
+  // Chat's own answer gives its key way to a note too, and has it back without one.
   await show({ text: 'Thursday is free.', done: true, by_agent: false, note: 'Copied' });
   await page.evaluate(() => window.__mockEmit('card-keys', 'held'));
-  await expect(page.locator('#card .more-row kbd')).toHaveText('⌘O');
+  await expect(page.locator('#card .keys kbd')).not.toHaveCount(0);
+  await expect(page.locator('#card .more-row kbd')).toHaveCount(0);
   await show({ text: 'Thursday is free.', done: true, by_agent: false });
-  await expect(page.locator('#card .more')).toHaveText(['Open in Chat']);
+  await expect(page.locator('#card .more')).toHaveText(['Open in Chat⌘O']);
 });
 
 // Issue 1361 AC-2, AC-4: a done card shows the time it has left as a line that fills a step a
@@ -6737,6 +6849,9 @@ for (const [name, title, detail] of [
   ['accessibility', "Hyper can't paste your words", 'Accessibility is off for HyperMe.'],
   ['microphone', "Hyper can't hear you", 'Microphone access is off for HyperMe.'],
   ['several', 'HyperMe needs 3 permissions', 'Input Monitoring, Accessibility, Microphone'],
+  // #1550: the longer name of macOS 27.3.
+  ['macos-27-3', "Hyper can't paste your words", 'System & App Protection Override is off.'],
+  ['several-macos-27-3', 'HyperMe needs 3 permissions', 'System & App Protection Override and 2 more'],
 ]) {
   test(`pill-permission-card-${name}`, async ({ page }) => {
     // 2 × 20 pt padding, the title, one line and the keys (pill.rs `Card::size` for an alert).
@@ -7835,6 +7950,29 @@ for (const [name, setup] of [
     expect(await page.evaluate(() => window.__mockCalls)).toContain('app_restart');
   });
 }
+
+// #1550: on macOS 27.3 the permission to paste has another name and its own steps,
+// in Setup check and in the walkthrough.
+test('permission-to-paste-on-macos-27-3', async ({ page }) => {
+  const steps = 'Open System & App Protection Override, click + and add HyperMe. Choose “Bypass System Protections”, not “Choose Apps”, then “Allow System & App Protection Override”.';
+  await page.addInitScript((steps) => {
+    window.__mockOverrides = { this_copy: { name: 'HyperMe', listens_to_keys: true, writing: { name: 'System & App Protection Override', steps } }, onboarding_checks: { accessibility: false, input_monitoring: true, host_app: null, bundled: true, speech_provider: 'groq', cleanup_provider: 'groq' } };
+    window.__mockSettingsPatch = { setup: { accessibility: false, input_monitoring: true, microphone_blocked: false, host_app: null } };
+  }, steps);
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('setup'));
+  const row = page.locator('#setup .row[data-words^="accessibility"]');
+  await expect(row).toContainText('System & App Protection Override');
+  await expect(row).toContainText(steps);
+  await expect(page.locator('#setup')).not.toContainText('Accessibility');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+  await expect(page).toHaveScreenshot('setup-permission-missing-macos-27-3.png');
+  await open(page, 'onboarding.html#permissions', { width: 640, height: 620 });
+  await expect(page.locator('.perm').first()).toContainText(steps);
+  await expect(page.locator('main, body').first()).not.toContainText('Accessibility');
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('onboarding-permissions-macos-27-3.png');
+});
 
 test('setup-permissions-all-granted', async ({ page }) => {
   await open(page, 'home.html#home');

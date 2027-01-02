@@ -3907,6 +3907,8 @@ agent_answered=""
 agent_typed=""
 agent_entered=""
 agent_quiet=""
+agent_home=""
+agent_back=""
 agent_early=""
 agent_click=""
 agent_late=""
@@ -3998,6 +4000,28 @@ if HYPERME_NO_WALKTHROUGH=1 start_app run2l "$agent_scenario"; then
 else
   stop
   say "#   run 2l: the rig build's driver did not answer in 60 s"
+fi
+# AC-24, R-33: a start of its own, where the only key is one typed in Home: no key of another app was heard, so
+# the card of the to-do takes a click. After one typed in the fixture, the next card has its keys.
+if [ "$agent_up" = 1 ]; then
+  # Home over the fixture's field, as home_up looks for it.
+  printf '{"x":60,"y":40,"width":900,"height":680}' > "$data_dir/home-window.json"
+  if HYPERME_NO_WALKTHROUGH=1 start_app run2l-home "$(printf '%s\n' "$agent_scenario" | sed "s|^transcripts = .*|transcripts = [\"$AGENT_CAR_ASK\", \"$AGENT_CAR_ASK\"]|")"; then
+    sleep "$SETTLED_S" # #1221
+    if until_n 10 page_has pill "Good morning"; then clear_pill; fi
+    if open_home history && until_n 10 home_up && "$gesture" key left hid && sleep 1 && gone_home; then
+      # car_return clicks the fixture to the front first.
+      agent_home=$(car_return none)
+      "$gesture" key left hid
+      sleep 1
+      agent_back=$(car_return none)
+    else
+      say "#   run 2l: no key was typed in Home"
+    fi
+  else
+    say "#   run 2l: the rig build's driver did not answer in 60 s for the key in Home"
+  fi
+  stop
 fi
 front
 held=$(sel_of "$last_front")
@@ -4189,10 +4213,84 @@ report_check agent_esc_cancels agent_esc_verdict "$esc_turn" "$esc_before" "$esc
 report_check agent_words_pasted agent_words_verdict "$agent_live/words.txt" "$words_said" "$words_turn" "$words_before" "$words_after" "rig-live words" "$words_clip"
 report_check agent_words_placed agent_words_placed_verdict "$agent_live/placed.txt" "$placed_words" "$placed_card" "$(secure_of placed)" "$placed_clip"
 report_check agent_answer_after_typing agent_answered_verdict "$agent_answered"
-report_check agent_card_after_typing agent_typing_verdict "$agent_typed" "$agent_entered" "$agent_quiet"
+report_check agent_card_after_typing agent_typing_verdict "$agent_typed" "$agent_entered" "$agent_quiet" "$agent_home" "$agent_back"
 report_check agent_event_takes_return agent_event_verdict "$agent_early" "$agent_click" "$agent_late" "$agent_told"
 fx "clear"
 expect=$expect_before
+
+# --- Run 2l: pictures of the answer card beside Hyper ---------------------------------------------
+
+# To be looked at, and read by no check: look/agent-card/rest.png with the card and Hyper at rest, and
+# dictating.png while the dictation key is held. Only when asked for by name (agent_card_picture). A start of its own after the run's checks, so that
+# its two presses have their words: the question, then a dictation.
+pair="$work/look/agent-card"
+pair_scenario=$(printf '%s\n' "$agent_scenario" \
+  | sed "s/^transcripts = .*/transcripts = [\"$AGENT_ASK\", \"the boat left the harbour a little after nine this morning\"]/")
+# pair_picture <name>: the screen with Hyper, the card and the recording pill when there is one, and
+# 12 points around them, kept on the first screen.
+pair_picture() {
+  local list="$pair/$1.tsv" hyper card pill area
+  rw list > "$list" 2> /dev/null
+  hyper=$(bubble_window "$list" "$pid") || { say "#   run 2l: no picture '$1': Hyper's window not found"; return; }
+  card=$(panel_window "$list" "$pid") || { say "#   run 2l: no picture '$1': the card's window not found"; return; }
+  pill=$(dictation_window "$list" "$pid") || pill=""
+  area=$(awk -F'\t' -v ids=" $hyper $card $pill " -v screen="$(rw screens 2> /dev/null | head -1)" '
+    index(ids, " " $1 " ") {
+      if (!n++ || $6 < left) left = $6
+      if (n == 1 || $7 < top) top = $7
+      if (n == 1 || $6 + $8 > right) right = $6 + $8
+      if (n == 1 || $7 + $9 > bottom) bottom = $7 + $9
+    }
+    END {
+      left -= 12; top -= 12; right += 12; bottom += 12
+      if (split(screen, s, /[,x]/) == 4) {
+        if (left < s[1]) left = s[1]
+        if (top < s[2]) top = s[2]
+        if (right > s[1] + s[3]) right = s[1] + s[3]
+        if (bottom > s[2] + s[4]) bottom = s[2] + s[4]
+      }
+      printf "%d,%d,%d,%d\n", left, top, right - left, bottom - top
+    }' "$list")
+  screencapture -x -R "$area" "$pair/$1.png" 2> /dev/null || say "#   run 2l: no picture '$1': the capture of $area failed"
+}
+# shellcheck disable=SC2329 # called through until_n
+pair_pill_up() { rw list > "$pair/pill.tsv" 2> /dev/null; dictation_window "$pair/pill.tsv" "$pid" > /dev/null; }
+pair_done() { sql "SELECT count(*) FROM dictations WHERE state = 'done'"; }
+# shellcheck disable=SC2329 # called through until_n
+pair_done_over() { [ "$(pair_done)" -gt "${1:-0}" ] 2> /dev/null; }
+pair_pictures() {
+  # A click not made here is no check's fault.
+  local missed_clicks="" was key
+  front
+  rig_post /rig/press > "$pair/press.json"
+  if ! until_n 30 page_has pill "What Hyper used"; then
+    say "#   run 2l: no pictures: no answer on the card in 30 s: $(pill_text)"
+    return
+  fi
+  sleep 1
+  pair_picture rest
+  was=$(pair_done)
+  "$gesture" hold fn 6000 hid 1 > "$pair/hold.txt" 2>&1 &
+  key=$!
+  until_n 3 pair_pill_up || say "#   run 2l: no recording pill's window 3 s after the key went down"
+  sleep 0.5 # The fade is over.
+  pair_picture dictating
+  wait "$key"
+  until_n 30 pair_done_over "$was" || say "#   run 2l: the dictation over the card not done in 30 s"
+  fx "clear"
+  clear_pill
+}
+if [ "$agent_up" = 1 ] && picture_wanted agent_card_picture; then
+  if HYPERME_NO_WALKTHROUGH=1 start_app run2l-picture "$pair_scenario"; then
+    mkdir -p "$pair"
+    sleep "$SETTLED_S" # #1221
+    clear_pill
+    pair_pictures
+  else
+    say "#   run 2l: no pictures: the rig build's driver did not answer in 60 s"
+  fi
+  stop
+fi
 
 # --- Run 2i: a real ⇧↵ includes the selected text (#1567) ---------------------------------------
 

@@ -2934,9 +2934,18 @@ agent_answered_verdict() {
 
 # Spec 922 AC-24, R-33: the card of a change after a real arrow pressed while the agent worked, after a
 # Return, then after no key: what the card said of its keys (`click` or `held`), how many Returns reached the
-# fixture before it came and how many after, and how many to-dos came.
+# fixture before it came and how many after, and how many to-dos came. <home>: the same in a start of its own,
+# with no key but one typed in Home before the request. <back>: the same there, after a key typed in the fixture.
 agent_typing_verdict() {
-  local typed=$1 entered=$2 quiet=$3 bad=0
+  local typed=$1 entered=$2 quiet=$3 home=${4-} back=${5-} bad=0
+  if [ "$home" != "click 0 1 0" ]; then
+    echo "after a key in Home alone: \"$home\", not a card to click, a Return for the app and no to-do"
+    bad=1
+  fi
+  if [ "$back" != "held 0 0 1" ]; then
+    echo "after a key in another app once Home had closed: \"$back\", not a card with its keys, no Return for the app and one to-do"
+    bad=1
+  fi
   if [ "$typed" != "click 0 1 0" ]; then
     echo "after a key: \"$typed\", not a card to click, a Return for the app and no to-do"
     bad=1
@@ -3382,23 +3391,29 @@ live_starts_of() {
     black_pill_held | black_pill_cut_short | black_pill_buttons | black_pill_second_click | black_pill_beside_panel | black_pill_dragged | black_pill_keeps_focus | black_pill_full_screen) echo black-pill black-pill-reduced ;;
     nothing_recorded_before_yes | each_side_in_its_own_file | dictation_inside_a_meeting | stops_after_hang_up | killed_while_recording) echo real-streams real-streams-killed ;;
     lost_sound_comes_back) echo real-freeze ;;
-    agent_card_keeps_focus | agent_esc_cancels | agent_words_pasted | agent_words_placed | agent_answer_after_typing | agent_card_after_typing | agent_event_takes_return) echo run2l run2l-agent ;;
+    agent_card_keeps_focus | agent_esc_cancels | agent_words_pasted | agent_words_placed | agent_answer_after_typing | agent_event_takes_return) echo run2l run2l-agent ;;
+    agent_card_after_typing) echo run2l run2l-agent run2l-home ;;
+    agent_card_picture) echo run2l run2l-picture ;;
     *) return 1 ;;
   esac
 }
+# Pictures for a person to look at, which no check reads: asked for by name beside a check, and never taken
+# by a night, by its retry or by a run of a part.
+LIVE_PICTURES=" agent_card_picture "
+picture_wanted() { [[ "$LIVE_PICTURES" == *" $1 "* && "$live_only" == *" $1 "* ]]; }
 # live_ask_only <list> <new list> <names>: writes the list of a run of these checks; fails, saying which, for a
 # name that is on no list, that cannot be run by its name, or that comes twice, and with no name at all.
 live_ask_only() {
   local t seen=" "
   : > "$2"
   for t in $3; do
-    live_names "$1" | grep -qx "$t" || { echo "'$t' is not a check of $1"; return 1; }
+    [[ "$LIVE_PICTURES" == *" $t "* ]] || live_names "$1" | grep -qx "$t" || { echo "'$t' is not a check of $1"; return 1; }
     live_starts_of "$t" > /dev/null || { echo "'$t' cannot be run by its name (live_starts_of)"; return 1; }
     case "$seen" in *" $t "*) echo "'$t' twice"; return 1 ;; esac
     seen="$seen$t "
-    echo "live::$t" >> "$2"
+    [[ "$LIVE_PICTURES" == *" $t "* ]] || echo "live::$t" >> "$2"
   done
-  [ "$seen" != " " ] || { echo "no check was named"; return 1; }
+  [ -s "$2" ] || { echo "no check was named"; return 1; }
   live_only=$seen
 }
 # The night's two parts, each on a Mac of its own, so that each has room for its own retry (design 9.3).

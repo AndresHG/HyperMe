@@ -48,6 +48,7 @@ pub mod output_mute;
 pub mod paste;
 #[cfg(target_os = "macos")]
 pub mod perf_marks;
+pub mod permission_names;
 #[cfg(target_os = "macos")]
 pub mod permissions;
 pub mod power;

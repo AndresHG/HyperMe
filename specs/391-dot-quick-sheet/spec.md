@@ -550,7 +550,9 @@ its answers.
 
 - R-29. The answer card shall always show **Open in Chat ⌘O** in place of today's "More in Chat
   ⌘O", whatever the answer's length; ⌘O opens that thread (by its id) in Home → Chat. The thread
-  is also the sheet's Chat tab until a newer one exists. This amends spec 271 R-2 and AC-2 (the
+  is also the sheet's Chat tab until a newer one exists. Amended by spec 922, R-13a: beside a note
+  such as "Copied, not pasted" the button does not show ⌘O, which still works, so that the note is
+  read whole (a default, on both cards: shown to the owner 2 January 2027, no veto yet). This amends spec 271 R-2 and AC-2 (the
   button only past four lines) once this spec is approved; spec 271 itself is not edited (specs
   README).
 
@@ -682,7 +684,7 @@ screenshot tests (`app/ui-tests`); *(live)* is checked on the owner's Mac, numbe
   the breaths only for something not seen before, and on Hyper `set_waiting(kind)` once per change.
   (R-12, R-13) *Slice 5 delivers all but Home's part; issue 536 makes Home's sidebar dot follow
   the whole mark. Home's Home page still clears Today's part only, until Home lists waiting items.*
-- AC-13 *(fake)*: An answer card of one line shows "Open in Chat ⌘O", and ⌘O opens Home at that
+- AC-13 *(fake)*: An answer card of one line with no note shows "Open in Chat ⌘O", and ⌘O opens Home at that
   thread even when a newer typed thread exists. (R-29)
 - AC-14 *(fake)*: Each kind of R-30 shows a card, a connector's "Needs your OK" at most once a day;
   a task arriving and a dictionary suggestion only set the ring; an unanswered morning card or nudge leaves the ring and its
