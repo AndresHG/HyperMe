@@ -277,7 +277,7 @@ A test named here comes with the slice that builds it. `e2e::` runs the app in t
 
 **The core, with no screen (slices 1, 2 and S)**. Slice 1 proves AC-1 to AC-5; slice 2 AC-6 and AC-8; S AC-7; 8b AC-5a.
 
-- **AC-1.** Every test Chat has today passes on the shared loop, and none asks for less than it did. (R-8) [check: answers::*, chat_answers::*, mail_summary::*] These changed with it, and every other is as it was:
+- **AC-1.** Every test Chat has today passes on the shared loop, and none asks for less than it did. (R-8) [check: answers::*, chat_answers::*, mail_summary::*] These changed with it, and every other in those three files is as it was:
   - what Chat is told of the day, which now has the guests' names: `chat_answers::day_context_holds_titles_times_and_states_only`, under a new name;
   - what the thinking passed back costs (AC-41): `answers::ac15_messages_passes_the_thinking_back_and_keeps_none`;
   - what a chat keeps and a card shows, in the app's own tests: eight of `chats` (`the_slot_is_taken_and_cancelled_under_the_panels_lock`, `issue707_a_late_piece_and_done_never_write_over_the_next_card`,
@@ -285,6 +285,10 @@ A test named here comes with the slice that builds it. `e2e::` runs the app in t
     `earlier_turns_skip_the_regenerated_one_and_are_bounded`, `spec381_mail_turns_are_marked_and_their_links_refused`) and three of `panel_chat` (`only_a_done_answer_copies_and_a_link_opens`,
     `an_answer_streams_as_the_last_turn`, `a_turn_s_state_is_the_one_home_s_chat_names`);
   - what Disconnect deletes: `chats::spec381_disconnect_deletes_that_accounts_mail_threads`.
+
+  Outside those three files other tests changed too. Two of them ask for less:
+  - `sync::the_pull_keeps_people_apart_and_sends_their_names_never_addresses`, under a new name: guests' names may reach the model (owner, 30 December 2026), never their addresses;
+  - `pill::every_answer_card_offers_open_in_chat`: a card with a note may leave out ⌘O beside "Open in Chat" (R-13a).
 - **AC-2.** In paused time, a scripted model that never stops ends at round 6, a slow one by 20 s, one at its cost limit there, and each says
   what was found. (R-9, R-47) [check: agent_run::limits]
 - **AC-3.** Reads of one reply start together; one that fails is named. (R-10) [check: agent_run::reads_together]
