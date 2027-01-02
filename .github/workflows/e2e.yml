@@ -9,7 +9,7 @@ on:
       part:
         description: The part of rig/numbers.tsv to run
         type: choice
-        options: [A2, A1, B, D, F]
+        options: [A2, A1, B, D, F, D2]
 
 permissions:
   contents: read

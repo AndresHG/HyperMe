@@ -52,10 +52,10 @@ session=""
 baseline=0
 # shellcheck source=scripts/rig-e2e-lib.sh
 . "$root/scripts/rig-e2e-lib.sh"
-top=$work
-part=$3
-number=0
-launches=0
+nr_top=$work
+nr_part=$3
+nr_number=0
+nr_launches=0
 trap 'stop; meet_disk_gone' EXIT
 
 # scenario <start>: writes that start's scenario and prints its path. `main`: the scripted press
@@ -209,7 +209,7 @@ scenario() {
       printf 'transcripts = ["the lighthouse keeper waved", "%s"]\n' \
         "$(echo "$DICTATION_LONG" | tr '[:upper:]' '[:lower:]' | tr -d '.,')"
     fi
-    if [ "$1" = agent ]; then echo "transcripts = $(jq -c ".[$((from - 1)):]" <<< "$AGENT_SPOKEN")"; fi
+    if [ "$1" = agent ]; then echo "transcripts = $(jq -c ".[$((nr_from - 1)):]" <<< "$AGENT_SPOKEN")"; fi
     if [ "$1" = agenttwo ]; then echo 'transcripts = ["yes"]'; fi
     if [ "$1" = selected ]; then
       printf 'transcripts = ["Hyper, add a task to %s", "Hyper, add a task to %s", "Hyper, add a task to %s"]\n' \
@@ -530,9 +530,9 @@ launch() {
   other_tools "$work/other-tools" "$work/other-tools.txt"
   # A new app counts from none (meet_closed).
   rm -f "$work/meet.expired"
-  env ${idle_env[@]+"${idle_env[@]}"} PATH="$work/other-tools:$PATH" HYPERME_PERF_LOG="$work/perf.log" HYPERME_NO_WALKTHROUGH=1 HYPERME_NUMBER="$number" HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
+  env ${idle_env[@]+"${idle_env[@]}"} PATH="$work/other-tools:$PATH" HYPERME_PERF_LOG="$work/perf.log" HYPERME_NO_WALKTHROUGH=1 HYPERME_NUMBER="$nr_number" HYPERME_RIG="$1" TAURI_WEBDRIVER_PORT=$port "$binary" >> "$work/app.out" 2>&1 &
   pid=$!
-  launches=$((launches + 1))
+  nr_launches=$((nr_launches + 1))
   driver_up || return 1
   baseline=$(windows)
   say "#   windows before Home: $baseline"
@@ -540,20 +540,20 @@ launch() {
 
 # Spec 1049 AC-10b: the window server's list of windows (whether Hyper's is on screen), as the
 # live job reads it.
-swiftc -O "$root/scripts/rig-windows.swift" -o "$top/rig-windows" 2> "$top/rig-windows-build.txt" \
+swiftc -O "$root/scripts/rig-windows.swift" -o "$nr_top/rig-windows" 2> "$nr_top/rig-windows-build.txt" \
   || say "#   scripts/rig-windows.swift did not compile; Hyper's window is not looked for"
 # shellcheck disable=SC2329 # called by the lib's tests
-rw() { "$top/rig-windows" "$@"; }
+rw() { "$nr_top/rig-windows" "$@"; }
 # Spec 1049 slice 5: the live job's gesture helper, for the one real click an end to end check
 # makes (a click on a Chat question, which Swift alone tells apart; panel_chat_click_copies).
-if swiftc -O "$root/rig/fixture/Gesture.swift" -o "$top/gesture" 2> "$top/gesture-build.txt"; then
-  export RIG_GESTURE="$top/gesture"
+if swiftc -O "$root/rig/fixture/Gesture.swift" -o "$nr_top/gesture" 2> "$nr_top/gesture-build.txt"; then
+  export RIG_GESTURE="$nr_top/gesture"
 else
   say "#   rig/fixture/Gesture.swift did not compile; no real click is made"
 fi
 # The app in front as words are said.
-if swiftc -O "$root/rig/fixture/Fixture.swift" -o "$top/fixture" 2> "$top/fixture-build.txt"; then
-  export RIG_FIXTURE="$top/fixture"
+if swiftc -O "$root/rig/fixture/Fixture.swift" -o "$nr_top/fixture" 2> "$nr_top/fixture-build.txt"; then
+  export RIG_FIXTURE="$nr_top/fixture"
 else
   say "#   rig/fixture/Fixture.swift did not compile; no app to say words in"
 fi
@@ -572,73 +572,73 @@ as_written() {
   return 1
 }
 
-# run_number <number> <start> <test> <from> <before>: a fresh start and that test alone; sets `said` to green, red or
-# a void one's reason, and `why` to the red's sentence.
+# run_number <number> <start> <test> <from> <before>: a fresh start and that test alone; sets `nr_said` to green, red or
+# a void one's reason, and `nr_why` to the red's sentence.
 run_number() {
-  local test=$3 before=$5 logged
-  number=$1
-  from=$4
-  if [ "$from" = - ]; then from=1; fi
-  work="$top/$number-$test"
+  local nr_test=$3 nr_before=$5 nr_logged
+  nr_number=$1
+  nr_from=$4
+  if [ "$nr_from" = - ]; then nr_from=1; fi
+  work="$nr_top/$nr_number-$nr_test"
   rm -rf "$work"
   mkdir -p "$work"
   tap="$work/e2e.tap"
   : > "$tap"
-  launches=0
+  nr_launches=0
   started=""
-  why=""
-  said="void: the app did not start"
+  nr_why=""
+  nr_said="void: the app did not start"
   start_app "$2" || { stop; return; }
   # The morning card comes on workdays only.
   if [ "$(date +%u)" -le 5 ] && until_n 10 page_has pill "Good morning"; then clear_pill; fi
-  if [ "$before" != - ]; then
-    "$before"
-    if ! grep -qx "ok $before" "$tap"; then said="void: the test before it was not green"; stop; return; fi
+  if [ "$nr_before" != - ]; then
+    "$nr_before"
+    if ! grep -qx "ok $nr_before" "$tap"; then nr_said="void: the test before it was not green"; stop; return; fi
   fi
-  "$test"
+  "$nr_test"
   stop
   # The app says its number once in each start: another, or none, and the run says nothing.
-  logged=$(grep '^rig number ' "$work/app.out" | sort | uniq -c | awk '{print $1, $4}')
-  if [ "$logged" != "$launches $number" ]; then said="void: the app did not log its number once in each start"; return; fi
-  if grep -qx "ok $test" "$tap"; then said=green; return; fi
-  why=$(grep -A1 -x "not ok $test" "$tap" | sed -n '2s/^#   //p')
-  if [ -n "$why" ]; then said=red; else said="void: the test reported nothing"; fi
+  nr_logged=$(grep '^rig number ' "$work/app.out" | sort | uniq -c | awk '{print $1, $4}')
+  if [ "$nr_logged" != "$nr_launches $nr_number" ]; then nr_said="void: the app did not log its number once in each start"; return; fi
+  if grep -qx "ok $nr_test" "$tap"; then nr_said=green; return; fi
+  nr_why=$(grep -A1 -x "not ok $nr_test" "$tap" | sed -n '2s/^#   //p')
+  if [ -n "$nr_why" ]; then nr_said=red; else nr_said="void: the test reported nothing"; fi
 }
 
-table="$top/numbers.md"
-printf '| Number | Test | Result | Seconds |\n| --- | --- | --- | --- |\n' > "$table"
+nr_table="$nr_top/numbers.md"
+printf '| Number | Test | Result | Seconds |\n| --- | --- | --- | --- |\n' > "$nr_table"
 row() { # result
-  printf '| %s | %s | %s | %s |\n' "$number" "$test" "$1" "$((SECONDS - began))" | tee -a "$table"
+  printf '| %s | %s | %s | %s |\n' "$nr_number" "$nr_test" "$1" "$((SECONDS - nr_began))" | tee -a "$nr_table"
 }
-code=0
-zeros=""
-rows=0
-while IFS=$'\t' read -r its n start test from before times expected <&3; do
-  [ "$its" = "$part" ] || continue
-  rows=$((rows + 1))
-  case "$zeros" in
-    *" $test:"*) ;;
+nr_code=0
+nr_zeros=""
+nr_rows=0
+while IFS=$'\t' read -r nr_its nr_n nr_start nr_test nr_from nr_before nr_times nr_expected <&3; do
+  [ "$nr_its" = "$nr_part" ] || continue
+  nr_rows=$((nr_rows + 1))
+  case "$nr_zeros" in
+    *" $nr_test:"*) ;;
     *)
-      began=$SECONDS
+      nr_began=$SECONDS
       # What the tests print stays on the machine.
-      run_number 0 "$start" "$test" "$from" "$before" > "$top/tests.txt" 2>&1
-      row "$said"
-      if [ "$said" = green ]; then zeros="$zeros $test:green "; else zeros="$zeros $test:no "; code=1; fi
+      run_number 0 "$nr_start" "$nr_test" "$nr_from" "$nr_before" > "$nr_top/tests.txt" 2>&1
+      row "$nr_said"
+      if [ "$nr_said" = green ]; then nr_zeros="$nr_zeros $nr_test:green "; else nr_zeros="$nr_zeros $nr_test:no "; nr_code=1; fi
       ;;
   esac
-  began=$SECONDS
-  number=$n
-  case "$zeros" in
-    *" $test:green "*) ;;
-    *) row "not run: its number 0 was not green"; code=1; continue ;;
+  nr_began=$SECONDS
+  nr_number=$nr_n
+  case "$nr_zeros" in
+    *" $nr_test:green "*) ;;
+    *) row "not run: its number 0 was not green"; nr_code=1; continue ;;
   esac
-  for ((run = 1; run <= times; run++)); do
-    run_number "$n" "$start" "$test" "$from" "$before" > "$top/tests.txt" 2>&1
-    if [ "$said" != red ]; then break; fi
-    if as_written "$why" "$expected"; then said="red as written"; else said="not proved: red with another sentence"; break; fi
+  for ((nr_run = 1; nr_run <= nr_times; nr_run++)); do
+    run_number "$nr_n" "$nr_start" "$nr_test" "$nr_from" "$nr_before" > "$nr_top/tests.txt" 2>&1
+    if [ "$nr_said" != red ]; then break; fi
+    if as_written "$nr_why" "$nr_expected"; then nr_said="red as written"; else nr_said="not proved: red with another sentence"; break; fi
   done
-  row "$said"
-  if [ "$said" != "red as written" ]; then code=1; fi
+  row "$nr_said"
+  if [ "$nr_said" != "red as written" ]; then nr_code=1; fi
 done 3< "$root/rig/numbers.tsv"
-if [ "$rows" = 0 ]; then echo "no row has the part '$part'" >&2; code=2; fi
-exit "$code"
+if [ "$nr_rows" = 0 ]; then echo "no row has the part '$nr_part'" >&2; nr_code=2; fi
+exit "$nr_code"

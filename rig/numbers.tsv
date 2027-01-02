@@ -83,27 +83,27 @@ D	82	agentslow	agent_draft_ends_with_its_chat	-	-	1	the card does not say why
 D	83	agent	agent_change_of_a_deleted_chat	-	-	1	the draft's card does not say why
 D	84	agenttwo	agent_draft_after_a_new_sign_in	-	-	1	the card does not say why
 D	85	agentslow	agent_draft_ends_with_its_chat	-	-	1	the email model was asked for a chat deleted while its mail was opened
-D	86	slow	account_off_while_writing_ends_the_draft	-	-	1	the model was asked for the draft
-D	87	agent	agent_door_typed	-	-	1	asked again in a mail's thread, the email model did not get the last draft
-D	88	agentslow	agent_draft_may_have_been_saved	-	-	1	asked again, the email model got a draft of before
-D	89	agentslow	agent_draft_may_have_been_saved	-	-	1	the card does not say that it may have been saved
-D	90	agentslow	agent_draft_may_have_been_saved	-	-	1	in a mail's chat, the card says
-D	91	agent	agent_door_closed	1	-	1	the spoken question went to the Commands model
-D	92	agent	a_question_over_a_mails_chat_stays_in_it	18	-	1	the spoken question went to the Commands model
-D	93	agent	agent_answers_from_calendar	2	-	1	the card shows no step
-D	94	agent	agent_door_closed	1	-	1	the spoken question went to the Commands model
-D	95	agent	agent_whole_day_question_asks_no_model	11	-	1	said, a model was asked
-D	96	agenttwo	agent_event_waits_for_enter	-	-	1	the card still says that it is checking for clashes
-D	97	agenttwo	agent_event_waits_for_enter	-	-	1	the card still says that it is checking for clashes
-D	98	agent	agent_change_that_may_be_there	-	-	1	the card does not say that it may be there
-D	99	agentslow	agent_event_is_in_the_calendar_at_once	-	-	1	the event is not in the Mac's calendar
-D	100	agentslow	agent_draft_of_an_account_gone	-	-	1	mail: the card does not say "Nothing was saved: 
-D	101	agentslow	agent_draft_of_an_account_gone	-	-	1	agent: the card does not say "This account changed since you asked
-D	102	panel	panel_mail_summarise	-	panel_tabs_show_the_seed	1	the stand-in model got no request with the thread's words for the summary
-D	103	agent	agent_door_typed	-	-	1	the mail's chat does not say that the draft was dropped
-D	104	main	a_typed_summary_and_its_question_stay_in_chat	-	-	1	~, not its chat|the chat does not hold a second answered turn
-D	105	main	a_typed_summary_and_its_question_stay_in_chat	-	-	1	~, not its chat|the chat does not hold a second answered turn
-D	106	main	a_typed_summary_and_its_question_stay_in_chat	-	-	1	~, not its chat|the chat does not hold a second answered turn
+D2	86	slow	account_off_while_writing_ends_the_draft	-	-	1	the model was asked for the draft
+D2	87	agent	agent_door_typed	-	-	1	asked again in a mail's thread, the email model did not get the last draft
+D2	88	agentslow	agent_draft_may_have_been_saved	-	-	1	asked again, the email model got a draft of before
+D2	89	agentslow	agent_draft_may_have_been_saved	-	-	1	the card does not say that it may have been saved
+D2	90	agentslow	agent_draft_may_have_been_saved	-	-	1	in a mail's chat, the card says
+D2	91	agent	agent_door_closed	1	-	1	the spoken question went to the Commands model
+D2	92	agent	a_question_over_a_mails_chat_stays_in_it	18	-	1	the spoken question went to the Commands model
+D2	93	agent	agent_answers_from_calendar	2	-	1	the card shows no step
+D2	94	agent	agent_door_closed	1	-	1	the spoken question went to the Commands model
+D2	95	agent	agent_whole_day_question_asks_no_model	11	-	1	said, a model was asked
+D2	96	agenttwo	agent_event_waits_for_enter	-	-	1	the card still says that it is checking for clashes
+D2	97	agenttwo	agent_event_waits_for_enter	-	-	1	the card still says that it is checking for clashes
+D2	98	agent	agent_change_that_may_be_there	-	-	1	the card does not say that it may be there
+D2	99	agentslow	agent_event_is_in_the_calendar_at_once	-	-	1	the event is not in the Mac's calendar
+D2	100	agentslow	agent_draft_of_an_account_gone	-	-	1	mail: the card does not say "Nothing was saved: 
+D2	101	agentslow	agent_draft_of_an_account_gone	-	-	1	agent: the card does not say "This account changed since you asked
+D2	102	panel	panel_mail_summarise	-	panel_tabs_show_the_seed	1	the stand-in model got no request with the thread's words for the summary
+D2	103	agent	agent_door_typed	-	-	1	the mail's chat does not say that the draft was dropped
+D2	104	main	a_typed_summary_and_its_question_stay_in_chat	-	-	1	~, not its chat|the chat does not hold a second answered turn
+D2	105	main	a_typed_summary_and_its_question_stay_in_chat	-	-	1	~, not its chat|the chat does not hold a second answered turn
+D2	106	main	a_typed_summary_and_its_question_stay_in_chat	-	-	1	~, not its chat|the chat does not hold a second answered turn
 F	107	websheet	a_ticket_waits_for_its_account	-	-	1	GitHub was asked to create the issue with its account off
 F	108	websheet	a_ticket_waits_for_its_account	-	-	1	Retry brought no card for the ticket
 F	109	agent	agent_todo_from_event	12	-	1	Save did not add it once
