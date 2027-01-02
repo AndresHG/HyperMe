@@ -552,8 +552,7 @@ its answers.
   ⌘O", whatever the answer's length; ⌘O opens that thread (by its id) in Home → Chat. The thread
   is also the sheet's Chat tab until a newer one exists. Amended by spec 922, R-13a: beside a note
   such as "Copied, not pasted" the button does not show ⌘O, which still works, so that the note is
-  read whole (a default: on the agent's card, shown to the owner 2 January 2027, no veto yet; on
-  Chat's own card, not shown to the owner yet). This amends spec 271 R-2 and AC-2 (the
+  read whole (a default, on both cards: shown to the owner 2 January 2027, no veto yet). This amends spec 271 R-2 and AC-2 (the
   button only past four lines) once this spec is approved; spec 271 itself is not edited (specs
   README).
 
