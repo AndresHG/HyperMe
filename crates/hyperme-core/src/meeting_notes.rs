@@ -384,7 +384,7 @@ async fn answer(
     model
         .stream(&request, &mut |event| match event {
             Event::Text(piece) => text.push_str(&piece),
-            Event::Usage { input, output } => on_usage(input, output),
+            Event::Usage { input, output, .. } => on_usage(input, output),
             Event::End(end) => finished = end == End::Stop,
             Event::ToolCall { .. } | Event::Reasoning(_) => {}
         })

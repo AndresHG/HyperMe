@@ -151,8 +151,9 @@ impl App for Here {
         runtime::config(&self.0).map_or(true, |config| !config.deep_runs.projects.is_empty())
     }
 
+    /// The agent's too, which go on without a card and would send or keep the words after the yes.
     fn stop_answer(&self) {
-        crate::chats::cancel_answer();
+        crate::chats::cancel_every_answer();
     }
 
     fn erased(&self, all: &[Item], has: &dyn Fn(&str) -> bool) {

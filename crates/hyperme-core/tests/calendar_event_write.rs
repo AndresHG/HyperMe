@@ -100,16 +100,16 @@ fn answer(event: &Value) -> Value {
     })
 }
 
-fn plan() -> event::EventPlan {
+fn plan(time_zone: &str) -> event::EventPlan {
     let connectors = allowed();
     let registry = cs::registry(None, &connectors).unwrap();
     event::plan(
         &json!({"title": "Lunch with Sam", "when": "on Thursday at one", "when_iso": "2026-12-03T13:00"}),
-        "put lunch with Sam on my calendar on Thursday at one",
+        event::Asked::Words("put lunch with Sam on my calendar on Thursday at one"),
         &registry,
         &connectors,
         now(),
-        &Madrid,
+        (&Madrid, time_zone),
         &MemoryEvents::default(),
         &hyperme_core::tasks::DayRules::default(),
     )
@@ -120,16 +120,18 @@ fn plan() -> event::EventPlan {
 /// Google would otherwise read them in the account's zone (B1). Nothing else changes.
 #[test]
 fn the_write_names_the_macs_time_zone() {
-    let plan = plan();
-    let before = plan.arguments.clone();
-    let zoned = plan.clone().in_zone("Europe/Madrid");
-    assert_eq!(zoned.arguments["timeZone"], "Europe/Madrid");
-    assert_eq!(zoned.arguments["startTime"], "2026-12-03T13:00:00");
-    assert_eq!(zoned.arguments["notificationLevel"], "NONE");
-    assert!(zoned.arguments.get("attendees").is_none());
-    assert_eq!(zoned.preview, plan.preview, "the card is the same");
+    let (plan, zoned) = (plan(""), plan("Europe/Madrid"));
+    let sent = zoned.preview.arguments();
+    assert_eq!(sent["timeZone"], "Europe/Madrid");
+    assert_eq!(sent["startTime"], "2026-12-03T13:00:00");
+    assert_eq!(sent["notificationLevel"], "NONE");
+    assert!(sent.get("attendees").is_none());
+    assert_eq!(
+        zoned.preview.lines, plan.preview.lines,
+        "the card is the same"
+    );
     // No zone known: none sent, and Google uses the account's.
-    assert_eq!(plan.in_zone("").arguments, before);
+    assert!(plan.preview.arguments().get("timeZone").is_none());
 }
 
 /// R-29: the done card's Open is the event's page from the answer, structured or as text; only

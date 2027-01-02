@@ -612,9 +612,9 @@ async fn main() {
         match &named {
             Ok(p) => format!(
                 "account is the check's: {}, tool {}, no id: {}, flag {:?}",
-                yes(p.account == ACCOUNT),
+                yes(p.preview.account() == ACCOUNT),
                 p.tool,
-                yes(p.arguments.get("id").is_none()),
+                yes(p.preview.arguments().get("id").is_none()),
                 p.flag
             ),
             Err(e) => format!("refused: {e}"),

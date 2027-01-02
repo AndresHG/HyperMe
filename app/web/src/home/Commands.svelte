@@ -39,6 +39,9 @@
   let raw = $state(false);
   let loads = 0;
 
+  // A to-do or an event Hyper prepared itself (spec 922, slice 7): its row keeps that, not what was asked.
+  const prepared = $derived((details?.tool === 'add_tasks' || details?.tool === 'create_event') && !details.said && !!details.field);
+
   const days = $derived(groupByDay(rows, (r) => r.started_ms));
 
   async function load(append = false) {
@@ -193,10 +196,12 @@
 <Sheet open={details !== null} label="Command" size="medium" onclose={() => (details = null)}>
   {#if details}
     <div class="details" id="command-details">
-      <h2>You said</h2>
-      <p>{details.said ?? 'Not kept: history is off.'}</p>
+      {#if !prepared}
+        <h2>You said</h2>
+        <p>{details.said ?? 'Not kept: history is off.'}</p>
+      {/if}
       <h2>Hyper understood</h2>
-      <p>{details.label}</p>
+      <p>{details.label}{prepared ? ` · ${details.field}` : ''}</p>
       {#each understood(details.fields ?? null) as line, i (i)}<p class="field">{line}</p>{/each}
       {#if details.retry_of != null}<p class="field" id="command-retry-of">A retry of an earlier command</p>{/if}
       <h2>Steps</h2>

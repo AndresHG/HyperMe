@@ -110,7 +110,8 @@ The full list, by version, is in the [changelog](CHANGELOG.md).
   accounts and, when your words seem to refer to it or you choose to include it, the text you have
   selected. A question may first go out as a command does, to tell what you are asking for; its
   answer uses the earlier messages of that chat and, for your day or week, the titles and times of
-  your to-dos and meetings. An edit sends the text you selected. Mail and calendar content goes to
+  your to-dos and meetings, the names of the people invited to those meetings, never their email
+  addresses. An edit sends the text you selected. Mail and calendar content goes to
   your model provider only when a summary, answer or draft you asked for needs it. If you set a
   fallback provider, it gets the audio, or the text of a dictation, edit or command, when the
   first one fails. Mail and Chat answers never go to a fallback. If you turn on learning from Chat,

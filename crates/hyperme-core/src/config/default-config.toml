@@ -144,6 +144,10 @@ no_hour = "09:00"
 # see [models] below. An invalid tool call is asked again once.
 # From key release to the card, in ms. After it, "Took too long" with Retry and Paste as text.
 deadline_ms = 4000
+# Let Hyper work things out: a request no command fits, or one for two different things, may go to
+# the model of [models.agent] below, which can look at your calendar, mail and to-dos to answer it
+# or to prepare a to-do, an event or a reply, which you confirm. Off unless set to true.
+# work_it_out = true
 
 [[commands.keywords]]
 command = "tasks"
@@ -235,7 +239,7 @@ tools = ["answer", "today"]
 
 # The day rows (spec 27, R-8b). A day question, the whole question whatever its case, accents
 # or punctuation, is answered on this Mac with the morning card, without a model. A day word,
-# anywhere in a question, lets the answers model ask for the day's titles and times.
+# anywhere in a question, lets the answers model ask for the day's titles and times, and who is invited.
 [commands.day]
 questions = [
   "what's on today", "what is on today", "what's on for today", "what do I have today",
@@ -315,6 +319,9 @@ reasoning = "low"
 # reasoning = "low"
 # [models.chat]
 # [models.email]
+# The model that works things out (work_it_out above). It never uses the default: it must be
+# named here, and be one the catalogue marks as fit for it, at this reasoning level.
+# [models.agent]
 
 # Your own MCP servers, by URL or by command (Settings → Connectors adds them for you). A bearer
 # token or OAuth client secret is entered in Settings and kept in the keychain, never here.

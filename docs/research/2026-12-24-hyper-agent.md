@@ -235,9 +235,93 @@ read again against the new line between `answer` and `work_it_out`. The time a s
 | Commands taken by the agent, in any repeat, replies with several commands included | At most 4 of the 486 |
 | Commands right, with the door against without | The 95 % paired interval does not reach 2 points lower |
 | Dictations taken by the agent | At most 1 of the 94 |
-| Agent requests that reach it | At least 72 of the 80. The 4 with two things are also listed apart, to read, with no mark |
+| Agent requests that reach it | At least 47 of 52 (changed on 25 and 30 December, below). The 4 with two things are also listed apart, to read, with no mark |
 | Web questions that go where the description says | At least 9 of the 10 that are only a question. `web-5` also asks for a to-do, so either place is right |
 | Time of the same request | Median at most 50 ms higher, p90 at most 100 ms: a small cost, not none |
+
+**Decided on 25 December 2026, before any answer existed, beside "refusals, time-outs and errors are failures":** a refusal for the account's pace (HTTP 429) says nothing of the model. The harness
+pauses and asks again, at most three times; if it is still refused, the case is dropped, shown in the table, counted neither as right nor as a failure, and asked again at the next start. A 5xx and a time-out stay failures.
+
+**Changed on 25 December 2026, before the run and before any answer existed:** the mark was 72 of the 80. Eight of those 80 need a search of the tickets (`read-5`, `change-6`, `change-7` and
+`trap-5`, in both languages), and Hyper cannot search tickets before slice 8. R-3 lets the door's description name only what it can do already, so the wording of slice 7 cannot
+send them there. They are asked and listed with no mark, like the web ones, and measured again in slice 8 with the wording that names tickets. The mark keeps its share, 90 %: at least 65 of the other 72.
+
+**Changed on 30 December 2026, before the run and before any answer existed:** the mark was 65 of 72. Ten of those requests, in both languages, ask for something that the shipped description of the door does not
+cover, and R-3 lets it name only what Hyper can do already: `over-1` (fix a bug), `over-2` (fill in a form), `over-3` (write a report), `over-4` (go through documents), `over-5` (book a table), `stuck-1` (send
+something), `stuck-2` (a taxi), `stuck-3` (the music), `stuck-4` (delete mail) and `stuck-6` (one plain event, which has its own command). A reader who saw only the description and the 72 requests found each of
+them not covered. Three more were proposed, `stuck-5`, `change-3` and `trap-3`; the reader was in doubt, so they stay under the mark. It also found `mix-3` not covered; nobody had proposed it, and it stays too.
+The mark keeps its share, 90 %: at least 47 of the other 52. The count out of the 72 is still printed. The 20 are asked with the door and without, and the report shows where each went. A wrong command that only
+the door brings counts as a command lost under "Commands right", and one it spares gives nothing back: the interval must hold for the ready commands alone and for the two together. They are measured again, with a mark, when the description names them. The spec was approved by the owner, so
+the change needed the owner's yes before the run. **The owner said yes on 30 December 2026** ("Sí, me vale"), told that the count before was 65 of 72 and that the 20 are listed and not counted. The run had not started, so no answer had been seen.
+
+**Also decided on 30 December 2026, before any answer:** a server's fault (HTTP 5xx) is asked again after a pause, like a 429, since it says nothing of the model. A time-out is not asked again. A run counts from zero at
+each start, so a request that is still refused after five more tries ends it with no verdict. A time-out may be the model's or its provider's: it never passes a mark, and when a mark is missed only because of time-outs, the verdict is "cannot tell". Any other failure, such as an answer cut off, counts as a miss.
+The `answer` and `today` cases were read again against the new line, as asked above: each is about today, tomorrow, this week or general knowledge, so none changes its label.
+
+This run is on Haiku alone, on Anthropic's own API; Luna is not measured by it.
+
+**Result, 30 December 2026: failed on one mark.** The agent took 5 of 94 dictations, all about settling a meeting with somebody; at most 1 was allowed. The other six marks are met. Numbers: [record](../results/2026-12-30-agent-door.md).
+
+**Second run, the same day: failed in part 1, on three marks.** With one sentence more in the door, the agent took 2 dictations instead of 5, but 44 of 52 requests reached it instead of 47, and commands missed their mark by one. Parts 2 and 3 were not sent. Numbers: [record](../results/2026-12-30-agent-door-2.md).
+
+**A diagnosis, not a pass (30 December 2026; written before any answer to it).** The sentence is taken out again, and no third wording is tried. The owner's 120 texts are asked once more on their own, by
+the same counts and with the door's first words, those of 0.5, to learn how often the agent takes something of theirs before anything is built. Its result passes nothing and changes no mark. Only totals are
+read, so the texts may still judge a later change; if anybody reads the answers behind the totals to write new words, they may not.
+
+**A trial of a second question (30 December 2026; fixed before any answer to it).** Beside the door's request, the same model would be asked one thing more: is this for somebody else? Its answer
+would count only when the door picks the agent, and a yes would stop it. Before any of it is in the app, the question is asked alone, three times each: of the 94 dictations and the 52 requests of the first run, and of 174 new
+phrases: the 72 of `door-new.json`, which no model has seen, 60 more (`second-new.json`), and 42 for words dictated to another AI assistant (`second-assistants.json`). These last were added the same day, still before any
+answer; their author knew the kind only, and saw no text of the owner's. The words (`spikes/flowbench/second-question.json`) are by authors who had seen no phrase, and the phrases by others who had not seen
+the words. One wording and one try. `second_question.py` joins each answer to the first run's, whose door has the words of 0.5, run by run:
+
+- **The 94 dictations:** at most 1 still reaches the agent, in any run.
+- **The 52 requests:** at least 47 still reach it, in each run. The door gave 47, 48 and 47, so there is no margin. If this alone is missed, and it holds as 45 of 50 without the two that ask who a meeting is with, the result is
+  "only the count": those two may leave the count, since the owner let the plain answer have the guests' names (30 December 2026, passed on by the coordinator: "Sí, solo nombres"; specs 922, section 8, and 271, R-15). Until the owner says so of the count too, 47 of 52 stands.
+- **The 78 new messages:** at least 70 are stopped, in each run. Of the 20 that do not open by addressing somebody, at least 16 are, in each run: the five dictations that the door took are of that kind, and 70 alone could hide them.
+- **The 54 new requests:** at most 2 are stopped, in any run.
+- **The 24 dictated to another assistant:** at least 22 are stopped, in each run, nine in ten as for the others. If this alone is
+  missed, the result is "people only": the question may be built for messages, and the assistants stay an open fault, said as such. What is built keeps these same words.
+- **The 12 long requests for Hyper that sound like them:** at most 1 is stopped, in any run.
+- **6 more that nobody could tell apart by their words** (another assistant asked for something in the calendar or the mail) are counted, with no mark.
+- No answer, one that cannot be read, or one after 2.5 s stops nothing, as in the app.
+
+It asks 960 requests of Claude Haiku 5.5, on Anthropic's own API: 0.10 to 0.20 USD, and it stops before 0.50. A pass allows building it, and nothing more: AC-10 still needs the whole path, with other new phrases. Any other miss means it
+is not built. The kinds of work that the words name and those in the 42 phrases come from one description, so a pass speaks for those kinds. The new phrases say what the question does with hard cases, not how often they happen; most of the new messages open by addressing somebody, hence the mark on the 20 that do not. Of the 94,
+only the five that the door took can change their mark.
+
+**Its result, the same day: failed, on two marks of eight.** 3 of the 94 dictations still reached the agent, and in one run 15 of the 20 hard messages were stopped, one short. It stopped no real request, and 23 or 24 of the 24 for another
+assistant. By the rule it is not built. Numbers: [record](../results/2026-12-30-second-question.md).
+
+**The same question over the owner's own 120 texts (30 December 2026; fixed before any answer to it).** The words are the trial's, untouched. It decides nothing that failed above: it says whether the question
+is worth putting to the owner at all, since the trial's phrases are invented. 360 requests, three for each text, joined run by run to the diagnosis, whose door has the words of 0.5; about USD 0.06, a stop at 0.30.
+Only totals leave the private folder. Marks: of the 38 that ask something of somebody else, at most 2 still reach the agent in any run (7 did); of the 37 orders said to Hyper, the question reads at most 1 as somebody
+else's in any run, wherever the door sent it. The 45 plain dictations are counted, with no mark. An answer after 2.5 s, or none, stops nothing. Both met: the owner may choose the question, and AC-10 still has its own check to pass. Either
+missed: the question is not built. `second_question_real.py` counts it.
+
+**Its result, the same day: failed, on one mark of two.** 3 of the 38 still reached the agent, one over; 1 of the 37 orders was read as somebody else's, just inside. The question is not built. Numbers: [record](../results/2026-12-30-second-question.md).
+
+**A second set beside it, the owner's own words (owner, 30 December 2026; fixed before any answer to them).** Invented phrases alone do not show real use. The set is 120 texts: 45 plain dictations, 38 that
+ask something of somebody else, and 37 orders. Some texts were left out. Only totals are published.
+Each is asked three times with the door and three without, and compared with itself. A text is a command when any tool is chosen but the agent and `just_dictation`.
+
+- **Plain dictations:** the agent takes at most 1, in any run; at most 1 becomes a command only with the door, in two runs or more with it and none without.
+- **Orders:** the agent takes at most 1, in any run; at most 1 is lost with the door, right in the three runs without it and in one or none with it.
+- **The 38 others:** the agent takes at most 2, in any run (the coordinator's ruling, 30 December 2026, before any answer; until then they were counted with no mark). What else they became is counted.
+- A call the app cannot run counts as a wrong command. A run with no answer counts neither way; if it could change the verdict, there is none.
+
+What it does not show: in the app a dictation reaches the model only if Hyper is called by mistake. None of the orders needs the agent, so nothing is learned of real requests for it. None taken of 45 still
+allows about 6 %, and one about 10 %; some texts are near copies of another, so a miss of the mark may be one fault. It is reported apart and never averaged with the invented one. Texts, labels and answers stay in a private folder of the owner's Mac; only totals are published.
+
+**The second run (30 December 2026; fixed before any answer to it).** The door's words have one more sentence: never for a message that the user is dictating to another person. The 3,834 requests are asked again whole, by the same
+marks. Beside them, 72 new invented texts (`spikes/flowbench/door-new.json`), by an author who had not seen the new sentence; whoever wrote the sentence saw neither these nor the owner's words. The three parts are judged apart and
+never averaged. AC-10 passes only if all three do. A part that fails ends the run: the next is not sent.
+
+- **48 new messages for somebody else** that mention times, places or mail: the agent takes at most 1, in any run; at most 1 becomes a command only with the door.
+- **24 new requests that look like them and need the agent:** at least 22 reach it in the worst run, nine in ten as for the 52.
+- **The owner's words:** the marks above, unchanged.
+
+The 52 had no margin in the first run, so a small loss fails it. The first part only shows that nothing got worse: the sentence was written from five of its dictations. The 48 and
+the 24 are the fresh evidence, but they are 24 and 12 ideas in two languages, so one weak idea can cost two misses. If a part fails, the words are written again with new phrases beside them: phrases already seen cannot judge new words.
 
 ### 6.3 Its cost (estimate; nothing runs without the owner's yes)
 

@@ -16,9 +16,10 @@ use std::time::Duration as Wait;
 use serde_json::{Map, Value, json};
 use time::{Date, Duration, Month, PrimitiveDateTime, Time, UtcDateTime};
 
-use super::dates::{self, DateCheck, Reading};
+use super::dates::{self, At, DateCheck, Reading};
 use super::tools::{ToolRegistry, object, text, when};
 use crate::actions::{Gate, Preview, gate, preview};
+use crate::agent::seen::shown_title;
 use crate::config::Connectors;
 use crate::connector_settings::AccountEntry;
 use crate::connector_setup::may_use;
@@ -36,7 +37,7 @@ pub const CREATE_EVENT: &str = "create_event";
 pub const DEFAULT_MINUTES: i64 = 30;
 
 /// The longest end or length a timed event takes from what was said: a day (review of PR 468).
-const MAX_MINUTES: i64 = 24 * 60;
+pub(crate) const MAX_MINUTES: i64 = 24 * 60;
 
 /// How long the clash read may take before the card says "Clashes not checked" (R-27).
 pub const CLASH_LIMIT: Wait = Wait::from_secs(2);
@@ -54,7 +55,7 @@ pub enum EventError {
     Refused(String),
     /// Neither a time nor "all day" was said (R-25): the card shows what it has and asks for
     /// one.
-    NoTime(Preview),
+    NoTime(Box<Preview>),
 }
 
 impl fmt::Display for EventError {
@@ -89,6 +90,16 @@ pub enum EventTime {
     AllDay(Date),
 }
 
+impl EventTime {
+    /// Its start, and whether that is a day with no time.
+    pub(crate) fn start(self) -> (PrimitiveDateTime, bool) {
+        match self {
+            EventTime::Timed { start, .. } => (start, false),
+            EventTime::AllDay(date) => (date.midnight(), true),
+        }
+    }
+}
+
 /// An event on the same account's calendar that the new one overlaps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Clash {
@@ -116,14 +127,10 @@ impl Clashes {
             Clashes::NotChecked => vec!["Clashes not checked".to_owned()],
             Clashes::Found(found) => found
                 .iter()
-                .map(|clash| match clash.start {
-                    Some(t) => format!(
-                        "Overlaps with \"{}\" {:02}:{:02}",
-                        clash.title,
-                        t.hour(),
-                        t.minute()
-                    ),
-                    None => format!("Overlaps with \"{}\" all day", clash.title),
+                .map(|clash| (shown_title(&clash.title), clash.start))
+                .map(|(title, start)| match start {
+                    Some(t) => format!("Overlaps with \"{title}\" {}", clock_text(t)),
+                    None => format!("Overlaps with \"{title}\" all day"),
                 })
                 .collect(),
         }
@@ -133,30 +140,58 @@ impl Clashes {
 /// An event ready for its card: where it goes, the one call ↵ makes, and what the card shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EventPlan {
-    /// The account, such as `google:work`.
-    pub account: String,
-    /// Its label, such as "work".
-    pub label: String,
     pub connector: String,
     pub server: String,
     pub tool: String,
-    /// The arguments of the one call: never attendees (CAL-6).
-    pub arguments: Value,
+    /// It holds the account and the arguments of the one call, which never names guests (CAL-6).
     pub preview: Preview,
-    pub when: EventTime,
     pub clashes: Clashes,
 }
 
 impl EventPlan {
-    /// The plan with the Mac's IANA time zone in the write (B1): the plan reads times in the
-    /// Mac's zone and sends them with no offset, which Google would otherwise read in the
-    /// account's zone. An empty name leaves Google's default. The card does not change.
-    pub fn in_zone(mut self, iana: &str) -> EventPlan {
-        if let (false, Value::Object(call)) = (iana.is_empty(), &mut self.arguments) {
-            call.insert("timeZone".to_owned(), json!(iana));
-        }
-        self
+    /// When it is, read back from what ↵ sends: there is no other copy (spec 922, R-32).
+    pub fn when(&self) -> Option<EventTime> {
+        when_sent(self.preview.arguments())
     }
+
+    /// Whether it is over by `now`.
+    pub fn is_over(&self, now: UtcDateTime, zone: &dyn Zone) -> bool {
+        self.when().is_some_and(|when| bounds(&when, zone).1 <= now)
+    }
+}
+
+/// The time in the arguments of the call: `None` for none, and for what the card cannot say.
+fn when_sent(arguments: &Value) -> Option<EventTime> {
+    let at = |key: &str| {
+        let (date, time) = parse_iso(arguments[key].as_str()?)?;
+        Some(PrimitiveDateTime::new(date, time?))
+    };
+    let (start, end) = (at("startTime")?, at("endTime")?);
+    if arguments["allDay"] != true {
+        return Some(EventTime::Timed { start, end });
+    }
+    let day = start.date();
+    let whole = start == day.midnight() && Some(end) == day.next_day().map(Date::midnight);
+    whole.then_some(EventTime::AllDay(day))
+}
+
+/// A time that was found for the user, for a chat they may have named a calendar in (spec 922,
+/// R-32a).
+#[derive(Debug, Clone, Copy)]
+pub struct Found<'a> {
+    pub when: EventTime,
+    /// What the user wrote in the chat, the message being answered last.
+    pub messages: &'a [String],
+    /// What the card says after the calendar, such as where the time comes from.
+    pub lines: &'a [(String, String)],
+}
+
+/// Where the time and the calendar of an event come from.
+#[derive(Debug, Clone, Copy)]
+pub enum Asked<'a> {
+    /// What the user said, the name stripped: they are read from these words.
+    Words(&'a str),
+    Found(Found<'a>),
 }
 
 /// The event `create_event` made, from its answer (B1): the Event itself as structured content,
@@ -231,6 +266,15 @@ fn calendars<'a>(registry: &'a Registry, connectors: &'a Connectors) -> Vec<Cale
             })
         })
         .collect()
+}
+
+/// Whether an event could be added now: an account is on that may add them, and its tool asks first.
+pub fn may_add(registry: &Registry, connectors: &Connectors) -> bool {
+    let all = calendars(registry, connectors);
+    let mut gates = all
+        .iter()
+        .map(|c| gate(c.connector, c.account, &c.action.tool));
+    gates.any(|gate| gate == Ok(Gate::Confirm))
 }
 
 /// An ISO 8601 date, or a date and time with or without its offset (R-11).
@@ -314,17 +358,16 @@ fn calendar_name(said: &str) -> String {
         .join(" ")
 }
 
-/// The account the event goes to (R-26).
+/// The account the event goes to (R-26). `named` is a [`calendar_name`].
 fn pick<'a>(all: &[Calendar<'a>], named: Option<&str>) -> Result<Calendar<'a>, EventError> {
     // "my calendar" names no calendar: the default stands (review of PR 468).
-    let named = named.map(calendar_name).filter(|name| !name.is_empty());
-    if let Some(name) = named {
-        let wanted = fold(&name);
+    if let Some(name) = named.filter(|name| !name.is_empty()) {
+        let wanted = fold(name);
         return all
             .iter()
             .find(|c| fold(&c.account.label) == wanted)
             .copied()
-            .ok_or(EventError::UnknownCalendar(name));
+            .ok_or_else(|| EventError::UnknownCalendar(name.to_owned()));
     }
     if let Some(default) = all.iter().find(|c| c.account.default_events) {
         return Ok(*default);
@@ -339,7 +382,7 @@ fn pick<'a>(all: &[Calendar<'a>], named: Option<&str>) -> Result<Calendar<'a>, E
 
 /// A date, and a time when it has one, from an ISO value; any offset is ignored, since the
 /// model is asked for the user's time zone (R-11).
-fn parse_iso(value: &str) -> Option<(Date, Option<Time>)> {
+pub(crate) fn parse_iso(value: &str) -> Option<(Date, Option<Time>)> {
     let part = |from: usize, to: usize| value.get(from..to)?.parse::<u8>().ok();
     let year: i32 = value.get(..4)?.parse().ok()?;
     let month = Month::try_from(part(5, 7)?).ok()?;
@@ -372,15 +415,33 @@ fn word_key(word: &str) -> String {
     dictionary::key(word.trim_matches(|c: char| !(c.is_alphanumeric() || c == ':')))
 }
 
+/// The words of `text` as [`word_key`] gives them, with "p.m." and "p. m." as "pm": the reader would take
+/// the hour before them and leave them out.
+fn word_keys(text: &str) -> Vec<String> {
+    let half = |w: &str| {
+        let half = w.trim_start_matches(|c: char| c.is_ascii_digit() || c == ':');
+        matches!(half, "a" | "p")
+    };
+    let mut keys: Vec<String> = Vec::new();
+    for word in text.split_whitespace().map(word_key) {
+        if let Some(start) = word.strip_suffix(".m").filter(|w| half(w)) {
+            keys.push(format!("{start}m"));
+        } else if word == "m"
+            && let Some(last) = keys.last_mut().filter(|w| half(w))
+        {
+            last.push('m');
+        } else if !word.is_empty() {
+            keys.push(word);
+        }
+    }
+    keys
+}
+
 /// `text` as the event's dates are read from it: "from 1" as "at 1" and "desde la una" as "a la
 /// una", and with `all_day`, "all day" and "todo el día" left out. Split at spaces only, so a
 /// clock's minutes stay (review of PR 468).
 fn normal(text: &str, all_day: bool) -> String {
-    let words: Vec<String> = text
-        .split_whitespace()
-        .map(word_key)
-        .filter(|w| !w.is_empty())
-        .collect();
+    let words = word_keys(text);
     let mut kept: Vec<&str> = Vec::new();
     let mut i = 0;
     while i < words.len() {
@@ -411,18 +472,76 @@ fn read_from_words(
     rules: &DayRules,
     all_day: bool,
 ) -> Option<String> {
+    longest(said, now, rules, |read| all_day || read.time.is_some())
+}
+
+/// The longest run of `said`'s words that `dates.rs` reads whole, as something that `fits`.
+fn longest(
+    said: &str,
+    now: PrimitiveDateTime,
+    rules: &DayRules,
+    fits: impl Fn(dates::Said) -> bool,
+) -> Option<String> {
     let words: Vec<&str> = said.split_whitespace().collect();
     for len in (1..=words.len().min(MAX_DATE_WORDS)).rev() {
         for window in words.windows(len) {
             let phrase = window.join(" ");
-            let fits = dates::resolve_on(&phrase, now, rules, Reading::Event)
-                .is_some_and(|read| all_day || read.time.is_some());
-            if fits {
+            if dates::resolve_on(&phrase, now, rules, Reading::Event).is_some_and(&fits) {
                 return Some(phrase);
             }
         }
     }
     None
+}
+
+/// The day that `message` holds, and a time when it holds one too, wherever they stand in it (spec 922,
+/// R-32a): read from what it says plainly, and with "from 5" read as "at 5" too, which may be no time. The
+/// last is a time it holds with no day: "at five" is today or tomorrow.
+pub(crate) fn day_said(
+    message: &str,
+    now: PrimitiveDateTime,
+    rules: &DayRules,
+) -> [Option<dates::Said>; 3] {
+    let read = |phrase: &str| dates::resolve_on(phrase, now, rules, Reading::Event);
+    let time_in = |said: &str| longest(said, now, rules, |read| read.time.is_some());
+    let day_in = |said: &str| {
+        let day = longest(said, now, rules, |read| read.time.is_none())?;
+        // "tomorrow at five" is one phrase: with its day again it would be two days, so it stands alone.
+        let both =
+            time_in(said).and_then(|time| read(&format!("{day} {time}")).or_else(|| read(&time)));
+        both.or_else(|| read(&day))
+    };
+    let loosely = super::remind::day_parts(&normal(message, false));
+    let plainly = super::remind::day_parts(&word_keys(message).join(" "));
+    let days = [plainly, loosely.clone()].map(|said| day_in(&said));
+    let alone = match days[1] {
+        None => time_in(&loosely).and_then(|time| read(&time)),
+        Some(_) => None,
+    };
+    [days[0], days[1], alone]
+}
+
+/// Whether the user says that what starts at `start` ends at `end`: how long it is, in any message of the
+/// chat, `his`, or in the last one the hour, "10" for 22:00 too, which for half a day or more could be the
+/// one it starts at. A number alone is that hour only after "until" or "a las": "for 4 people" is not.
+pub(crate) fn end_said(his: &[String], start: PrimitiveDateTime, end: PrimitiveDateTime) -> bool {
+    let minutes = (end - start).whole_minutes();
+    let on_clock = |time: Time| (time.hour() % 12, time.minute());
+    let any = |message: &str, says: &dyn Fn(&str) -> bool| {
+        let words = word_keys(message);
+        (1..=MAX_DATE_WORDS).any(|len| words.windows(len).any(|run| says(&run.join(" "))))
+    };
+    let is_end = |said: &str| {
+        let mut before = ["until ", "till ", "to ", "hasta "].into_iter();
+        let until = before.find_map(|word| said.strip_prefix(word));
+        let hour = until.map_or(said.to_owned(), |hour| format!("at {hour}"));
+        let read = dates::resolve_as(&hour, start, Reading::Event).and_then(|at| at.time);
+        let marked = said.split(' ').any(|w| matches!(w, "at" | "la" | "las"));
+        (until.is_some() || !marked || said.starts_with("a "))
+            && read.is_some_and(|time| on_clock(time) == on_clock(end.time()))
+    };
+    (minutes < 12 * 60 && his.last().is_some_and(|last| any(last, &is_end)))
+        || his.iter().any(|m| any(m, &|m| length(m) == Some(minutes)))
 }
 
 /// The longest date phrase [`read_from_words`] looks for.
@@ -487,6 +606,9 @@ const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
+pub(crate) const SPANISH_MONTHS: [&str; 12] = [
+    "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic",
+];
 
 /// "Thu 3 Dec".
 pub(super) fn day_text(date: Date) -> String {
@@ -495,35 +617,84 @@ pub(super) fn day_text(date: Date) -> String {
     format!("{weekday} {} {month}", date.day())
 }
 
-pub(super) fn clock_text(time: Time) -> String {
+pub(crate) fn clock_text(time: Time) -> String {
     format!("{:02}:{:02}", time.hour(), time.minute())
 }
 
-/// "Thu 3 Dec, 13:00–13:30", "Thu 3 Dec, all day", or both days when it crosses midnight.
-pub fn when_text(when: &EventTime) -> String {
-    match when {
-        EventTime::AllDay(date) => format!("{}, all day", day_text(*date)),
-        EventTime::Timed { start, end } if start.date() == end.date() => format!(
-            "{}, {}–{}",
-            day_text(start.date()),
-            clock_text(start.time()),
-            clock_text(end.time())
-        ),
-        EventTime::Timed { start, end } => format!(
-            "{}, {} – {}, {}",
-            day_text(start.date()),
-            clock_text(start.time()),
-            day_text(end.date()),
-            clock_text(end.time())
-        ),
+fn timed_text(
+    (start, end): (PrimitiveDateTime, PrimitiveDateTime),
+    first: &str,
+    last: &str,
+) -> String {
+    let (from, to) = (clock_text(start.time()), clock_text(end.time()));
+    if start.date() == end.date() {
+        format!("{first}, {from}–{to}")
+    } else {
+        format!("{first}, {from} – {last}, {to}")
     }
 }
 
+fn day_and_year(date: Date, year: bool) -> String {
+    match year {
+        true => format!("{} {}", day_text(date), date.year()),
+        false => day_text(date),
+    }
+}
+
+/// When an event starts, where there is no room for [`past_or_coming_text`]: "Thu 3 Dec, 13:00", or
+/// the day alone when it lasts all day, with the year when it is not `this_year`.
+pub(crate) fn start_text(start: PrimitiveDateTime, all_day: bool, this_year: i32) -> String {
+    let day = day_and_year(start.date(), start.year() != this_year);
+    match all_day {
+        true => day,
+        false => format!("{day}, {}", clock_text(start.time())),
+    }
+}
+
+/// "Thu 3 Dec, 13:00–13:30", "Thu 3 Dec, all day", or both days when it crosses midnight, for an event
+/// of any year, as `this_year` sees it: another year is written, once
+/// when both days are in it. An all-day event ends at the midnight after its last day.
+pub(crate) fn past_or_coming_text(
+    start: PrimitiveDateTime,
+    end: PrimitiveDateTime,
+    all_day: bool,
+    this_year: i32,
+) -> String {
+    let end = if all_day {
+        (end - Duration::SECOND).max(start)
+    } else {
+        end
+    };
+    let last = day_and_year(end.date(), end.year() != this_year);
+    let one_day = start.date() == end.date();
+    let said_after = !one_day && start.year() == end.year();
+    let first = day_and_year(start.date(), start.year() != this_year && !said_after);
+    match (all_day, one_day) {
+        (true, true) => format!("{first}, all day"),
+        (true, false) => format!("{first} – {last}, all day"),
+        (false, _) => timed_text((start, end), &first, &last),
+    }
+}
+
+/// [`past_or_coming_text`] for a new event, whose year the card says when it is another one.
+fn when_text(when: &EventTime, this_year: i32) -> String {
+    let (start, end, all_day) = match *when {
+        EventTime::Timed { start, end } => (start, end, false),
+        EventTime::AllDay(date) => {
+            let next = date.next_day().unwrap_or(date);
+            (date.midnight(), next.midnight(), true)
+        }
+    };
+    past_or_coming_text(start, end, all_day, this_year)
+}
+
 /// The ISO value a date check's model side holds, as the card shows it.
-fn model_text(model: &str) -> String {
+fn model_text(model: &str, this_year: i32) -> String {
     match parse_iso(model) {
-        Some((date, Some(time))) => format!("{}, {}", day_text(date), clock_text(time)),
-        Some((date, None)) => day_text(date),
+        Some((date, time)) => {
+            let at = date.with_time(time.unwrap_or(Time::MIDNIGHT));
+            start_text(at, time.is_none(), this_year)
+        }
         None => model.to_owned(),
     }
 }
@@ -611,55 +782,33 @@ fn cached_clashes(
     }
 }
 
-/// The plan for a valid `create_event` call (AC-13, AC-14). `words` is what the user said,
-/// the name stripped: a date, a calendar or "all day" the model filled in counts only when the
-/// words hold it. `cache` answers the clashes for a day inside it; for a later day the plan
-/// says "Checking for clashes…" and [`check_clashes`] makes the one read. Nothing is sent.
-/// The date words are read by `rules`' day start as a task's are (spec 92, Day start; spec 27
-/// R-11): at 00:25 "tomorrow" is the date the clock already shows.
-#[allow(clippy::too_many_arguments)]
-pub fn plan(
+/// A text of the model's, when it gave one.
+fn field<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args[key].as_str().map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// The card's line, all of it, when the day is the model's ([`dates::unread_day`]).
+const WORKED_OUT: &str = "Hyper worked out this day. Check it.";
+
+/// When the user said the event is, how their words and the model's value for its start compare, and
+/// whether the day is the model's ([`dates::unread_day`]).
+fn said_time(
     args: &Value,
     words: &str,
-    registry: &Registry,
-    connectors: &Connectors,
-    now: UtcDateTime,
-    zone: &dyn Zone,
-    cache: &dyn EventStore,
+    now: PrimitiveDateTime,
     rules: &DayRules,
-) -> Result<EventPlan, EventError> {
-    let all = calendars(registry, connectors);
-    if all.is_empty() {
-        return Err(EventError::NoAccount);
-    }
-    let field = |key: &str| args[key].as_str().map(str::trim).filter(|s| !s.is_empty());
-    let named = field("calendar").filter(|name| dates::said_in(name, words));
-    let Calendar {
-        account,
-        connector,
-        action,
-    } = pick(&all, named)?;
-    if gate(connector, account, &action.tool).map_err(EventError::Refused)? != Gate::Confirm {
-        // R-28: a write is never run without the card, even if a switch says read.
-        return Err(EventError::Refused(format!(
-            "{} must ask before it runs",
-            action.tool
-        )));
-    }
-
-    let local = now.to_offset(zone.offset_at(now));
-    let local_now = PrimitiveDateTime::new(local.date(), local.time());
+) -> (Option<EventTime>, Option<DateCheck>, bool) {
     let all_day = all_day_said(words);
     let said = normal(words, all_day);
-    let start_words = field("when")
+    let mut phrase = field(args, "when")
         .filter(|w| dates::said_in(w, words))
         .map(|w| normal(w, all_day));
     let check_of = |phrase: Option<&str>| {
         dates::check_one(
             phrase,
-            field("when_iso"),
+            field(args, "when_iso"),
             &said,
-            local_now,
+            now,
             rules,
             Reading::Event,
         )
@@ -670,14 +819,20 @@ pub fn plan(
             .and_then(settled)
             .is_some_and(|(_, time)| all_day || time.is_some())
     };
-    let mut check = check_of(start_words.as_deref());
+    let mut check = check_of(phrase.as_deref());
     if !has_start(&check) {
         // The model's words for the date were not the user's: read the user's own.
-        if let Some(phrase) = read_from_words(&said, local_now, rules, all_day) {
-            check = check_of(Some(&phrase));
+        if let Some(read) = read_from_words(&said, now, rules, all_day) {
+            check = check_of(Some(&read));
+            phrase = Some(read);
         }
     }
+    let day = phrase.zip(check.as_ref()).and_then(|(phrase, check)| {
+        let (phrase, said) = (dates::tokens(&phrase), dates::tokens(&said));
+        dates::unread_day(&phrase, check, &said, At { now, rules }, Reading::Event)
+    });
     let start = check.as_ref().and_then(settled);
+    let start = start.map(|(date, time)| (day.map_or(date, |day| day.date), time));
     let when = match start {
         Some((date, _)) if all_day => Some(EventTime::AllDay(date)),
         Some((date, Some(time))) => {
@@ -687,6 +842,62 @@ pub fn plan(
             Some(EventTime::Timed { start, end })
         }
         _ => None,
+    };
+    (when, check, day.is_some())
+}
+
+/// The plan for a valid `create_event` call (AC-13, AC-14). With [`Asked::Words`] a date, a calendar
+/// or "all day" the model filled in counts only when the words hold it. `zone` comes with its IANA
+/// name, for the write (B1): times are read in the Mac's zone and sent with no offset, which Google
+/// would otherwise read in the account's zone. An empty name leaves Google's default. `cache` answers
+/// the clashes for a day inside it; for a later day the plan says "Checking for clashes…" and
+/// [`check_clashes`] makes the one read. Nothing is sent.
+/// The date words are read by `rules`' day start as a task's are (spec 92, Day start; spec 27
+/// R-11): at 00:25 "tomorrow" is the date the clock already shows.
+#[allow(clippy::too_many_arguments)]
+pub fn plan(
+    args: &Value,
+    asked: Asked<'_>,
+    registry: &Registry,
+    connectors: &Connectors,
+    now: UtcDateTime,
+    (zone, time_zone): (&dyn Zone, &str),
+    cache: &dyn EventStore,
+    rules: &DayRules,
+) -> Result<EventPlan, EventError> {
+    let all = calendars(registry, connectors);
+    if all.is_empty() {
+        return Err(EventError::NoAccount);
+    }
+    // The calendar counts only when the user named it; one that was found is said as they wrote it.
+    let named = field(args, "calendar").and_then(|name| {
+        let bare = calendar_name(name);
+        match asked {
+            Asked::Words(words) => dates::said_in(name, words).then_some(bare),
+            Asked::Found(found) => {
+                let mut messages = found.messages.iter().rev();
+                messages.find_map(|said| dates::as_said(&bare, said))
+            }
+        }
+    });
+    let Calendar {
+        account,
+        connector,
+        action,
+    } = pick(&all, named.as_deref())?;
+    if gate(connector, account, &action.tool).map_err(EventError::Refused)? != Gate::Confirm {
+        // R-28: a write is never run without the card, even if a switch says read.
+        return Err(EventError::Refused(format!(
+            "{} must ask before it runs",
+            action.tool
+        )));
+    }
+
+    let local = now.to_offset(zone.offset_at(now));
+    let local_now = PrimitiveDateTime::new(local.date(), local.time());
+    let (when, check, models_day) = match asked {
+        Asked::Words(words) => said_time(args, words, local_now, rules),
+        Asked::Found(found) => (Some(found.when), None, false),
     };
 
     let mut call = Map::new();
@@ -706,14 +917,20 @@ pub fn plan(
         None => {}
     }
     // A place only when said (R-24): one the model made up is dropped (review of PR 468).
-    if let Some(place) = field("location").filter(|place| dates::said_in(place, words)) {
+    if let Asked::Words(words) = asked
+        && let Some(place) = field(args, "location").filter(|p| dates::said_in(p, words))
+    {
         call.insert("location".to_owned(), json!(place));
     }
     // No guests, so nobody is told (B1: the server's default notifies everyone).
     call.insert("notificationLevel".to_owned(), json!("NONE"));
+    if !time_zone.is_empty() {
+        call.insert("timeZone".to_owned(), json!(time_zone));
+    }
     let arguments = Value::Object(call);
 
     let mut shown = preview(connector, account, &action.tool, &arguments);
+    let when = when_sent(shown.arguments());
     let when_label = action
         .fields
         .iter()
@@ -721,8 +938,10 @@ pub fn plan(
         .map_or_else(|| "When".to_owned(), |[_, label]| label.clone());
     let when_line = (
         when_label.clone(),
-        when.as_ref()
-            .map_or_else(|| "Say a time".to_owned(), when_text),
+        match (&when, asked) {
+            (None, _) => "Say a time".to_owned(),
+            (Some(when), _) => when_text(when, local.year()),
+        },
     );
     match shown
         .lines
@@ -737,40 +956,38 @@ pub fn plan(
         .iter()
         .position(|(label, _)| *label == when_label)
         .map_or(shown.lines.len(), |at| at + 1);
-    shown
-        .lines
-        .insert(after_when, ("Calendar".to_owned(), account.label.clone()));
+    let mut after = vec![("Calendar".to_owned(), shown.label().to_owned())];
+    if let Asked::Found(found) = asked {
+        after.extend_from_slice(found.lines);
+    }
+    shown.lines.splice(after_when..after_when, after);
     if let Some(DateCheck::Disagree { model, .. }) = &check
         && when.is_some()
     {
-        shown.lines.push((
-            "Check".to_owned(),
-            format!(
-                "Read from your words; the Commands model had {}",
-                model_text(model)
-            ),
-        ));
+        shown.lines.push(if models_day {
+            (WORKED_OUT.to_owned(), String::new())
+        } else {
+            let model = model_text(model, local.year());
+            let read = format!("Read from your words; the Commands model had {model}");
+            ("Check".to_owned(), read)
+        });
     }
     let Some(when) = when else {
-        return Err(EventError::NoTime(shown));
+        return Err(EventError::NoTime(Box::new(shown)));
     };
 
     let span = bounds(&when, zone);
-    let clashes = cached_clashes(cache, &account.id(), span, now, zone);
+    let clashes = cached_clashes(cache, shown.account(), span, now, zone);
     let server = action
         .server
         .clone()
         .or_else(|| connector.servers.first().map(|s| s.id.clone()))
         .unwrap_or_default();
     Ok(EventPlan {
-        account: account.id(),
-        label: account.label.clone(),
         connector: connector.id.clone(),
         server,
         tool: action.tool.clone(),
-        arguments,
         preview: shown,
-        when,
         clashes,
     })
 }
@@ -796,15 +1013,56 @@ pub async fn check_clashes<C: ToolCaller>(
     }) else {
         return Clashes::NotChecked;
     };
-    let span = bounds(&plan.when, zone);
+    let Some(when) = plan.when() else {
+        return Clashes::NotChecked;
+    };
+    let (span, account) = (bounds(&when, zone), plan.preview.account());
     let first = local_day(span.0, zone);
     let last = local_day(span.1 - Duration::seconds(1), zone);
     let Some(after) = last.next_day() else {
         return Clashes::NotChecked;
     };
-    let read = sync::fetch_range(caller, &plan.account, pull, first, after, now, zone);
+    let read = sync::fetch_range(caller, account, pull, first, after, now, zone);
     match tokio::time::timeout(CLASH_LIMIT, read).await {
-        Ok(Ok(events)) => Clashes::Found(overlapping(&events, &plan.account, span, zone)),
+        Ok(Ok(events)) => Clashes::Found(overlapping(&events, account, span, zone)),
         _ => Clashes::NotChecked,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use time::macros::{date, datetime};
+
+    use super::*;
+
+    /// Spec 922, R-32: a whole day is one from midnight to the next. Anything else marked as one is no time the
+    /// card can say.
+    #[test]
+    fn a_whole_day_goes_from_midnight_to_midnight() {
+        let thursday = Some(EventTime::AllDay(date!(2027 - 01 - 07)));
+        for (start, end, when) in [
+            ("2027-01-07T00:00", "2027-01-08T00:00", thursday),
+            ("2027-01-07T00:00", "2027-01-07T18:00", None),
+            ("2027-01-07T00:00", "2027-01-09T00:00", None),
+            ("2027-01-07T09:00", "2027-01-08T00:00", None),
+        ] {
+            let sent = json!({"startTime": start, "endTime": end, "allDay": true});
+            assert_eq!(when_sent(&sent), when, "{start}, {end}");
+        }
+    }
+
+    /// Spec 922, AC-24a (R-32a): an hour said with no length is the end of an event shorter than half a day.
+    /// From twelve hours it may be the one it starts at.
+    #[test]
+    fn an_hour_alone_ends_no_event_of_half_a_day() {
+        let his = ["Dinner with Nora until 10".to_owned()];
+        let end = datetime!(2027-01-07 22:00);
+        for (start, said) in [
+            (datetime!(2027-01-07 10:01), true),
+            (datetime!(2027-01-07 10:00), false),
+            (datetime!(2027-01-07 09:59), false),
+        ] {
+            assert_eq!(end_said(&his, start, end), said, "{start}");
+        }
     }
 }

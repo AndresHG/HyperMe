@@ -90,6 +90,8 @@ impl LanguageModel for Model<'_> {
         };
         on_event(Event::Usage {
             input: self.input,
+            cached: 0,
+            cache_written: 0,
             output: 100,
         });
         on_event(Event::ToolCall {

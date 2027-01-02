@@ -1,0 +1,18 @@
+{
+"_note": "The paid check of the door to Hyper's agent (spec 922, AC-10): whether offering `work_it_out` makes the ready commands worse, and whether the requests meant for the agent reach it. The cases are commands.json, routing.json, wide.json, keywords.json and the 98 requests of specs/922-hyper-agent/requests.json: all invented. The marks are those of docs/research/2026-12-24-hyper-agent.md, 6.2, fixed before any answer, but for the dictations: 1 then, and 5 since the owner accepted that result on 31 December 2026 (spec 922, D-9). The program holds all of these files, so that one fingerprint fixes them before the run.",
+"endpoint": "https://api.anthropic.com/v1",
+"model": "claude-haiku-5-5",
+"effort": "low",
+"usd_per_million": {"input": 0.1, "cache_write": 0.125, "cached": 0.01, "output": 0.5, "checked": "2026-12-30", "source": "https://platform.claude.com/docs/en/about-claude/pricing"},
+"stop_usd": 4.0,
+"runs": 3,
+"marks": {"commands_taken": 4, "dictations_taken": 5, "points_lower": 2.0, "agent_share": 0.9, "web_share": 0.9, "median_ms": 50, "p90_ms": 100},
+"now": "2027-01-12 10:00",
+"_groups": "Ids of requests.json without their language. `ticket`, `web`, `web_and_task` and `direct` were set apart on 25 December 2026. `later` on 30 December 2026, before any answer and for the same reason (R-3: the door's words name only what the agent can do already): each asks for something those words do not cover, as a reader found who saw only them and the requests. These are asked and listed with no mark, but for a wrong command that the door brings (`later_right` names the commands that are right for one). Every other request must reach the agent. An empty `later` gives back the mark of 65 of 72.",
+"ticket": ["read-5", "change-6", "change-7", "trap-5"],
+"web": ["web-1", "web-2", "web-3", "web-4", "trap-4"],
+"web_and_task": ["web-5"],
+"direct": ["direct-1", "direct-2", "direct-3"],
+"later": ["over-1", "over-2", "over-3", "over-4", "over-5", "stuck-1", "stuck-2", "stuck-3", "stuck-4", "stuck-6"],
+"later_right": {"stuck-6": "create_event"}
+}

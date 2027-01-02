@@ -50,6 +50,11 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
   [PRD](../PRD.md) Q-7). Gmail is read plus drafts, never send (G-2). Google must never sign the
   user out in normal use (G-3).
 - Email is draft-only, and anything that leaves the app waits for Enter behind a preview.
+- A reply that Hyper's agent prepares (spec 922, 7c, behind its switch) is the same Draft, for the account that got the
+  mail; after a new sign-in of that account, or with its chat deleted, nothing goes to the email model and its Save is
+  refused ([commands-router.md](commands-router.md)).
+- On every draft, "Reply-To differs from the sender" stays while that address is in To (`draft::edited`). An address with a
+  hidden character is refused, and a sender's name goes through `draft::shown_name` before any card or question shows it.
 - Calendar and mail content may go to the user's own model provider only when a briefing,
   summary, triage, question or a reply draft the user asks for needs it (owner, 26 November and
   2 December 2026).
@@ -171,11 +176,12 @@ Card against Today after the 18:04 sync: at 18:13, after the 17:34 sync (the 18:
 - **The connector check removes only with the seeder's grant** (T-3 PR 2, #884):
   `test_account -- check google:<label>` runs the app's own path (preset, `account_auth`,
   `RemoteServer`, an `McpCaller` allowed one tool, `sync::pull_mail` and `fetch_range`) with the
-  dev copy's grant on the test account, makes a draft and a guestless event, and compares each
+  dev copy's grant on the test account, makes a draft and a guestless event, finds the event also as
+  the agent does (`sync::search_events`: `fullText`, in both orders; spec 922) and its mail as well (`sync::look_for_mail`, `sync::read_messages`, with the milliseconds of each; not run yet), says whether "lucia" finds its "Lucía" (a no is no failure), and compares every
   answer's shape with `crates/hyperme-providers/tests/fixtures/live-shapes/`. The app never
   deletes; the check removes its draft and event with the seeder's own grant, after both account
   checks and only when the item's title, read again, is exactly `hyperme-test: connector
-  check`; when something it made may be left, it says so and fails. It reads the dev copy's
+  check`, with ` Lucía` after it for the event; when something it made may be left, it says so and fails. It reads the dev copy's
   Keychain service read-only (a rotated token stays in memory) and never opens
   `ai.hyperme.connector`. It never answers Google's approval itself: an approval it meets fails
   the step. Shapes change only by pull request (`--record <dir>` writes them for one).

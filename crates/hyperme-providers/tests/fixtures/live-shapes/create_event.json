@@ -1,16 +1,35 @@
 {
   "availability?": "string",
-  "conferenceData?": "any",
+  "colorId?": "string",
+  "conferenceData?": {
+    "solutionName?": "string",
+    "joiningNotesText?": "string",
+    "videoEntryPoint?": {"uri?": "string", "codes?": [{"codeType?": "string", "value?": "string"}]},
+    "phoneEntryPoints?": [
+      {"phoneNumber?": "string", "regionCode?": "string", "isTollNumber?": "boolean",
+       "codes?": [{"codeType?": "string", "value?": "string"}]}
+    ],
+    "sipEntryPoint?": {"uri?": "string", "codes?": [{"codeType?": "string", "value?": "string"}]},
+    "moreDetailsEntryPoint?": {"uri?": "string", "codes?": [{"codeType?": "string", "value?": "string"}]}
+  },
+  "conferenceUrl?": "string",
   "created": "string",
-  "creator": {"email": "string", "self?": "boolean"},
+  "creator": {"email": "string", "displayName?": "string", "self?": "boolean"},
+  "description?": "string",
   "end": {"dateTime": "string", "timeZone?": "string"},
   "eventType?": "string",
+  "guestPermissions?": {"guestsCanInviteOthers?": "boolean", "guestsCanModify?": "boolean", "guestsCanSeeGuests?": "boolean"},
   "htmlLink": "string",
   "id": "string",
-  "organizer": {"email": "string", "self?": "boolean"},
+  "label?": {"id?": "string", "displayName?": "string", "backgroundColor?": "string"},
+  "location?": "string",
+  "organizer": {"email": "string", "displayName?": "string", "self?": "boolean"},
+  "overrideReminders?": [{"method?": "string", "minutes?": "number"}],
   "start": {"dateTime": "string", "timeZone?": "string"},
   "status": "string",
   "summary": "string",
+  "transparency?": "string",
   "updated": "string",
+  "useDefaultReminders?": "boolean",
   "visibility?": "string"
 }

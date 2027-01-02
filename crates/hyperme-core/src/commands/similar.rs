@@ -184,13 +184,14 @@ pub fn search(plan: &TicketPlan, registry: &Registry) -> Option<SimilarSearch> {
     if connector.access(&similar.tool) != ToolAccess::Read {
         return None;
     }
-    let title = plan.arguments["title"].as_str().unwrap_or_default().trim();
+    let title = plan.preview.arguments()["title"].as_str();
+    let title = title.unwrap_or_default().trim();
     let words = title_words(title);
     if words.is_empty() || !plain_destination(&plan.destination) {
         return None;
     }
     Some(SimilarSearch {
-        account: plan.account.clone(),
+        account: plan.preview.account().to_owned(),
         connector: plan.connector.clone(),
         server: plan.server.clone(),
         tool: similar.tool.clone(),

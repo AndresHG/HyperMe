@@ -425,7 +425,7 @@ pub fn said_at(path: &Path) -> Result<Option<PrimitiveDateTime>> {
     doc["now"].as_str().map(parse_now).transpose()
 }
 
-fn parse_fixtures(raw: &str, registry: &ToolRegistry) -> Result<Vec<Fixture>> {
+pub fn parse_fixtures(raw: &str, registry: &ToolRegistry) -> Result<Vec<Fixture>> {
     let doc: Value = serde_json::from_str(raw).context("commands file is not JSON")?;
     let list = doc["commands"]
         .as_array()
@@ -651,7 +651,7 @@ impl Verdict {
         Verdict::Invalid,
     ];
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Verdict::Right => "right",
             Verdict::WrongCount => "wrong count",

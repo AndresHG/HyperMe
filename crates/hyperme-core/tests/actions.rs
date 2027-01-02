@@ -86,6 +86,7 @@ fn the_preview_shows_what_will_be_created() {
             ("To", "someone@example.test"),
             ("Subject", "Thursday"),
             ("Text", "Synthetic draft text."),
+            ("threadId", "t1"),
         ]
     );
     assert_eq!(preview.enter, "Save draft");
@@ -109,4 +110,52 @@ fn a_switch_cannot_turn_sending_on() {
         hyperme_core::registry::ToolAccess::Off
     );
     assert!(google.job_allowlist(&["send_message".to_owned()]).is_err());
+}
+
+/// Spec 922, AC-25 (R-32): the card of an event or a draft says every argument it sends. One that no
+/// line covers shows as it is, nested or empty too. Left out are what is always the same, while it is,
+/// and what another line says.
+#[test]
+fn plan_is_whole() {
+    let registry = cs::registry(None, &Connectors::default()).unwrap();
+    let google = registry.get("google").unwrap();
+    let event = json!({
+        "summary": "Lunch", "startTime": "2027-01-07T13:00:00", "endTime": "2027-01-07T13:30:00",
+        "allDay": false, "timeZone": "Europe/Madrid",
+        "calendarId": "primary", "notificationLevel": "NONE",
+    });
+    let draft = json!({
+        "to": ["nora@example.test"], "subject": "Re: The form", "body": "It goes out on Friday.",
+        "replyToMessageId": "m-2", "includeSignature": true,
+    });
+    for (tool, args, known) in [("create_event", event, 2), ("create_draft", draft, 3)] {
+        let shown = |args: &serde_json::Value| actions::preview(google, &account(&[]), tool, args);
+        let plain = shown(&args);
+        assert_eq!(plain.lines.len(), known, "{:?}", plain.lines);
+        assert_eq!((plain.account(), plain.label()), ("google:work", "work"));
+        assert_eq!(plain.arguments(), &args);
+        for (key, value, text) in [
+            ("visibility", json!("private"), "private"),
+            (
+                "reminders",
+                json!({"useDefault": false}),
+                r#"{"useDefault":false}"#,
+            ),
+            ("attendees", json!([]), "[]"),
+            (
+                "cc",
+                json!([{"email": "sam@example.test"}]),
+                r#"[{"email":"sam@example.test"}]"#,
+            ),
+            ("calendarId", json!("other"), "other"),
+            ("notificationLevel", json!("ALL"), "ALL"),
+            ("includeSignature", json!(false), "false"),
+        ] {
+            let mut args = args.clone();
+            args[key] = value;
+            let lines = shown(&args).lines;
+            let line = (key.to_owned(), text.to_owned());
+            assert!(lines.contains(&line), "{tool}: {lines:?}");
+        }
+    }
 }

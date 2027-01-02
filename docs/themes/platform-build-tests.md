@@ -571,7 +571,7 @@ closes, twice; a setting changed in the page reaches the scenario's `config.toml
 typed after the name reaches Chat without it, read in the store and on the page; a scripted
 dictation reaches History; Restart in Settings quits the test copy.
 
-**Its four parts** ([#1496](https://github.com/AndresHG/HyperMe/issues/1496), 25 December 2026; the
+**Its five parts** ([#1496](https://github.com/AndresHG/HyperMe/issues/1496), 25 December 2026; the
 third on 27 December 2026): the job took up to 34 of its 45 minutes, so it became two jobs, and with 0.4's
 alerts (24 minutes by themselves) three, each on a Mac of its own, that build the same and run one part of
 the tests each (the script calls a part a half); a red or lost part does not stop the others. The unit is a
@@ -600,6 +600,9 @@ The checks of Claude Code (spec 507-check-it) add about 19 tests to `deep`, so `
 part: about 20, 28 and 25 minutes of tests in the first three by that run, and 6 in the fourth before
 those tests, whose time is not measured yet. `rebuildmorning` (#1429 with the morning card
 up, about 3 minutes, not measured yet) went to part 1, the shortest of the first three.
+`agent`, `agenttwo` and `agentslow` (0.5, spec 922; 45 tests) are a fifth part, not timed yet: in part 2, already the longest,
+a slow one would take the other tests down with it. It starts one more hosted Mac in every round, of the five the
+repository gets at once. Once timed, they can join part 4 if both fit in about 25 minutes.
 On a green run of 29 December 2026 the four jobs took 28, 35, 30 and 14 minutes. So `meetdisk` (spec 1293,
 AC-36: a lost side and a full disk, about 3 minutes, not measured yet) is in part 4 and not beside `meetings`. Its
 sound goes to a disk image of 1.2 GB that `rig-e2e.sh` makes for that start and takes away at the next one and on every exit.
@@ -609,11 +612,11 @@ measured yet) is in part 4 and not in part 3.
 
 What read the whole run is read in each part: its Google record, its Keychain count, its packets and
 the tools the app started. The first part's check is `the_first_half_saw_nothing_forbidden`, the
-third's `the_alerts_part_saw_nothing_forbidden`, the fourth's `the_deep_part_saw_nothing_forbidden`, the second's are the older `the_google_stand_in_saw_nothing_forbidden` and `the_apps_tools_are_the_systems`.
-A lost part is re-run alone by `rerun-cancelled.yml`. The reports are `rig-reports-e2e-1of4` to
-`rig-reports-e2e-4of4`: download each into a folder of its own under `<reports>` (as `gh run download`
+third's `the_alerts_part_saw_nothing_forbidden`, the fourth's `the_deep_part_saw_nothing_forbidden`, the fifth's `the_agent_part_saw_nothing_forbidden`, the second's are the older `the_google_stand_in_saw_nothing_forbidden` and `the_apps_tools_are_the_systems`.
+A lost part is re-run alone by `rerun-cancelled.yml`. The reports are `rig-reports-e2e-1of5` to
+`rig-reports-e2e-5of5`: download each into a folder of its own under `<reports>` (as `gh run download`
 does) for `rig-ledger.sh --reports <reports>`. Each report says its part in its second line
-(`# part 1 of 4`), so whatever the folders are called, every end-to-end test fails when one part is
+(`# part 1 of 5`), so whatever the folders are called, every end-to-end test fails when one part is
 missing, or when a report and its folder name different parts.
 
 Of the 11 December hands-on steps:
@@ -658,6 +661,16 @@ app three times: `main`, then `slow` (a slow `get_thread`, and Gmail's approval 
 `create_draft`), then `two` (two accounts). Each start has its own folders. Four of its tests run now: M-11's state, M-12, O-17 and
 O-19. Three more are written and were seen red on #968 and #978 (O-16, O-18). PR 1003 lists
 them, since it fixes both.
+
+For Hyper as an agent (spec 922, slice 1c-3) the stand-ins answer in turn. A scenario's `[[commands]]` takes `after`, the tool
+results since the question, so one request gets a call, then another, then the words, `text`, words in the same reply as the call, and `with`, more calls in that reply; `/rig/said` keeps what each request
+held. The Google stand-in's `list_events` honours `startTime`, `endTime`, `fullText`, `orderBy`, `pageSize` and
+`pageToken`; a seed's `events_a_page` makes pages of a small calendar. A test that acts in the middle of a
+request holds it instead of guessing a delay: `POST /rig/hold/searches` keeps the calendar's searches (not the syncs) and `/rig/hold/answers` a
+model's answers to what a tool found, until `/rig/hold/off`, 30 s at the most. The start `agent` gets a model that may run the agent from `agent_config`, which edits the run's own
+config between two launches, as `automatic_config` does: the shipped catalogue marks none, and `scripts/test-rig-e2e.sh` checks that.
+The live job's run 2l uses the same words, calendar and model (`live::agent_card_keeps_focus`, `live::agent_esc_cancels`, `live::agent_words_pasted`, `live::agent_words_placed`,
+`live::agent_answer_after_typing`, `live::agent_card_after_typing`, `live::agent_event_takes_return`).
 
 A run is red unless each test of its half reported exactly once (`scripts/test-rig-e2e.sh` proves that
 offline). The driver is registered only under a scenario: curl over the W3C endpoints, no Node. Native menus, the pointer and real keys are out of the driver's reach (slice
@@ -1147,7 +1160,7 @@ is `idle-compare.yml`, which writes invented keys on a GitHub-hosted runner.
   is red in R-3 until it does. The
   budget nightly moves to a runner (#936) and is read by no gate until then. Its tests and the
   morning report's run on `gates.yml`, not `ci.yml`, whose one writer in this version is T-2.
-- `rig-build.yml`'s and `e2e.yml`'s reports (`rig-reports-rig-build`, `rig-reports-e2e-1of4` to `-4of4`) are not read by `rig-ledger.sh --from-ci`,
+- `rig-build.yml`'s and `e2e.yml`'s reports (`rig-reports-rig-build`, `rig-reports-e2e-1of5` to `-5of5`) are not read by `rig-ledger.sh --from-ci`,
   which reads `ci.yml`'s runs only: T-2 is asked to call the files from `ci.yml`
   (`workflow_call`, then its own `pull_request` trigger goes), as `app-start.yml` is called.
 - Look is not under the CI gate ([#940](https://github.com/AndresHG/hyperme/issues/940)): the gate is a job of `ci.yml` and cannot wait on

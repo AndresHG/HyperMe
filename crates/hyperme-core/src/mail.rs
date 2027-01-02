@@ -92,7 +92,7 @@ fn one_line(value: &str) -> String {
 
 /// One message as the model reads it: sender, recipients, date and subject, each on one line,
 /// then the body with its own line breaks.
-fn message_text(m: &ThreadMessage) -> String {
+pub(crate) fn message_text(m: &ThreadMessage) -> String {
     let mut text = format!("from: {}\n", one_line(&m.sender));
     if !m.to.is_empty() {
         text.push_str(&format!("to: {}\n", one_line(&m.to.join(", "))));
@@ -207,7 +207,7 @@ pub async fn ask<M: AnswerModel + Sync>(model: &M, messages: &[Message]) -> Resu
                 span.record("tokens_out", tokens_out);
             }
             // With no tool round there is nothing to pass back.
-            AnswerEvent::Reasoning(_) => {}
+            AnswerEvent::Reasoning(_) | AnswerEvent::CutOff | AnswerEvent::Cached { .. } => {}
         }
     }
     if text.trim().is_empty() {

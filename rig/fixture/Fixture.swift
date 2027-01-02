@@ -30,7 +30,7 @@
 //   select <location> <length>   sets the text field's selection
 //   state <tag>                  writes one state line, as above
 //   value <file>                 writes the text field's text to <file>
-//   clear                        empties the text field (spec 1049 AC-7: before a paste again)
+//   clear                        empties both fields (spec 1049 AC-7: before a paste again)
 //   slow-paste <ms>              holds the next ⌘V that long, as a busy app does (#1390)
 //   quit-app <pid>               asks that app to quit, as Quit in the Dock does
 //   under <x> <y>                moves the window so the middle of its text field is at that point
@@ -197,6 +197,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
             try? field.stringValue.write(toFile: rest, atomically: true, encoding: .utf8)
         case "clear":
             field.stringValue = ""
+            secure.stringValue = ""
         case "slow-paste":
             slowPaste = Int(rest) ?? 0
         case "quit-app":

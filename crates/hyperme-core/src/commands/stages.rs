@@ -20,8 +20,14 @@
 //! command runs today's split on the rescue model: the classifier on cleanup, then stage 3 on the
 //! cleanup fallback or the cleanup model (R-5).
 //!
+//! The door to the agent (specs/922-hyper-agent, R-2 to R-5): where the Commands model has a
+//! measured score and the registry holds `work_it_out`, the requests to that model offer it too,
+//! after a stage 1 hit and in the joined call. The fallback's retry, the rescue and the split
+//! path send the requests they always sent. Calls of several different tools at once go through it too.
+//!
 //! The models sit behind [`CommandModel`]; the HTTP client lives in `hyperme-providers`.
 
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::time::Duration;
 
@@ -30,6 +36,7 @@ use time::{Date, PrimitiveDateTime};
 use super::dates::{CheckedDate, Said, check_dates};
 use super::keywords::{Confidence, KeywordTable, Stage1};
 use super::tools::{Refusal, Tool, ToolCall, ToolRegistry, ValidCall, validate_call};
+use crate::agent::door::WORK_IT_OUT;
 use crate::knowledge::{remember, to_do};
 use crate::tasks::DayRules;
 use crate::traits::Error;
@@ -330,6 +337,8 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
             model: self.fields,
             fallback: self.fallback,
             by: ReadBy::Commands,
+            // Spec 922 R-4: only a Commands model with a measured score has the door.
+            door: hit && self.joined.is_some(),
         };
         self.fields_span(stage3, command, context, tools, sure, None)
             .await
@@ -362,6 +371,7 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
             model: self.fields,
             fallback: None,
             by: ReadBy::Commands,
+            door: true,
         };
         // R-4: the router counts as sure, as after a classifier's row.
         let understood = self
@@ -388,6 +398,7 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
             model: rescue.model,
             fallback: None,
             by: rescue.by,
+            door: false,
         };
         self.fields_span(stage3, command, context, tools, true, None)
             .await
@@ -417,9 +428,10 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
         thread: Option<&str>,
     ) -> Understood<'a> {
         use tracing::Instrument;
+        let door = stage3.door && self.registry.get(WORK_IT_OUT).is_some();
         let fields = tracing::info_span!(
             "fields",
-            tools_offered = tools.len() as u64,
+            tools_offered = (tools.len() + usize::from(door)) as u64,
             attempts = tracing::field::Empty,
             fallback = tracing::field::Empty
         );
@@ -436,7 +448,8 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
     /// Stage 3 (R-9): one tool call over `tools` to `stage3.model`, its fallback if the model
     /// fails and one is given, and one more ask of the model that answered when the answer is
     /// invalid. Records its attempts on the `fields` span it runs in. `thread` is the joined
-    /// call's line in a mail thread (spec 1037, R-1b).
+    /// call's line in a mail thread (spec 1037, R-1b). With `stage3.door`, `stage3.model` is
+    /// offered `work_it_out` too, and nobody else is (spec 922, R-2, R-4).
     async fn call(
         &self,
         stage3: Stage3<'a, F>,
@@ -451,15 +464,22 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
         // call has every tool, and a model takes other sentences for facts.
         let fact =
             to_do::asks_to_remember(command) && !to_do::is_to_do(command, context.today(), None);
+        // A row of the user's own config cannot open the door by naming the tool.
         let tools: Vec<&Tool> = tools
             .iter()
+            .filter(|name| name.as_str() != WORK_IT_OUT)
             .filter(|name| fact || *name != remember::NAME)
             .filter_map(|n| self.registry.get(n))
             .collect();
-        let offered: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+        // The agent cannot keep a fact: what may be one is never offered its door.
+        let remembers = tools.iter().any(|t| t.name == remember::NAME);
+        let mut asked = tools.clone();
+        if stage3.door && !remembers {
+            asked.extend(self.registry.get(WORK_IT_OUT));
+        }
         let mut system = fields_prompt(context, thread);
         // Spec 12: only with the tool that needs them. A joined request offers every tool, so it has them.
-        if offered.contains(&remember::NAME) {
+        if remembers {
             system = format!("{system}\n\n{}", remember::days(context.today()));
         }
         let user = data(command, context.selection.as_deref());
@@ -467,15 +487,17 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
         let mut attempts = 1_u64;
         let mut answered: &F = stage3.model;
         let mut read_by = stage3.by;
-        let mut model_answer = stage3.model.call_tool(&system, &user, &tools).await;
+        let mut model_answer = stage3.model.call_tool(&system, &user, &asked).await;
         if let (Err(_), Some(fallback)) = (&model_answer, stage3.fallback) {
             attempts += 1;
             if let Ok(answer) = fallback.call_tool(&system, &user, &tools).await {
                 answered = fallback;
+                asked = tools;
                 read_by = ReadBy::Fallback;
                 model_answer = Ok(answer);
             }
         }
+        let offered: Vec<&str> = asked.iter().map(|t| t.name.as_str()).collect();
         let by_fallback = read_by == ReadBy::Fallback;
         let record = |attempts: u64| {
             span.record("attempts", attempts);
@@ -491,7 +513,7 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
         if checked.is_err() {
             // One more ask of the model that answered; never a repeated write (R-16).
             attempts += 1;
-            checked = match answered.call_tool(&system, &user, &tools).await {
+            checked = match answered.call_tool(&system, &user, &asked).await {
                 Ok(answer) => self.check(&offered, answer),
                 Err(error) => {
                     record(attempts);
@@ -532,7 +554,7 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
     }
 
     /// The call a sentence to remember comes to, where it is not the model's to say (spec 12, R-134).
-    /// With the knowledge base off, or adding a task off, every call stays as it is.
+    /// With adding a task off, every call stays as it is.
     fn remembered(&self, call: ValidCall<'a>, command: &str, context: &Context) -> ValidCall<'a> {
         let on = self.registry.get(remember::NAME).is_some();
         let add = self.registry.get("add_tasks").filter(|_| on);
@@ -544,9 +566,17 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
         instead.unwrap_or(call)
     }
 
+    /// The one call of `answer`. Different things asked for at once are the agent's, where its door is offered
+    /// (spec 922, R-5).
     fn check(&self, offered: &[&str], answer: ModelAnswer) -> Result<ValidCall<'a>, Refusal> {
         match answer {
-            ModelAnswer::Calls(calls) => validate_call(self.registry, offered, &calls),
+            ModelAnswer::Calls(calls) => match self.registry.get(WORK_IT_OUT) {
+                Some(tool) if offered.contains(&WORK_IT_OUT) && are_different(offered, &calls) => {
+                    let arguments = serde_json::json!({});
+                    Ok(ValidCall { tool, arguments })
+                }
+                _ => validate_call(self.registry, offered, &calls),
+            },
             ModelAnswer::Invalid => Err(Refusal::Malformed),
         }
     }
@@ -573,11 +603,21 @@ impl<'a, C: CommandModel + Sync, F: CommandModel + Sync> Stages<'a, C, F> {
     }
 }
 
+/// Whether `calls` are of several `offered` commands, each of another one: the same twice ("add milk and bread")
+/// is one command, asked for again.
+fn are_different(offered: &[&str], calls: &[ToolCall]) -> bool {
+    let names: BTreeSet<&str> = calls.iter().map(|call| call.name.as_str()).collect();
+    let is_command = |name: &&str| *name != "just_dictation" && offered.contains(name);
+    names.len() > 1 && names.len() == calls.len() && names.iter().all(is_command)
+}
+
 /// One stage 3 request's models: who is asked, who answers when it fails, and who that is.
 struct Stage3<'a, F> {
     model: &'a F,
     fallback: Option<&'a F>,
     by: ReadBy,
+    /// `model` is offered `work_it_out` too, when the registry has it (spec 922, R-2).
+    door: bool,
 }
 
 /// The call of a lone `draft_reply`, with no model asked (spec 381 R-23b).

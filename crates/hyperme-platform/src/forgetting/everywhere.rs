@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use hyperme_core::agent::label::Used;
 use hyperme_core::knowledge::forget::same;
 use hyperme_core::knowledge::remember;
 use hyperme_core::traits::Error;
@@ -234,7 +235,7 @@ fn copy(row: &Row, words: Vec<String>, at: &str, item: fn(i64) -> Item) -> Optio
     let read: &[&str] = match row.table.as_str() {
         "command_log" => &["said", "field"],
         "dictations" => &["text", "transcript"],
-        "chat_turns" => &["question", "answer"],
+        "chat_turns" => &["question", "answer", "note"],
         _ => &["title", "notes"],
     };
     let mut all: Vec<_> = read.iter().filter_map(|name| row.text(name)).collect();
@@ -252,6 +253,12 @@ fn copy(row: &Row, words: Vec<String>, at: &str, item: fn(i64) -> Item) -> Optio
             }
         }
     }
+    // What an answer of the agent's used, which is on its page too.
+    let used = row.text("used").filter(|_| row.table == "chat_turns");
+    let used: Vec<Used> = used
+        .and_then(|json| serde_json::from_str(json).ok())
+        .unwrap_or_default();
+    all.extend(used.iter().map(|item| item.title.as_str()));
     if row.table == "dictations" {
         // What was heard is much the same as what was typed.
         all.truncate(1);
@@ -388,9 +395,14 @@ impl Places<'_> {
             let same = history.writes().is_ok_and(|now| now == writes);
             if same {
                 last.take_if(|text| plan.are_in(text));
+                // Kept one by one, so no look for the words finds them.
+                history
+                    .forget_left_words(|word| plan.seek.share_one(word))
+                    .map_err(|why| why.to_string())?;
             }
-            same
+            Ok(same)
         });
+        let same = same.and_then(|same| same);
         if !same.map_err(|why| Stop::Other(Why::Other(why)))? {
             return Ok(false);
         }

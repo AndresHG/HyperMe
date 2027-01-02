@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use serde_json::json;
 
 use super::*;
@@ -1282,4 +1284,49 @@ fn a_search_takes_no_other_kind_of_pattern() {
     let typed = |of: &str| run(&policy(), "Grep", json!({"pattern": "x", "type": of}));
     assert_eq!(typed("../.."), Decision::Refuse(Refusal::Unreadable));
     assert_eq!(typed("rust"), Decision::Allow);
+}
+
+/// Spec 922, R-17, and AC-13: a deep task reads nothing of a preset's pulls, which hold what the
+/// agent and the sync ask a service for. Without any, the policy answers every call the same, for
+/// every word of the presets as a tool, and denies the same on the command line.
+#[test]
+fn no_pull_of_a_preset_changes_a_deep_task() {
+    let settings = |text: &'static str| text.lines().filter(|l| !l.trim_start().starts_with('#'));
+    let presets = crate::registry::BUILT_IN.iter();
+    let words: BTreeSet<&str> = presets
+        .flat_map(|&(_, text)| settings(text))
+        .flat_map(|line| line.split(|c: char| !c.is_ascii_alphanumeric() && c != '_'))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let shipped = policy();
+    let answers = |policy: &RunPolicy| {
+        let mut answers = Vec::new();
+        for server in ["my-google", "my-github", "my-linear"] {
+            for word in &words {
+                let tool = format!("mcp__{server}__{word}");
+                for input in [json!({}), json!({ *word: "x" }), json!({ "query": word })] {
+                    answers.push(run(policy, &tool, input));
+                }
+            }
+        }
+        (answers, policy.denied_tools())
+    };
+    let expected = answers(&shipped);
+    let mut without = shipped.clone();
+    for id in PRESETS {
+        let preset = without.presets.get_mut(id).expect("the preset");
+        let pulls = std::mem::take(&mut preset.pulls);
+        // And it would show: a policy that took a pull's tool into its own lists answers otherwise,
+        // to a call that is among those compared.
+        for pull in pulls {
+            assert!(words.contains(pull.tool.as_str()), "{}", pull.tool);
+            let tool = format!("mcp__my-{id}__{}", pull.tool);
+            let mut reads = shipped.clone();
+            let preset = reads.presets.get_mut(id).expect("the preset");
+            preset.forbidden_tools.push(pull.tool);
+            let answer = |policy: &RunPolicy| run(policy, &tool, json!({}));
+            assert_ne!(answer(&reads), answer(&shipped), "{tool}");
+        }
+    }
+    assert_eq!(answers(&without), expected);
 }

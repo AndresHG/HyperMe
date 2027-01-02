@@ -910,10 +910,19 @@ pub fn text_lines(text: &str) -> usize {
 
 /// The lines `text` takes on a card, wrapped at about 46 characters.
 fn wrapped_lines(text: &str) -> usize {
+    wrapped_at(text, 46)
+}
+
+fn wrapped_at(text: &str, letters: usize) -> usize {
     text.lines()
-        .map(|line| line.chars().count().div_ceil(46).max(1))
+        .map(|line| line.chars().count().div_ceil(letters).max(1))
         .sum::<usize>()
 }
+
+/// The letters counted in a line of a card drawn whole (`CommandView::whole`): fewer than fit, since a
+/// line breaks at a space.
+#[cfg(target_os = "macos")]
+const WHOLE_LETTERS: usize = 34;
 
 /// An edit's text shows up to this many lines; longer text scrolls (`Card.svelte` uses 120 px).
 pub const EDIT_LINES: usize = 6;
@@ -993,6 +1002,8 @@ pub struct CommandView {
     pub title: String,
     /// What was understood, a line each.
     pub lines: Vec<String>,
+    /// The lines wrap, so that nothing is cut: a change the agent prepared (spec 922, AC-25).
+    pub whole: bool,
     /// The choices of a choice card, keyed 1, 2, 3.
     pub options: Vec<String>,
     /// The one of them, from 1, that the main button acts on: a deep draft's project (spec 507
@@ -1070,6 +1081,8 @@ pub struct DraftView {
     pub account: String,
     /// The addresses ↵ sends to, joined; empty when the rules left nobody (R-17).
     pub to: String,
+    /// Who of To is Hyper's guess, a line each (spec 922, R-33): only on a draft the agent prepared.
+    pub guesses: Vec<String>,
     pub subject: String,
     /// The draft's text, whole: the draft panel scrolls it in place.
     pub text: String,
@@ -2069,6 +2082,43 @@ pub struct AnswerView {
     pub failed: Option<String>,
     /// A line under the answer, such as "Copied, not pasted: another app is in front".
     pub note: Option<String>,
+    /// `text` is the agent's steps so far, not an answer (spec 922, section 8).
+    pub working: bool,
+    /// What HyperMe itself says under the agent's answer, such as an account it could not read: a
+    /// line each, never cut with the answer (spec 922, R-14). Copy and Paste leave it out.
+    pub added: Vec<String>,
+    /// The turn that keeps `used`, for `chat_open_used`; 0 with nothing used.
+    pub turn: i64,
+    /// What the agent's answer used, in its order (spec 922, R-21).
+    pub used: Vec<UsedView>,
+    /// The agent answers, not Chat: the card offers the title, the person's own words, as text
+    /// (spec 922, R-13a).
+    pub by_agent: bool,
+}
+
+/// Something an answer used (spec 922, R-21), for the card and for Chat's page. Its address never
+/// reaches a page: `chat_open_used` opens it by its place in the list (R-30).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename = "UsedItem")]
+pub struct UsedView {
+    pub title: String,
+    /// Its day, and its time unless it lasts all day: "Tue 8 Dec, 13:00–14:00".
+    pub when: String,
+    /// When it starts, which is all the card has room for: "Tue 8 Dec, 13:00".
+    pub starts: String,
+    /// It has a page to open, or is a to-do, which opens Home.
+    pub opens: bool,
+}
+
+impl From<&hyperme_core::agent::label::Used> for UsedView {
+    fn from(used: &hyperme_core::agent::label::Used) -> Self {
+        UsedView {
+            title: used.title.clone(),
+            when: used.when.clone(),
+            starts: used.starts.clone(),
+            opens: used.page.is_some() || used.source == hyperme_core::agent::todos::TODOS,
+        }
+    }
 }
 
 /// The answer has not come yet: no whole answer and no failure (review of PR 338).
@@ -2129,34 +2179,104 @@ pub fn with_note(view: &AnswerView, note: &str) -> Card {
     })
 }
 
+/// The same answer card as the agent's (spec 922, R-13a). Only `chats.rs` asks for it, which is the Mac's.
+#[cfg(target_os = "macos")]
+pub fn by_agent(card: Card) -> Card {
+    match card {
+        Card::Answer(view) => Card::Answer(AnswerView {
+            by_agent: true,
+            ..view
+        }),
+        other => other,
+    }
+}
+
 /// Where an answer stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AnswerState {
     Thinking,
+    /// The agent's steps so far, a line each (spec 922, section 8).
+    Working(String),
     Streaming(String),
     Done(String),
+    /// The agent's whole answer: `note` is what HyperMe adds, a paragraph for each thing.
+    Worked {
+        turn: i64,
+        text: String,
+        note: Option<String>,
+        used: Vec<UsedView>,
+    },
     Failed(String),
 }
 
 /// Lines of answer the card shows (R-2).
 const ANSWER_LINES: usize = 4;
 
+/// Things an answer used that the card shows; Chat has them all (`Card.svelte`, `USED`).
+const USED_ROWS: usize = 3;
+
+/// The newest of the agent's steps that fit the card whole, so the one going on now always shows.
+fn latest_steps(steps: &str) -> String {
+    let lines: Vec<&str> = steps.lines().collect();
+    let mut room = ANSWER_LINES;
+    let mut from = lines.len();
+    while from > 0 {
+        let needs = wrapped_lines(lines[from - 1]);
+        // The newest shows even when it is longer than the card.
+        if needs > room && from < lines.len() {
+            break;
+        }
+        room = room.saturating_sub(needs);
+        from -= 1;
+    }
+    lines[from..].join("\n")
+}
+
 /// The answer card for `question` in `thread`.
 pub fn answer_card(thread: i64, question: &str, state: AnswerState) -> Card {
-    let (text, done, failed) = match state {
-        AnswerState::Thinking => ("Thinking…".to_owned(), false, None),
-        AnswerState::Streaming(text) => (text, false, None),
-        AnswerState::Done(text) => (text, true, None),
-        AnswerState::Failed(message) => (String::new(), false, Some(message)),
-    };
-    Card::Answer(AnswerView {
+    let mut view = AnswerView {
         thread,
         title: question.trim().to_owned(),
-        text,
-        done,
-        failed,
+        text: String::new(),
+        done: false,
+        failed: None,
         note: None,
-    })
+        working: false,
+        added: Vec::new(),
+        turn: 0,
+        used: Vec::new(),
+        by_agent: false,
+    };
+    match state {
+        AnswerState::Thinking => view.text = "Thinking…".to_owned(),
+        AnswerState::Working(steps) => {
+            view.text = latest_steps(&steps);
+            view.working = true;
+        }
+        AnswerState::Streaming(text) => view.text = text,
+        AnswerState::Done(text) => {
+            view.text = text;
+            view.done = true;
+        }
+        AnswerState::Worked {
+            turn,
+            text,
+            note,
+            used,
+        } => {
+            view.text = text;
+            view.done = true;
+            view.added = note
+                .iter()
+                .flat_map(|note| note.split("\n\n"))
+                .map(str::to_owned)
+                .collect();
+            view.turn = turn;
+            view.used = used;
+        }
+        AnswerState::Failed(message) => view.failed = Some(message),
+    }
+    Card::Answer(view)
 }
 
 /// A card the pill grows into: the morning card, an alert or an answer.
@@ -2293,6 +2413,13 @@ pub fn alert_keeps_keys(on: &AlertView, new: &AlertView, holding: bool) -> bool 
     let same = was == is && on.later.is_some() == new.later.is_some();
     let opens = is && !was;
     (&on.action, &on.link) == (&new.action, &new.link) && !opens && (same || !holding)
+}
+
+/// Whether the answer on screen, `on`, is drawn again as one with other keys: the agent's, once it has
+/// its answer ([`Card::keys`]).
+#[cfg(target_os = "macos")]
+pub fn answer_keys_change(on: Option<&Card>, new: &Card) -> bool {
+    matches!((on, new), (Some(on @ Card::Answer(_)), Card::Answer(_)) if on.keys(0) != new.keys(0))
 }
 
 /// The mark a moment leaves when it waits unseen or was let go: a to-do or a meeting has one,
@@ -2492,6 +2619,14 @@ impl Card {
                 vec![CardKey::Return, CardKey::CmdK, CardKey::Escape]
             }
             Card::Morning(_) | Card::Alert(_) => vec![CardKey::Return, CardKey::Escape],
+            // Spec 922 R-33: the agent's card has ↵ and ⌘↵ once there is something to copy or paste.
+            Card::Answer(view) if view.by_agent && !view.done => {
+                let mut keys = vec![CardKey::CmdO, CardKey::CmdR, CardKey::Escape];
+                if view.failed.is_some() {
+                    keys.push(CardKey::CmdReturn);
+                }
+                keys
+            }
             Card::Answer(_) => vec![
                 CardKey::Return,
                 CardKey::CmdReturn,
@@ -2699,10 +2834,21 @@ impl Card {
                     + CARD_KEYS,
             ),
             // One size while it streams, so the panel never jumps (R-2): four lines and "More".
-            Card::Answer(_) => (
-                CARD_WIDTH,
-                2.0 * CARD_PAD + CARD_TITLE + (ANSWER_LINES as f64 + 1.0) * CARD_LINE + CARD_KEYS,
-            ),
+            // What the agent's answer came with takes its lines once, at the end (spec 922).
+            Card::Answer(view) => {
+                let added: usize = view.added.iter().map(|line| wrapped_lines(line)).sum();
+                let used = match view.used.len() {
+                    0 => 0,
+                    n => 1 + n.min(USED_ROWS),
+                };
+                (
+                    CARD_WIDTH,
+                    2.0 * CARD_PAD
+                        + CARD_TITLE
+                        + (ANSWER_LINES + added + used + 1) as f64 * CARD_LINE
+                        + CARD_KEYS,
+                )
+            }
             // The language, who reads the text, the reminder and Copy message.
             #[cfg(target_os = "macos")]
             Card::Meeting(view) => (
@@ -2718,7 +2864,13 @@ impl Card {
                 CARD_WIDTH,
                 2.0 * CARD_PAD
                     + CARD_TITLE
-                    + view.lines.len() as f64 * CARD_LINE
+                    + match view.whole {
+                        true => (view.lines.iter())
+                            .map(|line| wrapped_at(line, WHOLE_LETTERS))
+                            .sum::<usize>(),
+                        false => view.lines.len(),
+                    } as f64
+                        * CARD_LINE
                     + view.options.len() as f64 * CARD_ROW
                     // Spec 382 R-28: "Similar open issues" and a line per issue, or the quiet
                     // line (R-29).
@@ -3349,6 +3501,11 @@ mod tests {
             done,
             failed: None,
             note: None,
+            working: false,
+            added: Vec::new(),
+            turn: 0,
+            used: Vec::new(),
+            by_agent: false,
         })
     }
 
@@ -4066,10 +4223,124 @@ mod level_tests {
         assert_eq!(view.thread, 7);
     }
 
+    /// Spec 922 AC-14 (section 8): the card shows the agent's steps as they start, the newest
+    /// always whole: older ones go when four lines are not enough. Its size stays the answer's.
+    #[test]
+    fn spec922_the_card_shows_the_newest_steps() {
+        use super::{AnswerState, answer_card};
+        let shown = |steps: &str| {
+            let card = answer_card(7, "last lunch?", AnswerState::Working(steps.to_owned()));
+            let thinking = answer_card(7, "last lunch?", AnswerState::Thinking);
+            assert_eq!(card.size(), thinking.size());
+            let super::Card::Answer(view) = card else {
+                panic!()
+            };
+            assert!(view.working && !view.done);
+            view.text
+        };
+        assert_eq!(shown("One\n"), "One");
+        assert_eq!(
+            shown("One\nTwo\nThree\nFour\nFive\n"),
+            "Two\nThree\nFour\nFive"
+        );
+        let long = format!("Looking at your calendar: {}", "word ".repeat(12));
+        assert_eq!(
+            shown(&format!("One\nTwo\nThree\n{long}\n")),
+            format!("Two\nThree\n{long}")
+        );
+        let longest = "word ".repeat(60);
+        assert_eq!(shown(&format!("One\n{longest}\n")), longest);
+    }
+
+    /// Spec 922 AC-14 (R-14, R-21): the agent's answer comes with what HyperMe adds and what it
+    /// used, each on lines of its own that the card grows by, three used at most; no address
+    /// reaches the page. The answer, which Copy and Paste take, holds no line of HyperMe's.
+    #[test]
+    fn spec922_the_card_grows_by_what_the_answer_came_with() {
+        use super::{AnswerState, UsedView, answer_card};
+        use hyperme_core::agent::label::Used;
+        // The table `agent_calendar.rs` holds the real dates to.
+        let table: serde_json::Value =
+            serde_json::from_str(include_str!("../../web/src/lib/pieces/used-when.json")).unwrap();
+        let said = |of: &str| table["overnight"][of].as_str().unwrap().to_owned();
+        let lunch = Used {
+            source: "google:personal".into(),
+            id: "e-1".into(),
+            title: "Lunch".into(),
+            when: said("when"),
+            starts: said("starts"),
+            page: Some("https://calendar.google.com/calendar/event?eid=1".into()),
+        };
+        let card = |note: Option<&str>, used: usize| {
+            answer_card(
+                7,
+                "last lunch?",
+                AnswerState::Worked {
+                    turn: 9,
+                    text: "On Tuesday.".into(),
+                    note: note.map(str::to_owned),
+                    used: vec![UsedView::from(&lunch); used],
+                },
+            )
+        };
+        let lines = |card: &super::Card| {
+            let plain = answer_card(7, "last lunch?", AnswerState::Done("On Tuesday.".into()));
+            (card.size().1 - plain.size().1) / CARD_LINE
+        };
+        assert_eq!(lines(&card(None, 0)), 0.0);
+        assert_eq!(lines(&card(None, 1)), 2.0);
+        assert_eq!(lines(&card(None, 7)), 4.0);
+        let note = "I could not read this calendar: work.\n\nSome events could not be read.";
+        let whole = card(Some(note), 1);
+        assert_eq!(lines(&whole), 4.0);
+        // Review of PR 1430: the page draws these on one line each, so the card counts one.
+        for one in [
+            "There were more events than I saw.",
+            "Había más eventos de los que he visto.",
+            "I looked only at your main calendars.",
+            "Solo he mirado tus calendarios principales.",
+            "You have more to-dos than I saw.",
+            "Tienes más tareas de las que he visto.",
+            "I did not read a whole thread.",
+            "No he leído un hilo entero.",
+            "I cannot read attachments.",
+            "No puedo leer los adjuntos.",
+            "There were more mails than I saw.",
+            "Había más correos de los que he visto.",
+            "A mail I opened has no text I can read.",
+            "Gmail held back mails I did not see.",
+            "Gmail ha retenido correos que no he visto.",
+        ] {
+            assert_eq!(lines(&card(Some(one), 0)), 1.0, "{one}");
+        }
+
+        // A to-do has no page, and opens Home, where the list is.
+        let todo = |source: &str| {
+            UsedView::from(&Used {
+                source: source.into(),
+                page: None,
+                ..lunch.clone()
+            })
+        };
+        assert!(todo("#todos").opens && !todo("google:personal").opens);
+
+        let json = serde_json::to_string(&whole).unwrap();
+        assert!(!json.contains("https://"), "{json}");
+        let super::Card::Answer(view) = whole else {
+            panic!()
+        };
+        assert!(view.used[0].opens);
+        assert_eq!((view.turn, view.added.len()), (9, 2));
+        assert_eq!(view.text, "On Tuesday.");
+        assert_eq!(view.used[0].when, "Fri 20 Nov, 22:00 – Sat 21 Nov, 06:00");
+        assert_eq!(view.used[0].starts, "Fri 20 Nov, 22:00");
+    }
+
     /// Spec 391, AC-13 (R-29): an answer of one line offers "Open in Chat ⌘O" as a long one
     /// does, and so does a failed one (it takes ⌘O too; review of PR 398): the page shows it on
     /// every answer, with no length test (⌘O beside it while the card holds its keys, like every
-    /// other button), and the card carries the thread it opens.
+    /// other button; on the agent's card a note takes its place, spec 922 R-13a), and the card
+    /// carries the thread it opens.
     #[test]
     fn every_answer_card_offers_open_in_chat() {
         use super::{AnswerState, answer_card};
@@ -4081,7 +4352,7 @@ mod level_tests {
         let page = include_str!("../../web/src/pill/Card.svelte");
         assert!(!page.contains("More in Chat"));
         assert!(!page.contains("card.more"));
-        let button = r#"<button class="more" onclick={() => commands.answerOpen()}>Open in Chat{#if held}<kbd>⌘O</kbd>{/if}</button>"#;
+        let button = r#"<button class="more" onclick={() => commands.answerOpen()}>Open in Chat{#if held && !(card.by_agent && card.note)}<kbd>⌘O</kbd>{/if}</button>"#;
         let answer = page
             .split("{#if card?.kind === 'answer'}")
             .nth(1)
@@ -4117,6 +4388,40 @@ mod level_tests {
                 CardKey::Escape
             ]
         );
+    }
+
+    /// Spec 922 AC-24 (R-33): the keys of the agent's card before its answer, and with it. Chat's has all
+    /// of them from the start.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_agents_cards_keys_before_and_after_its_answer() {
+        use super::{AnswerState, answer_card, answer_keys_change, by_agent};
+        use hyperme_platform::card_keys::CardKey;
+        let card = |state| answer_card(7, "Remind me of the check-up", state);
+        let takes = |card: &super::Card| {
+            [CardKey::Return, CardKey::CmdReturn].map(|key| card.keys(0).contains(&key))
+        };
+        let working = [
+            AnswerState::Thinking,
+            AnswerState::Working("Looking at your calendar".into()),
+        ];
+        let done = by_agent(card(AnswerState::Done("On Tuesday.".into())));
+        for state in working {
+            let chats = card(state);
+            assert_eq!(takes(&chats), [true, true]);
+            let agents = by_agent(chats);
+            assert_eq!(takes(&agents), [false, false]);
+            assert!(agents.keys(0).contains(&CardKey::Escape));
+            assert!(answer_keys_change(Some(&agents), &done));
+            assert!(!answer_keys_change(Some(&agents), &agents));
+        }
+        assert_eq!(takes(&done), [true, true]);
+        assert!(!answer_keys_change(None, &done));
+        let failed = by_agent(card(AnswerState::Failed("No connection".into())));
+        assert_eq!(takes(&failed), [false, true]);
+        let streams = card(AnswerState::Streaming("On".into()));
+        let whole = card(AnswerState::Done("On Tuesday.".into()));
+        assert!(!answer_keys_change(Some(&streams), &whole));
     }
 
     /// R-36, AC-16: an alert card has one size, and serialises with its kind for the page.
@@ -4208,6 +4513,43 @@ mod level_tests {
         assert_eq!(height(&"x\n".repeat(20)), height(&"y\n".repeat(6)));
     }
 
+    /// Spec 922 AC-25: the card of a change the agent prepared is as tall as its lines wrapped, so that
+    /// all of a long title is in it; any other command's card has a line for each, as it was.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_agents_card_is_as_tall_as_its_lines() {
+        use super::{CARD_LINE, Card};
+        let height = |whole, lines: &[&str]| {
+            let (_, card) = crate::voice_commands::put_off_card(Err("Why".to_owned()));
+            let lines = lines.iter().map(|line| (*line).to_owned()).collect();
+            Card::Command(super::CommandView {
+                whole,
+                lines,
+                ..card
+            })
+            .size()
+            .1
+        };
+        let title = "W".repeat(120);
+        let day = "When: Mon 11 Jan";
+        assert_eq!(height(true, &[day]), height(false, &[day]));
+        let more = height(true, &[&title, day]) - height(true, &[day]);
+        assert_eq!(more, 4.0 * CARD_LINE);
+        let cut = height(false, &[&title, day]) - height(false, &[day]);
+        assert_eq!(cut, CARD_LINE);
+    }
+
+    /// A command's card holds its title, its lines and its keys, between its two paddings.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_commands_card_holds_its_title_lines_and_keys() {
+        use super::{CARD_KEYS, CARD_LINE, CARD_PAD, CARD_TITLE, CARD_WIDTH, Card};
+        let lines = vec!["Call the dentist".to_owned(), "When: Mon 11 Jan".to_owned()];
+        let card = Card::Command(crate::voice_commands::done_card("Added", lines));
+        let height = 2.0 * CARD_PAD + CARD_TITLE + 2.0 * CARD_LINE + CARD_KEYS;
+        assert_eq!(card.size(), (CARD_WIDTH, height));
+    }
+
     /// Spec 27 slice 6, AC-7b, AC-11, AC-8b: each command step takes its keys, and each key
     /// leads to its action: ⌘Z undoes, ↵ saves, creates or pastes, ⌘↵ pastes a best guess, 1 to
     /// 3 pick, Esc closes. A digit past the choices does nothing.
@@ -4235,6 +4577,7 @@ mod level_tests {
                 working: None,
                 tone: crate::pill::Tone::Plain,
                 keys_until: None,
+                whole: false,
                 chosen: None,
                 more: None,
                 write: None,
@@ -4717,6 +5060,7 @@ mod draft_card_tests {
                 } else {
                     String::new()
                 },
+                guesses: vec![],
                 subject: "Re: Invoice 1042".into(),
                 text: text.into(),
                 blanks: vec![],
@@ -4738,6 +5082,7 @@ mod draft_card_tests {
             working: None,
             tone: crate::pill::Tone::Plain,
             keys_until: None,
+            whole: false,
             chosen: None,
             more: None,
             write: None,

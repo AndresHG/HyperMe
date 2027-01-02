@@ -199,6 +199,12 @@ pub struct ModelEntry {
     pub price_input_per_million_usd: Option<f64>,
     #[serde(default)]
     pub price_output_per_million_usd: Option<f64>,
+    /// An input token read from the provider's prompt cache (spec 922, R-47).
+    #[serde(default)]
+    pub price_cached_per_million_usd: Option<f64>,
+    /// An input token written to it.
+    #[serde(default)]
+    pub price_cache_write_per_million_usd: Option<f64>,
     /// The day the prices were checked against the provider's page, "YYYY-MM-DD".
     #[serde(default)]
     pub prices_checked: Option<String>,
@@ -229,6 +235,22 @@ pub struct ModelEntry {
     /// measured (specs/1037-commands-model, R-13). Empty for a model never measured.
     #[serde(default)]
     pub commands: Vec<CommandScore>,
+    /// The reasoning levels at which it passed the run that lets it be the agent (spec 922, R-7,
+    /// R-45). Empty for a model that has not.
+    #[serde(default)]
+    pub agent: Vec<AgentFit>,
+}
+
+/// A passed run of a model as Hyper's agent (spec 922, R-45), at one reasoning level.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct AgentFit {
+    /// The level measured, in the shared words ([`REASONING_LEVELS`]); empty for a model that
+    /// takes none.
+    #[serde(default)]
+    pub reasoning: String,
+    /// The day it was measured, "YYYY-MM-DD", and the file under `docs/results/`.
+    pub measured: String,
+    pub source: String,
 }
 
 /// One measurement of a model understanding voice commands (spec 1037, R-13): with one split of

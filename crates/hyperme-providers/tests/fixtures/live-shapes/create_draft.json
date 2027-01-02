@@ -1,6 +1,16 @@
 {
   "id": "string",
-  "messageId": "string",
+  "messageId?": "string",
   "threadId": "string",
-  "viewUrl": "string"
+  "viewUrl": "string",
+  "subject?": "string",
+  "sender?": "string",
+  "toRecipients?": ["string"],
+  "ccRecipients?": ["string"],
+  "bccRecipients?": ["string"],
+  "snippet?": "string",
+  "plaintextBody?": "string",
+  "htmlBody?": "string",
+  "date?": "string",
+  "labelIds?": ["string"]
 }

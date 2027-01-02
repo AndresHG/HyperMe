@@ -29,6 +29,7 @@
   // Something to send: the user's own words, or what is picked of several. Without it Enter sends nothing.
   const maySend = $derived(Boolean(answer.trim()) || Boolean(ask?.question?.options.some((option) => option.picked)));
   // Whether the reply, the lists under it and the marks go on below what shows.
+  let fieldsBelow = $state<Below>('none');
   let textBelow = $state<Below>('none');
   let notesBelow = $state<Below>('none');
   let marksBelow = $state<Below>('none');
@@ -152,6 +153,8 @@
   // when the keys go, so nothing moves. Answer 3: the form's hint shows while it holds the
   // keyboard. Without Accessibility the keys cannot be held, and the line says so (as Card.svelte).
   const unavailable = $derived(!editing && keys === 'unavailable');
+  // Spec 922, slice 7, decision 7: on a draft Hyper prepared, whose keys may never be held, the line says so.
+  const clicks = $derived(!editing && !!draft?.ready && card.whole && keys === 'click');
   const hint = $derived(
     ask
       ? askHint
@@ -159,11 +162,13 @@
       ? '⌘↵ Apply · esc Cancel'
       : unavailable
         ? 'Keys need Accessibility · click'
+      : clicks
+        ? 'Click to confirm'
         : draft
         ? [draft.ready && '↵ Save', card.second && `⌘↵ ${card.second}`, '⌘K More', 'esc Drop'].filter(Boolean).join(' · ')
         : [card.chosen && `1–${card.options.length} Project`, card.main && `↵ ${card.main}`, card.more && `⌘K ${card.more}`, deep ? 'esc Stop' : 'esc Close'].filter(Boolean).join(' · '),
   );
-  const hintShown = $derived(ask ? true : editing ? formFocused && pageFocused : keys === 'held' || unavailable);
+  const hintShown = $derived(ask ? true : editing ? formFocused && pageFocused : keys === 'held' || unavailable || clicks);
   // Once the hint has shown for this card, its line keeps its height after it fades.
   let hintSeen = $state(false);
   let seenFor = -1;
@@ -235,10 +240,13 @@
     <!-- Spec 381 R-18, R-19: the Draft as ↵ saves it, its blanks marked. Answer 2: To and
          Subject, then the text, which takes the height left and scrolls in place. -->
     <div class="middle">
-      <div class="fields">
+      <div class="fields" use:moreBelow={(below) => (fieldsBelow = below)}>
         <div class="field-line"><span class="label">To</span>{#if draft.to}<span class="value">{draft.to}</span>{:else}<span class="value empty">empty</span>{/if}</div>
+        <!-- Spec 922 R-33: whom Hyper chose, under the address it is about. -->
+        {#each draft.guesses as guess, i (i)}<div class="field-line"><span class="label"></span><span class="value guess">{guess}</span></div>{/each}
         <div class="field-line"><span class="label">Subject</span><span class="value">{draft.subject}</span></div>
       </div>
+      {@render more(fieldsBelow)}
       <div class="draft-text" use:moreBelow={(below) => (textBelow = below)}>{#each pieces(draft.text, draft.blanks) as piece, i (i)}{#if piece.found}<mark>{piece.text}</mark>{:else}{piece.text}{/if}{/each}</div>
       {@render more(textBelow)}
       {#if draft.more}
@@ -337,12 +345,14 @@
   h1.quiet { color: var(--color-label-secondary); }
   .account { font-size: var(--text-subheadline); line-height: var(--leading-line); color: var(--color-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .middle { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  /* Answer 2: two 20 pt lines with today's 56 pt label column, on the 16 pt edge. */
-  .fields { padding: var(--space-2) var(--space-4) 0; }
-  .field-line { display: flex; gap: var(--space-2); line-height: var(--leading-line); white-space: nowrap; }
+  /* Answer 2: 20 pt lines with today's 56 pt label column, on the 16 pt edge. A long To or Subject
+     wraps and is never cut (spec 922, AC-26); past seven lines the block scrolls and says so. */
+  .fields { flex: none; max-height: calc(7 * var(--leading-line) + var(--space-2)); box-sizing: border-box; overflow-y: auto; padding: var(--space-2) var(--space-4) 0; }
+  .fields:has(~ .notes-room) { max-height: calc(3 * var(--leading-line) + var(--space-2)); }
+  .field-line { display: flex; gap: var(--space-2); line-height: var(--leading-line); }
   .label { flex: none; width: calc(var(--space-8) + var(--space-6)); font-size: var(--text-subheadline); color: var(--color-label-secondary); }
-  .value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--color-label); }
-  .value.empty { color: var(--color-orange-text); }
+  .value { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--color-label); }
+  .value.empty, .value.guess { color: var(--color-orange-text); }
   .draft-text { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-2) var(--space-4); line-height: var(--leading-line); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   .draft-text mark { background: var(--color-accent-soft); color: var(--color-accent-text); border-radius: var(--radius-small); padding: 0 var(--space-1); }
   .more-actions { display: flex; gap: var(--space-2); padding: 0 var(--space-4) var(--space-2); }
@@ -362,7 +372,7 @@
   /* Answer 8: at most four 20 pt lines, then the block scrolls by itself, and the fourth says so. */
   .marks { flex: none; max-height: calc(4 * var(--leading-line)); overflow-y: auto; padding: 0 var(--space-4); border-top: var(--border-width) solid var(--color-separator); font-size: var(--text-subheadline); }
   .marks.goes-on { max-height: calc(3 * var(--leading-line)); }
-  .mark { line-height: var(--leading-line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--color-label-secondary); }
+  .mark { line-height: var(--leading-line); overflow-wrap: anywhere; color: var(--color-label-secondary); }
   .mark .marked, .mark.warning { color: var(--color-orange-text); }
   /* Answer 3: 28 pt fields with the ask box's look, 8 pt apart; the text takes the rest. */
   .edit-form { gap: var(--space-2); padding: var(--space-2) var(--space-4) 0; }

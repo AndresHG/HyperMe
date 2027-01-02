@@ -24,6 +24,13 @@
 //!   `message.refusal` (`delta.refusal` streamed) and may finish with `stop`. Groq streams no
 //!   form. OpenRouter drops the field for a model that cannot do it, unless
 //!   `provider.require_parameters` is true: then it refuses the request.
+//! - Prompt caching (spec 922, R-46; checked on 24 December 2026 in OpenAI's, Groq's, OpenRouter's
+//!   and Gemini's caching guides): automatic for OpenAI's, Groq's and Gemini's models, so no field
+//!   is sent. `usage.prompt_tokens_details` holds `cached_tokens` and, on OpenAI and OpenRouter,
+//!   `cache_write_tokens`, both parts of `prompt_tokens` (OpenRouter shows that only by its
+//!   example). Gemini's compatibility page names no
+//!   cached count: without one it reads as 0. OpenRouter's Qwen models cache only blocks marked
+//!   `cache_control`; that is not sent, since the other hosts here do not document it.
 
 use std::fmt;
 
@@ -188,6 +195,12 @@ fn end(reason: &str) -> Option<End> {
 fn usage(usage: &Value) -> Event {
     Event::Usage {
         input: usage["prompt_tokens"].as_u64().unwrap_or(0),
+        cached: usage["prompt_tokens_details"]["cached_tokens"]
+            .as_u64()
+            .unwrap_or(0),
+        cache_written: usage["prompt_tokens_details"]["cache_write_tokens"]
+            .as_u64()
+            .unwrap_or(0),
         output: usage["completion_tokens"].as_u64().unwrap_or(0),
     }
 }

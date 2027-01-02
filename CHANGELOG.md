@@ -15,12 +15,20 @@ All notable changes to HyperMe are recorded here. The format follows
   goes and what stays, then erases it from HyperMe's files on your Mac.
 - Learning from Chat, off until you turn it on in Settings → Knowledge: what your questions say about
   people, companies and projects that Hyper knows goes to the provider you chose for it.
+- "Let Hyper work things out", a switch in Settings → Voice commands, off by default. You can turn it on, but
+  it does nothing until a model passes HyperMe's test, and none has been marked yet; the switch says so. With
+  one, a request that no command fits goes to Hyper, who looks in your calendar, mail and to-dos, answers, and
+  can prepare one to-do, event or reply, each only if you confirm it on its card. "Paste as text" on Hyper's
+  card pastes your own words instead (#922).
 
 ### Changed
 
 - When you dictate, Hyper's visor grows into the black pill and his eyes become two of its bars; when you
   finish they turn back into him. The bars rise with your voice and fall softly. With Reduce motion it is
   a plain fade (#1435).
+- Chat about your day also gets the names of the people invited to your meetings, never their email
+  addresses. Settings → Privacy says so (#922).
+- On a mail draft, a long address, name or subject wraps and is read whole (#922).
 
 ### Fixed
 
@@ -44,6 +52,7 @@ All notable changes to HyperMe are recorded here. The format follows
 - An Enter meant for the app you are typing in no longer answers a card that has just come up. In a
   card's first half second Enter, or the number of one of its choices, goes to that app, and you then
   answer the card with a click. A card that your own key draws again takes its keys at once. Without Input Monitoring, cards take clicks only.
+- An event said with "9 p. m." is in the evening, and its card shows the year when it is not this one (#922).
 
 ## [0.4.0] - 2026-12-31
 

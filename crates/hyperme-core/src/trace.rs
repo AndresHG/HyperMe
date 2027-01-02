@@ -90,6 +90,9 @@ pub const CLEANUP: &str = "cleanup";
 pub const INSERT: &str = "insert";
 /// The event on [`CLEANUP`] when its first cleaned token arrives.
 pub const FIRST_TOKEN: &str = "first_token";
+/// The event on [`ANSWER`] when Hyper's agent shows its first step (spec 922, AC-42): its time, and never
+/// what the step says. Apart from [`FIRST_TOKEN`], which Chat's budget reads.
+pub const FIRST_STEP: &str = "first_step";
 /// Saving the finished dictation to the history, after the paste or copy (#195).
 pub const HISTORY_WRITE: &str = "history_write";
 /// "Mute audio while dictating" muting the output, after the start sound (#1075): whether it
@@ -272,7 +275,7 @@ pub const SCHEMA: &[(&str, &[(&str, Kind)])] = &[
 const ROOTS: &[&str] = &[DICTATION, QUESTION, DRAFT, DRAFT_WRITE, TYPED_COMMAND];
 
 /// Events the layer keeps, by name, on the span they belong to.
-const EVENTS: &[&str] = &[FIRST_TOKEN];
+const EVENTS: &[&str] = &[FIRST_TOKEN, FIRST_STEP];
 
 /// The longest [`Kind::Name`] value kept.
 const NAME_MAX: usize = 64;

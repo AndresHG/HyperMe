@@ -204,7 +204,7 @@ pub fn ticket_server(
     app: &tauri::AppHandle,
     plan: &hyperme_core::commands::ticket::TicketPlan,
 ) -> Result<hyperme_providers::mcp::RemoteServer, String> {
-    account_server(app, &plan.connector, &plan.server, &plan.account)
+    account_server(app, &plan.connector, &plan.server, plan.preview.account())
 }
 
 /// The client of `account` on `connector`'s `server`: a ticket's write, or the similar-issues

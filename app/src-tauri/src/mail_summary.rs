@@ -198,6 +198,7 @@ pub fn choose_view(choices: &[Choice]) -> CommandView {
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        whole: false,
         chosen: None,
         more: None,
         write: None,
@@ -263,6 +264,8 @@ pub fn chat_target(
             said,
             second: last_draft(in_mail.thread, &in_mail.mail).is_some_and(|d| d.saved),
             earlier,
+            agent: false,
+            sender: None,
         }),
     }
 }
@@ -555,6 +558,7 @@ mod app {
             account: None,
             again: None,
             alive: crate::voice_commands::Alive::default(),
+            agent: None,
         };
         let (step, card) = planned(app, choice(thread), said);
         crate::runtime::command_from_box(app, step, card);
@@ -775,8 +779,12 @@ mod app {
     }
 
     /// Keeps `line` as a turn of the Chat thread the draft was asked in (R-24): the follow-up's
-    /// words and the line, never the draft. A thread gone (Keep chats off) keeps nothing.
+    /// words and the line, never the draft. A thread gone (Keep chats off) keeps nothing. In the
+    /// agent's, its own turn says how the draft ended ([`crate::agent::say_ended`]).
     pub fn note(app: &AppHandle, chat: &ChatDraft, line: &str) {
+        if chat.agent {
+            return;
+        }
         let kept = crate::runtime::with_history_mut(app, |h| {
             h.ask_answered(Some(chat.thread), &chat.words, None, line)
         });
@@ -915,7 +923,8 @@ mod app {
                 crate::runtime::command_from_box(app, *step, card.map(|view| *view));
                 Ok(in_mail.thread)
             }
-            crate::voice_commands::Typed::Chat => {
+            // The door to the agent is never offered in a mail thread (spec 922, R-6).
+            crate::voice_commands::Typed::Chat | crate::voice_commands::Typed::WorkItOut => {
                 crate::chats::ask_in_thread(app, in_mail.thread, text).await
             }
             crate::voice_commands::Typed::Failed(why) => Err(why),
@@ -978,6 +987,26 @@ mod tests {
         forget_drafts(&|text| text.contains("runs the support team"));
         assert!(last_draft(9_101, &alex()).is_none());
         assert!(last_draft(9_102, &sam()).is_some());
+    }
+
+    /// Spec 922 AC-29 (slice 7): the card of a second draft the agent prepares for a mail in the same chat says
+    /// that it is one.
+    #[test]
+    fn a_second_draft_of_the_agents_says_so() {
+        let second = |thread: &str| {
+            let reply = hyperme_core::agent::change::Reply {
+                account: alex().account,
+                thread: thread.to_owned(),
+                messages: vec!["Tell Alex yes".to_owned()],
+                sender: Default::default(),
+            };
+            Target::of_agent(reply, 9_010).chat.unwrap().second
+        };
+        shown(9_010, &alex(), "");
+        assert!(!second(&alex().thread));
+        mark_saved(9_010, &alex());
+        assert!(second(&alex().thread));
+        assert!(!second("another"));
     }
 
     /// AC-15 (R-24, R-20b): the last draft shown is kept in memory per thread; a save stays
@@ -1171,6 +1200,7 @@ mod tests {
             account: None,
             again: None,
             alive: crate::voice_commands::Alive::default(),
+            agent: None,
         }
     }
 

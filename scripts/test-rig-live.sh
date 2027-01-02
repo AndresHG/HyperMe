@@ -2201,12 +2201,14 @@ ask_only() ( live_ask_only "$here/rig/live-checks.txt" "$scratch/only.txt" "$1" 
 expect 0 "#1630: checks are run by their names" ask_only "bubble_countdown each_side_in_its_own_file"
 expect 1 "#1630: a name that is on no list is refused" ask_only "bubble_countdown not_a_check"
 expect 1 "#1630: a check that stands on no start of its own is refused" ask_only "soak"
+expect 0 "spec 922: the agent's checks are run by their names" ask_only "$(live_names "$here/rig/live-checks.txt" | grep '^agent_' | tr '\n' ' ')"
 expect 1 "#1630: a name twice is refused" ask_only "bubble_countdown bubble_countdown"
 expect 1 "#1630: no name at all is refused" ask_only " "
 only_starts() ( # <names> <start>
   live_ask_only "$here/rig/live-checks.txt" "$scratch/only.txt" "$1" > /dev/null && start_wanted "$2"
 )
 expect 0 "#1630: the start of a named check is made" only_starts "black_pill_held bubble_countdown" black-pill-reduced
+expect 0 "spec 922: the start that gives the agent its model is made for its checks" only_starts "agent_words_pasted" run2l
 expect 0 "#1630: run 1 is always made" only_starts "bubble_countdown" run1
 expect 1 "#1630: another start is not" only_starts "bubble_countdown" ask-box
 expect 1 "#1630: nor one whose name begins alike" only_starts "bubble_countdown" count
@@ -3565,6 +3567,58 @@ expect 0 "#1191: both flick checks ok is green" flick_skips "ok history_flick_ke
 expect 1 "#1191: History's flick not measured is red" flick_skips "ok history_flick_keeps_place # SKIP not measured: no recording" "ok calendar_flick_settles"
 expect 1 "#1191: the calendar's flick not measured is red" flick_skips "ok history_flick_keeps_place" "ok calendar_flick_settles # SKIP not measured: no recording"
 
+expect 0 "922 AC-18: the turn cancelled and no request after the Escape is green" agent_esc_verdict "4 1 failed:Cancelled" 3 3
+expect 1 "922 AC-18: a request after the Escape is red" agent_esc_verdict "4 1 failed:Cancelled" 3 4
+expect 1 "922 AC-18: an answer after the Escape is red" agent_esc_verdict "4 1 answered:" 3 3
+expect 1 "922 AC-18: a count not read is red" agent_esc_verdict "4 1 failed:Cancelled" "" ""
+printf 'see the dentist' > "$scratch/words.txt"
+printf 'You saw the dentist in September.' > "$scratch/words-answer.txt"
+words_are() { agent_words_verdict "$scratch/$1" "see the dentist" "$2" 3 "$3" mine "$4"; }
+expect 0 "922 AC-18a: the words in the field, the turn cancelled and the clipboard back is green" words_are words.txt "4 1 failed:Cancelled" 3 mine
+expect 1 "922 AC-18a: the answer in the field is red" words_are words-answer.txt "4 1 failed:Cancelled" 3 mine
+expect 1 "922 AC-18a: a field not read is red" words_are none.txt "4 1 failed:Cancelled" 3 mine
+expect 1 "922 AC-18a: a request after the click is red" words_are words.txt "4 1 failed:Cancelled" 4 mine
+expect 1 "922 AC-18a: an answer after the click is red" words_are words.txt "4 1 answered:" 3 mine
+expect 1 "922 AC-18a: a clipboard not put back is red" words_are words.txt "4 1 failed:Cancelled" 3 "see the dentist"
+expect 1 "922 AC-18a: no words read from the card is red" agent_words_verdict "$scratch/none.txt" "" "4 1 failed:Cancelled" 3 3 mine mine
+placed_are() { agent_words_placed_verdict "$scratch/$1" "see the dentist" "$2" "$3" "$4"; }
+copied_card="see the dentist Stopped Open in Chat Copied, not pasted: password field"
+expect 0 "922 AC-18a: the words from a whole answer, and copied for a password field, is green" placed_are words.txt "$copied_card" 0 "see the dentist"
+expect 1 "922 AC-18a: the answer pasted from a whole answer is red" placed_are words-answer.txt "$copied_card" 0 "see the dentist"
+expect 1 "922 AC-18a: a card that does not say they were copied is red" placed_are words.txt "" 0 "see the dentist"
+expect 1 "922 AC-18a: words in a password field are red" placed_are words.txt "$copied_card" 15 "see the dentist"
+expect 1 "922 AC-18a: a password field not read is red" placed_are words.txt "$copied_card" "" "see the dentist"
+expect 1 "922 AC-18a: words not copied are red" placed_are words.txt "$copied_card" 0 mine
+expect 0 "922 R-33: an answer after a key that leaves Return to the app is green" agent_answered_verdict "click 1"
+expect 1 "922 R-33: an answer after a key with its keys is red" agent_answered_verdict "held 0"
+expect 1 "922 R-33: an answer after a key that leaves Return to nobody is red" agent_answered_verdict "click 0"
+expect 1 "922 R-33: an answer after a key never seen is red" agent_answered_verdict ""
+expect 0 "922 AC-24: a Return for the app after a key, and for the card after none, is green" agent_typing_verdict "click 0 1 0" "click 1 1 0" "held 0 0 1"
+expect 1 "922 AC-24: a card with its keys after a key is red" agent_typing_verdict "held 0 0 1" "click 1 1 0" "held 0 0 1"
+expect 1 "922 AC-24: a Return while the agent works, wrong card, is red" agent_typing_verdict "click 0 1 0" "held 1 0 1" "held 0 0 1"
+expect 1 "922 R-33: a Return that did not reach the app is red" agent_typing_verdict "click 0 1 0" "click 0 1 0" "held 0 0 1"
+expect 1 "922 AC-24: a card that never takes Return is red" agent_typing_verdict "click 0 1 0" "click 1 1 0" "click 0 1 0"
+expect 1 "922 AC-24: a card never seen is red" agent_typing_verdict "" "" ""
+expect 0 "922 AC-24: an early Return is the app's, a click adds the event, a later Return adds another card's" agent_event_verdict "280 click 1 0" 1 "1240 added 0 1" "0 0 1 1 1 1"
+expect 1 "922 AC-24: an early Return that confirms is red" agent_event_verdict "280 added 0 1" 1 "1240 added 0 1" "0 0 1 1 1 1"
+expect 1 "922 AC-24: a later Return that does nothing is red" agent_event_verdict "280 click 1 0" 1 "1240 other 0 0" "0 0 1 1 0 0"
+expect 1 "922 AC-24: a later Return that goes to the app is red" agent_event_verdict "280 click 1 0" 1 "1240 click 1 0" "0 0 1 1 0 0"
+expect 1 "922 AC-24: an early Return that nobody got is red" agent_event_verdict "280 click 0 0" 1 "1240 added 0 1" "0 0 1 1 1 1"
+expect 1 "922 AC-24: an early Return that the app got twice is red" agent_event_verdict "280 click 2 0" 1 "1240 added 0 1" "0 0 1 1 1 1"
+expect 1 "922 AC-24: an event added before the click is red" agent_event_verdict "280 click 1 0" 1 "1240 added 0 1" "1 1 1 1 1 1"
+expect 1 "922 AC-24: another event than the card's is red" agent_event_verdict "280 click 1 0" 1 "1240 added 0 1" "0 0 1 0 1 1"
+expect 1 "922 AC-24: another event than the later card's is red" agent_event_verdict "280 click 1 0" 1 "1240 added 0 1" "0 0 1 1 1 0"
+expect 1 "922 AC-24: an event added twice is red" agent_event_verdict "280 click 1 0" 2 "1240 added 0 1" "0 0 2 2 1 1"
+expect 1 "922 AC-24: an early Return sent too late is not green" agent_event_verdict "430 added 0 1" 1 "1240 added 0 1" "0 0 1 1 1 1"
+expect 1 "922 AC-24: an event's card never seen is not green" agent_event_verdict "" "" "" ""
+late_status=0
+(setup && agent_event_verdict "430 added 0 1" 1 "1240 added 0 1" "0 0 1 1 1 1") > /dev/null 2>&1 || late_status=$?
+if [ "$late_status" = 3 ]; then
+  pass "922 AC-24: an early Return sent too late is not measured"
+else
+  fail "922 AC-24: an early Return sent too late is not measured (status $late_status)"
+fi
+
 # rig-live.sh writes no bare `ok`: every listed check comes from report_check with its own
 # verdict (the one this file tests for it), once. A listed check missing here is refused too.
 verdict_for() {
@@ -3578,6 +3632,13 @@ verdict_for() {
     panel_look) echo look_verdict ;;
     panel_draft_follows_hyper) echo draft_follows_verdict ;;
     panel_open_ms) echo panel_open_verdict ;;
+    agent_card_keeps_focus) echo focus_verdict ;;
+    agent_esc_cancels) echo agent_esc_verdict ;;
+    agent_words_pasted) echo agent_words_verdict ;;
+    agent_words_placed) echo agent_words_placed_verdict ;;
+    agent_answer_after_typing) echo agent_answered_verdict ;;
+    agent_card_after_typing) echo agent_typing_verdict ;;
+    agent_event_takes_return) echo agent_event_verdict ;;
     bubble_countdown) echo bubble_countdown_verdict ;;
     black_pill_*) echo "black_pill_verdict ${1#black_pill_}" ;;
     soak) echo soak_verdict ;;

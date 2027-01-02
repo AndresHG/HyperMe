@@ -93,12 +93,15 @@ pub async fn run_action<C: Confirmer + Sync>(
     still: StillAllowed,
 ) -> Result<Option<CallToolResult>, ActionError> {
     let gate = actions::gate(connector, account, tool).map_err(ActionError::Refused)?;
-    if gate == Gate::Confirm {
+    let args = if gate == Gate::Confirm {
         let preview = actions::preview(connector, account, tool, &args);
         if confirmer.confirm(&preview).await == Decision::Esc {
             return Ok(None);
         }
-    }
+        preview.arguments().clone()
+    } else {
+        args
+    };
     still().map_err(ActionError::Refused)?;
     let arguments = match args {
         Value::Object(map) => Some(map),
@@ -177,14 +180,14 @@ enum Written {
 }
 
 /// One write after ↵ on a card, shared by tickets and drafts: the card first (Esc sends
-/// nothing), then `check` on the arguments, then `tool` called exactly once under `limit`, never
+/// nothing), then `check` on the arguments, which are the preview's own and no others (spec 922,
+/// R-32), then `tool` called exactly once under `limit`, never
 /// retried, and an answer marked as an error refused in `on_refusal`'s words. A failure or a
 /// timeout after ↵ is reported, never repeated (spec 27 R-16, spec 381 R-20).
 #[allow(clippy::too_many_arguments)]
 async fn write_after_enter<C: Confirmer + Sync>(
     server: &RemoteServer,
     tool: &str,
-    args: Value,
     preview: &Preview,
     confirmer: &C,
     check: impl FnOnce(&Value) -> Result<(), ActionError>,
@@ -194,8 +197,8 @@ async fn write_after_enter<C: Confirmer + Sync>(
     if confirmer.confirm(preview).await == Decision::Esc {
         return Ok(Written::Dropped);
     }
-    check(&args)?;
-    let Value::Object(arguments) = args else {
+    check(preview.arguments())?;
+    let Value::Object(arguments) = preview.arguments().clone() else {
         return Err(ActionError::Refused(format!(
             "{tool}: the arguments must be an object"
         )));
@@ -256,7 +259,6 @@ pub async fn run_ticket_within<C: Confirmer + Sync>(
     let written = write_after_enter(
         server,
         &plan.tool,
-        plan.arguments.clone(),
         &plan.preview,
         confirmer,
         |_| Ok(()),
@@ -320,7 +322,6 @@ pub async fn run_draft<C: Confirmer + Sync>(
     let written = write_after_enter(
         server,
         CREATE_DRAFT,
-        args,
         &preview,
         confirmer,
         |args| match args["to"].as_array() {
@@ -389,10 +390,14 @@ pub async fn run_event<C: Confirmer + Sync>(
             plan.tool
         )));
     }
+    if account.id() != plan.preview.account() {
+        return Err(ActionError::Refused(
+            "Nothing was added: this is not the account on the card".to_owned(),
+        ));
+    }
     let written = write_after_enter(
         server,
         &plan.tool,
-        plan.arguments.clone(),
         &plan.preview,
         confirmer,
         |args| {

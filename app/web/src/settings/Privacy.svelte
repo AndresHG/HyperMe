@@ -25,6 +25,9 @@
   const sent = (d: Destination) =>
     d.role !== 'speech' ? `${SENT[d.role]} go` : d.name === 'AssemblyAI' ? 'Your audio and words from your dictionary go' : 'Your audio goes';
   const what = (d: Destination) => (d.on_this_mac ? 'Stays on this Mac' : `${sent(d)} to ${d.name}`);
+  // Spec 922, R-18: who gets what Hyper reads, while anything can reach it: a chat it started goes
+  // on when new requests do not (`why_not`).
+  const agent = $derived(config?.work_it_out && s.view?.commands?.agent.model ? s.view?.commands?.agent : null);
   const when = (d: Destination) =>
     d.fallback_for ? `Only if ${d.fallback_for} fails` : d.role === 'speech' ? 'Dictation speech' : d.role === 'commands' ? 'Voice commands' : 'Dictation cleanup';
 
@@ -73,6 +76,14 @@
         <span class="faint">{what(d)}</span>
       </div>
     {/each}
+    {#if agent}
+      <div class="row">
+        <div class="what">{agent.provider_name}<small>Let Hyper work things out · {agent.model}</small></div>
+        <span class="faint">{agent.on_this_mac
+          ? 'Stays on this Mac, but for a mail it writes a reply to. Only the search words and days go to Google. A to-do it prepares is added to your list, an event to your Google Calendar and a reply to your Gmail drafts, only if you confirm it. To write a reply, the last messages of that thread and your messages in the chat go to the model that writes your emails'
+          : `The mails Hyper opens go to ${agent.provider_name} with their text: who wrote them and to whom, their dates and subjects, the other messages of the thread and the names of attachments, not the attachments. A very long thread is cut. Of the mails it only finds, the sender, date, subject and first lines go. So do your words, the date and time zone, the titles and times of the events it finds, with the names of the people invited but not their email addresses, and the titles, state and dates of your open to-dos, those from meetings, GitHub, Linear and mail included. A meeting's notes and text do not go. The search words and days go to Google. A to-do it prepares is added to your list, an event to your Google Calendar and a reply to your Gmail drafts, only if you confirm it. To write a reply, the last messages of that thread and your messages in the chat go to the model that writes your emails`}</span>
+      </div>
+    {/if}
     <!-- By the rule a new meeting follows (#1578; spec 1293, R-27). With the notes off, Make notes still
          sends the text, so the line stays and says to whom. -->
     {#if s.meetings && !s.meetings.too_old}
@@ -185,7 +196,8 @@
         >To answer it, HyperMe sends your question, the earlier messages of that chat, the date, time and time zone, and your dictionary to the
         provider config.toml sets for Chat under [models]: Groq, unless you changed it.</small
       ><small
-        >In a chat about your day or week, it also sends the titles and times of your meetings and to-dos, and which to-dos are done or dropped.</small
+        >In a chat about your day or week, it also sends the titles and times of your meetings and to-dos, the names of the people invited to those meetings, never their email addresses, and which
+        to-dos are done or dropped.</small
       ><small
         >A chat about a mail goes to the provider set there for Email instead: also Groq, unless you changed it.</small
       >

@@ -126,6 +126,8 @@ pub fn taken(fact: String, placed: Placed) -> LineEdit {
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Words {
     all: Vec<Vec<String>>,
+    /// Every word of them, of the short ones too, for what is kept word by word.
+    each: Vec<String>,
     /// Some were too few to look for, and the card says so.
     pub short: bool,
 }
@@ -142,10 +144,18 @@ impl Words {
     pub fn of<'a>(texts: impl IntoIterator<Item = &'a str>) -> Self {
         let mut all: Vec<_> = texts.into_iter().map(fold).collect();
         let short = all.iter().any(|run| (1..FEWEST).contains(&run.len()));
+        let mut each = all.concat();
+        each.sort();
+        each.dedup();
         all.retain(|run| run.len() >= FEWEST);
         all.sort();
         all.dedup();
-        Self { all, short }
+        Self { all, each, short }
+    }
+
+    /// Whether a text has any single word of them.
+    pub fn share_one(&self, text: &str) -> bool {
+        fold(text).iter().any(|word| self.each.contains(word))
     }
 
     pub fn are_in(&self, text: &str) -> bool {
@@ -201,4 +211,28 @@ pub fn same(one: &str, other: &str) -> bool {
 
 fn fold(text: &str) -> Vec<String> {
     words(&shown(text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Spec 12, AC-8i: the words looked for are whole runs of three or more, and a shorter one is said. What is
+    /// kept word by word is known by any word of them, of a short one too, however it is written.
+    #[test]
+    fn a_word_to_forget_is_known_alone_and_another_is_not() {
+        let words = Words::of(["Ana keeps the Bicycle", "Calle Mayor"]);
+        assert!(words.short);
+        assert!(words.are_in("Yesterday ana keeps the bicycle again"));
+        for apart in ["Ana has the bicycle", "Calle Mayor", "umbrella"] {
+            assert!(!words.are_in(apart), "{apart}");
+        }
+        for word in ["bicycle", "BICYCLE", "mayor", "my bicycle"] {
+            assert!(words.share_one(word), "{word}");
+        }
+        for word in ["umbrella", "bicycles", "may", ""] {
+            assert!(!words.share_one(word), "{word}");
+        }
+        assert!(!Words::of([]).share_one("bicycle"));
+    }
 }

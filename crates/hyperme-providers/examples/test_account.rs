@@ -35,10 +35,14 @@
 //!   on the test account with the dev copy's grant: the Google preset, `setup::account_auth`,
 //!   one `RemoteServer` per server and an `McpCaller` allowed one tool at a time, as the app
 //!   builds them. It runs the mail pull (`sync::pull_mail`, not mirrored into tasks; it must
-//!   list the seeded mail, so run `seed` first) and the calendar pull (`sync::fetch_range`),
+//!   list the seeded mail, so run `seed` first), the agent's two reads of mail
+//!   (`sync::look_for_mail` over all the mail and `sync::read_messages`), each with the time it
+//!   took, and the calendar pull (`sync::fetch_range`),
 //!   makes a draft with `create_draft` (the app's own arguments, to the test account itself)
-//!   and an event with `create_event` (no guests, `notificationLevel: NONE`), finds the draft
-//!   through the app's mail search and the event through the calendar pull, and compares each
+//!   and an event with `create_event` (no guests, `notificationLevel: NONE`), finds the draft by
+//!   its exact title with the seeder's grant (Google's mail search leaves drafts out, so that search
+//!   must only answer in its usual form) and the event through the calendar pull and the agent's search
+//!   by words (`sync::search_events`, in both orders), and compares every
 //!   answer's shape with `tests/fixtures/live-shapes/`. The app never deletes, so the draft and
 //!   the event are removed with **the seeder's own grant** (`gmail.modify`, `calendar.events`),
 //!   only after the seeder's account check and after it reads the item again: its subject or
@@ -56,7 +60,8 @@
 //! deletion", [scopes](https://developers.google.com/workspace/gmail/api/auth/scopes)) and
 //! `calendar.events`. No call sends mail: the tool has no code for any send endpoint.
 //!
-//! Output is counts and yes or no only: never an id, a subject, a sender or a token.
+//! Output is counts, yes or no, and the key names and types of an answer that differs: never an id, a
+//! subject, a sender or a token.
 
 #[path = "support/shapes.rs"]
 mod shapes;
@@ -73,7 +78,7 @@ use base64::engine::general_purpose::URL_SAFE;
 use hyperme_core::registry::{Auth, Connector, Pull, Registry, Transport};
 use hyperme_core::schedule::Zone;
 use hyperme_core::secrets::{SecretError, SecretStore};
-use hyperme_core::sync::{self, MemoryMail, SyncError, ToolCaller};
+use hyperme_core::sync::{self, MailStore, MemoryMail, SyncError, ToolCaller};
 use hyperme_core::tasks::{
     Finish, NewTask, RevertStep, Task, TaskError, TaskId, TaskStore, TaskUpdate,
 };
@@ -175,7 +180,8 @@ fn oauth_failure(error: OAuthError) -> Failure {
     }
 }
 
-/// What the tool prints: fixed labels with a number or a yes or no.
+/// What the tool prints: fixed labels with a number or a yes or no, and the key names and types of
+/// `check`'s differences.
 #[derive(Debug, Default)]
 struct Out(Vec<String>);
 
@@ -1045,11 +1051,18 @@ async fn seeder_google<'a>(
     Ok(google)
 }
 
-/// The exact subject of `check`'s draft and summary of its event: the seeder removes an item
-/// only when its title is exactly this.
+/// The exact subject of `check`'s draft: the seeder removes it only when its title is exactly this.
 fn check_title() -> String {
-    format!("{MARK}: connector check")
+    format!("{MARK}: {CHECK_WORDS}")
 }
+
+/// The exact summary of `check`'s event, by the same rule: with a name to look for without its accent.
+fn event_title() -> String {
+    format!("{} Lucía", check_title())
+}
+
+/// The words of [`event_title`] the calendar is searched for.
+const CHECK_WORDS: &str = "connector check";
 
 /// The calendar in UTC, for the check's own pulls.
 struct Utc;
@@ -1121,17 +1134,20 @@ impl TaskStore for NoTasks {
     }
 }
 
-/// An `McpCaller` that keeps the shape of each answer, by tool.
+/// An `McpCaller` that keeps the shape of every answer, by tool.
 struct Recorded<'a> {
     caller: McpCaller,
-    shapes: &'a Mutex<BTreeMap<String, Value>>,
+    shapes: &'a Mutex<BTreeMap<String, Vec<Value>>>,
 }
 
 impl ToolCaller for Recorded<'_> {
     async fn call(&self, server: &str, tool: &str, args: Value) -> Result<Value, SyncError> {
         let answer = self.caller.call(server, tool, args).await?;
         let mut shapes = self.shapes.lock().unwrap_or_else(|p| p.into_inner());
-        shapes.insert(tool.to_owned(), shapes::shape(&answer));
+        shapes
+            .entry(tool.to_owned())
+            .or_default()
+            .push(shapes::shape(&answer));
         Ok(answer)
     }
 }
@@ -1206,6 +1222,11 @@ fn pull_into<'a>(connector: &'a Connector, into: &str) -> Result<&'a Pull, Failu
         .ok_or(Failure::Refused("the Google preset has no such pull"))
 }
 
+/// The milliseconds since `asked`.
+fn since(asked: std::time::Instant) -> usize {
+    usize::try_from(asked.elapsed().as_millis()).unwrap_or(usize::MAX)
+}
+
 /// `check` (T-3 PR 2): see the module's notes. The answer is the output and whether every
 /// step passed.
 async fn run_check(
@@ -1254,11 +1275,18 @@ async fn run_check(
     mail.mirror = false;
     let events = pull_into(&connector, "events")?;
     let mail_search = recorded(&mail.server, &mail.tool)?;
+    // Opened with no shape recorded: `get_thread` has none committed.
+    let body_tool = mail.body_tool.as_deref().unwrap_or_default();
+    let mail_reader = caller_for(&connector, &mail.server, body_tool, &auth)?;
     let calendar = recorded(&events.server, &events.tool)?;
     let drafts = recorded(&mail.server, "create_draft")?;
     let new_events = recorded(&events.server, "create_event")?;
+    let first = parse_fixtures(FIXTURES)?.mails.into_iter().next();
+    let subject = first.map(|mail| mail.subject).unwrap_or_default();
     let now = UtcDateTime::now();
     let tomorrow = now.date().next_day().unwrap_or(now.date());
+    // The end of a range is left out of it, so tomorrow alone ends here.
+    let after = tomorrow.next_day().unwrap_or(tomorrow);
     let mut passed = true;
     // Something the check made may still be in the test account: said, and the run fails.
     let mut left = false;
@@ -1267,16 +1295,8 @@ async fn run_check(
         passed &= ok;
     };
 
-    let pulled = sync::pull_mail(
-        &mail_search,
-        &MemoryMail::default(),
-        &NoTasks,
-        account,
-        &mail,
-        now,
-        &Utc,
-    )
-    .await;
+    let kept = MemoryMail::default();
+    let pulled = sync::pull_mail(&mail_search, &kept, &NoTasks, account, &mail, now, &Utc).await;
     // The test account holds the seeded mail (inserted with today's date), so a real pull
     // lists threads; an empty or shapeless answer fails.
     step(
@@ -1284,15 +1304,49 @@ async fn run_check(
         "mail pull lists the seeded mail",
         pulled.is_ok_and(|report| report.threads > 0),
     );
+    // Google's reference says that `sender` is an address alone: said here, and no step. Nothing
+    // is said when no mail was recent enough to be kept: that is no "no".
+    let kept = kept.all(Some(account)).unwrap_or_default();
+    if !kept.is_empty() {
+        let named = kept.iter().any(|mail| mail.sender.name.is_some());
+        out.yes_no("the sender of a mail holds a name", named);
+    }
 
-    let listed = sync::fetch_range(&calendar, account, events, tomorrow, tomorrow, now, &Utc).await;
+    // The agent's two reads (spec 922, R-14, R-16), over the seeded mail: the words of the first one's
+    // subject, one of them between our quotes for its question mark, and a period.
+    let look = mail.look.as_ref();
+    let query =
+        look.and_then(|look| hyperme_core::agent::mail::query(look, &subject, "", Some(31)));
+    let query = query.unwrap_or_default();
+    let asked = std::time::Instant::now();
+    let found = sync::look_for_mail(&mail_search, account, &mail, &query, now).await;
+    out.count("agent's mail search, milliseconds", since(asked));
+    let seeded = |found: &sync::FoundMail| found.mail.subject == subject;
+    let found = found.unwrap_or_default().mails;
+    let ours = found.into_iter().find(seeded);
+    step(
+        &mut out,
+        "agent's mail search finds the seeded mail",
+        ours.is_some(),
+    );
+    if let Some(first) = ours {
+        let asked = std::time::Instant::now();
+        let read = sync::read_messages(&mail_reader, &mail, &first.mail.id).await;
+        out.count("agent's opening of a mail, milliseconds", since(asked));
+        let named = first.mail.sender.name.is_some();
+        out.yes_no("agent gets the sender's name", named);
+        let has_text = read.is_ok_and(|read| read.iter().any(|(m, _)| !m.body.trim().is_empty()));
+        step(&mut out, "agent opens a mail and gets its text", has_text);
+    }
+
+    let listed = sync::fetch_range(&calendar, account, events, tomorrow, after, now, &Utc).await;
     step(&mut out, "calendar pull", listed.is_ok());
 
     let fields = hyperme_core::mail::draft::ReplyFields {
         to: vec![guard.test_account.clone()],
         subject: check_title(),
         reply_to_message_id: None,
-        reply_to_differs: false,
+        reply_to_differs: None,
     };
     let body = "Invented text from the HyperMe connector check. Nothing to do.";
     let answer = drafts
@@ -1305,20 +1359,19 @@ async fn run_check(
     let draft = made_id(&answer, &mut left);
     step(&mut out, "draft made", draft.is_some());
     if let (Some(id), Ok(answer)) = (draft.as_deref(), &answer) {
-        // The app's own mail search finds this run's draft by its thread.
         let thread = answer["threadId"].as_str().unwrap_or_default();
-        let mut search = Value::Object(mail.args.clone().into_iter().collect());
-        search["query"] = format!("in:draft subject:\"{}\"", check_title()).into();
-        let found = !thread.is_empty()
-            && mail_search
-                .call(&mail.server, &mail.tool, search)
-                .await
-                .is_ok_and(|listed| {
-                    listed["threads"]
-                        .as_array()
-                        .is_some_and(|t| t.iter().any(|t| t["id"].as_str() == Some(thread)))
-                });
-        step(&mut out, "draft found by the mail search", found);
+        step(&mut out, "draft has its thread", !thread.is_empty());
+        // Google's search_threads page (read 1 January 2027) says that drafts are always left out: the
+        // search must be taken and answer in its usual form, and whether it lists the draft is said.
+        let query = format!("in:draft subject:\"{}\"", check_title());
+        let found = sync::look_for_mail(&mail_search, account, &mail, &query, now).await;
+        step(
+            &mut out,
+            "mail search for drafts answers in its usual form",
+            found.is_ok(),
+        );
+        let listed = found.is_ok_and(|found| found.mails.iter().any(|f| f.mail.id == thread));
+        out.yes_no("mail search lists the draft", listed);
         let marked = seeder
             .draft_subject(id)
             .await
@@ -1341,7 +1394,7 @@ async fn run_check(
     let end = format!("{tomorrow}T12:15:00");
     let arguments = json!({
         "calendarId": "primary",
-        "summary": check_title(),
+        "summary": event_title(),
         "startTime": start,
         "endTime": end,
         "notificationLevel": "NONE",
@@ -1352,14 +1405,54 @@ async fn run_check(
     let made = made_id(&answer, &mut left);
     step(&mut out, "event made", made.is_some());
     if let Some(id) = made.as_deref() {
-        let found = sync::fetch_range(&calendar, account, events, tomorrow, tomorrow, now, &Utc)
+        let found = sync::fetch_range(&calendar, account, events, tomorrow, after, now, &Utc)
             .await
             .is_ok_and(|list| list.iter().any(|e| e.id == id));
         step(&mut out, "event found by the calendar pull", found);
+        // The agent's search (spec 922, R-16): words, and each order the app asks for, the newest
+        // first over a past that ends tomorrow and the soonest first over tomorrow alone.
+        let end = after.midnight().assume_utc();
+        let two_years_back = tomorrow - Duration::days(730);
+        // An event the pull does not list is not looked for by words.
+        let mut found = found;
+        for from in [two_years_back, tomorrow] {
+            // Google's index of words may come after the event itself: asked again a few times.
+            for wait in [0, 2, 4, 8] {
+                if !found {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+                let range = (from, end);
+                let words = Some(CHECK_WORDS);
+                let listed =
+                    sync::search_events(&calendar, account, events, words, range, now, &Utc)
+                        .await
+                        .is_ok_and(|list| list.events.iter().any(|f| f.event.id == id));
+                if listed {
+                    break;
+                }
+                found = wait < 8;
+            }
+        }
+        // No failure when it does not: a fact of Google's search, for how the agent spells a name.
+        let words = Some("lucia");
+        let plain = sync::search_events(
+            &calendar,
+            account,
+            events,
+            words,
+            (tomorrow, end),
+            now,
+            &Utc,
+        )
+        .await
+        .is_ok_and(|list| list.events.iter().any(|f| f.event.id == id));
+        step(&mut out, "event found by its words, in both orders", found);
+        out.yes_no("event with \"Lucía\" found by \"lucia\"", plain);
         let marked = seeder
             .event_summary(id)
             .await
-            .is_ok_and(|summary| summary == check_title());
+            .is_ok_and(|summary| summary == event_title());
         step(
             &mut out,
             "event found with its exact title (seeder's grant)",
@@ -1379,15 +1472,23 @@ async fn run_check(
     let live = shapes.into_inner().unwrap_or_else(|p| p.into_inner());
     let mut differences = Vec::new();
     for (tool, committed) in LIVE_SHAPES {
-        if let Some(shape) = live.get(tool) {
-            let committed: Value = serde_json::from_str(committed).unwrap_or(Value::Null);
+        let committed: Value = serde_json::from_str(committed).unwrap_or(Value::Null);
+        // Each answer on its own, so that none hides a key that another lacks.
+        for shape in live.get(tool).into_iter().flatten() {
             for found in shapes::differences(&committed, shape) {
-                differences.push(format!("{tool}: {found}"));
+                let found = format!("{tool}: {found}");
+                if !differences.contains(&found) {
+                    differences.push(found);
+                }
             }
         }
     }
-    out.count("answers compared with the committed shapes", live.len());
+    let answers = live.values().map(Vec::len).sum();
+    out.count("answers compared with the committed shapes", answers);
     out.count("shape differences", differences.len());
+    // Said here too, so that one run settles each: key names and types, never a value.
+    let said = differences.iter().map(|one| format!("difference: {one}"));
+    out.0.extend(said);
     passed &= differences.is_empty();
     if let Some(dir) = record {
         let written = record_shapes(dir, &live, &differences);
@@ -1419,16 +1520,17 @@ fn made_id(answer: &Result<Value, SyncError>, left: &mut bool) -> Option<String>
     id.map(str::to_owned)
 }
 
-/// Writes each live shape as `<tool>.json` and the differences as `differences.txt` in `dir`:
-/// key names and types only.
+/// Writes each tool's live shape, all its answers as one, as `<tool>.json` and the differences as
+/// `differences.txt` in `dir`: key names and types only.
 fn record_shapes(
     dir: &str,
-    live: &BTreeMap<String, Value>,
+    live: &BTreeMap<String, Vec<Value>>,
     differences: &[String],
 ) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    for (tool, shape) in live {
-        let text = serde_json::to_string_pretty(shape).unwrap_or_default();
+    for (tool, shapes) in live {
+        let shape = shapes::merged(shapes.iter().cloned());
+        let text = serde_json::to_string_pretty(&shape).unwrap_or_default();
         std::fs::write(format!("{dir}/{tool}.json"), text + "\n")?;
     }
     std::fs::write(format!("{dir}/differences.txt"), differences.join("\n"))
@@ -2260,6 +2362,17 @@ exit 0
     /// The dev copy's account key in its shared item, as the app names one.
     const DEV_ACCOUNT: &str = "google:test";
 
+    /// What the mail search answers on a seeded account: a mail as `seed` makes it, its subject with no
+    /// mark in it, dated now since old mail is not kept.
+    fn seeded_threads() -> Value {
+        let mut threads = hyperme_standin::google::search_threads();
+        let mail = &mut threads["threads"][1]["messages"][0];
+        let now_ms = UtcDateTime::now().unix_timestamp() * 1_000;
+        mail["internalDate"] = json!(now_ms.to_string());
+        mail["subject"] = json!("Lunch on Thursday?");
+        threads
+    }
+
     /// The connector check's world: the seeder signed in (its own fake OAuth server), the dev
     /// copy's grant on a second fake OAuth server, and Google's Gmail and Calendar MCP servers
     /// as fakes that accept only the dev grant's tokens. The fake MCP answers are the shared
@@ -2288,20 +2401,25 @@ exit 0
             };
             let gmail = FakeMcp::start_stateless(accept.clone()).await;
             let calendar = FakeMcp::start_stateless(accept).await;
-            gmail.answer_tool("search_threads", &google::search_threads().to_string());
+            gmail.answer_tool("search_threads", &seeded_threads().to_string());
             gmail.answer_tool(
                 "create_draft",
                 &google::create_draft("draft-check-1").to_string(),
             );
+            gmail.answer_tool(
+                "get_thread",
+                &json!({"messages": [{"plaintextBody": "Invented text."}]}).to_string(),
+            );
             let title = check_title();
-            calendar.set_answer(&google::list_events(&[("event-check-1", &title)]).to_string());
+            let event = event_title();
+            calendar.set_answer(&google::list_events(&[("event-check-1", &event)]).to_string());
             calendar.answer_tool(
                 "create_event",
-                &google::create_event("event-check-1", &title).to_string(),
+                &google::create_event("event-check-1", &event).to_string(),
             );
             rig.google.add_draft("draft-check-1", &title);
             rig.google
-                .add_event_with_id("event-check-1", json!({ "summary": title }));
+                .add_event_with_id("event-check-1", json!({ "summary": event }));
             let endpoints = Endpoints {
                 auth_url: rig.oauth.auth_url(),
                 token_url: rig.oauth.token_url(),
@@ -2403,15 +2521,23 @@ exit 0
             "seeder signed in as the test account: yes",
             "dev copy signed in as the test account: yes",
             "mail pull lists the seeded mail: yes",
+            "the sender of a mail holds a name: yes",
+            "agent's mail search finds the seeded mail: yes",
+            "agent gets the sender's name: yes",
+            "agent opens a mail and gets its text: yes",
             "calendar pull: yes",
             "draft made: yes",
+            "draft has its thread: yes",
+            "mail search for drafts answers in its usual form: yes",
             "draft found with its exact title (seeder's grant): yes",
             "draft removed (seeder's grant): yes",
             "event made: yes",
             "event found by the calendar pull: yes",
+            "event found by its words, in both orders: yes",
+            "event with \"Lucía\" found by \"lucia\": yes",
             "event found with its exact title (seeder's grant): yes",
             "event removed (seeder's grant): yes",
-            "answers compared with the committed shapes: 4",
+            "answers compared with the committed shapes: 10",
             "shape differences: 0",
             "github: not set up",
             "linear: not set up",
@@ -2425,23 +2551,65 @@ exit 0
             TEST,
             "dev-secret",
             "dev-access",
+            "Rivera",
+            "Lunch",
             MARK,
         ] {
             assert!(!printed.contains(planted), "AC-4: {planted}");
         }
         assert_eq!(
             rig.gmail.calls(),
-            ["search_threads", "create_draft", "search_threads"]
+            [
+                "search_threads",
+                "search_threads",
+                "get_thread",
+                "create_draft",
+                "search_threads"
+            ]
         );
-        let search = &rig.gmail.arguments()[2];
+        // Spec 922 R-16: the agent's search is over all the mail, a word with a mark of its own between our quotes.
+        let agents = &rig.gmail.arguments()[1];
+        assert_eq!(agents["query"], "lunch on \"thursday?\" newer_than:31d");
+        assert_eq!(agents["pageSize"], 25);
+        let search = &rig.gmail.arguments()[4];
         assert_eq!(
             search["query"],
             format!("in:draft subject:\"{}\"", check_title())
         );
         assert_eq!(
             rig.calendar.calls(),
-            ["list_events", "create_event", "list_events"]
+            [
+                "list_events",
+                "create_event",
+                "list_events",
+                "list_events",
+                "list_events",
+                "list_events"
+            ]
         );
+        // Spec 922 R-16: the agent's searches carry the words and an order; the pulls neither.
+        let asked: Vec<(Value, Value)> = rig
+            .calendar
+            .arguments()
+            .iter()
+            .map(|args| (args["fullText"].clone(), args["orderBy"].clone()))
+            .collect();
+        assert_eq!(asked[2], (Value::Null, Value::Null));
+        assert_eq!(asked[3], (json!(CHECK_WORDS), json!("startTimeDesc")));
+        assert_eq!(asked[4], (json!(CHECK_WORDS), json!("startTime")));
+        assert_eq!(asked[5].0, "lucia");
+        assert!(rig.calendar.arguments()[1]["summary"] == event_title());
+        // Google takes only a range that starts before it ends, and the event's midday is in each.
+        let noon = rig.calendar.arguments()[1]["startTime"].clone();
+        let asked = rig.calendar.arguments().into_iter().enumerate();
+        for (_, range) in asked.filter(|(at, _)| *at != 1) {
+            let time = |key: &str| range[key].as_str().unwrap().to_owned();
+            let noon = noon.as_str().unwrap().to_owned();
+            assert!(
+                time("startTime") < noon && noon < time("endTime"),
+                "{range}"
+            );
+        }
         let connector = google_connector(&rig.endpoints).unwrap();
         let mail = pull_into(&connector, "mail").unwrap();
         let pulled = &rig.gmail.arguments()[0];
@@ -2449,7 +2617,7 @@ exit 0
             assert_eq!(&pulled[key], value, "{key}");
         }
         assert_eq!(search["view"], mail.args["view"]);
-        let draft = &rig.gmail.arguments()[1];
+        let draft = &rig.gmail.arguments()[3];
         assert_eq!(draft["to"], json!([TEST]));
         assert_eq!(draft["subject"], check_title());
         assert!(draft.get("cc").is_none() && draft.get("bcc").is_none());
@@ -2598,10 +2766,9 @@ exit 0
         assert!(left_said(&out), "event alone: {:?}", out.0);
     }
 
-    /// AC-7 (issue #884, D14): a `create_draft` answer with an empty `threadId` cannot be found
-    /// by the mail search, so the check fails.
+    /// AC-7 (issue #884, D14): a `create_draft` answer with an empty `threadId` fails the check.
     #[tokio::test]
-    async fn ac7_an_empty_thread_id_fails_the_mail_search() {
+    async fn ac7_a_draft_with_an_empty_thread_id_fails_the_check() {
         let rig = CheckRig::new().await;
         let mut answer = hyperme_standin::google::create_draft("draft-check-1");
         answer["threadId"] = json!("");
@@ -2609,8 +2776,7 @@ exit 0
         let (out, passed) = rig.check().await.expect("check");
         assert!(!passed);
         assert!(
-            out.0
-                .contains(&"draft found by the mail search: no".to_owned()),
+            out.0.contains(&"draft has its thread: no".to_owned()),
             "{:?}",
             out.0
         );
@@ -2620,10 +2786,9 @@ exit 0
         );
     }
 
-    /// AC-7 (issue #884): an empty mail pull fails (the test account always holds the seeded
-    /// mail), and so does a draft the app's mail search does not list.
+    /// AC-7 (issue #884): an empty mail pull fails: the test account always holds the seeded mail.
     #[tokio::test]
-    async fn ac7_an_empty_pull_or_an_unlisted_draft_fails_the_check() {
+    async fn ac7_an_empty_pull_fails_the_check() {
         let rig = CheckRig::new().await;
         rig.gmail.answer_tool("search_threads", "{}");
         let (out, passed) = rig.check().await.expect("check");
@@ -2634,27 +2799,32 @@ exit 0
             "{:?}",
             out.0
         );
+    }
+
+    /// AC-7 (issue #884): Google's mail search leaves drafts out, so a draft it does not list is said
+    /// and fails nothing; an answer in another form does fail.
+    #[tokio::test]
+    async fn ac7_a_draft_the_mail_search_leaves_out_fails_nothing() {
+        let rig = CheckRig::new().await;
+        let mut inbox = seeded_threads();
+        let threads = inbox["threads"].as_array_mut().unwrap();
+        threads.retain(|t| t["id"] != "thread-fake-2");
+        rig.gmail.answer_tool("search_threads", &inbox.to_string());
+        let (out, passed) = rig.check().await.expect("check");
+        assert!(passed, "{:?}", out.0);
         assert!(
             out.0
-                .contains(&"draft found by the mail search: no".to_owned())
+                .contains(&"mail search lists the draft: no".to_owned())
         );
 
         let rig = CheckRig::new().await;
-        let mut inbox = hyperme_standin::google::search_threads();
-        inbox["threads"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|t| t["id"] != "thread-fake-2");
-        rig.gmail.answer_tool("search_threads", &inbox.to_string());
+        rig.gmail
+            .answer_tool("search_threads", r#"{"threads": "none"}"#);
         let (out, passed) = rig.check().await.expect("check");
         assert!(!passed);
         assert!(
             out.0
-                .contains(&"mail pull lists the seeded mail: yes".to_owned())
-        );
-        assert!(
-            out.0
-                .contains(&"draft found by the mail search: no".to_owned()),
+                .contains(&"mail search for drafts answers in its usual form: no".to_owned()),
             "{:?}",
             out.0
         );
@@ -2785,17 +2955,10 @@ exit 0
     #[tokio::test]
     async fn ac7_check_never_answers_googles_approval_itself() {
         let rig = CheckRig::new().await;
-        rig.gmail.script(vec![json!({
-            "resultType": "input_required",
-            "inputRequests": {"approval_choice": {
-                "method": "elicitation/create",
-                "params": {"mode": "form", "message": "Allow?", "requestedSchema": {
-                    "type": "object",
-                    "properties": {"choice": {"type": "string", "enum": ["ALLOW_ONCE"]}}
-                }}
-            }},
-            "requestState": "state-1"
-        })]);
+        rig.gmail.add_script(hyperme_standin::Script::Approval {
+            tool: "create_draft".to_owned(),
+            count: 1,
+        });
         let (out, passed) = rig.check().await.expect("check");
         assert!(!passed);
         assert!(out.0.contains(&"draft made: no".to_owned()));
@@ -2815,7 +2978,7 @@ exit 0
     #[tokio::test]
     async fn ac8_a_changed_shape_fails_the_check_and_is_recorded_without_values() {
         let rig = CheckRig::new().await;
-        let mut answer = hyperme_standin::google::search_threads();
+        let mut answer = seeded_threads();
         answer["newKey"] = json!("planted-value-xyz");
         rig.gmail.answer_tool("search_threads", &answer.to_string());
         let dir = std::env::temp_dir().join(format!("hyperme-shapes-{}", std::process::id()));
@@ -2837,10 +3000,115 @@ exit 0
         let differences = std::fs::read_to_string(dir.join("differences.txt")).unwrap();
         assert_eq!(
             differences,
-            "search_threads: newKey: not in the committed shape"
+            "search_threads: newKey: string, not in the committed shape"
         );
+        assert!(out.0.contains(&format!("difference: {differences}")));
+        assert!(!out.0.join("\n").contains("planted-value-xyz"));
         let written = std::fs::read_to_string(dir.join("search_threads.json")).unwrap();
         assert!(written.contains("newKey") && !written.contains("planted-value-xyz"));
+    }
+
+    /// AC-4, AC-8 (issue #884): an object keyed by data is a difference, and its keys are neither
+    /// printed nor written down.
+    #[tokio::test]
+    async fn ac8_a_key_that_is_data_is_never_said() {
+        let rig = CheckRig::new().await;
+        let mut answer = seeded_threads();
+        answer["people"] = json!({"planted@example.com": {"19planted7": true}});
+        answer["19planted8"] = json!(1);
+        rig.gmail.answer_tool("search_threads", &answer.to_string());
+        let dir = std::env::temp_dir().join(format!("hyperme-keys-{}", std::process::id()));
+        let _cleanup = Cleanup(dir.clone());
+        let (out, passed) = rig
+            .check_with(&env(Some(TEST), Some(OWNER)), dir.to_str())
+            .await
+            .expect("check");
+        assert!(!passed);
+        assert!(
+            out.0.contains(&"shape differences: 2".to_owned()),
+            "{:?}",
+            out.0
+        );
+        let mut said = out.0.join("\n");
+        for file in ["differences.txt", "search_threads.json"] {
+            said += &std::fs::read_to_string(dir.join(file)).unwrap();
+        }
+        assert!(
+            said.contains("people") && !said.contains("planted"),
+            "{said}"
+        );
+    }
+
+    /// AC-8 (issue #884): keys that Google's page lists for a mail search pass, and the body it says
+    /// a search never sends is a difference.
+    #[tokio::test]
+    async fn ac8_googles_documented_keys_pass_and_a_body_in_a_search_does_not() {
+        let mut answer = seeded_threads();
+        answer["threads"][1]["viewUrl"] = json!("https://mail.example/thread");
+        answer["threads"][1]["messageCount"] = json!(1);
+        let message = &mut answer["threads"][1]["messages"][0];
+        message["id"] = json!("message-fake-3");
+        message["date"] = json!("2026-12-11T09:00:00Z");
+        message["toRecipients"] = json!(["fixtures-test@example.org"]);
+        message["addressDisplayNames"] =
+            json!([{"emailAddress": "sam.rivera@example.com", "displayName": "Sam Rivera"}]);
+        let rig = CheckRig::new().await;
+        rig.gmail.answer_tool("search_threads", &answer.to_string());
+        let (out, passed) = rig.check().await.expect("check");
+        assert!(passed, "{:?}", out.0);
+
+        answer["threads"][1]["messages"][0]["plaintextBody"] = json!("Invented text.");
+        let rig = CheckRig::new().await;
+        rig.gmail.answer_tool("search_threads", &answer.to_string());
+        let (out, passed) = rig.check().await.expect("check");
+        assert!(!passed);
+        assert!(
+            out.0.contains(&"shape differences: 1".to_owned()),
+            "{:?}",
+            out.0
+        );
+    }
+
+    /// AC-8 (issue #884): every answer of a tool is compared and recorded, not its last one alone: a new
+    /// key that only the first calendar pull has fails the check.
+    #[tokio::test]
+    async fn ac8_a_new_key_in_the_first_answer_alone_fails_the_check() {
+        let rig = CheckRig::new().await;
+        let mut first = hyperme_standin::google::list_events(&[]);
+        first["newKey"] = json!("planted-value-xyz");
+        let text = json!({"type": "text", "text": first.to_string()});
+        rig.calendar
+            .script(vec![json!({"resultType": "complete", "content": [text]})]);
+        let dir = std::env::temp_dir().join(format!("hyperme-first-{}", std::process::id()));
+        let _cleanup = Cleanup(dir.clone());
+        let (out, passed) = rig
+            .check_with(&env(Some(TEST), Some(OWNER)), dir.to_str())
+            .await
+            .expect("check");
+        assert!(!passed);
+        assert!(
+            out.0.contains(&"shape differences: 1".to_owned()),
+            "{:?}",
+            out.0
+        );
+        let written = std::fs::read_to_string(dir.join("list_events.json")).unwrap();
+        assert!(written.contains("newKey") && !written.contains("planted-value-xyz"));
+    }
+
+    /// AC-8 (issue #884): a key the committed shape requires is missing from one answer: a difference.
+    #[tokio::test]
+    async fn ac8_a_missing_required_key_fails_the_check() {
+        let rig = CheckRig::new().await;
+        let mut answer = hyperme_standin::google::create_draft("draft-check-1");
+        answer.as_object_mut().unwrap().remove("viewUrl");
+        rig.gmail.answer_tool("create_draft", &answer.to_string());
+        let (out, passed) = rig.check().await.expect("check");
+        assert!(!passed);
+        assert!(
+            out.0.contains(&"shape differences: 1".to_owned()),
+            "{:?}",
+            out.0
+        );
     }
 
     /// AC-11 (issue #884): a GitHub or Linear entry is never reported as passed: "not set up"

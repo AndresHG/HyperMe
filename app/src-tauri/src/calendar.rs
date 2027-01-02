@@ -8,8 +8,11 @@ use std::future::Future;
 use std::time::{Duration as StdDuration, Instant};
 
 use hyperme_core::calendar::{self, Day, Entry, View};
+use hyperme_core::config::Config;
+use hyperme_core::connector_settings::AccountEntry;
+use hyperme_core::registry::Connector;
 use hyperme_core::schedule::Zone;
-use hyperme_core::sync::{Event, RangeEvents, SyncError};
+use hyperme_core::sync::{Event, RangeEvents, SyncError, account_pulls};
 use hyperme_core::tasks::{Task, TaskId};
 use serde::Serialize;
 use time::{Date, Duration, UtcDateTime};
@@ -714,6 +717,28 @@ pub fn link_to_open<'a>(events: &'a [Event], key: &str) -> Option<&'a str> {
         .filter(|url| url.starts_with("https://"))
 }
 
+/// The accounts of `connector` in use.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn in_use<'a>(
+    config: &'a Config,
+    connector: &'a Connector,
+) -> impl Iterator<Item = &'a AccountEntry> {
+    let accounts = config.connectors.accounts.iter();
+    accounts.filter(|a| a.enabled && a.connector == connector.id)
+}
+
+/// Those with what `connector` pulls `into` a store on: "events" for the calendar, "mail" for the mail.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn with_pull<'a>(
+    config: &'a Config,
+    connector: &'a Connector,
+    into: &str,
+) -> impl Iterator<Item = &'a AccountEntry> + use<'a> {
+    let pull = connector.pulls.iter().find(|pull| pull.into == into);
+    let accounts = config.connectors.accounts.iter();
+    accounts.filter(move |a| pull.is_some_and(|pull| account_pulls(connector, a, pull)))
+}
+
 // --- The commands (macOS) --------------------------------------------------------------------
 
 #[cfg(target_os = "macos")]
@@ -735,8 +760,8 @@ mod mac {
     use time::{Date, UtcDateTime};
 
     use super::{
-        Account, Ask, RangeView, Refresh, SYNC_JOB, Slot, Source, link_to_open, parse_day,
-        parse_view, read_range, view_name,
+        Account, Ask, RangeView, Refresh, SYNC_JOB, Slot, Source, in_use, link_to_open, parse_day,
+        parse_view, read_range, view_name, with_pull,
     };
 
     #[derive(Default)]
@@ -799,23 +824,76 @@ mod mac {
         let Some(connector) = registry.get("google") else {
             return Ok(Vec::new());
         };
-        Ok(config
-            .connectors
-            .accounts
-            .iter()
-            .filter(|a| {
-                a.enabled
-                    && a.connector == connector.id
-                    && hyperme_core::connector_setup::features_on(connector, a)
-                        .iter()
-                        .any(|f| f == "calendar")
-            })
+        Ok(with_pull(&config, connector, "events")
             .map(|a| Account {
                 id: a.id(),
                 label: a.label.clone(),
                 sign_in: store.sign_in_needed(&a.id()).unwrap_or(false),
             })
             .collect())
+    }
+
+    /// What the agent reads with: the connector of the calendar and mail, and its accounts.
+    pub struct ForAgent {
+        pub connector: hyperme_core::registry::Connector,
+        /// The accounts with the calendar on.
+        pub calendar: Vec<AgentAccount>,
+        /// The accounts with mail on.
+        pub mail: Vec<AgentAccount>,
+        /// The ids of all those in use, with either on or not.
+        pub in_use: Vec<String>,
+    }
+
+    type AgentAccount = hyperme_core::agent::calendar::Account<hyperme_providers::mcp::McpCaller>;
+
+    /// Every account that has its calendar on and every one that has its mail on (spec 922, R-14), and
+    /// those in use: a chat that read one goes on with its calendar or mail off (R-22). One that needs a
+    /// new sign-in, or cannot be reached, comes with nobody to ask, so the answer names it. Each caller may
+    /// call the pull's own reads and nothing else, and has nobody to approve a read (R-16).
+    pub fn for_agent(app: &AppHandle) -> Result<ForAgent, String> {
+        use hyperme_core::health::AccountStatusStore;
+        let store = crate::tasks::task_store(app)?;
+        let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
+        let registry = crate::tasks::connector_registry(app)?;
+        let connector = registry
+            .get("google")
+            .ok_or("Google is not connected")?
+            .clone();
+        let read = |into: &str| -> Result<Vec<AgentAccount>, String> {
+            let pull = connector.pulls.iter().find(|p| p.into == into);
+            let pull = pull.ok_or_else(|| format!("no pull of {into}"))?;
+            let server = connector.server(&pull.server);
+            let server = server.ok_or_else(|| format!("no server for {into}"))?;
+            let tools: Vec<String> = [&pull.tool]
+                .into_iter()
+                .chain(&pull.body_tool)
+                .cloned()
+                .collect();
+            let accounts = with_pull(&config, &connector, into).map(|account| {
+                let id = account.id();
+                let sign_in = store.sign_in_needed(&id).unwrap_or(false);
+                let remote = (!sign_in)
+                    .then(|| crate::tasks::remote_server_for(&connector, server, &id, &store))
+                    .and_then(|remote| remote.ok().flatten());
+                AgentAccount {
+                    caller: remote.map(|remote| {
+                        hyperme_providers::mcp::McpCaller::new(vec![remote], tools.clone())
+                    }),
+                    id,
+                    label: account.label.clone(),
+                }
+            });
+            Ok(accounts.collect())
+        };
+        let (calendar, mail) = (read("events")?, read("mail")?);
+        let in_use = in_use(&config, &connector).map(|account| account.id());
+        let in_use = in_use.collect();
+        Ok(ForAgent {
+            connector,
+            calendar,
+            mail,
+            in_use,
+        })
     }
 
     struct AppSource {
