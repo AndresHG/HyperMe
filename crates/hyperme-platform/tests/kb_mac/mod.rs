@@ -197,22 +197,9 @@ impl LanguageModel for Mac {
 pub fn mac() -> Mac {
     let home = home();
     let clock = Arc::new(AtomicI64::new(START));
-    let now = clock.clone();
-    let history = SqliteHistory::open_with_clock(
-        &home.0.join("history"),
-        HistorySettings {
-            enabled: true,
-            retention: Retention::Unlimited,
-            size_limit_bytes: 1 << 30,
-        },
-        ChatSettings {
-            keep: true,
-            retention: Retention::Unlimited,
-        },
-        move || now.load(Ordering::Relaxed),
-    );
+    let history = history(&home.0, clock.clone());
     Mac(Arc::new(Inner {
-        history: Mutex::new(history.unwrap()),
+        history: Mutex::new(history),
         home,
         turn: Mutex::new(()),
         clock,
@@ -248,6 +235,23 @@ pub fn mac() -> Mac {
     }))
 }
 
+fn history(home: &std::path::Path, now: Arc<AtomicI64>) -> SqliteHistory {
+    let history = SqliteHistory::open_with_clock(
+        &home.join("history"),
+        HistorySettings {
+            enabled: true,
+            retention: Retention::Unlimited,
+            size_limit_bytes: 1 << 30,
+        },
+        ChatSettings {
+            keep: true,
+            retention: Retention::Unlimited,
+        },
+        move || now.load(Ordering::Relaxed),
+    );
+    history.unwrap()
+}
+
 impl Mac {
     pub fn chats<T>(&self, work: impl FnOnce(&mut SqliteHistory) -> Result<T, Error>) -> T {
         work(&mut self.0.history.lock().unwrap()).unwrap()
@@ -255,6 +259,11 @@ impl Mac {
     /// A question with its answer, in a chat or in a new one: the chat's number and the question's.
     pub fn ask(&self, chat: Option<i64>, question: &str) -> (i64, i64) {
         self.chats(|h| h.ask_answered(chat, question, None, "HIDDEN answer"))
+    }
+    /// History as the next launch of HyperMe finds it.
+    pub fn restart(&self) {
+        let again = history(&self.0.home.0, self.0.clock.clone());
+        *self.0.history.lock().unwrap() = again;
     }
     pub fn later(&self, ms: i64) {
         self.0.clock.fetch_add(ms, Ordering::Relaxed);

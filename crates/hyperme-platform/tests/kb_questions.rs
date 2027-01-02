@@ -88,7 +88,7 @@ async fn only_what_the_user_asked() {
 }
 
 /// AC-52 (R-84): an answer asked for again does not send the question again, and a new chat with the number
-/// of a deleted one is another chat.
+/// that a deleted one had before HyperMe was started again is another chat.
 #[tokio::test]
 async fn asked_again() {
     let mac = mac();
@@ -102,6 +102,7 @@ async fn asked_again() {
     assert_eq!(mac.asked().len(), 1);
 
     mac.chats(|h| h.delete_turn(again));
+    mac.restart();
     let (same, _) = mac.asks(LEADS);
     assert_eq!(same, chat);
     look(&mac).await.unwrap();

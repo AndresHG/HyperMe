@@ -2871,6 +2871,39 @@ mod tests {
         assert!(super::still_last(None, None).is_err());
     }
 
+    /// Spec 12 AC-97 (R-130): a Regenerate waits, its chat, the newest, is deleted, and another question goes
+    /// in first: it ends in an error, and that question and its answer stay.
+    #[test]
+    fn a_regenerate_of_a_deleted_chat_takes_nothing_from_the_next() {
+        let threads = store("not-the-next");
+        let (gone, pressed) = threads.ask(None, "Who leads?", None).unwrap();
+        threads.answered(pressed, "Ana.", "fake").unwrap();
+        threads.lock().unwrap().delete_thread(gone).unwrap();
+        let (next, asked) = threads.ask(None, "Capital of Peru?", None).unwrap();
+        threads.answered(asked, "Lima.", "fake").unwrap();
+
+        let last = threads.lock().unwrap().turns(gone).unwrap().pop();
+        let why = super::still_last(Some(pressed), last).map(|turn| turn.question);
+        assert_eq!(why, Err("This chat has no question".to_owned()));
+        let kept = threads.kept(next, asked).unwrap();
+        assert_eq!(kept.answer.as_deref(), Some("Lima."));
+    }
+
+    /// Spec 12 AC-97 (R-130): a follow-up whose chat was deleted: the quick panel says so in its red line, and
+    /// the words are in the box again.
+    #[test]
+    fn a_follow_up_in_a_deleted_chat_says_so_and_keeps_the_words() {
+        let threads = store("follow-up-gone");
+        let (gone, _) = threads.ask(None, "Who leads?", None).unwrap();
+        threads.lock().unwrap().delete_thread(gone).unwrap();
+        let mut panel = crate::panel_chat::Chat::default();
+        panel.asked("And who sells?", Some(gone));
+        let why = threads.ask(Some(gone), "And who sells?", None).unwrap_err();
+        panel.ask_failed("And who sells?", Some(gone), why);
+        assert_eq!(panel.note.as_deref(), Some("Its chat was deleted"));
+        assert_eq!(panel.ask.text, "And who sells?");
+    }
+
     /// #596: the panel's side of the test above. `show_card_as` runs `shown` (the slot's take)
     /// before its lock is released, and every path that closes or replaces an answer card cancels
     /// its stream under that lock: no `cancel_answer` after it.

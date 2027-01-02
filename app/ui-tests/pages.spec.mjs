@@ -4573,6 +4573,28 @@ test('home-chat-thread-past-200-follow-up', async ({ page }) => {
   await expect(list.locator('.thread')).toHaveCount(200);
 });
 
+// Spec 12 AC-97 (R-130): a follow-up whose chat was deleted meanwhile: the page says what it is told, and
+// the words are in the field again.
+test('home-chat-follow-up-in-a-deleted-chat', async ({ page }) => {
+  await page.addInitScript(() => {
+    const now = Date.UTC(2026, 10, 27, 9, 30);
+    window.__mockOverrides = {
+      home_sections: [{ id: 'chat', title: 'Chat', page: 'home.html', shortcut: '⌘2' }],
+      chat_info: { keep_chats: true, provider: 'groq', model: 'openai/gpt-oss-20b' },
+      chat_threads: [{ id: 7, started_ms: now, updated_ms: now, question: 'Who leads?', turns: 1 }],
+      chat_turns: [{ id: 70, asked_ms: now, question: 'Who leads?', answer: 'Ana', state: 'answered', message: null, model: 'fake', has_audio: false }],
+      chat_ask: () => { throw 'Its chat was deleted'; },
+    };
+  });
+  await open(page, 'home.html#chat/7');
+  await expect(page.locator('#page-chat .answer')).toHaveText('Ana');
+  const field = page.getByPlaceholder('Ask a follow-up');
+  await field.fill('And who sells?');
+  await field.press('Enter');
+  await expect(page.locator('#page-chat [role="alert"]')).toHaveText('Its chat was deleted');
+  await expect(field).toHaveValue('And who sells?');
+});
+
 // Layout amendment of spec 271 (L-2, L-4, L-5; review of PR 511): with more than five chats New
 // question offers All chats…; the list is a combobox over a listbox; Tab or a click outside closes
 // it, ↑ wraps, ↵ right after typing opens a row of what was typed, ⌘N closes it; the field grows to

@@ -302,6 +302,37 @@ fn clear_chats_and_delete_act_on_threads_only() {
     assert_eq!(store.items().unwrap()[0].id, other);
 }
 
+/// Spec 12 AC-97 (R-130): what still names a deleted chat or question never finds another, also when it was
+/// there before this run. A question in a chat that is gone says so and keeps nothing.
+#[test]
+fn a_deleted_chats_number_is_not_given_again() {
+    let dir = temp_dir("numbers");
+    let open = || {
+        let keeps = chats(true, Retention::Days(30));
+        open_store(&dir, history(true, Retention::Days(30), 1024), keeps).0
+    };
+    let before = open().ask(None, "Before?", None).unwrap();
+    let mut store = open();
+    store.delete_thread(before.0).unwrap();
+    let first = store.ask(None, "First?", None).unwrap();
+    assert!(
+        first.0 > before.0 && first.1 > before.1,
+        "{before:?} {first:?}"
+    );
+    store.clear_chats().unwrap();
+    let (chat, turn) = store.ask(None, "Second?", None).unwrap();
+    assert!(chat > first.0 && turn > first.1, "{first:?} {chat} {turn}");
+    // Regenerate takes only the question back.
+    let (_, taken) = store.ask(Some(chat), "Third?", None).unwrap();
+    store.delete_turn(taken).unwrap();
+    assert!(store.ask(Some(chat), "Fourth?", None).unwrap().1 > taken);
+
+    let why = store.ask(Some(before.0), "And then?", None).unwrap_err();
+    assert_eq!(why.message, "Its chat was deleted");
+    assert_eq!(store.threads(None, 50).unwrap().len(), 1);
+    assert_eq!(store.turns(chat).unwrap().len(), 2);
+}
+
 /// R-24: a failed answer keeps the question and the failure in the thread.
 #[test]
 fn a_failed_answer_keeps_the_question() {
@@ -1349,7 +1380,8 @@ fn a_deleted_chat_gets_no_ending() {
     assert_eq!(store.hold_chat(chat, turn).unwrap(), None);
 
     let again = prepared(&mut store, None);
-    assert_eq!(again, (chat, turn), "the numbers are used again");
+    assert_ne!(again, (chat, turn));
+    let (chat, turn) = again;
     let new = store.hold_chat(chat, turn).unwrap().unwrap();
     assert!(!store.still_holds(old));
     store.say_ended(old, "It was added.").unwrap();
