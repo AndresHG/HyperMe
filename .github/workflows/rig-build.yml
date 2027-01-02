@@ -165,10 +165,10 @@ jobs:
           echo "Rig build: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # What scripts/release-symbols.sh looks for in a release's bytes is there in a real rig binary, or its
-      # silence would prove nothing (#1630).
+      # silence would prove nothing (#1630, #1435).
       - name: The rig's names are in the rig binary
         run: |
-          for name in real_streams 'loop is held once in a run'; do
+          for name in real_streams 'loop is held once in a run' 'pill turned back' 'pill window gone'; do
             grep -aq "$name" target/debug/hyperme || { echo "::error::the rig binary does not hold '$name'"; exit 1; }
           done
       # On a Mac too: the sandbox the offline tests run in is only there.

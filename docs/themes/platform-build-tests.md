@@ -777,7 +777,11 @@ Reduce motion on: seven checks, `live::black_pill_*`, with real keys and clicks.
 is put under the pill, and the fixture logs each press it gets, so a click that comes through shows.
 Each verdict takes the look the app says at start; without that line it is not measured. The clicks
 of `live::black_pill_second_click` must be at most 350 ms apart and Reduce motion must have taken, or
-it is not measured. `live::bubble_countdown` reads whichever window draws the dictation.
+it is not measured. `live::black_pill_cut_short` presses Fn and Escape from one program (`gesture cut`), which writes when it
+posted each on the sampler's clock. Two marks only the rig build has (`RIG_MARKS` in the Swift package) say when the pill
+turned back and when its window went: cut short is a turn back under 163 ms after `recording`, the 180 of the opening less a
+frame. How soon the app acts on Escape has no limit; the report prints it.
+`live::bubble_countdown` reads whichever window draws the dictation.
 A hand start without the soak (`--no-soak`) ends its report `# exit 0` when every check it ran
 is ok: soak, idle and budgets stay `# SKIP` (not run, never passed) and do not turn the exit line
 red, so the version gate's R-1 can read its live steps (issue 1156).

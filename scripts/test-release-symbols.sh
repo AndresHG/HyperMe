@@ -88,6 +88,10 @@ bytes fail "real_streams"
 bytes pass "loop/held"
 bytes fail "loop/holds"
 bytes fail "the meeting's loop is held once in a run"
+# #1435: each of the rig's two marks of the dictation pill.
+bytes pass "drawn pill"
+bytes fail "pill turned back"
+bytes fail "pill window gone"
 rm -rf "$named"
 # Spec 1291, slice 1a: the clock a test moves, the wake it posts and the task store that fails.
 expect fail "the rig's clock" "$v0" \
