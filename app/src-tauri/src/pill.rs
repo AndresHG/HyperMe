@@ -475,6 +475,7 @@ fn short(message: &str) -> String {
         return format!("{provider} busy");
     }
     // Spec 12, R-130: the whole sentence does not fit beside Retry.
+    #[cfg(target_os = "macos")]
     if message == hyperme_platform::forgetting::Stop::Changing.to_string() {
         return "Your knowledge is changing right now".to_owned();
     }
@@ -3327,6 +3328,7 @@ mod tests {
 
     /// Spec 12 AC-97 (R-130): a question spoken while Forget is under way was not lost with the connection,
     /// and the pill says so in words that fit in its widest with Retry.
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_question_refused_by_forget_is_not_a_lost_connection() {
         let refused = view(Status::Failed {
