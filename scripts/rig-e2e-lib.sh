@@ -2668,7 +2668,7 @@ forget_while_chat_is_used() {
     elif [ -z "$why" ] && { ! got=$(sent_since "$mark") || ! grep -q '^{"to":"rig-agent"' <<< "$got"; }; then
       why="the rig does not show what the agent's model got"
     elif [ -z "$why" ] && grep -qiF "$FORGET_WORD" <<< "$got"; then
-      why="its word was sent after Forget, to: $(grep -iF "$FORGET_WORD" <<< "$got" | jq -r .to | sort -u | paste -sd, -)"
+      why="its word was sent after Forget, to: $(grep -iF "$FORGET_WORD" <<< "$got" | jq -rs 'map(.to) | unique | join(", ")')"
     elif [ -z "$why" ]; then
       left=$(forget_kept)
       if [ -n "$left" ]; then why="its word is still in: $(echo "$left" | tr '\n' ' ')"; fi
