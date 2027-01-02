@@ -1,0 +1,2 @@
+<!-- Dot, pill, card: One shape growing into a card with the result. One-colour template, 16-unit grid. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><defs></defs><g fill="currentColor"><rect x="1" y="0.5" width="14" height="6.5" rx="2.2"/><rect x="4" y="8.5" width="8" height="3.5" rx="1.75"/><circle cx="8" cy="14.3" r="1.4"/></g></svg>
