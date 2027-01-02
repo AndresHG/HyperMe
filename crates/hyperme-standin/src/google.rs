@@ -8,8 +8,8 @@
 
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
+use time::{OffsetDateTime, UtcOffset};
 
 /// The tools whose answers have a committed live shape, each with its file name.
 pub const TOOLS: [&str; 4] = [
@@ -391,14 +391,18 @@ pub(crate) fn call(
             let event = Event {
                 id: format!("event-standin-{made}"),
                 summary: text("summary"),
-                start: text("startTime"),
-                end: text("endTime"),
+                start: made_at(args, "startTime"),
+                end: made_at(args, "endTime"),
                 status: "confirmed".to_owned(),
                 html_link: Some("https://calendar.example/event".to_owned()),
                 organizer: Some("fixtures-test@example.org".to_owned()),
                 ..Event::default()
             };
-            let answer = created_event(&event);
+            let answer = created_event(&Event {
+                start: in_utc(&event.start),
+                end: in_utc(&event.end),
+                ..event.clone()
+            });
             seed.events.push(event);
             Ok(answer)
         }
@@ -707,6 +711,38 @@ fn events<'a>(events: impl IntoIterator<Item = &'a Event>, defaults: &[Reminder]
     Value::Object(out)
 }
 
+/// The time `key` of a `create_event` call, with its offset, as Google lists the event later
+/// (docs/results/2026-12-04-calendar-create-event.md, line 77; a call with a `timeZone` was not tried
+/// there). One sent with no offset is read in the call's `timeZone`, else in the account's, which is UTC
+/// here. Only zones of a fixed offset are known, as the end-to-end tests run in (`Etc/GMT-11`); an all-day
+/// event, or a time of another zone, is kept as sent.
+fn made_at(args: &Value, key: &str) -> String {
+    let sent = args[key].as_str().unwrap_or_default();
+    let local = || {
+        if args["allDay"] == true || OffsetDateTime::parse(sent, &Rfc3339).is_ok() {
+            return None;
+        }
+        let hours: i8 = match args["timeZone"].as_str().unwrap_or("UTC") {
+            "UTC" | "GMT" | "Etc/UTC" | "Etc/GMT" => 0,
+            // These names count hours west of Greenwich: `Etc/GMT-11` is 11 hours ahead.
+            zone => -zone.strip_prefix("Etc/GMT")?.parse::<i8>().ok()?,
+        };
+        let ahead = UtcOffset::from_hms(hours, 0, 0).ok()?;
+        let time = OffsetDateTime::parse(&format!("{sent}Z"), &Rfc3339).ok()?;
+        time.replace_offset(ahead).format(&Rfc3339).ok()
+    };
+    local().unwrap_or_else(|| sent.to_owned())
+}
+
+/// `time` in UTC with `Z`, the form of `create_event`'s answer (the same record, line 77); as it is when
+/// it has no offset.
+fn in_utc(time: &str) -> String {
+    OffsetDateTime::parse(time, &Rfc3339)
+        .ok()
+        .and_then(|t| t.to_offset(UtcOffset::UTC).format(&Rfc3339).ok())
+        .unwrap_or_else(|| time.to_owned())
+}
+
 /// What `create_event` answers for `e`.
 fn created_event(e: &Event) -> Value {
     let organizer = e
@@ -806,6 +842,34 @@ pub fn create_event(id: &str, summary: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Spec 232 AC-16: an event made with a local time is answered in UTC, and listed with its offset.
+    #[test]
+    fn an_event_made_is_answered_in_utc() {
+        for (zone, answered, listed) in [
+            (
+                json!("Etc/GMT-11"),
+                "2026-12-11T01:00:00Z",
+                "2026-12-11T12:00:00+11:00",
+            ),
+            (
+                json!("Etc/GMT+9"),
+                "2026-12-11T21:00:00Z",
+                "2026-12-11T12:00:00-09:00",
+            ),
+            (Value::Null, "2026-12-11T12:00:00Z", "2026-12-11T12:00:00Z"),
+        ] {
+            let mut seed = Seed::default();
+            let args = json!({"summary": "Pier walk", "startTime": "2026-12-11T12:00:00",
+                              "endTime": "2026-12-11T12:00:00", "timeZone": zone});
+            let made = call(&mut seed, "create_event", &args, 1).unwrap();
+            let list = call(&mut seed, "list_events", &json!({}), 2).unwrap();
+            for at in ["start", "end"] {
+                assert_eq!(made[at]["dateTime"], json!(answered), "{zone}");
+                assert_eq!(list["events"][0][at]["dateTime"], json!(listed), "{zone}");
+            }
+        }
+    }
 
     /// Spec 1291 AC-27: reminders are where Google documents them, the calendar's beside the
     /// events and an event's own on it, and an event moved is listed at its new time.

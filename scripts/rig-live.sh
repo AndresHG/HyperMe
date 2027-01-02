@@ -134,7 +134,6 @@ printf 'ms\tcheck\tfront app\tprompt\tfixture frame\n' > "$after_checks"
 last_check=start
 last_prompt=down
 last_gesture="the start"
-front_app() { lsappinfo info -only name "$(lsappinfo front 2> /dev/null)" 2> /dev/null | sed -n 's/.*="\(.*\)"$/\1/p'; }
 # shellcheck disable=SC2329 # called as "$gesture"
 logged_gesture() {
   local status=0 out x y at end before after front

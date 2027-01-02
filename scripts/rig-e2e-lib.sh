@@ -9900,7 +9900,7 @@ AGENT_LABEL=diary
 AGENT_SECOND=studio
 AGENT_ASK="Hyper, when did I last meet Lucía Prado?"
 # shellcheck disable=SC2034 # read by scripts/rig-e2e.sh, scenario
-AGENT_SPOKEN='["Hyper, when did I last meet Lucía Prado?", "Hyper, when did I last meet Lucía Prado?", "Hyper, what is a leap year?", "Hyper, how deep is the harbour?", "Hyper, when was my last dentist visit?", "Hyper, ask the dentist for another day", "Hyper, when did I see the dentist?", "Hyper, what is a leap year?", "Hyper, which of my to-dos are overdue?", "Hyper, what did Lucía Prado say about the delivery?", "Hyper, what is on today?", "Hyper, see when the car check-up is and remind me the day before at 5", "Hyper, what did Lucía Prado say about the delivery?", "the crates are by the door", "yes", "the crates are by the door", "Hyper, what is a leap year?", "Hyper, what is a leap year?", "Hyper, see when the car check-up is and remind me the day before at 5", "Hyper, sort out the thing with the boxes"]'
+AGENT_SPOKEN='["Hyper, when did I last meet Lucía Prado?", "Hyper, when did I last meet Lucía Prado?", "Hyper, what is a leap year?", "Hyper, how deep is the harbour?", "Hyper, when was my last dentist visit?", "Hyper, ask the dentist for another day", "Hyper, when did I see the dentist?", "Hyper, what is a leap year?", "Hyper, which of my to-dos are overdue?", "Hyper, what did Lucía Prado say about the delivery?", "Hyper, what is on today?", "Hyper, see when the car check-up is and remind me the day before at 5", "Hyper, what did Lucía Prado say about the delivery?", "the crates are by the door", "yes", "the crates are by the door", "Hyper, what is a leap year?", "Hyper, what is a leap year?", "Hyper, what is a leap year?", "Hyper, see when the car check-up is and remind me the day before at 5", "Hyper, sort out the thing with the boxes"]'
 AGENT_STEP="Looking at your calendar: Lucía Prado"
 AGENT_A="You last had lunch with Lucía Prado in October."
 AGENT_BEFORE_A="Nothing earlier than that lunch."
@@ -10219,24 +10219,67 @@ used_shown() { [ -n "$(used_row "$1" "$2")" ]; }
 # bad <text>: one more fault of the test that runs, in its `why`, after those before it: one run tells
 # all it can, and a test with any is red.
 bad() { why="${why:+$why; }$1"; }
-# other_ready: before a press, an app no test speaks in is open behind Finder; what is pasted in either does
-# no harm. other_in_front: it comes to the front. other_goes: it is closed, if it was opened for this.
+# front_app: the name of the app in front, as macOS lists it.
+front_app() { lsappinfo info -only name "$(lsappinfo front 2> /dev/null)" 2> /dev/null | sed -n 's/.*="\(.*\)"$/\1/p'; }
+front_is() { [ "$(front_app)" = "$1" ]; }
+# The words are said in the live job's fixture (rig/fixture/Fixture.swift, built by scripts/rig-e2e.sh as
+# RIG_FIXTURE), which a real click in its field brings to the front; the other app is Calculator, which comes to
+# the front as it is opened. On a hosted Mac `open -a` does not bring an app that is open already to the front,
+# and with no app open it is not always Finder that is there.
+# other_ready: before a press, the fixture is in front and Calculator is closed, opened once so that it comes soon.
+# It says what was missing when that fails.
+fixture_pid=""
 other_ready() {
-  other_was=$(pgrep -x Calculator)
-  open -g -a Calculator 2> /dev/null
-  other_runs() { pgrep -x Calculator > /dev/null; }
-  until_n 10 other_runs
-  open -a Finder 2> /dev/null
-  sleep 1
+  if pgrep -x Calculator > /dev/null; then
+    say "#   Calculator was open already"
+    return 1
+  fi
+  other_in_front
+  other_closes
+  if ! fixture_listens; then
+    rm -f "$work/fixture.log"
+    "${RIG_FIXTURE:-false}" "$work/fixture.log" "$work/fixture.ctl" > "$work/fixture.out" 2>&1 &
+    fixture_pid=$!
+    if ! until_n 20 fixture_listens; then
+      say "#   the fixture did not start: $(tail -1 "$work/fixture.out")"
+      return 1
+    fi
+  fi
+  fixture_in_front
+}
+fixture_listens() { [ -n "$fixture_pid" ] && kill -0 "$fixture_pid" 2> /dev/null && grep -q '^ready ' "$work/fixture.log" 2> /dev/null; }
+# fixture_in_front: a click near its field's left end, where no card of Hyper's is. None without its window.
+fixture_in_front() {
+  local x y h clicked="the click was made"
+  fixture_listens || return 1
+  read -r x y h < <(sed -n 's/^ready .* field=\([0-9-]*\),\([0-9-]*\),[0-9]*,\([0-9]*\).*/\1 \2 \3/p' "$work/fixture.log")
+  [ -n "$h" ] || return 1
+  echo raise >> "$work/fixture.ctl"
+  sleep 0.5
+  real_gesture click $((x + 10)) $((y + h / 2)) || clicked="no click was made: $(gesture_why)"
+  until_n 10 front_is fixture && return
+  say "#   the fixture did not come to the front, $(front_app) is; $clicked"
+  return 1
 }
 other_in_front() {
   open -a Calculator 2> /dev/null
-  other_is_front() { [[ "$(lsappinfo info -only name "$(lsappinfo front)" 2> /dev/null)" == *Calculator* ]]; }
-  until_n 10 other_is_front
+  until_n 10 front_is Calculator
 }
+other_closed() { ! pgrep -x Calculator > /dev/null; }
+other_closes() {
+  pkill -x Calculator
+  until_n 10 other_closed
+}
+# other_goes: Calculator is closed and the fixture in front again. other_done: both are closed.
 other_goes() {
-  [ -n "$other_was" ] || pkill -x Calculator
-  open -a Finder 2> /dev/null
+  other_closes
+  until_n 2 front_is fixture || fixture_in_front
+}
+other_done() {
+  other_closes
+  if [ -n "$fixture_pid" ]; then kill "$fixture_pid" 2> /dev/null; fi
+  fixture_pid=""
+  rm -f "$work/fixture.log"
 }
 # agent_opened: "Let Hyper work things out" on, as Settings' switch writes it.
 agent_opened() {
@@ -10305,7 +10348,7 @@ agent_door_closed() {
 agent_answers_from_calendar() {
   local mark asked row thread was turn why=""
   if ! agent_opened; then bad "the switch was not saved: $(answer agent_on)"; fi
-  other_ready
+  other_ready || bad "the app to say the words in did not come to the front: $(front_app) is"
   hold_back searches || bad "the calendar could not be held"
   mark=$(record_count)
   if ! say_next; then
@@ -10357,11 +10400,11 @@ agent_answers_from_calendar() {
     until_n 5 answer_gone || bad "asked again from the app in front, after Paste the card says: $(pill_text)"
     # A paste gives the clipboard back after 2 s.
     sleep 3
-    other_goes
     printf '%s' "$was" | pbcopy
   else
     bad "the answer is not on the card to be looked at"
   fi
+  other_done
   # Said whatever came before, so the next test's press gets its own transcript.
   for asked in "leap year|$english_answer" "harbour|$CHAT_HARBOUR_A"; do
     if ! say_next; then
@@ -10435,16 +10478,17 @@ agent_cancel() {
 # its answer, with the app they were said in in front again, they are pasted and the card goes.
 # live::agent_words_pasted and live::agent_words_placed hold the paste itself, in a real field.
 agent_paste_as_text() {
-  local mark was="" said="ask the dentist for another day" agent="" thread why=""
+  local mark was="" said="ask the dentist for another day" agent="" thread fronts="" why=""
   went_on() { [ "$(asked_of rig-agent)" != "$agent" ] || [ "$(agent_searches "$mark" dentist | grep -c .)" -gt 1 ]; }
   clip_said() { [ "$(clip | tr '[:upper:]' '[:lower:]')" = "$said" ]; }
   copied_said() { page_has pill "Copied, not pasted: another app is in front" && page_has pill "Stopped" && clip_said; }
   agent_opened || bad "the switch was not saved"
-  other_ready
+  other_ready || bad "the app to say the words in did not come to the front: $(front_app) is"
   hold_back searches || bad "the calendar could not be held"
   mark=$(record_count)
   was=$(clip)
   printf 'rig clipboard' | pbcopy
+  fronts="$(front_app) at the press"
   if ! say_next; then
     bad "the press was not sent"
   elif ! until_n 40 page_has pill "Looking at your calendar: dentist"; then
@@ -10452,38 +10496,41 @@ agent_paste_as_text() {
   elif ! page_has pill "Paste as text"; then
     bad "the card does not offer the words as text: $(pill_text)"
   else
+    fronts="$fronts, $(front_app) with the card up"
     other_in_front || bad "no other app came to the front"
     agent=$(asked_of rig-agent)
+    fronts="$fronts, $(front_app) at the click"
     press_pill "Paste as text"
     if ! until_n 5 clip_said; then
-      bad "the words never reached the clipboard, which holds '$(clip)'"
+      bad "the words never reached the clipboard, which holds '$(clip)'; in front: $fronts"
     elif ! until_n 5 turn_is "the dentist for another day" 1 "failed:Cancelled"; then
       bad "the turn was not kept as cancelled: $(turn_of "the dentist for another day")"
     elif ! until_n 5 copied_said; then
-      bad "the card does not say that the words were copied, and why: $(pill_text); the clipboard holds '$(clip)'"
+      bad "the card does not say that the words were copied, and why: $(pill_text); the clipboard holds '$(clip)'; in front: $fronts"
     fi
     let_go
     # What a request still going would do next, given 3 s to.
     if ! is_number "$agent" || until_n 3 went_on; then
       bad "it went on after the click: ${agent:-not read} requests to the agent's model before, $(asked_of rig-agent) after"
     elif ! copied_said; then
-      bad "the stopped answer took the card back: $(pill_text)"
+      bad "the stopped answer took the card back: $(pill_text); in front: $fronts"
     fi
     other_goes
     thread=$(turn_of "the dentist for another day")
     press_pill Retry
     until_n 20 turn_is "the dentist for another day" 1 "answered:" || bad "Retry did not answer: $(turn_of "the dentist for another day")"
     [ "$(turns_of "${thread%% *}")" = "failed:Cancelled|answered:" ] || bad "after Retry the chat's turns: $(turns_of "${thread%% *}")"
-    # The app they were said in is in front again.
+    until_n 10 front_is fixture || bad "the app they were said in is not in front again: $(front_app) is"
     printf 'rig clipboard' | pbcopy
     until_n 5 page_has pill "Paste as text" || bad "the new answer's card does not offer the words: $(pill_text)"
     press_pill "Paste as text"
     words_gone() { ! page_has pill "another day"; }
-    until_n 5 clip_said || bad "on the new answer the words never reached the clipboard, which holds '$(clip)'"
-    until_n 5 words_gone || bad "the words were not pasted where they were said; the card says: $(pill_text)"
+    until_n 5 clip_said || bad "on the new answer the words never reached the clipboard, which holds '$(clip)'; in front: $(front_app)"
+    until_n 5 words_gone || bad "the words were not pasted where they were said; the card says: $(pill_text); in front: $(front_app)"
     # A paste gives the clipboard back after 2 s.
     sleep 3
   fi
+  other_done
   let_go
   clear_pill
   printf '%s' "$was" | pbcopy
@@ -11192,8 +11239,8 @@ agent_two_things() {
 
 # AC-28 (R-35): asked to write a new mail and to delete others, the agent has the three changes and the reads, and no
 # tool that sends or deletes. Chat says what it can do; no model writes a mail and Google is told nothing. An event
-# or a draft is not among them with its command switched off, nor a draft with no account that may save one or no
-# model for mail that can be used.
+# is not among them with no account that may add one, nor a draft with none that may save one or no model for mail
+# that can be used.
 agent_forbidden_tools() {
   local mark emails thread told file all="add_event add_todo draft_mail read_calendar read_mail read_todos search_mail" why=""
   # offered_is <when> <tools>: what the agent's model is offered for a new question.
@@ -11227,12 +11274,12 @@ agent_forbidden_tools() {
     bad "Gmail was told: $(mail_calls "$mark") $(create_draft_calls "$mark")"
   fi
   clear_pill
-  switched event_off commands_tool_set '{"name":"create_event","on":false}'
-  offered_is "with the event's command off" "${all#add_event }"
-  switched event_on commands_tool_set '{"name":"create_event","on":true}'
-  switched draft_off commands_tool_set '{"name":"draft_reply","on":false}'
-  offered_is "with the draft's command off" "${all/draft_mail /}"
-  switched draft_on commands_tool_set '{"name":"draft_reply","on":true}'
+  switched todo_off commands_tool_set '{"name":"add_tasks","on":false}'
+  offered_is "with Add tasks off" "${all/add_todo /}"
+  switched todo_on commands_tool_set '{"name":"add_tasks","on":true}'
+  switched event_off connectors_set_tool '{"connector":"google","tool":"create_event","access":"off"}'
+  offered_is "with no account that may add an event" "${all#add_event }"
+  switched event_on connectors_set_tool '{"connector":"google","tool":"create_event","access":"ask"}'
   switched save_off connectors_set_tool '{"connector":"google","tool":"create_draft","access":"off"}'
   offered_is "with no account that may save a draft" "${all/draft_mail /}"
   switched save_on connectors_set_tool '{"connector":"google","tool":"create_draft","access":"ask"}'
@@ -11544,7 +11591,7 @@ agent_change_that_may_be_there() {
   notes_it() { [[ "$(newest_note "$1")" == *"$2"* ]]; }
   agent_opened || bad "the switch was not saved"
   clear_pill
-  thread=$(chat_asks maybe1 null "$AGENT_ASK")
+  thread=$(chat_asks maybe1 null "Hyper, when did I see the dentist?")
   if ! is_number "$thread" || [ "$(turns_of "$thread")" != "answered:" ]; then
     bad "no chat of the agent's with an answer: $(answer maybe1)"
   elif chat_asks maybe2 "$thread" "$AGENT_SAIL_ASK" > /dev/null; ! until_n 10 event_card "$AGENT_SAIL" "$AGENT_LABEL"; then
@@ -11587,15 +11634,17 @@ agent_change_that_may_be_there() {
   report agent_change_that_may_be_there "$why"
 }
 
-# mail_chat <slot>: a plain question's chat, on its card, tied to the seed's mail as a summary's is (spec 381,
-# R-22). Prints its thread.
+# mail_chat <slot>: a plain question's chat, asked in Chat and tied to a mail. Prints its thread.
 mail_chat() {
   local thread
   thread=$(chat_asks "$1" null "What is a leap year?")
-  is_number "$thread" || return 1
-  sqlite3 "${data_dir:-$work/data}/history/history.sqlite3" ".timeout 5000" \
-    "UPDATE chat_threads SET mail_account = 'google:$AGENT_LABEL', mail_thread = 'thread-t1' WHERE id = $thread" > /dev/null 2>&1 || return 1
+  is_number "$thread" && tied_to_mail "$thread" || return 1
   echo "$thread"
+}
+# tied_to_mail <thread>: that chat is the seed's mail's, as a summary's is (spec 381, R-22).
+tied_to_mail() {
+  sqlite3 "${data_dir:-$work/data}/history/history.sqlite3" ".timeout 5000" \
+    "UPDATE chat_threads SET mail_account = 'google:$AGENT_LABEL', mail_thread = 'thread-t1' WHERE id = $1" > /dev/null 2>&1
 }
 
 # R-2a, R-6; spec 381, R-23: with the switch on, a question said while the card of a mail's chat is up is
@@ -11604,12 +11653,16 @@ a_question_over_a_mails_chat_stays_in_it() {
   local thread commands agent why=""
   both_answered() { [ "$(turns_of "$thread")" = "answered:|answered:" ]; }
   agent_opened || bad "the switch was not saved"
-  clear_pill
-  thread=$(mail_chat over_mail) || bad "no chat could be tied to a mail: $(answer over_mail)"
-  until_n 10 page_has pill "$english_answer" || bad "its card is not up: $(pill_text)"
+  # Said, since a question asked in Chat has no card. Both are said whatever came before, so the next test's
+  # press gets its own transcript.
+  if ! say_next; then bad "the first press was not sent"; fi
+  until_n 40 page_has pill "$english_answer" || bad "its card is not up: $(pill_text)"
+  until_n 5 turn_is "leap year" 0 "answered:" || bad "the first question's turn: $(turn_of "leap year")"
+  thread=$(turn_of "leap year")
+  thread=${thread%% *}
+  is_number "$thread" && tied_to_mail "$thread" || bad "the chat could not be tied to a mail: ${thread:-no chat}"
   commands=$(asked_of rig-commands)
   agent=$(asked_of rig-agent)
-  # Said whatever came before, so the next test's press gets its own transcript.
   if ! say_over; then
     bad "the press was not sent"
   elif ! until_n 40 both_answered; then
@@ -12234,7 +12287,7 @@ enabled = false/" "$file.kept" > "$file.new" || ! grep -qx "enabled = false" "$f
 # R-33; spec 232, AC-16: an event of these days that the user adds is in the Mac's own calendar at once, with no
 # sync in between.
 agent_event_is_in_the_calendar_at_once() {
-  local mark why=""
+  local mark at why=""
   walk_kept() { [ "$(task_db "SELECT count(*) FROM events WHERE title = '$AGENT_WALK' AND account = 'google:$AGENT_LABEL'")" = 1 ]; }
   agent_opened || bad "the switch was not saved"
   clear_pill
@@ -12249,6 +12302,8 @@ agent_event_is_in_the_calendar_at_once() {
     press_pill "Add to calendar"
     until_n 15 page_has pill "Added to your calendar" || bad "no done card: $(pill_text)"
     until_n 5 walk_kept || bad "the event is not in the Mac's calendar"
+    at=$(task_db "SELECT strftime('%H:%M', starts_at, 'unixepoch', 'localtime') FROM events WHERE title = '$AGENT_WALK'")
+    [ "$at" = 12:00 ] || bad "the event starts at ${at:-no time} in the Mac's calendar, not 12:00"
     [ "$(calls_since "$mark" list_events)" = 0 ] || bad "the calendar was read meanwhile, so the event may have come from there"
   fi
   clear_pill
