@@ -2608,7 +2608,7 @@ forget_while_chat_is_used() {
       agent=$(asked_of rig-agent)
       if ! key_pressed || ! until_n 30 newer_failed "$failed" || ! until_n 10 not_busy; then
         why="a spoken question was not refused: $(pill_text)"
-      elif ! until_n 5 page_has pill "Your knowledge is changing right now. Try again in a moment."; then
+      elif ! until_n 5 page_has pill "Your knowledge is changing right now · Retry"; then
         why="the refusal of a spoken question says: $(pill_text)"
       elif ! kept_with_its_sound "$(newest_failed)"; then
         why="a refused question was not kept with its sound"

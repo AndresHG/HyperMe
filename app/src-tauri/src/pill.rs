@@ -474,6 +474,10 @@ fn short(message: &str) -> String {
         let provider = before.rsplit(": ").next().unwrap_or(before);
         return format!("{provider} busy");
     }
+    // Spec 12, R-130: the whole sentence does not fit beside Retry.
+    if message == hyperme_platform::forgetting::Stop::Changing.to_string() {
+        return "Your knowledge is changing right now".to_owned();
+    }
     // Spec 151, R-24.
     if message == "Edit took too long" {
         "Edit took too long"
