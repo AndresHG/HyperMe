@@ -36,6 +36,8 @@ mod diagnostics;
 #[cfg(target_os = "macos")]
 mod dictionary;
 #[cfg(target_os = "macos")]
+mod door;
+#[cfg(target_os = "macos")]
 mod events;
 #[cfg(target_os = "macos")]
 mod forget_card;

@@ -70,6 +70,10 @@ expect fail "what holds the real streams" "$v0" \
   '0000000100abe610 t __RNvXs_NtB4_7meetingINtB4_10OnlyHostedpE4open'
 expect fail "what holds the meeting's loop" "$v0" \
   '0000000100abe620 t __RNvMNtB4_7meetingNtB4_8LoopHold11stand_still'
+expect fail "what holds a Forget" "$v0" \
+  '0000000100abe630 t __RNvNtB2_3foo11hold_forget'
+expect fail "the hold of a Forget" "$v0" \
+  '0000000100abe640 b __RNvNtB2_3foo11HOLD_FORGET'
 # In the binary's own bytes: nm says nothing of a string.
 named=$(mktemp -d)
 printf '#!/bin/sh\necho "%s"\n' "$cpal" > "$named/nm"
@@ -88,6 +92,7 @@ bytes fail "real_streams"
 bytes pass "loop/held"
 bytes fail "loop/holds"
 bytes fail "the meeting's loop is held once in a run"
+bytes fail "POST /rig/hold-forget/"
 # #1435: each of the rig's two marks of the dictation pill.
 bytes pass "drawn pill"
 bytes fail "pill turned back"

@@ -7,8 +7,8 @@ mod kb_mac;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hyperme_core::config::{FromQuestions, Retention};
@@ -63,6 +63,13 @@ struct Desk {
     /// What the cards and panels that are open say.
     says: Mutex<Vec<String>>,
     stopped: AtomicU32,
+    /// No answer is being written and none begins.
+    quiet: Arc<AtomicBool>,
+    /// An answer does not end, and what comes while the others do.
+    goes_on: AtomicBool,
+    while_they_end: Mutex<Option<fn(&Desk)>>,
+    /// How often the other places were opened with no answer about.
+    opened_quiet: AtomicU32,
     /// What somebody else does in the folder once, just before the other places are open.
     meanwhile: Mutex<Option<fn(&Desk)>>,
 }
@@ -101,6 +108,9 @@ impl questions::App for Desk {
 impl Open for Desk {
     fn places<T>(&self, work: impl FnOnce(&mut Places<'_>) -> T) -> Result<T, String> {
         self.opened.fetch_add(1, Relaxed);
+        if self.quiet.load(Relaxed) {
+            self.opened_quiet.fetch_add(1, Relaxed);
+        }
         let does = self.meanwhile.lock().unwrap().take();
         if let Some(does) = does {
             does(self);
@@ -146,14 +156,37 @@ impl card::App for Desk {
     fn deep_projects(&self) -> bool {
         self.deep.load(Relaxed)
     }
-    fn stop_answer(&self) {
+    type Quiet = Quiet;
+    fn quiet(&self) -> Option<Quiet> {
         self.stopped.fetch_add(1, Relaxed);
+        // What a dictation uses is free, however long the answers take (R-131).
+        assert!(self.mac.0.history.try_lock().is_ok());
+        assert!(self.samples.try_lock().is_ok());
+        let does = self.while_they_end.lock().unwrap().take();
+        if let Some(does) = does {
+            does(self);
+        }
+        if self.goes_on.load(Relaxed) {
+            return None;
+        }
+        self.quiet.store(true, Relaxed);
+        Some(Quiet(self.quiet.clone()))
     }
     fn erased(&self, all: &[Item], has: &dyn Fn(&str) -> bool) {
+        // What is on screen could be asked again.
+        assert!(self.quiet.load(Relaxed));
         // It takes History's lock itself, so none is held.
         assert!(self.mac.0.history.try_lock().is_ok());
         self.says.lock().unwrap().retain(|said| !has(said));
         self.erased.lock().unwrap().extend_from_slice(all);
+    }
+}
+
+struct Quiet(Arc<AtomicBool>);
+
+impl Drop for Quiet {
+    fn drop(&mut self) {
+        self.0.store(false, Relaxed);
     }
 }
 
@@ -183,6 +216,10 @@ fn desk() -> Desk {
         erased: Mutex::default(),
         says: Mutex::default(),
         stopped: AtomicU32::new(0),
+        quiet: Arc::default(),
+        goes_on: AtomicBool::new(false),
+        while_they_end: Mutex::default(),
+        opened_quiet: AtomicU32::new(0),
         meanwhile: Mutex::default(),
         mac,
     }
@@ -714,8 +751,77 @@ async fn an_answer_in_any_chat_stops() {
     let (fact, _) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
     let card = card::open(&desk, &mut held, &fact).unwrap();
     assert_eq!(desk.stopped.load(Relaxed), 0);
+    let before = desk.opened.load(Relaxed);
     card::yes(&desk, &mut held, card.number, &[]).unwrap();
     assert_eq!(desk.stopped.load(Relaxed), 1);
+    // None came back while it looked and erased, and then Chat answers again.
+    let opened = desk.opened.load(Relaxed) - before;
+    assert!(opened > 0);
+    assert_eq!(desk.opened_quiet.load(Relaxed), opened);
+    assert!(!desk.quiet.load(Relaxed));
+}
+
+/// AC-97 (R-130): a command's card that comes while the answers end is seen, and nothing goes.
+#[tokio::test]
+async fn a_command_while_the_answers_end() {
+    let desk = desk();
+    let mut held = Held::default();
+    let (fact, _) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+    let card = card::open(&desk, &mut held, &fact).unwrap();
+    let before = desk.all();
+    *desk.while_they_end.lock().unwrap() = Some(|desk| desk.command.store(true, Relaxed));
+    let no = card::yes(&desk, &mut held, card.number, &[]).unwrap_err();
+    assert_eq!(no.why, "Close the card of your last command first");
+    assert_eq!(desk.all(), before);
+    assert!(!desk.quiet.load(Relaxed));
+
+    desk.command.store(false, Relaxed);
+    let end = card::yes(&desk, &mut held, card.number, &[]).unwrap();
+    assert!(matches!(end, End::Still { .. }), "{end:?}");
+}
+
+/// AC-97 (R-130): with an answer that does not end nothing goes, and the same card can be pressed again.
+#[tokio::test]
+async fn an_answer_that_does_not_end() {
+    let desk = desk();
+    let mut held = Held::default();
+    let (fact, _) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+    let card = card::open(&desk, &mut held, &fact).unwrap();
+    let (before, opened) = (desk.all(), desk.opened.load(Relaxed));
+    desk.goes_on.store(true, Relaxed);
+    let no = card::yes(&desk, &mut held, card.number, &[]).unwrap_err();
+    assert_eq!(
+        no.why,
+        "Your knowledge is changing right now. Try again in a moment."
+    );
+    assert!(!no.by_hand);
+    assert_eq!(desk.all(), before);
+    assert_eq!(desk.opened.load(Relaxed), opened);
+
+    desk.goes_on.store(false, Relaxed);
+    let all: Vec<_> = (0..card.choices.len()).collect();
+    let end = card::yes(&desk, &mut held, card.number, &all).unwrap();
+    assert!(end == End::Forgotten, "{end:?}");
+}
+
+/// AC-99 (R-131): a dictation that comes and ends while the answers do is kept, and seen before anything
+/// goes.
+#[tokio::test]
+async fn a_dictation_while_the_answers_end() {
+    let desk = desk();
+    let mut held = Held::default();
+    let (fact, _) = desk.learns(&mut held, vec![runs_support(json!({}))]).await;
+    let card = card::open(&desk, &mut held, &fact).unwrap();
+    *desk.while_they_end.lock().unwrap() = Some(|desk| {
+        desk.dictated(&format!("so Ana {FACT}"), 0);
+    });
+    let all: Vec<_> = (0..card.choices.len()).collect();
+    let end = card::yes(&desk, &mut held, card.number, &all).unwrap();
+    let End::Again(new) = end else {
+        panic!("it went on: {end:?}");
+    };
+    assert_eq!(new.choices.len(), card.choices.len() + 1);
+    assert!(!desk.quiet.load(Relaxed));
 }
 
 /// AC-98 (R-127): a box left empty, and one of three that cannot be deleted.
@@ -844,10 +950,16 @@ async fn history_is_free() {
         let card = card::open(&desk, &mut held, &fact).unwrap();
         looks.extend(desk.longest());
         let all: Vec<_> = (0..card.choices.len()).collect();
+        let start = Instant::now();
         let end = card::yes(&desk, &mut held, card.number, &all).unwrap();
+        // All of it, which a question typed meanwhile waits for.
+        let whole = start.elapsed();
         assert!(matches!(end, End::Forgotten | End::Still { .. }), "{end:?}");
         yeses.extend(desk.longest());
-        println!("{n}: {:?} {:?}", looks[n], yeses[n]);
+        println!(
+            "{n}: {:?} {:?}, the whole yes {whole:?}",
+            looks[n], yeses[n]
+        );
     }
     let there: i64 = db
         .query_row("SELECT count(*) FROM dictations", [], |row| row.get(0))

@@ -278,6 +278,10 @@ impl card::App for Mac {
     fn deep_projects(&self) -> bool {
         false
     }
+    type Quiet = ();
+    fn quiet(&self) -> Option<()> {
+        Some(())
+    }
 }
 
 /// The same words of the same one, saved before under another id and taken back.

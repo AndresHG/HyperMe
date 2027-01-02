@@ -321,6 +321,8 @@ scenario() {
     fi
     # Spec 12 (`knowledge`): what the model calls for each sentence of its tests.
     if [ "$1" = knowledge ]; then
+      # forget_while_chat_is_used: before the facts, since it says one.
+      printf '[[commands]]\nwhen = "sort out the music room"\ntool = "work_it_out"\narguments = "{}"\n'
       for fact in "likes tea" "prefers a call" "is on sick leave" "$FORGET_FACT"; do
         case "$fact" in *sick*) private=true kind=status ;; *) private=false kind=preference ;; esac
         printf "[[commands]]\nwhen = \"%s\"\ntool = \"remember\"\narguments = '%s'\n" "$fact" \

@@ -251,7 +251,7 @@ pub fn choice(thread: &hyperme_core::sync::MailMeta) -> Choice {
 pub fn chat_target(
     in_mail: &InMail,
     words: &str,
-    earlier: Vec<hyperme_core::chat::Earlier>,
+    (forgets, earlier): (u64, Vec<hyperme_core::chat::Earlier>),
 ) -> Target {
     let mut said: Vec<String> = earlier.iter().map(|e| e.question.clone()).collect();
     said.push(words.to_owned());
@@ -264,9 +264,29 @@ pub fn chat_target(
             said,
             second: last_draft(in_mail.thread, &in_mail.mail).is_some_and(|d| d.saved),
             earlier,
+            forgets,
             agent: false,
             sender: None,
         }),
+    }
+}
+
+/// `target` with what its chat says after `forgets` runs of Forget, when that is not what it copied;
+/// `again` reads the chat. The agent's holds nothing of a chat.
+pub fn as_left(
+    target: Target,
+    forgets: u64,
+    again: impl FnOnce(&InMail) -> Vec<hyperme_core::chat::Earlier>,
+) -> Target {
+    match &target.chat {
+        Some(chat) if !chat.agent && chat.forgets != forgets => {
+            let in_mail = InMail {
+                thread: chat.thread,
+                mail: mail_of(&target),
+            };
+            chat_target(&in_mail, &chat.words, (forgets, again(&in_mail)))
+        }
+        _ => target,
     }
 }
 
@@ -346,6 +366,7 @@ mod app {
     use hyperme_core::sync::{MailStore, ThreadMessage};
     use tauri::AppHandle;
 
+    use crate::door::DOOR;
     use crate::voice_commands::{End, Said};
 
     type Next = (crate::voice_commands::Step, CommandView);
@@ -605,7 +626,10 @@ mod app {
     pub async fn start(app: &AppHandle, step: Step, said: Option<Said>) -> Option<Next> {
         let said = said?;
         match step {
-            Step::Start(target) => Some(crate::mail_draft::requested(app, target, said).await),
+            Step::Start(target) => {
+                let target = after_forget(app, target).await;
+                Some(crate::mail_draft::requested(app, target, said).await)
+            }
             Step::Summary(plan) => summarize(app, *plan, said).await,
             other => {
                 crate::voice_commands::dropped(
@@ -618,6 +642,28 @@ mod app {
                 None
             }
         }
+    }
+
+    /// The draft asked in a chat waits here for a Forget that is running, where no dictation waits with
+    /// it. From here on its command stops the next one.
+    async fn after_forget(app: &AppHandle, target: Target) -> Target {
+        // The agent's starts with its answer, which is still in.
+        if target.chat.as_ref().is_none_or(|chat| chat.agent) {
+            return target;
+        }
+        let _door = DOOR.enter().await;
+        as_left(target, DOOR.times_closed(), |was| {
+            // Its id may be another chat's by now.
+            let same = in_mail(app, was.thread).filter(|now| now == was);
+            same.map(|chat| earlier(app, chat.thread))
+                .unwrap_or_default()
+        })
+    }
+
+    fn earlier(app: &AppHandle, thread: i64) -> Vec<hyperme_core::chat::Earlier> {
+        crate::runtime::with_history(app, |h| h.turns(thread))
+            .map(|turns| crate::chats::earlier_of(turns, None))
+            .unwrap_or_default()
     }
 
     /// What a summary of `plan` asks of Chat: a new thread tied to its mail thread (R-22).
@@ -768,10 +814,8 @@ mod app {
         in_mail: &InMail,
         said: &Said,
     ) -> (crate::voice_commands::Step, Option<CommandView>) {
-        // Read now, while the thread is sure to exist (Keep chats off, R-24a).
-        let earlier = crate::runtime::with_history(app, |h| h.turns(in_mail.thread))
-            .map(|turns| crate::chats::earlier_of(turns, None))
-            .unwrap_or_default();
+        // Counted first, and read now, while the thread is sure to exist (Keep chats off, R-24a).
+        let earlier = (DOOR.times_closed(), earlier(app, in_mail.thread));
         let target = chat_target(in_mail, &said.text, earlier);
         let mut said = said.clone();
         said.account = Some(target.account.clone());
@@ -989,6 +1033,45 @@ mod tests {
         assert!(last_draft(9_102, &sam()).is_some());
     }
 
+    /// Spec 12 AC-97 (R-130): a draft that waited for a Forget is written from what its chat says now, with the
+    /// user's own new words; with no Forget meanwhile it stays as it was asked, and so does the agent's.
+    #[test]
+    fn a_draft_that_waited_for_forget_reads_its_chat_again() {
+        let says = |question: &str| {
+            vec![hyperme_core::chat::Earlier {
+                question: question.to_owned(),
+                answer: "Yes.".to_owned(),
+            }]
+        };
+        let in_mail = InMail {
+            thread: 9_103,
+            mail: alex(),
+        };
+        let asked = || chat_target(&in_mail, "say yes", (4, says("Ana runs the support team")));
+        let same = as_left(asked(), 4, |_| panic!("nothing was forgotten"));
+        assert_eq!(same.chat, asked().chat);
+
+        let again = as_left(asked(), 5, |was| {
+            assert_eq!(*was, in_mail);
+            says("Who sells?")
+        });
+        let chat = again.chat.unwrap();
+        assert_eq!((chat.words.as_str(), chat.forgets), ("say yes", 5));
+        assert_eq!(chat.earlier, says("Who sells?"));
+        assert_eq!(chat.said, ["Who sells?", "say yes"]);
+        assert_eq!(
+            (again.account, again.thread),
+            (alex().account, alex().thread)
+        );
+
+        let mut agents = asked();
+        agents.chat.as_mut().unwrap().agent = true;
+        let left = as_left(agents.clone(), 5, |_| {
+            panic!("it holds nothing of the chat")
+        });
+        assert_eq!(left.chat, agents.chat);
+    }
+
     /// Spec 922 AC-29 (slice 7): the card of a second draft the agent prepares for a mail in the same chat says
     /// that it is one.
     #[test]
@@ -1025,7 +1108,7 @@ mod tests {
             question: "summarize the mail from Alex".to_owned(),
             answer: "Alex asks for a date.".to_owned(),
         }];
-        let first = chat_target(&in_mail, "draft a response", earlier.clone());
+        let first = chat_target(&in_mail, "draft a response", (0, earlier.clone()));
         let chat = first.chat.as_ref().unwrap();
         assert!(!chat.second);
         // Second review of PR 521: the earlier turns travel with the draft from routing, so a
@@ -1040,7 +1123,7 @@ mod tests {
         let again = last_draft(9_001, &alex()).unwrap();
         assert_eq!(again.text, "Hi Alex, Friday.");
         assert!(again.saved, "a save stays known");
-        let second = chat_target(&in_mail, "make it shorter", vec![]);
+        let second = chat_target(&in_mail, "make it shorter", (0, vec![]));
         let chat = second.chat.unwrap();
         assert!(chat.second, "R-20b");
         assert_eq!(chat.words, "make it shorter");
@@ -1065,7 +1148,12 @@ mod tests {
             thread: 9_002,
             mail: sam(),
         };
-        assert!(!chat_target(&in_sam, "draft", vec![]).chat.unwrap().second);
+        assert!(
+            !chat_target(&in_sam, "draft", (0, vec![]))
+                .chat
+                .unwrap()
+                .second
+        );
         clear(9_002);
         assert!(last_draft(9_002, &alex()).is_none());
         assert!(!approved(9_002, &alex()));

@@ -150,6 +150,9 @@ tests="$tests deleted_by_hand"
 tests="$tests forget_everywhere"
 # Spec 12 AC-96: the alert of a to-do that is forgotten does not come back; last, since it moves the clock.
 tests="$tests forget_a_to_do_that_speaks"
+# Spec 12 AC-97: questions and a dictation while Forget is under way. It starts the app again, with the
+# agent, so the clock is the Mac's.
+tests="$tests forget_while_chat_is_used"
 # #1146: a key saved on the Language model page keeps its Works line, in a start of its own
 # (`keysave`, Automatic's config as `auto`'s) whose scored stand-in has no key until the test
 # saves it: no other start's test then sees that key.
@@ -2101,6 +2104,7 @@ LEARN_OFF="runs the night shift"
 LEARN_FACT="leads the design team"
 FORGET_WORD="cello"
 FORGET_FACT="plays the $FORGET_WORD"
+FORGET_TASK="Hyper, sort out the music room now that Alex Example $FORGET_FACT"
 GONE_WORD="harpsichord"
 GONE_FACT="tunes the $GONE_WORD at Birch Works"
 # learn_sent: every request that asks a model for facts, one JSON string a line; fails when the rig
@@ -2526,6 +2530,73 @@ forget_a_to_do_that_speaks() {
   if home_is_open; then gone_home; fi
   clear_pill
   report forget_a_to_do_that_speaks "$why"
+}
+# AC-97 (R-130, R-131): Forget is kept back just before it looks. A dictation is kept meanwhile as ever, and
+# is found; a follow-up in the agent's chat waits, and what its model then gets has nothing of it.
+forget_config() { agent_config "${data_dir:-$work/data}/config.toml"; }
+forget_held() { [ "$(rig_get /rig/hold-forget | jq -r '.held' 2> /dev/null)" = true ]; }
+forget_hold() { [ "$(rig_post /rig/hold-forget/on | jq -r '.hold_forget' 2> /dev/null)" = true ]; }
+forget_let_go() { rig_post /rig/hold-forget/off > /dev/null; }
+forget_while_chat_is_used() {
+  local why="" page="people/Alex Example.md" thread said agent left
+  went_on() { [ "$(asked_of rig-agent)" != "$agent" ] || [ "$(turns_of "$thread")" != "answered:|answered:" ]; }
+  if ! learn_restart forget_config || ! agent_opened; then
+    why="the app did not start again with the agent"
+  elif remember_said "Hyper, remember that Alex Example $FORGET_FACT"; ! until_n 15 known_has "$page" "- $FORGET_FACT"; then
+    why="it was not remembered: $(pill_text)"
+  fi
+  clear_pill
+  if [ -z "$why" ]; then
+    thread=$(chat_asks music1 null "$FORGET_TASK")
+    invoke music2 chat_ask "{\"thread\":${thread:-null},\"text\":\"And how many chairs are there?\"}"
+    answer music2 > /dev/null
+    if ! turn_is "music room" 1 "answered:" || [ "$(turns_of "$thread")" != "answered:|answered:" ]; then
+      why="the agent's chat: $(turn_of "music room"), and $(turns_of "${thread:-0}")"
+    elif ! open_home home || ! forget_open; then
+      why="no card of Forget: $(js home 'return document.body.innerText.slice(0, 300)')"
+    fi
+    clear_pill
+  fi
+  if [ -z "$why" ]; then
+    said=$(newest_done)
+    if ! forget_hold || ! forget_press Forget all || ! until_n 10 forget_held; then
+      why="Forget was not kept back: $(js home 'return document.querySelector("#forget")?.innerText')"
+    elif ! key_pressed || ! until_n 30 newer_done "${said:-0}" || ! until_n 10 not_busy; then
+      why="a dictation did not end while Forget was under way: $(pill_text)"
+    elif ! forget_held; then
+      why="Forget went on before the dictation had ended"
+    fi
+    forget_let_go
+    if [ -z "$why" ] && ! until_n 20 page_has home "Something changed. Look again"; then
+      why="the dictation was not seen: $(js home 'return document.querySelector("#forget")?.innerText')"
+    fi
+  fi
+  if [ -z "$why" ]; then
+    agent=$(asked_of rig-agent)
+    if ! is_number "$agent" || ! forget_hold || ! forget_press Forget all || ! until_n 10 forget_held; then
+      why="Forget was not kept back again: $(js home 'return document.querySelector("#forget")?.innerText')"
+    else
+      invoke music3 chat_ask "{\"thread\":$thread,\"text\":\"And when is it free?\"}"
+      if until_n 5 went_on; then why="a question did not wait for Forget: $(turns_of "$thread")"; fi
+      if ! forget_held; then why="${why:-Forget went on by itself}"; fi
+    fi
+    forget_let_go
+    if [ -z "$why" ] && ! until_n 20 forget_said; then
+      why="it did not say Forgotten: $(js home 'return document.querySelector("#forget")?.innerText')"
+    elif [ -z "$why" ] && [ "$(answer music3 | jq -r 'has("ok")' 2> /dev/null)" != true ]; then
+      why="the question that waited had no answer: $(answer music3)"
+    elif [ -z "$why" ] && [ "$(asked_of rig-agent)" = "$agent" ]; then
+      why="the agent's model did not get the question that waited"
+    elif [ -z "$why" ] && bodies_of rig-agent "$agent" | grep -qiF "$FORGET_WORD"; then
+      why="the agent's model got its word after Forget"
+    elif [ -z "$why" ]; then
+      left=$(forget_kept)
+      if [ -n "$left" ]; then why="its word is still in: $(echo "$left" | tr '\n' ' ')"; fi
+    fi
+  fi
+  if home_is_open; then gone_home; fi
+  clear_pill
+  report forget_while_chat_is_used "$why"
 }
 forget_said() { [ "$(js home 'return document.querySelector("#forget h2")?.innerText')" = '"Forgotten"' ]; }
 
@@ -16845,7 +16916,7 @@ start_of() {
       remember_something_to_do | remember_the_other_way) echo knowledge ;;
     learning_is_off | learn_from_a_question | learning_settings | knowledge_page | a_synced_folder | \
       deleted_by_hand | forget_everywhere | \
-      forget_a_to_do_that_speaks) echo knowledge ;;
+      forget_a_to_do_that_speaks | forget_while_chat_is_used) echo knowledge ;;
     privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
     a_spoken_command_reaches_only_the_commands_host | the_commands_model_is_set_under_advanced) echo auto ;;
     the_selected_text_goes_only_when_the_words_refer_to_it) echo selected ;;

@@ -695,6 +695,15 @@ pub fn hold_history_page() {
     hold_while(&HOLD_HISTORY, HOLD_HISTORY_MAX);
 }
 
+/// Spec 12, AC-97: the next Forget kept back just before it looks (`POST /rig/hold-forget/on`, `/off`),
+/// as [`HOLD_HISTORY`]: so a test asks and dictates while it is under way.
+static HOLD_FORGET: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Forget is about to open the places it looks in ([`HOLD_FORGET`]).
+pub fn hold_forget() {
+    hold_while(&HOLD_FORGET, HOLD_HISTORY_MAX);
+}
+
 /// Takes `hold` if it is asked for (1), says so (2), and waits until it is 0 or `most` passed.
 fn hold_while(hold: &std::sync::atomic::AtomicU8, most: Duration) {
     use std::sync::atomic::Ordering::SeqCst;
@@ -779,6 +788,8 @@ const SPEECH_PACE_MAX_MS: u64 = 5_000;
 ///   again ([`CHAT_READ_FAULT`], spec 1049 AC-7). 202, `{"chat_read_fails": …}`.
 /// - `POST /rig/hold-history/<on|off>` (#1455): the next page of History, searched or not, is kept
 ///   back once read, or let go ([`HOLD_HISTORY`]). 202, `{"hold_history": …}`.
+/// - `POST /rig/hold-forget/<on|off>` and `GET /rig/hold-forget` (spec 12, AC-97): the same, for the next
+///   Forget ([`HOLD_FORGET`]).
 /// - `GET /rig/hold-history` (#1455): `held`, whether a page is kept back now. 200.
 /// - `POST /rig/speech-fault/<on|off>`: the speech stand-in fails its sessions, or answers
 ///   again ([`SPEECH_FAULT`], spec 1049 AC-7). 202, `{"speech_fails": …}`.
@@ -1059,6 +1070,23 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
     }
     if line.starts_with("GET /rig/hold-history ") {
         let held = HOLD_HISTORY.load(std::sync::atomic::Ordering::SeqCst) == 2;
+        return Some(("200 OK", json!({"held": held}).to_string()));
+    }
+    // Spec 12 AC-97: so is the next Forget ([`HOLD_FORGET`]).
+    if let Some(on) = line
+        .strip_prefix("POST /rig/hold-forget/")
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|state| match state {
+            "on" => Some(true),
+            "off" => Some(false),
+            _ => None,
+        })
+    {
+        HOLD_FORGET.store(u8::from(on), std::sync::atomic::Ordering::SeqCst);
+        return Some(("202 Accepted", json!({"hold_forget": on}).to_string()));
+    }
+    if line.starts_with("GET /rig/hold-forget ") {
+        let held = HOLD_FORGET.load(std::sync::atomic::Ordering::SeqCst) == 2;
         return Some(("200 OK", json!({"held": held}).to_string()));
     }
     // Spec 1049 AC-7: the speech stand-in fails its sessions from now on, or answers again

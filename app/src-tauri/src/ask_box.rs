@@ -185,7 +185,8 @@ impl BoxApp for AppHandle {
         hyperme_platform::card_keys::forget_typing();
     }
     async fn answer_day(&self, words: &str) -> Result<(), String> {
-        crate::chats::answer_day(self, words, None)
+        let door = crate::door::DOOR.enter().await;
+        crate::chats::answer_day(self, &door, words, None)
             .await
             .map(|_| ())
     }

@@ -10,6 +10,7 @@ use hyperme_platform::history::SqliteHistory;
 use serde::Serialize;
 use tauri::AppHandle;
 
+use crate::door::{DOOR, LONGEST};
 use crate::knowledge_page::away;
 use crate::learn_questions::Here;
 use crate::runtime;
@@ -122,6 +123,8 @@ fn no(no: No) -> ForgetSays {
 
 impl Open for Here {
     fn places<T>(&self, work: impl FnOnce(&mut Places<'_>) -> T) -> Result<T, String> {
+        #[cfg(feature = "rig")]
+        crate::rig::hold_forget();
         let tasks = crate::tasks::shared_store(&self.0)
             .ok_or_else(|| "The app's data file could not open; restart HyperMe".to_owned())?;
         crate::samples::with_store(&self.0, |samples| {
@@ -161,9 +164,12 @@ impl App for Here {
         runtime::config(&self.0).map_or(true, |config| has_deep_projects(&config))
     }
 
+    type Quiet = crate::door::Closed;
+
     /// The agent's too, which go on without a card and would send or keep the words after the yes.
-    fn stop_answer(&self) {
-        crate::chats::cancel_every_answer();
+    fn quiet(&self) -> Option<Self::Quiet> {
+        let closes = DOOR.close(crate::chats::cancel_every_answer, LONGEST);
+        tauri::async_runtime::block_on(closes)
     }
 
     fn erased(&self, all: &[Item], has: &dyn Fn(&str) -> bool) {

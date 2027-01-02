@@ -26,8 +26,11 @@ pub trait App: crate::questions::App + Open {
     fn in_the_way(&self) -> Option<&'static str>;
     /// The settings have a project for deep tasks, with their switch on or off (R-124).
     fn deep_projects(&self) -> bool;
-    /// The user said yes: an answer that is being written is stopped.
-    fn stop_answer(&self) {}
+    /// While it is held, no answer is being written and none begins.
+    type Quiet;
+    /// The user said yes: every answer that is being written is stopped, and this waits until they have
+    /// ended. `None`: one did not end in time.
+    fn quiet(&self) -> Option<Self::Quiet>;
     /// These are gone: what deleting them in History or in Chat also does. Nothing on screen or in
     /// memory may keep or send again a text of which the second says that it has the words. No place
     /// is open now.
@@ -228,13 +231,21 @@ pub fn yes(app: &impl App, held: &mut Held, number: u32, ticked: &[usize]) -> Re
     let items: Vec<Item> = chosen.iter().map(|found| found.item.clone()).collect();
     let fact = &shown.plan.forgot.fact;
     let now = Now::of(app);
+    let mut quiet = None;
     let done = turn(app, |store, folder| {
         // Again: the turn may have been long in coming.
         if let Some(why) = app.in_the_way() {
-            return Ok(Err(why));
+            return Ok(Err(No::because(why)));
         }
         // Of any chat: it may be about to say the words.
-        app.stop_answer();
+        quiet = app.quiet();
+        if quiet.is_none() {
+            return Ok(Err(Stop::Changing.into()));
+        }
+        // And again: one that ended meanwhile may have shown the card of a change.
+        if let Some(why) = app.in_the_way() {
+            return Ok(Err(No::because(why)));
+        }
         let done = everywhere::forget(folder, store, app, shown, &items, now.moment());
         // Read again and not supposed.
         let learned = learned::one(folder, fact).ok().map(|row| row.is_some());
@@ -253,9 +264,9 @@ pub fn yes(app: &impl App, held: &mut Held, number: u32, ticked: &[usize]) -> Re
     let done = done.map_err(|why| No::because(why.to_string()))?;
     let (done, learned, pages, whole, stayed) = match done {
         Ok(done) => done,
-        Err(why) => {
+        Err(no) => {
             held.card = Some(card);
-            return Err(No::because(why));
+            return Err(no);
         }
     };
     let part = |found: &Found| one(app, found);
@@ -268,6 +279,8 @@ pub fn yes(app: &impl App, held: &mut Held, number: u32, ticked: &[usize]) -> Re
     held.drop_undos();
     let items: Vec<Item> = gone.iter().map(|found| found.item.clone()).collect();
     app.erased(&items, &|text| shown.plan.are_in(text));
+    // Only now: what was on screen could be asked again.
+    drop(quiet);
     let emptied = !matches!(&done, Err(Stop::Halfway { emptied: false, .. }));
     let halfway = |why: String, left: &[Found]| End::Halfway {
         why,
