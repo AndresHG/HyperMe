@@ -284,4 +284,20 @@ mod tests {
             assert!(reads.iter().any(|reads| then.contains(reads)), "{name}");
         }
     }
+
+    /// Spec 12 AC-97 (R-130): a Regenerate is in until the old answer is taken back. Both need the app, so this
+    /// reads their source: in a function's own body, what `let door = &…` holds has no name to let go of it
+    /// by, and goes when the function ends.
+    #[test]
+    fn a_regenerate_is_in_until_the_old_answer_goes() {
+        let chats = include_str!("chats.rs");
+        for name in ["chat_regenerate", "regenerate_answer"] {
+            let start = chats.find(&format!("async fn {name}(")).unwrap();
+            let body = &chats[start..][..chats[start..].find("\n}\n").unwrap()];
+            let (_, then) = body
+                .split_once("\n    let door = &DOOR.enter().await;\n")
+                .unwrap_or_else(|| panic!("{name} can let go before its end"));
+            assert!(then.contains("\n    regenerated(&app, last.id, "), "{name}");
+        }
+    }
 }
