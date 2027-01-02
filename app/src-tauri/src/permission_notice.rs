@@ -541,11 +541,11 @@ mod tests {
     /// AC-1: Accessibility alone.
     #[test]
     fn accessibility_alone_names_it() {
-        let card = card(Missing::of(Reading {
+        let missing = Missing::of(Reading {
             accessibility: false,
             ..granted()
-        }))
-        .unwrap();
+        });
+        let card = card_with(missing, permission_names::writing_on((26, 0))).unwrap();
         assert_eq!(card.title, "Hyper can't paste your words");
         assert_eq!(card.detail, "Accessibility is off for HyperMe.");
     }
@@ -565,20 +565,21 @@ mod tests {
     /// AC-2: several missing: one card naming each, Input Monitoring first.
     #[test]
     fn several_missing_make_one_card() {
+        let before = permission_names::writing_on((26, 0));
         let all = Missing::of(Reading {
             accessibility: false,
             input_monitoring: false,
             microphone_blocked: true,
         });
-        let three = card(all).unwrap();
+        let three = card_with(all, before).unwrap();
         assert_eq!(three.title, "HyperMe needs 3 permissions");
         assert_eq!(three.detail, "Input Monitoring, Accessibility, Microphone");
-        let two = card(Missing::of(Reading {
+        let two = Missing::of(Reading {
             accessibility: false,
             input_monitoring: false,
             microphone_blocked: false,
-        }))
-        .unwrap();
+        });
+        let two = card_with(two, before).unwrap();
         assert_eq!(two.title, "HyperMe needs 2 permissions");
         assert_eq!(two.detail, "Input Monitoring, Accessibility");
     }
