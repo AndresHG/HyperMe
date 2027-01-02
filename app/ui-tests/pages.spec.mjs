@@ -6204,7 +6204,9 @@ test('pill-agent-left-out', async ({ page }) => {
     await expect(page.locator('#card .keys button')).toHaveText(['Copy↵', 'Paste⌘↵', 'Closeesc']);
     expect(await fits(), name).toBe(true);
     expect(await layoutProblems(page), name).toEqual([]);
-    if (name.endsWith('-es') && line.includes('«')) {
+    // Where a line breaks depends on the font, and the app's own is only on a Mac: pages-look.yml runs
+    // this on macos-26 for a pull request that changes a page, once it is ready. In Linux's they broke in two.
+    if (process.platform === 'darwin' && name.endsWith('-es') && line.includes('«')) {
       const rows = await added.evaluate((el, words) => {
         const node = [...el.childNodes].find((n) => n.nodeType === 3 && n.textContent.includes(words));
         const range = document.createRange();
