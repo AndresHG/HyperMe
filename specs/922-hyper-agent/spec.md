@@ -149,7 +149,7 @@ its source and its label.
   card says so. It is a click only, on the row of "Open in Chat", apart from Paste, which still pastes the answer. A line on the card that says something was copied takes its place.
   On a card that failed or stopped it is among the keys, as on Chat's, where ⌘↵ also pastes the words. "Where they were dictated" is the app in front when the request reaches the agent, a moment after the words, as for any dictation; Retry
   and Regenerate do not change it. Neither Chat's own answers nor a card that waits for a yes has it. (owner, 31 December 2026)
-  That line is read whole: beside it, on Chat's own card too, "Open in Chat" does not show ⌘O, which still works (the thread's default, the owner may veto it). Without that line every answer shows it while the card holds its keys. This amends spec 391, R-29.
+  That line is read whole: beside it, on Chat's own card too, "Open in Chat" does not show ⌘O, which still works (the thread's default: on the agent's card, shown to the owner 2 January 2027, no veto yet; on Chat's own card, not shown to the owner yet). Without that line every answer shows it while the card holds its keys. This amends spec 391, R-29.
 - **R-14.** A read that returns part of a list, a thread or a message says so, and so does an answer built on it.
 - **R-15.** When a service asks for approval of a read (Gmail can, spec 166), the read counts as failed and the answer says so and where to approve it.
   Later ([#1358](https://github.com/AndresHG/hyperme/issues/1358)): its card shows one at a time, the clock waits, and that Enter approves the read and nothing else.
