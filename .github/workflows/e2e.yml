@@ -1,76 +1,16 @@
-name: End to end
+name: Front app
 
-# Spec 671, slice 7 (T-6 of docs/plans/2026-12-10-test-system.md): the built app driven end to
-# end on a GitHub-hosted Mac, on every pull request that touches the app (AC-28).
-#
-#   - builds the rig build with the end-to-end driver's two plugins, granted by
-#     app/src-tauri/rig/tauri.rig.json passed as TAURI_CONFIG to this build only;
-#   - runs scripts/rig-e2e.sh: Home opens as one window and closes, twice; a setting changed in
-#     the page reaches the scenario's config.toml; a question typed after the name reaches Chat
-#     without it; a scripted dictation reaches History. Speech and cleanup are loopback stand-ins,
-#     the Keychain is in memory, and the folders are the scenario's own (spec 671, R-27).
-#
-# Five jobs, each with a Mac of its own, build the same and run one part of the tests each (issue
-# 1496); scripts/rig-e2e-lib.sh says which part ("half") a test is in (tests_of).
-#
-# A workflow of its own: ci.yml has one writer in this version (T-2). Its reports go to the
-# artifacts `rig-reports-e2e-1of5` to `rig-reports-e2e-5of5` in the ledger's format (tests named
-# `e2e::<test>`), which reads a run with one missing as failed;
-# `scripts/rig-ledger.sh --from-ci` reads ci.yml's runs only, so until ci.yml calls this file
-# (`workflow_call`) the ledger reads it by hand.
-#
-# Nothing here can publish or sign: `contents: read`, no secret, no key; no provider is called.
+# Throwaway branch, never merged: one scene, 20 times (scripts/rig-front.sh), by hand only.
+run-name: Which app is in front, 20 rounds
 
 on:
-  pull_request:
-    # Issue 1240: a draft starts no Mac job; marking it ready does (scripts/ci-wiring.sh).
-    types: [opened, synchronize, reopened, ready_for_review]
-    # The same paths for a push to master (issue 1058): a merge that touches none of them starts
-    # no hosted Mac here; master's checks keep a red run open until a newer one is green.
-    paths: &paths
-      - "app/src-tauri/**"
-      - "app/web/**"
-      - "crates/**"
-      - "Cargo.lock"
-      - "Cargo.toml"
-      - "scripts/rig-e2e.sh"
-      - "scripts/rig-e2e-lib.sh"
-      - "scripts/rig-capture.sh"
-      - "scripts/test-rig-e2e.sh"
-      - "scripts/rig-ledger.sh"
-      # #1318: its `reopen` part, which installs the build this run made.
-      - "scripts/update-test.sh"
-      - "scripts/bundle-macos.sh"
-      - "rig/probe/guard.sh"
-      - "rig/probe/grant.sh"
-      # Spec 1049, slice 1: the accessibility reader, its test, and the checks awaiting a slice.
-      - "rig/probe/Reader.swift"
-      - "rig/probe/test-reader.sh"
-      # Spec 1049 slice 5: the gesture helper the run builds for its one real click.
-      - "rig/fixture/Gesture.swift"
-      # Spec 1293: it reads the red sign and the red icon off the screen.
-      - "scripts/rig-windows.swift"
-      - "rig/awaiting-checks.txt"
-      # The Google stand-in's seed and scenario (spec 975): its tests read them (issue 999).
-      - "rig/google/**"
-      # Spec 1049 slice 3: the stand-in GitHub server's seed for the panel's starts.
-      - "rig/github/**"
-      # Spec 507 slice 8: the red team's mails, project and calls.
-      - "rig/deep/**"
-      - ".github/workflows/e2e.yml"
-  push:
-    branches: [master]
-    paths: *paths
-  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A newer push to a pull request cancels its older run: macOS minutes (verifier of PR 934).
 concurrency:
-  group: e2e-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: front-app
 
 env:
   CARGO_TERM_COLOR: always
@@ -78,28 +18,16 @@ env:
 
 jobs:
   e2e:
-    name: End to end, part ${{ matrix.half }} of 5 (macos-26)
-    if: github.event.pull_request.draft != true
-    # The image the probe read (docs/results/2026-12-09-rig-probe.md): the embedded driver
-    # answers, and a binary started from the job's shell has the runner's grants.
+    name: Which app is in front, 20 rounds
     runs-on: macos-26
     timeout-minutes: 45
-    strategy:
-      # A red or lost part says nothing about the others, which run to their end.
-      fail-fast: false
-      matrix:
-        # The halves of scripts/rig-e2e-lib.sh, held to it by scripts/ci-wiring.sh.
-        half: [1, 2, 3, 4, 5]
-    env:
-      HALF: ${{ matrix.half }}
-      REPORTS: e2e-${{ matrix.half }}of5
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
-          persist-credentials: false  # the job runs a binary built from pull-request code
+          persist-credentials: false  # the job runs a binary built from this branch
 
       - uses: dtolnay/rust-toolchain@1.101.0
 
@@ -114,9 +42,6 @@ jobs:
         with:
           shared-key: e2e
 
-      - name: Report folder for the ledger
-        run: sh scripts/rig-ledger.sh --ci-folder "$REPORTS"
-
       - name: Build the rig build with the driver
         id: build
         run: |
@@ -127,101 +52,16 @@ jobs:
           app/web/node_modules/.bin/tauri signer generate --ci --password "" -w "$RUNNER_TEMP/rig-update.key" > /dev/null
           TAURI_CONFIG="$(jq --rawfile key "$RUNNER_TEMP/rig-update.key.pub" '.plugins.updater.pubkey = ($key | gsub("\\s"; ""))' app/src-tauri/rig/tauri.rig.json)" \
             cargo build -p hyperme-app --features rig,custom-protocol --locked
-          # Spec 507 slice 5: the stand-in for Claude Code, which the app checks itself.
-          cargo build -p hyperme-standin --features contract --bin fake_agent --locked
           echo "Rig build with the driver: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
 
-      # Spec 1049, slice 1: the end to end checks of the native quick panel read it through
-      # accessibility. This proves the job's shell may (AXIsProcessTrusted), and that the reader
-      # reads a known window right, before any check rests on it.
-      - name: Accessibility reader (spec 1049, slice 1)
-        run: |
-          swiftc -O rig/probe/Reader.swift -o "$RUNNER_TEMP/reader"
-          mkdir -p "$RUNNER_TEMP/e2e"
-          status=0
-          bash rig/probe/test-reader.sh "$RUNNER_TEMP/reader" "$RUNNER_TEMP/e2e/reader" \
-            | tee "$RUNNER_TEMP/e2e/reader.tap" || status=$?
-          { echo '```'; cat "$RUNNER_TEMP/e2e/reader.tap"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          exit "$status"
+      - name: The 20 rounds
+        run: bash scripts/rig-e2e.sh target/debug/hyperme "$RUNNER_TEMP/e2e"
 
-      - name: End to end (spec 671, AC-28)
-        env:
-          RIG_READER: ${{ runner.temp }}/reader
-        run: |
-          status=0
-          bash scripts/rig-e2e.sh target/debug/hyperme "$RUNNER_TEMP/e2e" "$HALF" || status=$?
-          cp "$RUNNER_TEMP/e2e/e2e.tap" "target/rig-reports/$REPORTS/e2e.tap"
-          cat "$RUNNER_TEMP/e2e/e2e.tap" >> "$GITHUB_STEP_SUMMARY"
-          # Each test passed exactly once, read from the report rather than the script's status.
-          # The list is the script's own for this half (tests_of), so a test it adds is checked here
-          # with no change to this file; a list that cannot be read is red (issue 999,
-          # scripts/test-e2e-workflow.sh). A test on rig/awaiting-checks.txt must report not ok
-          # exactly once instead, and its ok is red (spec 1049, slice 1; e2e_verdict).
-          tests=$(bash -c '. scripts/rig-e2e-lib.sh && tests_of "$HALF"') || tests=""
-          [ -n "$tests" ] || { echo "::error::no test list read from scripts/rig-e2e-lib.sh"; status=1; }
-          if [ -n "$tests" ]; then
-            verdict=$(bash -c '. scripts/rig-e2e-lib.sh && tests=$(tests_of "$HALF") && tap="$1" && e2e_verdict' verdict "$RUNNER_TEMP/e2e/e2e.tap") \
-              || status=1
-            while IFS= read -r line; do
-              case "$line" in
-                "" | *": not ok, as expected") [ -z "$line" ] || echo "$line" ;;
-                *) echo "::error::$line" ;;
-              esac
-            done <<< "$verdict"
-          fi
-          exit "$status"
-
-      # #1318 AC-4, AC-5: the same build as the installed kind, which alone opens itself again; a
-      # test copy only quits (#750). Also after a red run above: it reads nothing of it. In the
-      # first half only, whose own tests are the shorter by about its minute.
-      - name: HyperMe opens itself again (issue 1318)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.half == 1 }}
-        env:
-          RIG_READER: ${{ runner.temp }}/reader
-          RIG_GESTURE: ${{ runner.temp }}/e2e/gesture
-        run: |
-          start=$(date +%s)
-          status=0
-          bash scripts/update-test.sh reopen --binary target/debug/hyperme --key "$RUNNER_TEMP/rig-update.key" \
-            --signer app/web/node_modules/.bin/tauri --work "$RUNNER_TEMP/reopen" || status=$?
-          cp "$RUNNER_TEMP/reopen/reopen.tap" "target/rig-reports/$REPORTS/reopen.tap"
-          cat "$RUNNER_TEMP/reopen/reopen.tap" >> "$GITHUB_STEP_SUMMARY"
-          echo "HyperMe opens itself again: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
-          exit "$status"
-
-      - name: Keep the run's evidence
+      - name: Keep the lines
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-evidence-${{ matrix.half }}of5
-          path: |
-            ${{ runner.temp }}/e2e/*.tap
-            ${{ runner.temp }}/e2e/*.json
-            ${{ runner.temp }}/e2e/app.out
-            ${{ runner.temp }}/e2e/logs
-            ${{ runner.temp }}/e2e/data/google-calls.jsonl
-            ${{ runner.temp }}/e2e/*/data/google-calls.jsonl
-            ${{ runner.temp }}/e2e/packets.txt
-            ${{ runner.temp }}/e2e/tcpdump.err
-            ${{ runner.temp }}/e2e/bpf.txt
-            ${{ runner.temp }}/e2e/shots
-            ${{ runner.temp }}/e2e/reader
-            ${{ runner.temp }}/e2e/panel
-            ${{ runner.temp }}/reopen/*.tap
-            ${{ runner.temp }}/reopen/*.txt
-            ${{ runner.temp }}/reopen/app.out
-            ${{ runner.temp }}/reopen/logs
-            ${{ runner.temp }}/reopen/panel
+          name: front-app
+          path: ${{ runner.temp }}/e2e/e2e.tap
           retention-days: 7
           if-no-files-found: warn
-
-      # Also on a red run: the ledger reads a failed check as failed, never as missing.
-      - name: Keep the report for the ledger
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: rig-reports-e2e-${{ matrix.half }}of5
-          path: target/rig-reports/e2e-${{ matrix.half }}of5
-          retention-days: 14
-          if-no-files-found: error
-          overwrite: true
