@@ -157,7 +157,7 @@ impl card::App for Desk {
         self.deep.load(Relaxed)
     }
     type Quiet = Quiet;
-    fn quiet(&self) -> Option<Quiet> {
+    fn no_answers(&self) -> Option<Quiet> {
         self.stopped.fetch_add(1, Relaxed);
         // What a dictation uses is free, however long the answers take (R-131).
         assert!(self.mac.0.history.try_lock().is_ok());

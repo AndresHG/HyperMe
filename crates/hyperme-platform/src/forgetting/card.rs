@@ -30,7 +30,7 @@ pub trait App: crate::questions::App + Open {
     type Quiet;
     /// The user said yes: every answer that is being written is stopped, and this waits until they have
     /// ended. `None`: one did not end in time.
-    fn quiet(&self) -> Option<Self::Quiet>;
+    fn no_answers(&self) -> Option<Self::Quiet>;
     /// These are gone: what deleting them in History or in Chat also does. Nothing on screen or in
     /// memory may keep or send again a text of which the second says that it has the words. No place
     /// is open now.
@@ -238,7 +238,7 @@ pub fn yes(app: &impl App, held: &mut Held, number: u32, ticked: &[usize]) -> Re
             return Ok(Err(No::because(why)));
         }
         // Of any chat: it may be about to say the words.
-        quiet = app.quiet();
+        quiet = app.no_answers();
         if quiet.is_none() {
             return Ok(Err(Stop::Changing.into()));
         }

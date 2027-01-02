@@ -2680,7 +2680,7 @@ mod tests {
     #[test]
     fn forget_stops_every_answer() {
         let card = include_str!("forget_card.rs");
-        let stop = &card[card.find("fn quiet(").expect("it stops them")..];
+        let stop = &card[card.find("fn no_answers(").expect("it stops them")..];
         let stop = &stop[..stop.find("\n    }\n").expect("end of fn")];
         assert!(stop.contains("DOOR.close_here(crate::chats::cancel_every_answer, LONGEST)"));
     }

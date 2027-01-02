@@ -279,7 +279,7 @@ impl card::App for Mac {
         false
     }
     type Quiet = ();
-    fn quiet(&self) -> Option<()> {
+    fn no_answers(&self) -> Option<()> {
         Some(())
     }
 }

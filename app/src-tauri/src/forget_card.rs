@@ -167,7 +167,7 @@ impl App for Here {
     type Quiet = crate::door::Closed;
 
     /// The agent's too, which go on without a card and would send or keep the words after the yes.
-    fn quiet(&self) -> Option<Self::Quiet> {
+    fn no_answers(&self) -> Option<Self::Quiet> {
         DOOR.close_here(crate::chats::cancel_every_answer, LONGEST)
     }
 
