@@ -264,8 +264,12 @@ mod tests {
             for name in &names {
                 let calls = then.match_indices(&format!("{name}(")).any(|(at, _)| {
                     let hands_on = then[at..].split(')').next().unwrap().contains("door");
-                    // `Threads::ask` keeps a question.
-                    let another = then[..at].ends_with(word) || then[..at].ends_with("Threads::");
+                    // `Threads::ask` keeps a question, and the loop of the agent's answer, in the core, has the
+                    // name of a way in.
+                    let its_loop = (*way, *name) == ("answer", "work_it_out");
+                    let another = then[..at].ends_with(word)
+                        || then[..at].ends_with("Threads::")
+                        || its_loop && !then[..at].ends_with("chats::");
                     !another && !hands_on
                 });
                 assert!(!calls, "{way} calls {name} when it is in");

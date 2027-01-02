@@ -2544,8 +2544,6 @@ forget_config() {
     /^transcript = / { print "transcripts = [" words ", " words ", \"" asks "\"]" }' "$file" > "$file.new" \
     && mv "$file.new" "$file"
 }
-newest_failed() { sql "SELECT ifnull(max(id), 0) FROM dictations WHERE state = 'failed'"; }
-a_newer_failed() { [ "$(newest_failed)" -gt "$1" ] 2> /dev/null; }
 forget_held() { [ "$(rig_get /rig/hold-forget | jq -r '.held' 2> /dev/null)" = true ]; }
 forget_hold() { [ "$(rig_post /rig/hold-forget/on | jq -r '.hold_forget' 2> /dev/null)" = true ]; }
 forget_let_go() { rig_post /rig/hold-forget/off > /dev/null; }
@@ -2608,7 +2606,7 @@ forget_while_chat_is_used() {
       # A spoken question is refused at once, and kept with its sound.
       failed=$(newest_failed)
       agent=$(asked_of rig-agent)
-      if ! key_pressed || ! until_n 30 a_newer_failed "$failed" || ! until_n 10 not_busy; then
+      if ! key_pressed || ! until_n 30 newer_failed "$failed" || ! until_n 10 not_busy; then
         why="a spoken question was not refused: $(pill_text)"
       elif ! until_n 5 page_has pill "Your knowledge is changing right now. Try again in a moment."; then
         why="the refusal of a spoken question says: $(pill_text)"

@@ -1363,7 +1363,7 @@ fn an_ending_whose_turn_is_gone_is_noted_on_the_newest() {
 }
 
 /// Spec 922, R-22: a chat the user deletes goes at once, and how its card ended is written nowhere, not in
-/// a new chat that took its number either. A turn that is gone, or not the agent's, is not held.
+/// the next chat either. A turn that is gone, or not the agent's, is not held.
 #[test]
 fn a_deleted_chat_gets_no_ending() {
     let dir = temp_dir("held-deleted");

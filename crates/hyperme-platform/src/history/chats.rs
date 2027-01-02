@@ -341,6 +341,8 @@ impl SqliteHistory {
             }
             return Err(error(format!("index: {e}")));
         }
+        self.last_chat = self.last_chat.max(thread);
+        self.last_turn = turn;
         if let Some(dictation) = from {
             self.words_went();
             self.writers.remove(&dictation);
@@ -350,8 +352,6 @@ impl SqliteHistory {
             }
         }
         self.open_thread = Some(thread);
-        self.last_chat = self.last_chat.max(thread);
-        self.last_turn = turn;
         // Spec 235, R-1: a question asked counts in today's totals; a failure to count never
         // fails the question.
         let _ = self.record_question();
