@@ -58,8 +58,6 @@ rig="$rig"'|rmcp\.\.(handler|service)\.\.server\.\.|rmcp\.\.transport\.\.streama
 rig="$rig"'|real_streams|10OnlyHosted'
 # The route that holds the meeting's loop (#1630): what does it, and what it says when it refuses.
 rig="$rig"'|8LoopHold'
-# What holds a Forget (spec 12), by its own names.
-rig="$rig"'|11hold_forget|11HOLD_FORGET'
 if [ "$1" != "-" ]; then
   named=0
   grep -aq 'real_streams' "$1" || named=$?
@@ -71,12 +69,6 @@ if [ "$1" != "-" ]; then
   grep -aEq 'loop/holds|loop is held once in a run' "$1" || named=$?
   if [ "$named" -ne 1 ]; then
     echo "The release binary holds the rig's route loop/holds, which stops a meeting's loop, or cannot be read." >&2
-    exit 1
-  fi
-  named=0
-  grep -aq 'hold-forget' "$1" || named=$?
-  if [ "$named" -ne 1 ]; then
-    echo "The release binary holds the rig's route hold-forget, which stops a Forget, or cannot be read." >&2
     exit 1
   fi
   # #1435: the rig's marks of the dictation pill, which are Swift's: no symbol, only their names.

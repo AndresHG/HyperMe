@@ -411,9 +411,16 @@ pub(crate) async fn away<T: Send + 'static>(
     app: AppHandle,
     work: impl FnOnce(&Here, &mut Held) -> Result<T, page::Why> + Send + 'static,
 ) -> Result<T, String> {
+    with_held(move |held| work(&Here(app), held)).await
+}
+
+/// [`away`], without the app. A thread for blocking work: what runs on it may wait for the async ones.
+pub(crate) async fn with_held<T: Send + 'static>(
+    work: impl FnOnce(&mut Held) -> Result<T, page::Why> + Send + 'static,
+) -> Result<T, String> {
     tokio::task::spawn_blocking(move || {
         let mut held = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        work(&Here(app), &mut held).map_err(|why| why.to_string())
+        work(&mut held).map_err(|why| why.to_string())
     })
     .await
     .map_err(|e| e.to_string())?

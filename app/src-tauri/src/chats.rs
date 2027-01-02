@@ -2682,7 +2682,7 @@ mod tests {
         let card = include_str!("forget_card.rs");
         let stop = &card[card.find("fn quiet(").expect("it stops them")..];
         let stop = &stop[..stop.find("\n    }\n").expect("end of fn")];
-        assert!(stop.contains("DOOR.close(crate::chats::cancel_every_answer, LONGEST)"));
+        assert!(stop.contains("DOOR.close_here(crate::chats::cancel_every_answer, LONGEST)"));
     }
 
     /// Saves `turn` as the agent or Chat does when its answer has come.
@@ -2787,6 +2787,73 @@ mod tests {
                 });
             });
         }
+    }
+
+    /// Spec 12 AC-97 (R-130, R-131): the yes runs on a thread that may wait for the async ones, and an answer
+    /// needs nothing that it holds there, the page's state and the turn at the folder, to end: Forget does
+    /// not wait until its limit.
+    #[test]
+    fn an_answer_ends_while_the_yes_waits_for_it() {
+        use crate::door::{Door, LONGEST};
+        static DOOR: Door = Door::new();
+        static SLOT: Mutex<super::Slot> = Mutex::new(super::Slot {
+            current: None,
+            card: false,
+            page_thread: None,
+            goes_on: false,
+            agent: false,
+            going_on: Vec::new(),
+        });
+        let threads = std::sync::Arc::new(store("yes-waits"));
+        let (_, turn) = threads.ask(None, "Who leads?", None).unwrap();
+        let (streams, answering) = tokio::sync::oneshot::channel();
+        let asked = threads.clone();
+        let answer = tauri::async_runtime::spawn(async move {
+            let _door = DOOR.enter().await;
+            let mine = SLOT.lock().unwrap().take_page(None);
+            let kept = std::sync::atomic::AtomicI64::new(turn);
+            let pending = super::Pending {
+                threads: &*asked,
+                turn,
+                root: None,
+                settled: false,
+            };
+            streams.send(()).unwrap();
+            let never = async {
+                let _pending = pending;
+                std::future::pending::<Result<(i64, _, Option<()>), String>>().await
+            };
+            super::end_in_page(&*asked, &SLOT, &mine, &kept, never).await
+        });
+        let yes = tauri::async_runtime::spawn(async move {
+            answering.await.unwrap();
+            crate::knowledge_page::with_held(|_| {
+                let _folder = crate::remember_card::TURN
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let since = std::time::Instant::now();
+                let closed = DOOR.close_here(|| SLOT.lock().unwrap().cancel_all(), LONGEST);
+                Ok((closed.is_some(), since.elapsed()))
+            })
+            .await
+        });
+        let (closed, took) = tauri::async_runtime::block_on(yes).unwrap().unwrap();
+        assert!(closed && took < LONGEST / 2, "{took:?}");
+        assert!(tauri::async_runtime::block_on(answer).unwrap().is_err());
+        assert_eq!(only_turn(&threads).message.as_deref(), Some("Cancelled"));
+    }
+
+    /// Spec 12 AC-97 (R-130): only the sheet's command says the yes, and it does so off the async threads.
+    #[test]
+    fn one_way_to_the_yes_of_forget() {
+        let card = include_str!("forget_card.rs");
+        assert_eq!(card.matches("card::yes(").count(), 1);
+        let command = &card[card.find("pub async fn knowledge_forget(").unwrap()..];
+        let yes = command.find("card::yes(").unwrap();
+        assert!(command.find("away(app, move |here, held|").unwrap() < yes);
+        let page = include_str!("knowledge_page.rs");
+        let away = &page[page.find("async fn away<").unwrap()..];
+        assert!(away[..away.find("\n}\n").unwrap()].contains("with_held("));
     }
 
     /// Spec 12 AC-97 (R-130): Regenerate that waited for Forget asks again only the question it was pressed on.

@@ -168,8 +168,7 @@ impl App for Here {
 
     /// The agent's too, which go on without a card and would send or keep the words after the yes.
     fn quiet(&self) -> Option<Self::Quiet> {
-        let closes = DOOR.close(crate::chats::cancel_every_answer, LONGEST);
-        tauri::async_runtime::block_on(closes)
+        DOOR.close_here(crate::chats::cancel_every_answer, LONGEST)
     }
 
     fn erased(&self, all: &[Item], has: &dyn Fn(&str) -> bool) {

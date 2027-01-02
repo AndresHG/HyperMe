@@ -77,6 +77,11 @@ impl Door {
         })
     }
 
+    /// [`Self::close`], from a thread that may wait, as `knowledge_page::away`'s: on an async one it panics.
+    pub fn close_here(&'static self, stop: impl Fn(), longest: Duration) -> Option<Closed> {
+        tauri::async_runtime::block_on(self.close(stop, longest))
+    }
+
     /// How often it was closed and opened again: with another number, what was read from a chat before
     /// may be gone.
     pub fn times_closed(&self) -> u64 {
