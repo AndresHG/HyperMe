@@ -590,6 +590,12 @@ if swiftc -O "$root/rig/fixture/Gesture.swift" -o "$work/gesture" 2> "$work/gest
 else
   say "#   rig/fixture/Gesture.swift did not compile; no real click is made"
 fi
+# Spec 271 R-3: the live job's fixture, the app in front as words are said that go back to where they were said.
+if swiftc -O "$root/rig/fixture/Fixture.swift" -o "$work/fixture" 2> "$work/fixture-build.txt"; then
+  export RIG_FIXTURE="$work/fixture"
+else
+  say "#   rig/fixture/Fixture.swift did not compile; no app to say words in"
+fi
 
 # AC-32 (spec 975): every packet of the run, from before the app starts.
 capture_start

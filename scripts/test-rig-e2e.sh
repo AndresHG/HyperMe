@@ -2844,7 +2844,7 @@ EOF
 presses=$(sed -n '/^agent_door_closed()/,/^# These tests run in three starts/p' "$root/scripts/rig-e2e-lib.sh" | grep -cE '! say_(next|over)')
 # One press is in a loop of two, and one is held longer (agent_card_waits_for_a_dictation); one is of the
 # second start, which has a transcript of its own (agent_event_waits_for_enter).
-if [ "$agent_said" = "20 77 22" ] && [ "$presses" = 19 ]; then
+if [ "$agent_said" = "21 77 22" ] && [ "$presses" = 20 ]; then
   pass "the agent's start has its calls, its words and a transcript for each press"
 else
   fail "the agent's start has its calls, its words and a transcript for each press: $agent_said, $presses"
@@ -2876,6 +2876,50 @@ if [ "$agent_words" = "18 []" ]; then
   pass "no reply of the agent's answers by words its tools or rules hold"
 else
   fail "no reply of the agent's answers by words its tools or rules hold: $agent_words"
+fi
+# A test turns off only commands that the settings let a person turn off.
+switchable=$(sed -n '/const SWITCHABLE/,/];/p' "$root/crates/hyperme-core/src/commands/tools.rs")
+switched=$(grep -oE 'commands_tool_set .*"name\\*":\\*"[a-z_]+' "$root/scripts/rig-e2e-lib.sh" | grep -oE '[a-z_]+$' | sort -u)
+not_switchable=$(for name in $switched; do
+  grep -qE "\"$name\"|\b$(tr '[:lower:]' '[:upper:]' <<< "$name")\b" <<< "$switchable" || echo "$name"
+done)
+if [ -n "$switchable" ] && [ -n "$switched" ] && [ -z "$not_switchable" ]; then
+  pass "the tests turn off only commands that can be turned off"
+else
+  fail "the tests turn off only commands that can be turned off: ${not_switchable:-nothing to check}"
+fi
+# A draft's request holds the chat's earlier questions: one with words Chat is answered by gets that answer
+# in the place of the draft.
+draft_chats=$(
+  setup draftchats > /dev/null
+  agent_script > "$work/s.toml"
+  # shellcheck disable=SC2154 # set by the sourced library
+  for t in $(tr ' ' '\n' <<< "$tests" | grep '^agent_'); do
+    body=$(declare -f "$t")
+    grep -q draft_shown <<< "$body" || continue
+    # A chat started (thread null) begins the list again; a draft closes it.
+    while IFS= read -r line; do
+      if [[ "$line" == *' null "'* || "$line" == *'thread'*':null'* ]]; then since=""; fi
+      if [[ "$line" =~ chat_asks\ [^\ ]+\ [^\ ]+\ \"\$?([^\"]+)\" ]]; then
+        asked=${BASH_REMATCH[1]}
+        if [[ "$asked" == AGENT_* ]]; then asked=${!asked}; fi
+        since="$since$t"$'\t'"$asked"$'\n'
+      fi
+      if [[ "$line" == *draft_shown* ]]; then printf '%s' "$since"; fi
+    done <<< "$body"
+    since=""
+  done > "$work/asked.tsv"
+  python3 - "$work/s.toml" "$work/asked.tsv" << 'EOF'
+import sys, tomllib
+plain = [r["said_has"] for r in tomllib.load(open(sys.argv[1], "rb"))["cleanup"]["replies"] if "system_has" not in r and r["said_has"] != "make it shorter"]
+rows = [line.rstrip("\n").split("\t") for line in open(sys.argv[2], encoding="utf-8")]
+print(len(rows) > 5 and len(plain) > 2, sorted({t for t, q in rows for w in plain if w in q}))
+EOF
+)
+if [ "$draft_chats" = "True []" ]; then
+  pass "no draft's chat has a question that Chat is answered by"
+else
+  fail "no draft's chat has a question that Chat is answered by: $draft_chats"
 fi
 # The two accounts of the agent's starts read as TOML: the same events, no mail in both, their newest
 # inbox mail of one date (both are moved by the same days), and a thread too long to be read whole.
