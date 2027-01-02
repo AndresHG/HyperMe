@@ -4,7 +4,8 @@
 provider. Each compares a commit with release 0.4.0. For [#1689](https://github.com/AndresHG/hyperme/issues/1689).
 
 **Memory passes in the third run: 2.31 MB added at the worst rest, the limit is 5** (AC-32 of [spec 12](../../specs/12-knowledge-base/spec.md),
-for what exists today). **One time of AC-110 fails in it: the first look for deleted lines, 223 ms at the highest, the limit is 100.** The
+for what exists today). **One time of AC-110 fails in it: the first look for deleted lines, 223 ms at the highest, the limit is 100.** The owner
+accepted it for 0.5, as not passed (2 January 2027). The
 first two runs end in FAIL: Forget's card added 22.48 MB in the second.
 
 The job of each run is green on GitHub. That tick only says that the report was made; the verdict is the report's last line.
@@ -65,6 +66,7 @@ Verdict: PASS. Processor time at rest: 0.040% of a core, against 0.036% in 0.4.0
 | 204 gone | 0.68 s | 0.63 s | 0.82 s | 5 s | pass |
 
 By reading, the first look does the same work as the next ones, and nothing is kept between them. Why it takes longer is not known.
+The owner accepted it for 0.5 on 2 January 2027, as not passed. The limit stays, and the cause is looked for in a later performance pass ([#1719](https://github.com/AndresHG/hyperme/issues/1719)).
 
 ## What it does not show
 

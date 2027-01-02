@@ -94,7 +94,7 @@ Not here: recording and transcribing meetings (0.4), mail and its drafts
   takes at most 849 KB at once, where it took 18,516. Forget also says three places it did not see.
 - **Lines deleted by hand in the files** are followed since #1689's second part ([design](../../specs/12-knowledge-base/by-hand.md)): they go from the other
   pages, and can be put back or forgotten. Put back returns a line as HyperMe last wrote it, private if
-  HyperMe has seen the mark there since, and its row says before the press which it will be (owner, 1 January 2027). **AC-110 is not passed:** with nothing gone, the first look took 126 to 223 ms on a hosted Mac, limit 100. Why is not known, and what to do is not decided. Settings says when the folder is in a synced place (AC-109). The rest is in [#1686](https://github.com/AndresHG/hyperme/issues/1686).
+  HyperMe has seen the mark there since, and its row says before the press which it will be (owner, 1 January 2027). **AC-110 is not passed:** with nothing gone, the first look took 126, 143 and 223 ms on a hosted Mac, and the later ones 50 to 57, limit 100. Why is not known. The owner accepted it for 0.5 (2 January 2027); the cause waits for a performance pass ([#1719](https://github.com/AndresHG/hyperme/issues/1719)). Settings says when the folder is in a synced place (AC-109). The rest is in [#1686](https://github.com/AndresHG/hyperme/issues/1686).
 - Deep runs that extract facts ([#508](https://github.com/AndresHG/hyperme/issues/508)).
 
 ## Budgets
