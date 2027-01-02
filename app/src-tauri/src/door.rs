@@ -139,7 +139,8 @@ mod tests {
             (closed.is_some(), saved.load(SeqCst))
         };
         let answer = async {
-            heard.notified().await;
+            // Never told, it fails below and does not hang.
+            let _ = tokio::time::timeout(LONGEST * 2, heard.notified()).await;
             saved.store(true, SeqCst);
             drop(within);
         };
