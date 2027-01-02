@@ -12,14 +12,14 @@ use hyperme_core::agent::access::Stored;
 use hyperme_core::agent::label::{Label, Mark, Used};
 use hyperme_core::config::{self, Retention};
 use hyperme_core::outgoing::{OTHERS, SEARCHES};
-use hyperme_core::traits::{DictationId, Error};
+use hyperme_core::traits::{DictationId, Error, ErrorKind};
 use rusqlite::{Connection, params};
 
 use super::{DAY_MS, FAILED_KEPT_MS, HEADER_BYTES, SqliteHistory, error, fold, wav_file};
 
 pub type ThreadId = i64;
 pub type TurnId = i64;
-/// One card waiting on a chat. Never used again while HyperMe runs, unlike the ids of a deleted chat.
+/// One card waiting on a chat. Never used again while HyperMe runs.
 pub type HoldId = u64;
 
 /// Chat's own retention (spec 271, R-19, CH-5): defaults match dictation history's.
@@ -281,14 +281,18 @@ impl SqliteHistory {
                     params![id, now],
                 ))?;
                 if changed == 0 {
-                    return Err(error(format!("no thread {id}")));
+                    return Err(Error {
+                        kind: ErrorKind::Device,
+                        message: "Its chat was deleted".to_owned(),
+                    });
                 }
                 id
             }
             None => {
                 Self::sql(tx.execute(
-                    "INSERT INTO chat_threads (started_ms, updated_ms) VALUES (?1, ?1)",
-                    params![now],
+                    "INSERT INTO chat_threads (id, started_ms, updated_ms)
+                     SELECT max(?2, ifnull(max(id), 0)) + 1, ?1, ?1 FROM chat_threads",
+                    params![now, self.last_chat],
                 ))?;
                 tx.last_insert_rowid()
             }
@@ -299,9 +303,17 @@ impl SqliteHistory {
             TurnState::Asking
         };
         Self::sql(tx.execute(
-            "INSERT INTO chat_turns (thread_id, asked_ms, question, state, answer, finished_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, CASE WHEN ?5 IS NULL THEN NULL ELSE ?2 END)",
-            params![thread, now, question, state.as_str(), answer],
+            "INSERT INTO chat_turns (id, thread_id, asked_ms, question, state, answer, finished_ms)
+             SELECT max(?6, ifnull(max(id), 0)) + 1, ?1, ?2, ?3, ?4, ?5,
+             CASE WHEN ?5 IS NULL THEN NULL ELSE ?2 END FROM chat_turns",
+            params![
+                thread,
+                now,
+                question,
+                state.as_str(),
+                answer,
+                self.last_turn
+            ],
         ))?;
         let turn = tx.last_insert_rowid();
         let mut moved = None;
@@ -338,6 +350,8 @@ impl SqliteHistory {
             }
         }
         self.open_thread = Some(thread);
+        self.last_chat = self.last_chat.max(thread);
+        self.last_turn = turn;
         // Spec 235, R-1: a question asked counts in today's totals; a failure to count never
         // fails the question.
         let _ = self.record_question();
@@ -431,8 +445,7 @@ impl SqliteHistory {
         Ok(Some(self.last_hold))
     }
 
-    /// Whether the chat held as `hold` was not deleted since. The ids of a deleted one may be another's by
-    /// now, so they are not looked for.
+    /// Whether the chat held as `hold` was not deleted since.
     pub fn still_holds(&self, hold: HoldId) -> bool {
         self.held.contains_key(&hold)
     }
@@ -700,7 +713,7 @@ impl SqliteHistory {
         note: Option<&str>,
     ) -> Result<(), Error> {
         let used = serde_json::to_string(used).map_err(|e| error(format!("the items: {e}")))?;
-        // A deleted turn's id may be another's by now: never written into a thread not the agent's.
+        // Never written into a thread not the agent's.
         let changed = Self::sql(self.db.execute(
             "UPDATE chat_turns SET used = ?2, note = ?3 WHERE id = ?1
              AND thread_id IN (SELECT id FROM chat_threads WHERE agent = 1)",

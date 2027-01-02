@@ -182,6 +182,10 @@ pub struct SqliteHistory {
     held: HashMap<HoldId, (ThreadId, TurnId)>,
     /// The last [`HoldId`] given.
     last_hold: HoldId,
+    /// The highest numbers that a chat and a question have had. SQLite gives the newest one's again when it
+    /// is deleted, and what still waits in the app would take another for it.
+    last_chat: ThreadId,
+    last_turn: TurnId,
     /// Open audio files of dictations still recording.
     writers: HashMap<DictationId, File>,
     now: Box<dyn Fn() -> i64 + Send>,
@@ -298,6 +302,11 @@ impl SqliteHistory {
         chats::create(&db)?;
         commands::create(&db)?;
         usage::create(&db)?;
+        let highest = |of: &str| {
+            let sql = format!("SELECT ifnull(max(id), 0) FROM {of}");
+            Self::sql(db.query_row(&sql, [], |row| row.get(0)))
+        };
+        let (last_chat, last_turn) = (highest("chat_threads")?, highest("chat_turns")?);
         let mut store = SqliteHistory {
             dir: dir.to_owned(),
             db,
@@ -306,6 +315,8 @@ impl SqliteHistory {
             open_thread: None,
             held: HashMap::new(),
             last_hold: 0,
+            last_chat,
+            last_turn,
             writers: HashMap::new(),
             now: Box::new(now),
             zone: Box::new(usage::Utc),

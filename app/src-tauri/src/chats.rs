@@ -1887,7 +1887,7 @@ pub async fn chat_regenerate(
     }
     let last = || crate::runtime::with_history(&app, |h| h.turns(thread)).map(|mut all| all.pop());
     let pressed = last()?.map(|turn| turn.id);
-    // Until the old answer is taken back: its turn's id may be another's after Forget.
+    // Until the old answer is taken back.
     let door = &DOOR.enter().await;
     let last = still_last(pressed, last()?)?;
     // Spec 381 R-23a: a draft's line in a mail thread is not an answer to ask again; a draft is
