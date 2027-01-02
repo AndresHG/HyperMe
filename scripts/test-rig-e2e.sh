@@ -2460,21 +2460,21 @@ remembers() { # <app>
   (
     app=$1
     setup "remembers-$1" > /dev/null
-    data_dir="$work/data" page="$work/data/Knowledge/people/Alex Example.md"
+    data_dir="$work/data" alex="$work/data/Knowledge/people/Alex Example.md"
     form='the form: \"prefers a call to email\"'
-    mkdir -p "${page%/*}"
-    echo "- likes tea" > "$page"
+    mkdir -p "${alex%/*}"
+    echo "- likes tea" > "$alex"
     echo 1 > "$work/asked"
     printf '{"1":{"rig":["%s. Alex Example likes tea"]}}' "$form" > "$work/said"
     rig_get() { case "$1" in /rig/requests) echo "{\"rig\":$(cat "$work/asked")}" ;; /rig/said) cat "$work/said" ;; esac; }
     remember_said() {
-      echo "- prefers a call" >> "$page"
+      echo "- prefers a call" >> "$alex"
       echo $(($(cat "$work/asked") + 1)) > "$work/asked"
       if [ "$app" = unseen ]; then return; fi
       jq -c --arg b "$form. Alex Example prefers a call$([ "$app" != leaks ] || echo ". Known: likes tea")" \
         '."1".rig += [$b]' "$work/said" > "$work/said.new" && mv "$work/said.new" "$work/said"
     }
-    take_back() { grep -v "prefers a call" "$page" > "$work/page"; mv "$work/page" "$page"; }
+    take_back() { grep -v "prefers a call" "$alex" > "$work/page"; mv "$work/page" "$alex"; }
     card_press() { if [ "$1" = Undo ]; then take_back; fi; }
     undo_on_page() { take_back; }
     page_has() { true; }
@@ -2543,11 +2543,11 @@ forgets_again() { # <app>
       fi
       echo true
     }
-    asked_of() { if [ "$(cat "$work/let-go")" = 2 ]; then echo 4; else echo 3; fi; }
+    asked_of() { if [ "$(cat "$work/let-go")" = 2 ]; then echo 2; else echo 1; fi; }
     # Before the last Forget two models have had the word, rightly. After it the agent's gets the question.
     rig_get() {
       local agent='"And when is it free?"' chat='"and cello before"' other="" terms="" after=""
-      if [ "$app" = silent ]; then return; fi
+      if [ "$app" = silent ] || { [ "$app" = stops ] && [ "$(cat "$work/let-go")" = 2 ]; }; then return; fi
       if [ "$(cat "$work/let-go")" = 2 ] && [ "$app" != unseen ]; then
         case "$app" in
           leaks) agent='"And when is it free? Alex Example plays the cello"' ;;
@@ -2569,7 +2569,8 @@ forgets_again() { # <app>
 for case in "well|ok" "stuck|Forget was not kept back again: true" \
   "leaks|its word was sent after Forget, to: rig-agent" "elsewhere|its word was sent after Forget, to: rig-learning" \
   "again|its word was sent after Forget, to: rig-chat" "spoken|its word was sent after Forget, to: speech" \
-  "unseen|the rig does not show what the agent's model got" "silent|the rig does not show what was asked before"; do
+  "unseen|the rig does not show what the agent's model got" "silent|the rig does not show what was asked before" \
+  "stops|the rig does not show what the agent's model got"; do
   said=$(forgets_again "${case%%|*}")
   if [ "$said" = "${case#*|}" ]; then pass "AC-97: Forget's card made again, app '${case%%|*}'"; else fail "AC-97: Forget's card made again, app '${case%%|*}' (it said: '$said')"; fi
 done
