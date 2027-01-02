@@ -11,14 +11,14 @@
 # (-B, in KiB) holds a whole burst of verdict.sh's, should tcpdump be late: without it macOS gives 512.
 watch=""
 recorded=""
-record_starts() { # the files' name [the interfaces]
+record_starts() { # the files' name [the interfaces] [what tcpdump says of each packet]
   local nets
   recorded="$1"
   nets="$(ifconfig -lu | tr ' ' '\n' | grep -v '^lo0$' | paste -sd, -)"
   case "$nets" in "" | *,*,*,*,*,*,*,*,*) nets=all ;; esac
   nets="${2:-$nets}"
   # shellcheck disable=SC2024 # the files are the runner's own
-  sudo sh -c 'echo $$ > "$1"; exec tcpdump -i "pktap,$2" -k -n -l -U -s 1024 -B 16384' watch "$out/tcpdump.pid" "$nets" \
+  sudo sh -c 'echo $$ > "$1"; exec tcpdump -i "pktap,$2" -k $3 -n -l -U -s 1024 -B 16384' watch "$out/tcpdump.pid" "$nets" "${3:-}" \
     > "$out/$recorded.txt" 2> "$out/$recorded-errors.txt" &
   watch=$!
 }

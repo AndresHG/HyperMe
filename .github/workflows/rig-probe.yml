@@ -13,9 +13,9 @@ on:
   workflow_dispatch:
     inputs:
       part:
-        description: "Which probe to run: slice 5's, the meetings', let-go.yml's check and a downloaded program, the real Claude Code against the contract check, or only the made-up burst before it (all issue 507)"
+        description: "Which probe to run: slice 5's, the meetings', let-go.yml's check and a downloaded program, the real Claude Code against the contract check, only the made-up burst before it, or what this Mac sends by itself (all issue 507)"
         type: choice
-        options: [app, meetings, let-go, claude-code, burst]
+        options: [app, meetings, let-go, claude-code, burst, senders]
         default: app
 
 permissions:
@@ -157,6 +157,55 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash rig/probe/run-burst.sh "$RUNNER_TEMP/burst"
+
+  # Issue 507: what this Mac sends by itself, with no agent, no key and nothing built. Its records go up encrypted,
+  # for the same holder as above, and nothing else does.
+  senders:
+    name: Probe what the Mac sends (macos-26)
+    if: inputs.part == 'senders'
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      RECORDS_FOR: |
+        -----BEGIN CERTIFICATE-----
+        MIID7DCCAlSgAwIBAgIUGOIMUQ4IPnnhDPNQNRyu22qu0LswDQYJKoZIhvcNAQEL
+        BQAwFjEUMBIGA1UEAwwLcnVuLXJlY29yZHMwHhcNMjcwMTAxMDkxOTQyWhcNMjcw
+        NDAxMDkxOTQyWjAWMRQwEgYDVQQDDAtydW4tcmVjb3JkczCCAaIwDQYJKoZIhvcN
+        AQEBBQADggGPADCCAYoCggGBAONfltWXMEW9hfbjIdtqlbeDoC5V+Cc+ifE0cG7W
+        L0Xs9Fbk39kjY7/qM5u/odZONF8ZbJUGKP4vALmhqr7FJ3JTSiafcoqX/gz2DjRK
+        UrqyGX/pMl3mvQNIQzafJgwbRT1ITs+pEXJGP7mxf7qq0g3OWs9jijif2oWDdYYW
+        K6CWhGAxuq8VARu7X6BQk0hOWnOCIdlglGJ0/B2Yk76GAmXe/9/qGMC0r/O1fALC
+        gXt+DSMt+8iPkXmkkioC1gKdIAoDuvaIE9HlUGITPCty1qULHN0uTC3DW6oY8s+f
+        eQ5DLq1zI4qyuYL9WsX0BTdEfqclHs3HHi6DHLNyy6QPOwZlYy/9US9mxTGG2GaK
+        j7Dew/7CM0y82cTOaABobgEaCY4FOzYkwFG5N398WiznHdwYEFnqizixTI0chzlR
+        C9zR4is63d2b0kxxuNnStBl4aGXd4xazc9q0O5F1VYhEQkp/0v8JHknwCca0gKdt
+        2YEFIKwCdwmaVGpq57uff1gNOQIDAQABozIwMDAdBgNVHQ4EFgQUh5ZV4TxpbwUg
+        UB0GFkabKFWWXHkwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEA
+        2QcfDw+vZymufiBYLis8NJcWtUkHw5BWgwDkQAepoIdNnzmhSTUDmnhtAZRlnBo1
+        UV74Ttw/tswYi4/T7oq4xzkGYuQFRkXtWEjpMTP/Z9Q405r2KzTAdpl8KVkdkBBD
+        H7w9EvhH3D3gBBV8lQeJPMNkiD2DBxtHuWR3Ayk5y6g4TYD900uzzPz69ob1IDbB
+        BtbvWlzPx1UXfgo7JSkG0QHhTxrOs4X8MOzx8fMxH5b+5itRxkewMg2Hg02swSPl
+        c4xa2GMq32hJEnmiZMasL3oTismT19ML/ZK/gGOI0b00GtKzKiukTD8TZHwIkc3X
+        doMROMUqjVNJSoMqA6+0r+uDrfr4EblHly0GHQ3axaunbJPFvW5SBEn6JwYCi8DM
+        vd4joiH2pY3cdD+JBT9EGqDKYH89dZBaE5wPagVBRttZ7vP//aAK7iy9oTfMiDN2
+        B5BcWXjzvswzWwDor8mrU+3bzW4qRCl/vlhcYGIOHL40e5cb7gdE9bw0KuykMsVr
+        -----END CERTIFICATE-----
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Tried before the run, which would be for nothing if its records could not be read.
+      - run: bash -c '. rig/probe/claude-code-verdict.sh && encrypted "$1" "$2"' tried rig/probe/guard.sh "$RUNNER_TEMP/tried"
+      - run: bash rig/probe/run-senders.sh "$RUNNER_TEMP/senders"
+        timeout-minutes: 15
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rig-probe-senders
+          path: ${{ runner.temp }}/senders/public/
+          retention-days: 7
 
   permissions:
     name: Probe permissions (macos-26)
