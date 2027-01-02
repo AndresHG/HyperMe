@@ -138,8 +138,8 @@ An id for a typed line, other pages that still show a line as it was before it w
 - AC-109. A folder that is a link into iCloud Drive, and into each service's own place, shows the warning with its name; the usual folder
   shows none. (R-144) [check: kb_page::a_synced_folder, pages::knowledge-settings-synced, e2e::a_synced_folder]
 - AC-110. The look takes under 100 ms with 10,000 facts in 300 pages and nothing gone, and under 5 s with 200 lines gone at once, on a hosted runner; "Hyper, remember …" said meanwhile waits and is done. [record: docs/results]
-  **Not passed: one time is over** (1 January 2027, a hosted Mac). With nothing gone, the first look took 126, 143 and 223 ms; the next ones 50 to 57 ms. With 204 lines
-  gone, 0.63 to 0.82 s. Nobody has measured the first look after the Mac starts. [Numbers](../../docs/results/2027-01-01-knowledge-at-rest.md)
+  **Not passed, accepted by the owner for 0.5 on 2 January 2027: one time is over** (1 January 2027, a hosted Mac). With nothing gone, the first look took 126, 143 and 223 ms; the next ones 50 to 57 ms. With 204 lines
+  gone, 0.63 to 0.82 s. Why the first one takes longer is not known, and the limit stays ([#1719](https://github.com/AndresHG/hyperme/issues/1719)). Nobody has measured the first look after the Mac starts. [Numbers](../../docs/results/2027-01-01-knowledge-at-rest.md)
 
 ## 6. Prior art and reuse
 
