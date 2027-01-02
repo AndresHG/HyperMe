@@ -11660,7 +11660,9 @@ a_question_over_a_mails_chat_stays_in_it() {
   until_n 5 turn_is "leap year" 0 "answered:" || bad "the first question's turn: $(turn_of "leap year")"
   thread=$(turn_of "leap year")
   thread=${thread%% *}
-  is_number "$thread" && tied_to_mail "$thread" || bad "the chat could not be tied to a mail: ${thread:-no chat}"
+  if ! is_number "$thread" || ! tied_to_mail "$thread"; then
+    bad "the chat could not be tied to a mail: ${thread:-no chat}"
+  fi
   commands=$(asked_of rig-commands)
   agent=$(asked_of rig-agent)
   if ! say_over; then
