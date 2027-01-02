@@ -340,6 +340,10 @@ of a public release ([RELEASING.md](../RELEASING.md)); this file links to both.
   app's Keychain item, never the test copy's ([#950](https://github.com/AndresHG/hyperme/issues/950)).
 - The two daily rounds of questions are at 9:00 and 19:00; anything that blocks a release
   still comes at once (owner, 8 December 2026, same section, answer 7).
+- The first-run guide is prototype B, "One morning": one real dictation, no dictionary step (owner,
+  27 December 2026: "el prototipo me gusta más el B, pero me encantan ambos"). A is kept as the
+  alternative, with its source, in [docs/ux/first-run-guide](../ux/first-run-guide/README.md). The
+  [spec](../../specs/1548-first-run-guide/spec.md) is a draft; its version is not decided.
 
 ## Rules
 
