@@ -119,7 +119,7 @@ It is hidden while idle.
 | Cancelled, with Undo | Grey arrow back | "Cancelled · Undo" | 3 s, after an Esc once recording has ended; a click gives the dictation back (R-6, #1486). Not over a card or the quick panel, nor for words meant for the ask box |
 | Notice | Grey lock | "Not available in password fields" | 2 s (R-17) |
 | Error | Red outline | "Speechmatics key rejected · Settings" | 4 s or until clicked; click opens Settings (R-19 to R-21) |
-| Saved, retry | Red outline, retry arrow | "Connection lost · Retry" | Until clicked or dismissed. The audio is kept, so Retry transcribes it again (R-31) |
+| Saved, retry | Red outline, retry arrow | "Connection lost · Retry"; "Your knowledge is changing right now · Retry" for a question spoken while Forget is under way (spec 12, R-130) | Until clicked or dismissed. The audio is kept, so Retry transcribes it again (R-31) |
 
 The pill is draggable along the bottom edge and remembers its place, like Wispr Flow's bar
 ([Wispr docs](https://docs.wisprflow.ai/articles/5096240724-navigating-the-wispr-flow-app-desktop-ios-and-android)

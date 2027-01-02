@@ -125,6 +125,10 @@ final class DictationPill {
     /// hands-free it stays, empty, to take the rest of a double click (R-13).
     func end() {
         guard recording else { return }
+        #if RIG_MARKS
+        // Over 15 bytes, as the other one: a shorter name is not in the binary as text.
+        perfMark("pill turned back")
+        #endif
         recording = false
         dropsPresses = view.look.handsFree
         view.look.setHovered(nil)
@@ -146,6 +150,9 @@ final class DictationPill {
         guard panel.isVisible || panel.parent != nil else { return }
         panel.parent?.removeChildWindow(panel)
         panel.orderOut(nil)
+        #if RIG_MARKS
+        perfMark("pill window gone")
+        #endif
         controller.view.pillGone()
     }
 

@@ -10,6 +10,8 @@ use crate::remembering::{Why, file};
 pub enum Stop {
     /// Not all is as it was shown.
     Changed,
+    /// It changed while it was looked at.
+    Changing,
     /// The fact is not on its page any more.
     Gone,
     /// This page, by its path in the folder, is in the way.
@@ -43,6 +45,10 @@ impl std::fmt::Display for Stop {
             Self::Changed => write!(
                 f,
                 "Something changed since this was shown, so nothing was forgotten"
+            ),
+            Self::Changing => write!(
+                f,
+                "Your knowledge is changing right now. Try again in a moment."
             ),
             Self::Gone => write!(f, "This is not there any more as it was shown"),
             Self::Page(path, way) => {

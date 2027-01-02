@@ -7,6 +7,7 @@ use hyperme_platform::history::{Thread, Turn, TurnState};
 use serde::Serialize;
 use tauri::AppHandle;
 
+use crate::door::{DOOR, In};
 use crate::his_words::HisWords;
 
 /// The most threads one call returns.
@@ -100,6 +101,7 @@ impl From<Turn> for TurnView {
 /// slice 4), so nothing calls it yet.
 pub async fn answer_day(
     app: &AppHandle,
+    _door: &In,
     question: &str,
     from: Option<hyperme_core::traits::DictationId>,
 ) -> Result<i64, String> {
@@ -1196,6 +1198,7 @@ pub(crate) async fn ask_from_voice(
     kept: &hyperme_core::commands::questions::Kept,
     agent: bool,
 ) -> Result<Spoken, String> {
+    let door = &DOOR.try_enter()?;
     let config = crate::runtime::config(app).map_err(|e| e.to_string())?;
     set_target(&WORDS_TARGET);
     let rows = hyperme_core::commands::day::DayRows::new(&config.commands.day);
@@ -1209,16 +1212,16 @@ pub(crate) async fn ask_from_voice(
             .then(|| crate::runtime::prepared_thread(app));
         let open = open.or(change.flatten());
         let (open, about) = (agents_thread(app, open), Some(About::Agent));
-        return stream_into_card(app, open, None, question, from, kept, about, None).await;
+        return stream_into_card(app, door, open, None, question, from, kept, about, None).await;
     }
     if open.is_none() && rows.is_day_question(question.as_str()) {
-        let answered = answer_day(app, question.as_str(), from).await;
+        let answered = answer_day(app, door, question.as_str(), from).await;
         if answered.is_ok() {
             kept.set();
         }
         return answered.map(|_| Spoken::Answered);
     }
-    stream_into_card(app, open, None, question, from, kept, None, None).await
+    stream_into_card(app, door, open, None, question, from, kept, None, None).await
 }
 
 /// `open` when it is the agent's thread: a request for the agent goes on there (spec 922, R-2).
@@ -1241,6 +1244,7 @@ pub async fn summary_into_card(
 ) -> Result<Spoken, String> {
     stream_into_card(
         app,
+        &DOOR.enter().await,
         None,
         None,
         HisWords::typed(words),
@@ -1261,7 +1265,8 @@ pub async fn summary_into_page(
     asked: crate::mail_summary::Asked,
 ) -> Result<(i64, bool), String> {
     let words = HisWords::typed(words);
-    ask_in_page(app, None, None, words, None, Some(About::Mail(asked))).await
+    let door = &DOOR.enter().await;
+    ask_in_page(app, door, None, None, words, None, Some(About::Mail(asked))).await
 }
 
 /// A request typed after the name that the router gave to the agent (spec 922, R-2, R-6),
@@ -1272,12 +1277,13 @@ pub async fn work_it_out(
     thread: Option<i64>,
     request: &str,
 ) -> Result<i64, String> {
+    let door = &DOOR.enter().await;
     let thread = agents_thread(app, thread);
     if let Some(id) = thread {
         turn_limit(crate::runtime::with_history(app, |h| h.turns(id))?.len())?;
     }
     let request = HisWords::typed(request);
-    ask_in_page(app, thread, None, request, None, Some(About::Agent))
+    ask_in_page(app, door, thread, None, request, None, Some(About::Agent))
         .await
         .map(|(thread, _)| thread)
 }
@@ -1286,7 +1292,8 @@ pub async fn work_it_out(
 /// answered in the page from the mail read again.
 pub async fn ask_in_thread(app: &AppHandle, thread: i64, question: &str) -> Result<i64, String> {
     let question = HisWords::typed(question);
-    ask_in_page(app, Some(thread), None, question, None, None)
+    let door = &DOOR.enter().await;
+    ask_in_page(app, door, Some(thread), None, question, None, None)
         .await
         .map(|(thread, _)| thread)
 }
@@ -1563,10 +1570,12 @@ impl<'a, P: AnswerPanel + ?Sized> CardStream<'a, P> {
 /// Streams the answer to `question` in `thread` (or a new one) into the answer card, holding the
 /// one answer slot (review of PR 338). `except` is a turn the model does not see (⌘R's old
 /// answer, still in the thread until the new one has come). `serial`: a key's card (⌘R), which
-/// must still be on screen when the Thinking card takes its place (#582); `None` otherwise.
+/// must still be on screen when the Thinking card takes its place (#582); `None` otherwise. `_door`:
+/// the caller is in, until all of it is over.
 #[allow(clippy::too_many_arguments)]
 async fn stream_into_card(
     app: &AppHandle,
+    _door: &In,
     thread: Option<i64>,
     except: Option<i64>,
     question: HisWords<'_>,
@@ -1719,8 +1728,10 @@ fn turn_limit(turns: usize) -> Result<(), String> {
 
 /// Streams an answer into the Chat page: each piece as `chat://progress`, the turn kept as
 /// usual, or a new summary's first turn when `summary` is given (issue 644). Returns the thread.
+/// `_door` as in [`stream_into_card`].
 async fn ask_in_page(
     app: &AppHandle,
+    _door: &In,
     thread: Option<i64>,
     except: Option<i64>,
     question: HisWords<'_>,
@@ -1735,6 +1746,7 @@ async fn ask_in_page(
         slot().is_agents(&cancel);
     }
     let shown = std::sync::atomic::AtomicI64::new(thread.unwrap_or(0));
+    let turn = std::sync::atomic::AtomicI64::new(0);
     let mut text = String::new();
     let answering = answer_any(
         app,
@@ -1744,7 +1756,10 @@ async fn ask_in_page(
         None,
         model,
         about,
-        |kept| shown.store(kept.thread, std::sync::atomic::Ordering::Relaxed),
+        |kept| {
+            shown.store(kept.thread, std::sync::atomic::Ordering::Relaxed);
+            turn.store(kept.turn, std::sync::atomic::Ordering::Relaxed);
+        },
         |piece| {
             text.push_str(piece);
             let progress = crate::events::ChatProgress(
@@ -1761,15 +1776,45 @@ async fn ask_in_page(
             });
         },
     );
+    let (thread, answered, change) =
+        end_in_page(app, &IN_FLIGHT, &cancel, &turn, answering).await?;
+    crate::agent::show_change(app, change);
+    Ok((thread, answered))
+}
+
+/// Runs the Chat page's answer to its end. One that was stopped gives no change to show, even when it
+/// ended just then: as on the card (#707), its turn is kept as cancelled.
+async fn end_in_page<T: Threads, C>(
+    threads: &T,
+    slot: &std::sync::Mutex<Slot>,
+    cancel: &std::sync::Arc<tokio::sync::Notify>,
+    turn: &std::sync::atomic::AtomicI64,
+    answering: impl Future<Output = Result<(i64, hyperme_core::chat::AnswerOutcome, Option<C>), String>>,
+) -> Result<(i64, bool, Option<C>), String> {
+    let slot = || {
+        slot.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
     let result = tokio::select! {
         result = answering => result,
         () = cancel.notified() => return Err(slot().why_stopped().to_owned()),
     };
-    slot().done(&cancel);
+    let stopped = {
+        let mut slot = slot();
+        let stopped = (!slot.holds(cancel)).then(|| slot.why_stopped().to_owned());
+        slot.done(cancel);
+        stopped
+    };
     let (thread, outcome, change) = result?;
     let answered = matches!(outcome, hyperme_core::chat::AnswerOutcome::Answered { .. });
-    crate::agent::show_change(app, change);
-    Ok((thread, answered))
+    if let Some(why) = stopped {
+        if answered {
+            let turn = turn.load(std::sync::atomic::Ordering::Relaxed);
+            let _ = threads.failed(turn, "Cancelled");
+        }
+        return Err(why);
+    }
+    Ok((thread, answered, change))
 }
 
 /// A question typed (or dictated into the field) in Chat: a follow-up in `thread`, or a new
@@ -1814,9 +1859,17 @@ pub(crate) async fn ask(
         }
     }
     let question = HisWords::typed(question);
-    ask_in_page(app, thread, None, question, None, None)
+    // Not before: a mail thread's follow-up goes in by itself.
+    let door = &DOOR.enter().await;
+    ask_in_page(app, door, thread, None, question, None, None)
         .await
         .map(|(thread, _)| thread)
+}
+
+/// The turn that was `pressed`, if it is the chat's last one still: Forget may have run meanwhile.
+fn still_last(pressed: Option<i64>, last: Option<Turn>) -> Result<Turn, String> {
+    last.filter(|turn| Some(turn.id) == pressed)
+        .ok_or_else(|| "This chat has no question".to_owned())
 }
 
 /// Regenerate, or Switch model with `model` (R-12): the thread's last question asked again, its
@@ -1832,8 +1885,11 @@ pub async fn chat_regenerate(
     if let Some(model) = &model {
         valid_model(model)?;
     }
-    let turns = crate::runtime::with_history(&app, |h| h.turns(thread))?;
-    let last = turns.last().ok_or("This chat has no question")?.clone();
+    let last = || crate::runtime::with_history(&app, |h| h.turns(thread)).map(|mut all| all.pop());
+    let pressed = last()?.map(|turn| turn.id);
+    // Until the old answer is taken back.
+    let door = &DOOR.enter().await;
+    let last = still_last(pressed, last()?)?;
     // Spec 381 R-23a: a draft's line in a mail thread is not an answer to ask again; a draft is
     // redone from a follow-up, so Regenerate is hidden there and refused here.
     if crate::runtime::with_history(&app, |h| h.mail_ref(thread))?.is_some() {
@@ -1843,6 +1899,7 @@ pub async fn chat_regenerate(
     // of PR 348); then it is taken back.
     let (thread, answered) = ask_in_page(
         &app,
+        door,
         Some(thread),
         Some(last.id),
         HisWords::again(&last),
@@ -2126,10 +2183,12 @@ pub(crate) fn open_answer(app: &AppHandle, serial: Option<u64>) {
 #[specta::specta]
 pub async fn answer_retry(app: AppHandle) -> Result<(), String> {
     crate::runtime::asked_now(&app);
+    let door = &DOOR.enter().await;
     let view = answer_on_screen(&app, None)?;
     let thread = (view.thread != 0).then_some(view.thread);
     stream_into_card(
         &app,
+        door,
         thread,
         None,
         HisWords::on_card(&view),
@@ -2155,11 +2214,14 @@ pub async fn answer_regenerate(app: AppHandle) -> Result<(), String> {
 /// ⌘R on the answer card `serial` (a key), or a click on the one on screen (`None`).
 pub(crate) async fn regenerate_answer(app: AppHandle, serial: Option<u64>) -> Result<(), String> {
     crate::runtime::asked_now(&app);
+    // As in `chat_regenerate`.
+    let door = &DOOR.enter().await;
     let view = answer_on_screen(&app, serial)?;
     let turns = crate::runtime::with_history(&app, |h| h.turns(view.thread))?;
     let last = turns.last().ok_or("This answer is not kept")?.clone();
     let spoken = stream_into_card(
         &app,
+        door,
         Some(view.thread),
         Some(last.id),
         HisWords::again(&last),
@@ -2618,9 +2680,228 @@ mod tests {
     #[test]
     fn forget_stops_every_answer() {
         let card = include_str!("forget_card.rs");
-        let stop = &card[card.find("fn stop_answer(").expect("it stops them")..];
+        let stop = &card[card.find("fn no_answers(").expect("it stops them")..];
         let stop = &stop[..stop.find("\n    }\n").expect("end of fn")];
-        assert!(stop.contains("chats::cancel_every_answer();"));
+        assert!(stop.contains("DOOR.close_here(crate::chats::cancel_every_answer, LONGEST)"));
+    }
+
+    /// Saves `turn` as the agent or Chat does when its answer has come.
+    fn save(threads: &Mutex<SqliteHistory>, agent: bool, turn: i64) {
+        let text = "Ana runs the support team.";
+        if agent {
+            let mut store = threads.lock().unwrap();
+            store.agent_answered(turn, text, "fake", &[], None).unwrap();
+        } else {
+            threads.answered(turn, text, "fake").unwrap();
+        }
+    }
+
+    fn answered_now() -> hyperme_core::chat::AnswerOutcome {
+        hyperme_core::chat::AnswerOutcome::Answered {
+            text: "Ana runs the support team.".to_owned(),
+            day_offered: false,
+            day_called: false,
+            tokens_in: 0,
+            tokens_out: 0,
+        }
+    }
+
+    /// Spec 12 AC-97 (R-130): an answer in the page, Chat's or the agent's, that is stopped just as it ends
+    /// gives no change to show, and its turn is kept as cancelled; one that is not stopped gives it.
+    #[tokio::test]
+    async fn an_answer_stopped_as_it_ends_shows_no_change() {
+        for (agent, stopped) in [(false, true), (true, true), (true, false)] {
+            let threads = store(&format!("page-end-{agent}-{stopped}"));
+            let (thread, turn) = threads.ask(None, "Who leads?", None).unwrap();
+            if agent {
+                threads.lock().unwrap().mark_agent(thread).unwrap();
+            }
+            let slot = Mutex::new(super::Slot::default());
+            let mine = slot.lock().unwrap().take_page(None);
+            let kept = std::sync::atomic::AtomicI64::new(turn);
+            let answering = async {
+                save(&threads, agent, turn);
+                if stopped {
+                    slot.lock().unwrap().cancel_all();
+                }
+                Ok((thread, answered_now(), Some("a change")))
+            };
+            let ended = super::end_in_page(&threads, &slot, &mine, &kept, answering).await;
+            let last = only_turn(&threads);
+            if stopped {
+                assert_eq!(ended, Err("Stopped".to_owned()));
+                assert_eq!(last.message.as_deref(), Some("Cancelled"));
+                assert_eq!(last.answer, None);
+            } else {
+                assert_eq!(ended, Ok((thread, true, Some("a change"))));
+                assert!(last.answer.is_some());
+            }
+            assert!(slot.lock().unwrap().current.is_none());
+        }
+    }
+
+    /// Spec 12 AC-97 (R-130): an answer, Chat's or the agent's, that is being saved when Forget stops it is
+    /// waited for: once Forget goes on, nothing more is written.
+    #[test]
+    fn forget_waits_for_an_answer_that_is_being_saved() {
+        use crate::door::{Door, LONGEST};
+        static DOOR: Door = Door::new();
+        for agent in [false, true] {
+            let threads = store(&format!("saved-late-{agent}"));
+            let (thread, turn) = threads.ask(None, "Who leads?", None).unwrap();
+            if agent {
+                threads.lock().unwrap().mark_agent(thread).unwrap();
+            }
+            let slot = Mutex::new(super::Slot::default());
+            let mine = slot.lock().unwrap().take_page(None);
+            let kept = std::sync::atomic::AtomicI64::new(turn);
+            let (arrived, here) = std::sync::mpsc::channel();
+            let (go, may_save) = std::sync::mpsc::channel::<()>();
+            let within = tauri::async_runtime::block_on(DOOR.enter());
+            std::thread::scope(|scope| {
+                // Goes with a panic here, or the other thread would wait for ever.
+                let go = go;
+                let (threads, slot, mine, kept) = (&threads, &slot, &mine, &kept);
+                scope.spawn(move || {
+                    let _within = within;
+                    let answering = async {
+                        arrived.send(()).unwrap();
+                        may_save.recv().unwrap();
+                        save(threads, agent, turn);
+                        Ok((thread, answered_now(), None::<()>))
+                    };
+                    let ends = super::end_in_page(threads, slot, mine, kept, answering);
+                    let _ = tauri::async_runtime::block_on(ends);
+                });
+                here.recv().unwrap();
+                tauri::async_runtime::block_on(async {
+                    let stop = || slot.lock().unwrap().cancel_all();
+                    let mut closes = std::pin::pin!(DOOR.close(stop, LONGEST));
+                    assert!(poll(closes.as_mut()).is_pending(), "it is not over yet");
+                    go.send(()).unwrap();
+                    let closed = closes.await;
+                    assert!(closed.is_some());
+                    let last = only_turn(threads);
+                    assert_eq!(last.message.as_deref(), Some("Cancelled"));
+                    assert_eq!(last.answer, None);
+                });
+            });
+        }
+    }
+
+    /// Spec 12 AC-97 (R-130, R-131): the yes runs on a thread that may wait for the async ones, and its stop
+    /// reaches an answer while it holds the page's state and the turn at the folder. The answer is a stand-in:
+    /// that a real one needs neither of the two is by reading.
+    #[test]
+    fn an_answer_ends_while_the_yes_waits_for_it() {
+        use crate::door::{Door, LONGEST};
+        static DOOR: Door = Door::new();
+        static SLOT: Mutex<super::Slot> = Mutex::new(super::Slot {
+            current: None,
+            card: false,
+            page_thread: None,
+            goes_on: false,
+            agent: false,
+            going_on: Vec::new(),
+        });
+        let threads = std::sync::Arc::new(store("yes-waits"));
+        let (_, turn) = threads.ask(None, "Who leads?", None).unwrap();
+        let (streams, answering) = tokio::sync::oneshot::channel();
+        let asked = threads.clone();
+        let answer = tauri::async_runtime::spawn(async move {
+            let _door = DOOR.enter().await;
+            let mine = SLOT.lock().unwrap().take_page(None);
+            let kept = std::sync::atomic::AtomicI64::new(turn);
+            let pending = super::Pending {
+                threads: &*asked,
+                turn,
+                root: None,
+                settled: false,
+            };
+            streams.send(()).unwrap();
+            let never = async {
+                let _pending = pending;
+                std::future::pending::<Result<(i64, _, Option<()>), String>>().await
+            };
+            super::end_in_page(&*asked, &SLOT, &mine, &kept, never).await
+        });
+        let yes = tauri::async_runtime::spawn(async move {
+            answering.await.unwrap();
+            crate::knowledge_page::with_held(|_| {
+                let _folder = crate::remember_card::TURN
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let since = std::time::Instant::now();
+                let closed = DOOR.close_here(|| SLOT.lock().unwrap().cancel_all(), LONGEST);
+                Ok((closed.is_some(), since.elapsed()))
+            })
+            .await
+        });
+        let (closed, took) = tauri::async_runtime::block_on(yes).unwrap().unwrap();
+        assert!(closed && took < LONGEST / 2, "{took:?}");
+        assert!(tauri::async_runtime::block_on(answer).unwrap().is_err());
+        assert_eq!(only_turn(&threads).message.as_deref(), Some("Cancelled"));
+    }
+
+    /// Spec 12 AC-97 (R-130): only the sheet's command says the yes, and it does so off the async threads.
+    #[test]
+    fn one_way_to_the_yes_of_forget() {
+        let card = include_str!("forget_card.rs");
+        assert_eq!(card.matches("card::yes(").count(), 1);
+        let command = &card[card.find("pub async fn knowledge_forget(").unwrap()..];
+        let yes = command.find("card::yes(").unwrap();
+        assert!(command.find("away(app, move |here, held|").unwrap() < yes);
+        let page = include_str!("knowledge_page.rs");
+        let away = &page[page.find("async fn away<").unwrap()..];
+        assert!(away[..away.find("\n}\n").unwrap()].contains("with_held("));
+    }
+
+    /// Spec 12 AC-97 (R-130): Regenerate that waited for Forget asks again only the question it was pressed on.
+    #[test]
+    fn a_regenerate_that_waited_finds_its_question_or_none() {
+        let threads = store("still-last");
+        let (thread, first) = threads.ask(None, "Who leads?", None).unwrap();
+        let (_, second) = threads.ask(Some(thread), "And who sells?", None).unwrap();
+        let last = || threads.lock().unwrap().turns(thread).unwrap().pop();
+        assert_eq!(super::still_last(Some(second), last()).unwrap().id, second);
+        threads.take_back(second).unwrap();
+        let why = "This chat has no question".to_owned();
+        assert_eq!(super::still_last(Some(second), last()).err(), Some(why));
+        assert_eq!(super::still_last(Some(first), last()).unwrap().id, first);
+        assert!(super::still_last(None, None).is_err());
+    }
+
+    /// Spec 12 AC-97 (R-130): a Regenerate waits, its chat, the newest, is deleted, and another question goes
+    /// in first: it ends in an error, and that question and its answer stay.
+    #[test]
+    fn a_regenerate_of_a_deleted_chat_takes_nothing_from_the_next() {
+        let threads = store("not-the-next");
+        let (gone, pressed) = threads.ask(None, "Who leads?", None).unwrap();
+        threads.answered(pressed, "Ana.", "fake").unwrap();
+        threads.lock().unwrap().delete_thread(gone).unwrap();
+        let (next, asked) = threads.ask(None, "Capital of Peru?", None).unwrap();
+        threads.answered(asked, "Lima.", "fake").unwrap();
+
+        let last = threads.lock().unwrap().turns(gone).unwrap().pop();
+        let why = super::still_last(Some(pressed), last).map(|turn| turn.question);
+        assert_eq!(why, Err("This chat has no question".to_owned()));
+        let kept = threads.kept(next, asked).unwrap();
+        assert_eq!(kept.answer.as_deref(), Some("Lima."));
+    }
+
+    /// Spec 12 AC-97 (R-130): a follow-up whose chat was deleted: the quick panel says so in its red line, and
+    /// the words are in the box again.
+    #[test]
+    fn a_follow_up_in_a_deleted_chat_says_so_and_keeps_the_words() {
+        let threads = store("follow-up-gone");
+        let (gone, _) = threads.ask(None, "Who leads?", None).unwrap();
+        threads.lock().unwrap().delete_thread(gone).unwrap();
+        let mut panel = crate::panel_chat::Chat::default();
+        panel.asked("And who sells?", Some(gone));
+        let why = threads.ask(Some(gone), "And who sells?", None).unwrap_err();
+        panel.ask_failed("And who sells?", Some(gone), why);
+        assert_eq!(panel.note.as_deref(), Some("Its chat was deleted"));
+        assert_eq!(panel.ask.text, "And who sells?");
     }
 
     /// #596: the panel's side of the test above. `show_card_as` runs `shown` (the slot's take)

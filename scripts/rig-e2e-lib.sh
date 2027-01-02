@@ -142,10 +142,17 @@ tests="$tests learning_is_off learn_from_a_question"
 tests="$tests learning_settings"
 # Spec 12 AC-83: the Knowledge page, on the fact that the test before it left waiting.
 tests="$tests knowledge_page"
+# Spec 12 AC-109: Settings says that the folder is in a synced place, while it is a link into one.
+tests="$tests a_synced_folder"
+# Spec 12 AC-104: a line the user deletes in the files, on a fact that two pages show.
+tests="$tests deleted_by_hand"
 # Spec 12 AC-96 and AC-97: Forget, on a fact of its own that was told, asked about and dictated.
 tests="$tests forget_everywhere"
 # Spec 12 AC-96: the alert of a to-do that is forgotten does not come back; last, since it moves the clock.
 tests="$tests forget_a_to_do_that_speaks"
+# Spec 12 AC-97: questions and a dictation while Forget is under way. It starts the app again, with the
+# agent, so the clock is the Mac's.
+tests="$tests forget_while_chat_is_used"
 # #1146: a key saved on the Language model page keeps its Works line, in a start of its own
 # (`keysave`, Automatic's config as `auto`'s) whose scored stand-in has no key until the test
 # saves it: no other start's test then sees that key.
@@ -1485,6 +1492,9 @@ remember_unknown_name() {
 # Commands page.
 remember_a_fact() {
   local why="" before after words="prefers a call" page="people/Alex Example.md"
+  # Its own request, by its sentence: the rig keeps every request of the start, and the form that goes
+  # with each of them has "prefers a call to email" as an example.
+  local asked="Alex Example $words"
   before=$(model_requests)
   remember_said "Hyper, remember that Alex Example prefers a call"
   if ! until_n 15 known_has "$page" "- $words"; then
@@ -1495,6 +1505,10 @@ remember_a_fact() {
     after=$(model_requests)
     if [ "$((${after:-0} - ${before:-0}))" != 1 ]; then
       why="it took $((${after:-0} - ${before:-0})) model requests, not one"
+    elif ! rig_get /rig/said | jq -e --arg w "$asked" '[.[][][] | select(contains($w))] | length > 0' > /dev/null 2>&1; then
+      why="the rig does not show the request, so what it held is not known"
+    elif rig_get /rig/said | jq -e --arg w "$asked" '[.[][][] | select(contains($w) and contains("likes tea"))] | length > 0' > /dev/null 2>&1; then
+      why="the request had a fact of the page"
     elif ! card_press "Undo" || ! until_n 10 known_lacks "$page" "$words"; then
       why="Undo on the card left the fact on the page"
     fi
@@ -2093,6 +2107,10 @@ LEARN_OFF="runs the night shift"
 LEARN_FACT="leads the design team"
 FORGET_WORD="cello"
 FORGET_FACT="plays the $FORGET_WORD"
+FORGET_SPOKEN="Hyper, sort out the music room"
+FORGET_TASK="Hyper, sort out the music room now that Alex Example $FORGET_FACT"
+GONE_WORD="harpsichord"
+GONE_FACT="tunes the $GONE_WORD at Birch Works"
 # learn_sent: every request that asks a model for facts, one JSON string a line; fails when the rig
 # gave no answer.
 learn_sent() { rig_get /rig/said | jq -ec '[.[][][] | select(contains("save_facts"))] | (length, .[])' 2> /dev/null; }
@@ -2294,6 +2312,112 @@ knowledge_page() {
   report knowledge_page "$why"
 }
 
+# AC-109, R-144: nothing is said of the usual folder; moved to a service's place, with a link where it was,
+# its row in Settings names the service.
+a_synced_folder() {
+  local why="" data="${data_dir:-$work/data}" warns="This folder is in Dropbox, so your facts may be copied there"
+  if ! open_home home || ! until_n 10 learn_place; then
+    why="Settings' Knowledge page did not open: $(js home 'return document.body.innerText.slice(0, 300)')"
+  elif page_has home "This folder is in"; then
+    why="it warns of the usual folder"
+  elif ! mkdir "$data/Dropbox" || ! mv "$data/Knowledge" "$data/Dropbox/Notes" || ! ln -s "$data/Dropbox/Notes" "$data/Knowledge"; then
+    why="the folder could not be moved"
+  fi
+  if [ -z "$why" ]; then
+    gone_home
+    if ! open_home home || ! until_n 10 learn_place || ! until_n 10 page_has home "$warns"; then
+      why="no warning with the folder in Dropbox: $(js home 'return document.querySelector("#knowledge")?.innerText.slice(0, 300)')"
+    fi
+    shot home settings-knowledge-synced
+  fi
+  if [ -d "$data/Dropbox/Notes" ]; then
+    rm -f "$data/Knowledge" && mv "$data/Dropbox/Notes" "$data/Knowledge" && rmdir "$data/Dropbox" \
+      || why="$why; the folder is not back where it was"
+  fi
+  gone_home
+  report a_synced_folder "$why"
+}
+
+# gone_press <words of the button>: presses it on the row of the fact whose line is gone.
+gone_press() { [ "$(js home "const b = document.querySelector('.press button[aria-label=\"$1: $GONE_FACT\"]:not(:disabled)'); if (b) b.click(); return !!b")" = true ]; }
+# gone_cut <page>: takes its line off that page, as an editor does.
+gone_cut() {
+  local file="${data_dir:-$work/data}/Knowledge/$1"
+  grep -vF "$GONE_WORD" "$file" > "$work/gone-cut"
+  cat "$work/gone-cut" > "$file"
+}
+# gone_seen <other page>: opens Knowledge: the row says it, and the other page has lost the line.
+gone_seen() {
+  open_home home || return 1
+  js home "location.hash = '#knowledge'; return true" > /dev/null
+  until_n 15 page_has home "Not on its page any more" && until_n 5 known_lacks "$1" "$GONE_WORD"
+}
+# gone_mark <page>: types the private mark on its line, as a person does in an editor.
+gone_mark() {
+  local file="${data_dir:-$work/data}/Knowledge/$1"
+  sed "/$GONE_WORD/s/ ^/ #private ^/" "$file" > "$work/gone-mark"
+  cat "$work/gone-mark" > "$file"
+}
+# gone_marked <page>: its line is there, with the mark.
+gone_marked() { known "$1" | grep -F -- "$GONE_WORD" | grep -qF -- '#private'; }
+# gone_private: Knowledge has seen the mark.
+gone_private() { [ "$(js home "return [...document.querySelectorAll('.press')].some(r => r.innerText.includes('$GONE_FACT') && r.querySelector('.fact .tag'))")" = true ]; }
+# AC-104: a line deleted in the files goes from the other page too when Knowledge is opened, Put back puts
+# it on both, and, deleted again, Forget leaves its words in no file of the app. AC-116: the row says whether
+# the line comes back marked private, and a mark typed by hand comes back with it.
+deleted_by_hand() {
+  local why="" page="people/Alex Example.md" other="organisations/Birch Works.md" left
+  local FORGET_WORD="$GONE_WORD"
+  printf -- '---\nid: birch\ntype: organisation\n---\n# Birch Works\n' > "${data_dir:-$work/data}/Knowledge/$other"
+  remember_said "Hyper, remember that Alex Example $GONE_FACT"
+  if ! until_n 15 known_has "$page" "$GONE_WORD" || ! known_has "$other" "$GONE_WORD"; then
+    why="it is not on both pages: $(pill_text)"
+  fi
+  clear_pill
+  if [ -z "$why" ]; then
+    gone_cut "$page"
+    if ! gone_seen "$other"; then
+      why="the deleted line was not seen, or the other page has it still: $(js home 'return document.body.innerText.slice(0, 300)')"
+    elif ! page_has home "If you put it back, it will not be marked private"; then
+      why="the row does not say that it comes back not private: $(js home 'return document.body.innerText.slice(0, 300)')"
+    elif shot home knowledge-gone; ! until_n 5 gone_press "Put back" || ! until_n 10 known_has "$page" "$GONE_WORD" || ! until_n 5 known_has "$other" "$GONE_WORD"; then
+      why="Put back did not put it on both: $(js home 'return document.body.innerText.slice(0, 300)')"
+    fi
+    gone_home
+  fi
+  if [ -z "$why" ]; then
+    gone_mark "$page"
+    if ! open_home home || ! js home "location.hash = '#knowledge'; return true" > /dev/null || ! until_n 15 gone_private; then
+      why="the mark typed by hand was not seen: $(js home 'return document.body.innerText.slice(0, 300)')"
+    fi
+    gone_home
+  fi
+  if [ -z "$why" ]; then
+    gone_cut "$page"
+    if ! gone_seen "$other" || ! page_has home "If you put it back, it will be marked private"; then
+      why="the row does not say that it comes back private: $(js home 'return document.body.innerText.slice(0, 300)')"
+    elif shot home knowledge-gone-private; ! until_n 5 gone_press "Put back" || ! until_n 10 gone_marked "$page" || ! until_n 5 gone_marked "$other"; then
+      why="Put back lost the private mark"
+    fi
+    gone_home
+  fi
+  if [ -z "$why" ]; then
+    gone_cut "$page"
+    if ! gone_seen "$other"; then
+      why="deleted again, it was not seen: $(js home 'return document.body.innerText.slice(0, 300)')"
+    elif ! until_n 5 gone_press "Forget" || ! until_n 10 page_has home "This cannot be undone"; then
+      why="no card of Forget: $(js home 'return document.body.innerText.slice(0, 300)')"
+    elif shot home knowledge-gone-forget; ! forget_press Forget all || ! until_n 20 forget_said; then
+      why="it did not say Forgotten: $(js home 'return document.querySelector("#forget")?.innerText')"
+    else
+      left=$(forget_kept)
+      if [ -n "$left" ]; then why="its word is still in: $(echo "$left" | tr '\n' ' ')"; fi
+    fi
+    gone_home
+  fi
+  report deleted_by_hand "$why"
+}
+
 # forget_kept: the files of the app that have the word no other test says, by their names.
 forget_kept() { grep -rlaiF "$FORGET_WORD" "${data_dir:-$work/data}" "$work/knowledge/logs" 2> /dev/null; }
 forget_dictated() { [ "$(sql "SELECT count(*) FROM dictations WHERE state = 'done' AND instr(text, '$FORGET_WORD') > 0")" -ge 1 ] 2> /dev/null; }
@@ -2313,10 +2437,19 @@ forget_open() {
   js home "[...document.querySelectorAll('#knowledge-fact button')].find(b => b.innerText.trim() === 'Forget…')?.click(); return true" > /dev/null
   until_n 10 page_has home "This cannot be undone"
 }
+# copied_last: "Copy last dictation" of the menu, then what the clipboard holds. It takes the same text as
+# "Paste last dictation", in the same lines of the app, and needs no field to paste in.
+copied_last() {
+  printf 'rig clipboard' | pbcopy
+  # An app that did not take it is no proof that nothing was copied.
+  [ "$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' -X POST "$(rig_url /rig/menu/copy-last)")" = 202 ] || return 1
+  sleep 2
+  clip
+}
 # AC-96 and AC-97: with a card of "remember" on screen Forget is refused and the fact stays; then,
 # with all ticked, no file of the app has its word.
 forget_everywhere() {
-  local why="" page="people/Alex Example.md" left
+  local why="" page="people/Alex Example.md" left last
   remember_said "Hyper, remember that Alex Example $FORGET_FACT"
   if ! until_n 15 known_has "$page" "- $FORGET_FACT" || ! until_n 5 page_has pill "Remembered"; then
     why="it was not remembered: $(pill_text)"
@@ -2345,6 +2478,8 @@ forget_everywhere() {
       why="the question had no answer in Chat: $(pill_text)"
     elif ! key_pressed || ! until_n 60 forget_dictated; then
       why="no dictation with it in History"
+    elif ! last=$(copied_last) || ! grep -qiF "$FORGET_WORD" <<< "$last"; then
+      why="the last dictation is not copied before Forget either: $(clip)"
     elif ! open_home home || ! forget_open; then
       why="no second card of Forget: $(js home 'return document.body.innerText.slice(0, 300)')"
     else
@@ -2356,7 +2491,13 @@ forget_everywhere() {
       else
         shot home forget-done
         left=$(forget_kept)
-        if [ -n "$left" ]; then why="its word is still in: $(echo "$left" | tr '\n' ' ')"; fi
+        if [ -n "$left" ]; then
+          why="its word is still in: $(echo "$left" | tr '\n' ' ')"
+        elif ! last=$(copied_last); then
+          why="the menu did not take \"Copy last dictation\" after Forget"
+        elif grep -qiF "$FORGET_WORD" <<< "$last"; then
+          why="the last dictation still has it after Forget: $(clip)"
+        fi
       fi
     fi
     if home_is_open; then gone_home; fi
@@ -2393,6 +2534,149 @@ forget_a_to_do_that_speaks() {
   if home_is_open; then gone_home; fi
   clear_pill
   report forget_a_to_do_that_speaks "$why"
+}
+# AC-97 (R-130, R-131): first an answer that does not end: Forget waits for it, a dictation begun meanwhile
+# is pasted, and Forget then says that it did nothing. Then Forget is kept back just before it looks. A
+# dictation is pasted and kept meanwhile as ever, and is found; a follow-up in the agent's chat waits, and what its model then gets has nothing of it.
+# The third press of this start says a request for the agent; the two before it, the start's own words.
+forget_config() {
+  local words file="$work/knowledge/scenario.toml"
+  agent_config "${data_dir:-$work/data}/config.toml" || return 1
+  words=$(sed -n 's/^transcript = //p' "$file")
+  awk -v words="$words" -v asks="$FORGET_SPOKEN" '{ print }
+    /^transcript = / { print "transcripts = [" words ", " words ", \"" asks "\"]" }' "$file" > "$file.new" \
+    && mv "$file.new" "$file"
+}
+forget_held() { [ "$(rig_get /rig/hold-forget | jq -r '.held' 2> /dev/null)" = true ]; }
+forget_hold() { [ "$(rig_post /rig/hold-forget/on | jq -r '.hold_forget' 2> /dev/null)" = true ]; }
+forget_let_go() { rig_post /rig/hold-forget/off > /dev/null; }
+forget_waits() { [ "$(rig_get /rig/hold-answer | jq -r '.forget_waits' 2> /dev/null)" = true ]; }
+forget_says() { js home 'return document.querySelector("#forget")?.innerText'; }
+# sent_marks: how many requests each model has had, by port, and how many speech sessions began.
+# sent_since <those marks>: each request that came after, whatever the model, as {"to", "body"}, a line
+# each, and the settings of the speech sessions that began. Both fail when the rig shows nothing. The
+# other stand-ins (Google, GitHub) write what they get in the app's folder, where forget_kept looks.
+sent_marks() {
+  local said speech
+  said=$(rig_get /rig/said | jq -c 'map_values(map_values(length))' 2> /dev/null)
+  speech=$(rig_get /rig/speech-starts | jq length 2> /dev/null)
+  [ -n "$said" ] && [ -n "$speech" ] && echo "{\"said\":$said,\"speech\":$speech}"
+}
+sent_since() {
+  local said speech
+  said=$(rig_get /rig/said | jq -c --argjson was "$1" 'to_entries[] | .key as $port | .value | to_entries[]
+    | .key as $model | .value[($was.said[$port][$model] // 0):][] | {to: $model, body: .}' 2> /dev/null) || return 1
+  speech=$(rig_get /rig/speech-starts | jq -c --argjson was "$1" '{to: "speech", body: .[$was.speech:]}' 2> /dev/null) || return 1
+  [ -n "$said" ] && [ -n "$speech" ] && printf '%s\n' "$said" "$speech"
+}
+forget_while_chat_is_used() {
+  local why="" page="people/Alex Example.md" thread said agent left pasted failed mark got
+  went_on() { [ "$(asked_of rig-agent)" != "$agent" ] || [ "$(turns_of "$thread")" != "answered:|answered:" ]; }
+  if ! learn_restart forget_config || ! agent_opened; then
+    why="the app did not start again with the agent"
+  elif remember_said "Hyper, remember that Alex Example $FORGET_FACT"; ! until_n 15 known_has "$page" "- $FORGET_FACT"; then
+    why="it was not remembered: $(pill_text)"
+  fi
+  clear_pill
+  if [ -z "$why" ]; then
+    thread=$(chat_asks music1 null "$FORGET_TASK")
+    invoke music2 chat_ask "{\"thread\":${thread:-null},\"text\":\"And how many chairs are there?\"}"
+    answer music2 > /dev/null
+    if ! turn_is "music room" 1 "answered:" || [ "$(turns_of "$thread")" != "answered:|answered:" ]; then
+      why="the agent's chat: $(turn_of "music room"), and $(turns_of "${thread:-0}")"
+    elif ! open_home home || ! forget_open; then
+      why="no card of Forget: $(js home 'return document.body.innerText.slice(0, 300)')"
+    fi
+    clear_pill
+  fi
+  if [ -z "$why" ]; then
+    pasted=$(insert_times | grep -c .)
+    if [ "$(rig_post /rig/hold-answer/on | jq -r '.hold_answer' 2> /dev/null)" != true ]; then
+      why="the rig kept no answer going"
+    elif ! forget_press Forget all || ! until_n 4 forget_waits; then
+      why="Forget did not wait for the answer: $(forget_says)"
+    elif ! key_pressed || ! until_n 4 in_progress || ! forget_waits; then
+      why="no dictation began while Forget waited: $(pill_text), $(forget_says)"
+    elif ! until_n 30 inserts_kept $((pasted + 1)) || ! why=$(insert_verdict $((pasted + 1)) 1500); then
+      why="a dictation while Forget waited: ${why:-it was not pasted}"
+    elif ! until_n 10 page_has home "Your knowledge is changing right now. Try again in a moment."; then
+      why="Forget did not give up: $(forget_says)"
+    elif ! known_has "$page" "- $FORGET_FACT"; then
+      why="Forget gave up, and the fact is gone"
+    fi
+    rig_post /rig/hold-answer/off > /dev/null
+    until_n 10 not_busy
+    clear_pill
+    if [ -z "$why" ]; then
+      forget_press Done
+      js home "[...document.querySelectorAll('#knowledge-fact button')].find(b => b.innerText.trim() === 'Forget…')?.click(); return true" > /dev/null
+      if ! until_n 10 page_has home "This cannot be undone"; then why="Forget did not open again: $(forget_says)"; fi
+    fi
+  fi
+  if [ -z "$why" ]; then
+    said=$(newest_done)
+    pasted=$(insert_times | grep -c .)
+    if ! forget_hold || ! forget_press Forget all || ! until_n 10 forget_held; then
+      why="Forget was not kept back: $(js home 'return document.querySelector("#forget")?.innerText')"
+    elif ! key_pressed || ! until_n 30 newer_done "${said:-0}" || ! until_n 10 not_busy; then
+      why="a dictation did not end while Forget was under way: $(pill_text)"
+    elif ! until_n 10 inserts_kept $((pasted + 1)) || ! why=$(insert_verdict $((pasted + 1)) 1500); then
+      why="a dictation while Forget was under way: ${why:-it was not pasted}"
+    else
+      # A spoken question is refused at once, and kept with its sound.
+      failed=$(newest_failed)
+      agent=$(asked_of rig-agent)
+      if ! key_pressed || ! until_n 30 newer_failed "$failed" || ! until_n 10 not_busy; then
+        why="a spoken question was not refused: $(pill_text)"
+      elif ! until_n 5 page_has pill "Your knowledge is changing right now · Retry"; then
+        why="the refusal of a spoken question says: $(pill_text)"
+      elif ! kept_with_its_sound "$(newest_failed)"; then
+        why="a refused question was not kept with its sound"
+      elif [ "$(sql "SELECT message FROM dictations WHERE id = $(newest_failed)")" != "Your knowledge is changing right now. Try again in a moment." ]; then
+        why="History does not say why the question was refused"
+      elif [ "$(asked_of rig-agent)" != "$agent" ]; then
+        why="a refused question went to the agent's model"
+      elif ! forget_held; then
+        why="Forget went on before they had ended"
+      fi
+      clear_pill
+    fi
+    forget_let_go
+    if [ -z "$why" ] && ! until_n 20 page_has home "Something changed. Look again"; then
+      why="the dictation was not seen: $(js home 'return document.querySelector("#forget")?.innerText')"
+    fi
+  fi
+  if [ -z "$why" ]; then
+    agent=$(asked_of rig-agent)
+    # A card made again keeps its Forget off for a second (R-126).
+    if ! is_number "$agent" || ! forget_hold || ! until_n 4 forget_press Forget all || ! until_n 10 forget_held; then
+      why="Forget was not kept back again: $(js home 'return document.querySelector("#forget")?.innerText')"
+    elif ! mark=$(sent_marks); then
+      why="the rig does not show what was asked before"
+    else
+      invoke music3 chat_ask "{\"thread\":$thread,\"text\":\"And when is it free?\"}"
+      if until_n 5 went_on; then why="a question did not wait for Forget: $(turns_of "$thread")"; fi
+      if ! forget_held; then why="${why:-Forget went on by itself}"; fi
+    fi
+    forget_let_go
+    if [ -z "$why" ] && ! until_n 20 forget_said; then
+      why="it did not say Forgotten: $(js home 'return document.querySelector("#forget")?.innerText')"
+    elif [ -z "$why" ] && [ "$(answer music3 | jq -r 'has("ok")' 2> /dev/null)" != true ]; then
+      why="the question that waited had no answer: $(answer music3)"
+    elif [ -z "$why" ] && [ "$(asked_of rig-agent)" = "$agent" ]; then
+      why="the agent's model did not get the question that waited"
+    elif [ -z "$why" ] && { ! got=$(sent_since "$mark") || ! grep -q '^{"to":"rig-agent"' <<< "$got"; }; then
+      why="the rig does not show what the agent's model got"
+    elif [ -z "$why" ] && grep -qiF "$FORGET_WORD" <<< "$got"; then
+      why="its word was sent after Forget, to: $(grep -iF "$FORGET_WORD" <<< "$got" | jq -rs 'map(.to) | unique | join(", ")')"
+    elif [ -z "$why" ]; then
+      left=$(forget_kept)
+      if [ -n "$left" ]; then why="its word is still in: $(echo "$left" | tr '\n' ' ')"; fi
+    fi
+  fi
+  if home_is_open; then gone_home; fi
+  clear_pill
+  report forget_while_chat_is_used "$why"
 }
 forget_said() { [ "$(js home 'return document.querySelector("#forget h2")?.innerText')" = '"Forgotten"' ]; }
 
@@ -16710,8 +16994,9 @@ start_of() {
     a_saved_key_keeps_its_works_line) echo keysave ;;
     remember_not_in_their_folder | remember_unknown_name | remember_a_fact | remember_something_private | \
       remember_something_to_do | remember_the_other_way) echo knowledge ;;
-    learning_is_off | learn_from_a_question | learning_settings | knowledge_page | forget_everywhere | \
-      forget_a_to_do_that_speaks) echo knowledge ;;
+    learning_is_off | learn_from_a_question | learning_settings | knowledge_page | a_synced_folder | \
+      deleted_by_hand | forget_everywhere | \
+      forget_a_to_do_that_speaks | forget_while_chat_is_used) echo knowledge ;;
     privacy_names_the_automatic_commands_provider | a_commands_test_checks_the_model_picked) echo auto ;;
     a_spoken_command_reaches_only_the_commands_host | the_commands_model_is_set_under_advanced) echo auto ;;
     the_selected_text_goes_only_when_the_words_refer_to_it) echo selected ;;

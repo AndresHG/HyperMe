@@ -321,11 +321,16 @@ scenario() {
     fi
     # Spec 12 (`knowledge`): what the model calls for each sentence of its tests.
     if [ "$1" = knowledge ]; then
+      # forget_while_chat_is_used: before the facts, since it says one.
+      printf '[[commands]]\nwhen = "sort out the music room"\ntool = "work_it_out"\narguments = "{}"\n'
       for fact in "likes tea" "prefers a call" "is on sick leave" "$FORGET_FACT"; do
         case "$fact" in *sick*) private=true kind=status ;; *) private=false kind=preference ;; esac
         printf "[[commands]]\nwhen = \"%s\"\ntool = \"remember\"\narguments = '%s'\n" "$fact" \
           "{\"sentence\":\"$fact\",\"about\":{\"said\":\"Alex Example\",\"whole\":\"Alex Example\",\"other\":\"\"},\"kind\":\"$kind\",\"sensitive\":$private}"
       done
+      # deleted_by_hand's, on two pages.
+      printf "[[commands]]\nwhen = \"%s\"\ntool = \"remember\"\narguments = '%s'\n" "$GONE_FACT" \
+        "{\"sentence\":\"$GONE_FACT\",\"about\":{\"said\":\"Alex Example\",\"whole\":\"Alex Example\",\"other\":\"\"},\"names\":[{\"said\":\"Birch Works\",\"whole\":\"Birch Works\",\"other\":\"\"}],\"kind\":\"role\",\"sensitive\":false}"
       # Offered `remember`, the model would take it: something to do must not offer it (R-132).
       printf "[[commands]]\nwhen = \"llamar a Ana el jueves\"\ntool = \"remember\"\narguments = '%s'\n" \
         '{"sentence":"llamar a Ana el jueves","about":{"said":"Ana"},"kind":"event","sensitive":false}'

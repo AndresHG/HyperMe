@@ -125,7 +125,8 @@ pub struct LearnedFact {
     seen: SeenFact,
     at_ms: i64,
     page: String,
-    /// `current`, `replaced` or `wrong`.
+    /// `current`, `replaced`, `wrong`, `deleted` (its line is not on its page) or `no_page` (its page is
+    /// not in the folder).
     state: &'static str,
     private: bool,
     stays_out: bool,
@@ -135,6 +136,15 @@ pub struct LearnedFact {
     chat: Option<i64>,
     names: Vec<FactName>,
     replaced: Option<String>,
+    /// For a deleted one: the pages that still have it.
+    still_on: Vec<StillThere>,
+}
+
+#[derive(Serialize, specta::Type)]
+pub struct StillThere {
+    page: String,
+    /// In words of the user's.
+    otherwise: bool,
 }
 
 #[derive(Serialize, specta::Type)]
@@ -147,6 +157,10 @@ pub struct KnowledgeView {
     more: bool,
     pages: Vec<KnownPage>,
     unread: usize,
+    /// The pages whose text cannot be read.
+    no_text: Vec<String>,
+    /// How many facts are gone from their pages, whatever is searched for (R-145).
+    gone: usize,
     missing: Vec<String>,
     not_gone: Vec<NotForgotten>,
     /// Learning from Chat is on.
@@ -184,6 +198,9 @@ pub enum FactAct {
         to: Option<String>,
     },
     NotPrivate,
+    PutBack {
+        private: bool,
+    },
 }
 
 #[derive(Serialize, specta::Type)]
@@ -348,6 +365,8 @@ fn learned(learned: page::Learned) -> LearnedFact {
             State::Current => "current",
             State::Past => "replaced",
             State::Wrong => "wrong",
+            State::Deleted => "deleted",
+            State::NoPage => "no_page",
         },
         private: row.private,
         stays_out: learned.stays_out,
@@ -356,6 +375,15 @@ fn learned(learned: page::Learned) -> LearnedFact {
         chat: learned.chat,
         names: links.chain(open).collect(),
         replaced: row.replaced,
+        still_on: row
+            .deleted
+            .into_iter()
+            .flat_map(|(_, pages)| pages)
+            .map(|one| StillThere {
+                page: one.page,
+                otherwise: one.otherwise,
+            })
+            .collect(),
     }
 }
 
@@ -383,9 +411,16 @@ pub(crate) async fn away<T: Send + 'static>(
     app: AppHandle,
     work: impl FnOnce(&Here, &mut Held) -> Result<T, page::Why> + Send + 'static,
 ) -> Result<T, String> {
+    with_held(move |held| work(&Here(app), held)).await
+}
+
+/// [`away`], without the app. A thread for blocking work: what runs on it may wait for the async ones.
+pub(crate) async fn with_held<T: Send + 'static>(
+    work: impl FnOnce(&mut Held) -> Result<T, page::Why> + Send + 'static,
+) -> Result<T, String> {
     tokio::task::spawn_blocking(move || {
         let mut held = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        work(&Here(app), &mut held).map_err(|why| why.to_string())
+        work(&mut held).map_err(|why| why.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -398,19 +433,19 @@ pub async fn knowledge_waiting(app: AppHandle) -> Result<usize, String> {
     away(app, |here, _| page::count(here)).await
 }
 
-/// What waits, all of it, and the newest `limit` of what was learned, with these words in them.
+/// What waits, all of it, and the newest `limit` of what was learned, with these words in them. With
+/// `gone`, of what was learned only the facts that are gone from their pages (R-145).
 #[tauri::command(async)]
 #[specta::specta]
 pub async fn knowledge_view(
     app: AppHandle,
     query: String,
     limit: usize,
+    gone: bool,
 ) -> Result<KnowledgeView, String> {
     let config = crate::runtime::config(&app);
-    let mut all = away(app, |here, _| page::open(here)).await?;
-    page::search(&mut all, &query);
+    let all = away(app, move |here, _| page::view(here, &query, limit, gone)).await?;
     let learns = config.is_ok_and(|config| config.from_chat() == FromChat::On);
-    let more = all.learned.len() > limit;
     let pages = all.pages.into_iter();
     Ok(KnowledgeView {
         closed: all.closed,
@@ -421,11 +456,13 @@ pub async fn knowledge_view(
             .map(waiting)
             .collect(),
         disagree: all.disagree.into_iter().map(|two| two.map(side)).collect(),
-        learned: all.learned.into_iter().take(limit).map(learned).collect(),
-        more,
+        learned: all.learned.into_iter().map(learned).collect(),
+        more: all.more,
         pages: pages.map(|page| known((page.name, page.id))).collect(),
         learns,
         unread: all.unread,
+        no_text: all.no_text,
+        gone: all.gone,
         missing: all.missing,
         not_gone: all
             .not_gone
@@ -478,6 +515,7 @@ pub async fn knowledge_act(
         FactAct::Wrong => Do::Wrong,
         FactAct::Link { said, was, to } => Do::Link { said, was, to },
         FactAct::NotPrivate => Do::NotPrivate,
+        FactAct::PutBack { private } => Do::PutBack { private },
     };
     let seen = seen.into();
     away(app, move |here, held| page::act(here, held, &seen, &act))
@@ -575,6 +613,8 @@ pub struct KnowledgeSettings {
     /// Where the folder is, in words, and whether it is there yet.
     folder: String,
     made: bool,
+    /// Where a cloud service syncs it, when that is known (R-144).
+    synced: Option<String>,
     models: Vec<LearnModel>,
     /// The one chosen, which may not be among them any more.
     model: Option<LearnModel>,
@@ -653,6 +693,9 @@ fn settings(here: &Here) -> Result<KnowledgeSettings, String> {
     };
     Ok(KnowledgeSettings {
         made: folder.exists(),
+        synced: crate::remember_card::home_of(app, &folder)
+            .and_then(|home| hyperme_platform::synced::service_of(&folder, &home))
+            .map(|service| service.place().to_owned()),
         folder: if crate::install::running_test_copy() || cfg!(feature = "rig") {
             folder.display().to_string()
         } else {

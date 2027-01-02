@@ -474,6 +474,11 @@ fn short(message: &str) -> String {
         let provider = before.rsplit(": ").next().unwrap_or(before);
         return format!("{provider} busy");
     }
+    // Spec 12, R-130: the whole sentence does not fit beside Retry.
+    #[cfg(target_os = "macos")]
+    if message == hyperme_platform::forgetting::Stop::Changing.to_string() {
+        return "Your knowledge is changing right now".to_owned();
+    }
     // Spec 151, R-24.
     if message == "Edit took too long" {
         "Edit took too long"
@@ -3318,6 +3323,22 @@ mod tests {
                 retry.retry
             ),
             ("retry", "Connection lost · Retry", None, true)
+        );
+    }
+
+    /// Spec 12 AC-97 (R-130): a question spoken while Forget is under way was not lost with the connection,
+    /// and the pill says so in words that fit in its widest with Retry.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_question_refused_by_forget_is_not_a_lost_connection() {
+        let refused = view(Status::Failed {
+            message: hyperme_platform::forgetting::Stop::Changing.to_string(),
+            retry: true,
+        });
+        assert!(width_for(&refused) < 420.0, "{}", refused.label);
+        assert_eq!(
+            refused.label,
+            "Your knowledge is changing right now · Retry"
         );
     }
 

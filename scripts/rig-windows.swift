@@ -42,7 +42,8 @@
 //       drag (docs/results/2026-12-18-quick-panel-slice-0.md), so only like with like compares.
 //       OUT gets `# usable X Y W H` (the main screen's usable area, top-left points), `# clock MS`
 //       (the wall clock's Unix ms at its 0 ms, so its frames line up with the app's notes, `GET
-//       /rig/panel-log`; spec 1049 slice 6), then one
+//       /rig/panel-log`; spec 1049 slice 6), `# uptime MS` (the uptime clock's ms at the same
+//       moment, which the gesture helper's times are on too; 1435 AC-3), then one
 //       line a sample, tab-separated: milliseconds since the start, Hyper's x y w h, the panel's
 //       x y w h, `-` for a window not on screen. Last, its own cost, which the record states:
 //       `# cost samples=N seconds=S cpu_ms=C per_second_ms=P` (processor time of this process
@@ -301,6 +302,7 @@ func frames(pid: Int, seconds: Double, out: String, name: String) {
     mach_timebase_info(&timebase)
     let start = DispatchTime.now().uptimeNanoseconds
     put("# clock \(Int64(Date().timeIntervalSince1970 * 1000))")
+    put(String(format: "# uptime %.1f", Double(start) / 1e6))
     let cpuStart = cpuMs()
     var ids = find(pid, name, hidden: true)
     var missing = true

@@ -16,6 +16,10 @@ let spike: [SwiftSetting] =
 let frames: [SwiftSetting] =
     env["HYPERME_SWIFT_MOTION_FRAMES"] == "1" ? [.define("MOTION_FRAMES")] : []
 
+// The rig build's own marks (`DictationPill`), from Cargo's `rig` feature as above. Never in a release:
+// scripts/release-symbols.sh looks for them in its bytes.
+let rig: [SwiftSetting] = env["CARGO_FEATURE_RIG"] != nil ? [.define("RIG_MARKS")] : []
+
 let package = Package(
     name: "HyperMeBubble",
     // The app's minimum (LSMinimumSystemVersion in scripts/bundle-macos.sh), which build.rs
@@ -25,7 +29,7 @@ let package = Package(
         .library(name: "HyperMeBubble", type: .static, targets: ["HyperMeBubble"])
     ],
     targets: [
-        .target(name: "HyperMeBubble", swiftSettings: spike),
+        .target(name: "HyperMeBubble", swiftSettings: spike + rig),
         // `panel-model/` holds the quick panel's golden model files (spec 1049, AC-3), which Rust's
         // tests write and QuickPanelTests reads through `#filePath`, not as bundle resources.
         .testTarget(

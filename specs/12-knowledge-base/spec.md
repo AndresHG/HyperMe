@@ -459,6 +459,8 @@ place that holds words, or a request.**
   included, changed-files check 50 ms, rebuild 2 s, idle memory up by less than 5 MB at every rest (after a
   rebuild, slices and edits), idle CPU unchanged. (R-5, R-37) Slices 0 and 3
   [check: kb_records::speed_meets_its_budgets] [record: docs/results/*-knowledge-speed.md]
+  Measured so far, without an index (1 January 2027): memory up by 2.31 MB at the worst rest, processor at rest 0.040% of a core
+  against 0.036%. The times, and the rests after a rebuild and slices, are not measured. [Numbers](../../docs/results/2027-01-01-knowledge-at-rest.md)
 - AC-34. After an answer about Acme: "and when is it due?" sends Acme's related facts again, to the same Chat
   provider; "and what is the capital of France?" sends no fact and not that answer. Then the rule is measured
   on invented texts, half in Spanish and half in English, written by someone who has not seen its word lists

@@ -695,6 +695,19 @@ pub fn hold_history_page() {
     hold_while(&HOLD_HISTORY, HOLD_HISTORY_MAX);
 }
 
+/// Spec 12, AC-97: the next Forget kept back just before it looks (`POST /rig/hold-forget/on`, `/off`),
+/// as [`HOLD_HISTORY`]: so a test asks and dictates while it is under way.
+static HOLD_FORGET: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Forget is about to open the places it looks in ([`HOLD_FORGET`]).
+pub fn hold_forget() {
+    hold_while(&HOLD_FORGET, HOLD_HISTORY_MAX);
+}
+
+/// Spec 12, AC-97: an answer that does not end (`POST /rig/hold-answer/on`, `/off`), so a test dictates
+/// while Forget waits for it, as long as it ever waits.
+static HOLD_ANSWER: std::sync::Mutex<Option<crate::door::In>> = std::sync::Mutex::new(None);
+
 /// Takes `hold` if it is asked for (1), says so (2), and waits until it is 0 or `most` passed.
 fn hold_while(hold: &std::sync::atomic::AtomicU8, most: Duration) {
     use std::sync::atomic::Ordering::SeqCst;
@@ -779,6 +792,10 @@ const SPEECH_PACE_MAX_MS: u64 = 5_000;
 ///   again ([`CHAT_READ_FAULT`], spec 1049 AC-7). 202, `{"chat_read_fails": …}`.
 /// - `POST /rig/hold-history/<on|off>` (#1455): the next page of History, searched or not, is kept
 ///   back once read, or let go ([`HOLD_HISTORY`]). 202, `{"hold_history": …}`.
+/// - `POST /rig/hold-forget/<on|off>` and `GET /rig/hold-forget` (spec 12, AC-97): the same, for the next
+///   Forget ([`HOLD_FORGET`]).
+/// - `POST /rig/hold-answer/<on|off>` and `GET /rig/hold-answer` (spec 12, AC-97): an answer that does
+///   not end until `off`, and `forget_waits`, whether a Forget waits for it now. 202; 200.
 /// - `GET /rig/hold-history` (#1455): `held`, whether a page is kept back now. 200.
 /// - `POST /rig/speech-fault/<on|off>`: the speech stand-in fails its sessions, or answers
 ///   again ([`SPEECH_FAULT`], spec 1049 AC-7). 202, `{"speech_fails": …}`.
@@ -796,6 +813,8 @@ const SPEECH_PACE_MAX_MS: u64 = 5_000;
 /// - `POST /rig/bubble-click`: a click on Hyper, through the bubble's own handler
 ///   (`native_bubble::mac::rig_click`), as Swift's callback reports one. 202 once handed over;
 ///   503 until `setup` kept the app's handle.
+/// - `POST /rig/menu/<paste-last|copy-last>` (spec 12, AC-96): that line of the menu, through its own
+///   handler (`runtime::menu_action`). 202, or 503 before the app's handle is kept.
 /// - `POST /rig/shortcut`: the quick-panel shortcut (⌥Space), through its own handler
 ///   (`runtime::rig_shortcut`), as the key listener reports a press (AC-10b). 202 once handed
 ///   over; 503 until `setup` kept the app's handle.
@@ -859,6 +878,22 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
         let sent = app.is_some_and(crate::runtime::rig_esc);
         return Some(if sent {
             ("202 Accepted", json!({"sent": "esc"}).to_string())
+        } else {
+            (
+                "503 Service Unavailable",
+                json!({"why": "no app yet"}).to_string(),
+            )
+        });
+    }
+    // Spec 12, AC-96: the last dictation, as the menu gives it.
+    if let Some(id) = line
+        .strip_prefix("POST /rig/menu/")
+        .and_then(|rest| rest.split(' ').next())
+        .filter(|id| ["paste-last", "copy-last"].contains(id))
+    {
+        let sent = app.map(|app| crate::runtime::menu_action(app, id));
+        return Some(if sent.is_some() {
+            ("202 Accepted", json!({"sent": id}).to_string())
         } else {
             (
                 "503 Service Unavailable",
@@ -1042,6 +1077,43 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
     if line.starts_with("GET /rig/hold-history ") {
         let held = HOLD_HISTORY.load(std::sync::atomic::Ordering::SeqCst) == 2;
         return Some(("200 OK", json!({"held": held}).to_string()));
+    }
+    // Spec 12 AC-97: so is the next Forget ([`HOLD_FORGET`]).
+    if let Some(on) = line
+        .strip_prefix("POST /rig/hold-forget/")
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|state| match state {
+            "on" => Some(true),
+            "off" => Some(false),
+            _ => None,
+        })
+    {
+        HOLD_FORGET.store(u8::from(on), std::sync::atomic::Ordering::SeqCst);
+        return Some(("202 Accepted", json!({"hold_forget": on}).to_string()));
+    }
+    if line.starts_with("GET /rig/hold-forget ") {
+        let held = HOLD_FORGET.load(std::sync::atomic::Ordering::SeqCst) == 2;
+        return Some(("200 OK", json!({"held": held}).to_string()));
+    }
+    // Spec 12 AC-97: an answer is in and stays ([`HOLD_ANSWER`]), and whether Forget waits for it.
+    if let Some(on) = line
+        .strip_prefix("POST /rig/hold-answer/")
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|state| match state {
+            "on" => Some(true),
+            "off" => Some(false),
+            _ => None,
+        })
+    {
+        let held = on.then(|| crate::door::DOOR.try_enter().ok()).flatten();
+        let holds = held.is_some();
+        *HOLD_ANSWER.lock().unwrap() = held;
+        return Some(("202 Accepted", json!({"hold_answer": holds}).to_string()));
+    }
+    if line.starts_with("GET /rig/hold-answer ") {
+        let holds = HOLD_ANSWER.lock().unwrap().is_some();
+        let waits = holds && crate::door::DOOR.try_enter().is_err();
+        return Some(("200 OK", json!({"forget_waits": waits}).to_string()));
     }
     // Spec 1049 AC-7: the speech stand-in fails its sessions from now on, or answers again
     // ([`SPEECH_FAULT`]).
@@ -3829,6 +3901,46 @@ reasoning = ["off"]
         let hold = std::sync::atomic::AtomicU8::new(1);
         hold_while(&hold, Duration::from_millis(40));
         assert_eq!(hold.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    /// Spec 12 AC-97: the next Forget is kept back, one only, until `/off`; and an answer stays in until
+    /// `/off`, with a Forget that waits for it told.
+    #[test]
+    fn the_rig_holds_a_forget_and_an_answer_until_let_go() {
+        let says = |line: &str| {
+            let request = format!("{line} HTTP/1.1\r\ncontent-length: 0\r\n\r\n");
+            panel_request(&request, None).map(|(_, body)| body)
+        };
+        let soon = |line: &str, body: &str| {
+            for _ in 0..500 {
+                if says(line).as_deref() == Some(body) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            panic!("{line} never said {body}");
+        };
+        hold_forget(); // Not asked for: it does not wait.
+        let on = says("POST /rig/hold-forget/on").unwrap();
+        assert_eq!(on, r#"{"hold_forget":true}"#);
+        let forget = std::thread::spawn(hold_forget);
+        soon("GET /rig/hold-forget", r#"{"held":true}"#);
+        says("POST /rig/hold-forget/off").unwrap();
+        forget.join().unwrap();
+        soon("GET /rig/hold-forget", r#"{"held":false}"#);
+        assert!(says("POST /rig/hold-forget/maybe").is_none());
+
+        let on = says("POST /rig/hold-answer/on").unwrap();
+        assert_eq!(on, r#"{"hold_answer":true}"#);
+        soon("GET /rig/hold-answer", r#"{"forget_waits":false}"#);
+        let closes = || crate::door::DOOR.close_here(|| {}, Duration::from_secs(60));
+        let forget = std::thread::spawn(move || closes().is_some());
+        soon("GET /rig/hold-answer", r#"{"forget_waits":true}"#);
+        let off = says("POST /rig/hold-answer/off").unwrap();
+        assert_eq!(off, r#"{"hold_answer":false}"#);
+        assert!(forget.join().unwrap());
+        soon("GET /rig/hold-answer", r#"{"forget_waits":false}"#);
+        assert!(says("POST /rig/hold-answer/maybe").is_none());
     }
 
     /// Spec 1049 AC-7 (slice 5): `POST /rig/chat-read-fault/on` makes Chat's reads fail and

@@ -7,7 +7,7 @@
 //! of a fact reaches a trace. The command log keeps what it keeps of any command, under History's own
 //! setting: Forget (R-18) must clear it there too.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use hyperme_core::commands::task_actions::{Undo, task_title};
@@ -433,8 +433,39 @@ pub fn places(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
     Ok((root, data.join("knowledge-writer")))
 }
 
+/// The home folder in which the services' places are looked for. The rig's is the one its folder is in, so
+/// that no test makes a folder in the home of who runs it.
+pub fn home_of(app: &AppHandle, folder: &Path) -> Option<PathBuf> {
+    if cfg!(feature = "rig") {
+        folder.parent().map(Path::to_path_buf)
+    } else {
+        app.path().home_dir().ok()
+    }
+}
+
 /// Held by whatever is at the folder: a card's step, or learning before and after its request.
 pub static TURN: Mutex<()> = Mutex::new(());
+
+/// Runs `work` when nothing else is at the folder.
+fn in_turn<T>(work: impl FnOnce() -> T) -> T {
+    let _one = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    work()
+}
+
+fn at_folder<T>(
+    root: &Path,
+    writer: &Path,
+    today: &str,
+    work: impl FnOnce(&mut KnowledgeStore, Moment<'_>) -> Result<T, Why>,
+) -> Result<T, String> {
+    let at = time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .map_err(|e| e.to_string())?;
+    let now = Moment { at: &at, today };
+    remembering::open(root, writer, now)
+        .and_then(|mut store| work(&mut store, now))
+        .map_err(|why| why.to_string())
+}
 
 /// Runs `work` on the folder, off the async threads and one at a time.
 async fn on_folder<T: Send + 'static>(
@@ -444,21 +475,12 @@ async fn on_folder<T: Send + 'static>(
     let at = app.clone();
     let done = tokio::task::spawn_blocking(move || {
         let app = at;
-        let _one = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let (root, writer) = places(&app)?;
-        let config = crate::runtime::config(&app).map_err(|e| e.to_string())?;
-        let (_, today) = voice_commands::now(&crate::tasks::command_rules(&app, &config));
-        let at = time::OffsetDateTime::now_utc()
-            .format(&time::format_description::well_known::Rfc3339)
-            .map_err(|e| e.to_string())?;
-        let today = today.to_string();
-        let now = Moment {
-            at: &at,
-            today: &today,
-        };
-        remembering::open(&root, &writer, now)
-            .and_then(|mut store| work(&mut store, now))
-            .map_err(|why| why.to_string())
+        in_turn(|| {
+            let (root, writer) = places(&app)?;
+            let config = crate::runtime::config(&app).map_err(|e| e.to_string())?;
+            let (_, today) = voice_commands::now(&crate::tasks::command_rules(&app, &config));
+            at_folder(&root, &writer, &today.to_string(), work)
+        })
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -608,5 +630,71 @@ mod tests {
         assert_eq!(end_when_let_go(&step), (End::Dropped, None));
         let (step, view) = understood(&call, said(), today, true).unwrap();
         assert!(step.runs_first() && view.is_none());
+    }
+
+    /// AC-110: a "remember" said while the look for deleted lines is at the folder waits for it, and is then
+    /// done: the deleted line is gone from the other page too, and the new fact is on its page.
+    #[test]
+    fn a_remember_waits_for_the_look() {
+        use hyperme_platform::learning::{Home, Place as _};
+        let dir = std::env::temp_dir().join(format!("hyperme-two-turns-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (root, writer) = (dir.join("HyperMe"), dir.join("writer"));
+        let today = "2026-12-24";
+        let page = |id: &str, kind: &str, name: &str| {
+            format!("---\nid: {id}\ntype: {kind}\n---\n# {name}\n\n## Now\n\n")
+        };
+        let (alex, acme) = (
+            root.join("people/Alex Example.md"),
+            root.join("organisations/Acme.md"),
+        );
+        at_folder(&root, &writer, today, |_, _| Ok(())).unwrap();
+        std::fs::write(&alex, page("alex", "person", "Alex Example")).unwrap();
+        std::fs::write(&acme, page("acme", "organisation", "Acme")).unwrap();
+        let remember = |heard: &str, sentence: &str| {
+            let about = serde_json::json!({ "said": "Alex", "whole": "Alex", "other": "" });
+            let call = serde_json::json!({ "sentence": sentence, "about": about, "names": [{ "said": "Acme", "whole": "Acme", "other": "" }], "sensitive": false });
+            let day = time::macros::datetime!(2026 - 12 - 24 0:00);
+            let told = Told::read(&call, heard, day).unwrap();
+            at_folder(&root, &writer, today, |store, now| {
+                remembering::tell(store, &told, heard, now)
+            })
+        };
+        let first = remember("remember that Alex calls Acme", "calls Acme").unwrap();
+        assert!(matches!(first, Answer::Saved(_)));
+        let on = |path: &Path| std::fs::read_to_string(path).unwrap();
+        assert!(on(&alex).contains("calls ") && on(&acme).contains("calls "));
+        // The user deletes its line by hand.
+        std::fs::write(&alex, page("alex", "person", "Alex Example")).unwrap();
+
+        let (is_in, entered) = std::sync::mpsc::channel();
+        let home = Home {
+            turn: &TURN,
+            folder: root.clone(),
+            mac: on(&writer).trim().to_owned(),
+            waiting: dir.join("knowledge.sqlite3"),
+        };
+        std::thread::scope(|threads| {
+            let said = home.turn(|_, folder| {
+                let said = threads.spawn(|| {
+                    in_turn(|| {
+                        is_in.send(()).unwrap();
+                        remember("remember that Alex likes tea", "likes tea")
+                    })
+                });
+                // It would be in at once if it did not wait.
+                let soon = std::time::Duration::from_millis(300);
+                assert!(entered.recv_timeout(soon).is_err(), "it did not wait");
+                hyperme_platform::deleted::look(folder, "2026-12-24T10:00:00Z").unwrap();
+                assert!(entered.try_recv().is_err(), "it did not wait");
+                Ok(said)
+            });
+            let said = said.unwrap().join().unwrap().unwrap();
+            assert!(matches!(said, Answer::Saved(_)));
+        });
+        assert!(!on(&acme).contains("calls "), "the look did its part");
+        assert!(on(&alex).contains("likes tea") && !on(&alex).contains("calls "));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

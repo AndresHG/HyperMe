@@ -6,18 +6,23 @@
 //! last change can be unfinished. Its edits say what each line was and what it becomes, so
 //! finishing it is applying them again.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Component, Path, PathBuf};
 
-use hyperme_core::knowledge::change::{Change, Detail, NewPage, PageEdit, PagePart, Struck};
+use hyperme_core::knowledge::change::{
+    ByHand, Change, Detail, NewPage, PageEdit, PagePart, Struck,
+};
 use hyperme_core::knowledge::copies::{self, Names, shown};
+use hyperme_core::knowledge::deleted::{at_home, keep_mark};
 use hyperme_core::knowledge::fact::{self, Fact, Page};
 use hyperme_core::knowledge::forget::{Forgot, Mark, taken};
 use hyperme_core::knowledge::merge;
 use hyperme_core::knowledge::page::{self, Applied, BrokenHeader, LineEdit, Placed, Section};
 use hyperme_core::safe_write;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 const FOLDERS: [&str; 4] = ["people", "organisations", "contexts", "meetings"];
 pub(crate) const ME: &str = "me.md";
@@ -65,6 +70,8 @@ pub(crate) struct NotGone {
     pub path: Option<String>,
     /// What its lines there say. None when the page cannot be read.
     pub words: Vec<String>,
+    /// The page could not be read, so it only may have it.
+    pub unread: bool,
 }
 
 impl std::fmt::Display for StoreError {
@@ -96,7 +103,7 @@ impl std::error::Error for StoreError {}
 /// Whether an error is the page's own and will not pass by itself: locked in Finder, no right to
 /// it, a name the disk does not take. A full disk is not. If it is the whole folder that refuses,
 /// the log cannot be closed either, and the change stays open.
-fn is_the_pages_own(error: &std::io::Error) -> bool {
+pub(crate) fn is_the_pages_own(error: &std::io::Error) -> bool {
     use std::io::ErrorKind::{
         InvalidFilename, IsADirectory, NotADirectory, NotFound, PermissionDenied,
     };
@@ -117,6 +124,17 @@ pub trait Disk {
         bytes: &[u8],
         still: &dyn Fn() -> bool,
     ) -> std::io::Result<bool>;
+    /// [`Self::replace`], with what `write` writes piece by piece.
+    fn replace_with(
+        &mut self,
+        path: &Path,
+        write: &mut dyn FnMut(&mut dyn std::io::Write) -> std::io::Result<()>,
+        still: &dyn Fn() -> bool,
+    ) -> std::io::Result<bool> {
+        let mut bytes = Vec::new();
+        write(&mut bytes)?;
+        self.replace(path, &bytes, still)
+    }
     /// Deletes the file if `still` holds just before; false when it did not.
     fn remove(&mut self, path: &Path, still: &dyn Fn() -> bool) -> std::io::Result<bool>;
 }
@@ -146,6 +164,15 @@ impl Disk for OnDisk {
         safe_write::replace_if(path, bytes, still)
     }
 
+    fn replace_with(
+        &mut self,
+        path: &Path,
+        write: &mut dyn FnMut(&mut dyn std::io::Write) -> std::io::Result<()>,
+        still: &dyn Fn() -> bool,
+    ) -> std::io::Result<bool> {
+        safe_write::replace_with(path, write, still)
+    }
+
     fn remove(&mut self, path: &Path, still: &dyn Fn() -> bool) -> std::io::Result<bool> {
         if !still() {
             return Ok(false);
@@ -153,6 +180,35 @@ impl Disk for OnDisk {
         std::fs::remove_file(path)?;
         path.parent().map_or(Ok(()), safe_write::sync_folder)?;
         Ok(true)
+    }
+}
+
+/// A line of the log.
+pub(crate) enum Entry {
+    Change(Box<Change>),
+    /// The pages that a change could not write.
+    Left(Vec<String>),
+}
+
+/// A hash of some bytes, to know them again.
+pub(crate) type Print = [u8; 32];
+
+pub(crate) fn print_of(bytes: &[u8]) -> Print {
+    Sha256::digest(bytes).into()
+}
+
+/// The same of a whole file, a piece in memory at a time.
+fn print_of_file(path: &Path) -> std::io::Result<Print> {
+    let mut file = BufReader::new(std::fs::File::open(path)?);
+    let mut hash = Sha256::new();
+    loop {
+        let some = file.fill_buf()?;
+        if some.is_empty() {
+            return Ok(hash.finalize().into());
+        }
+        hash.update(some);
+        let read = some.len();
+        file.consume(read);
     }
 }
 
@@ -343,15 +399,46 @@ impl<D: Disk> KnowledgeStore<D> {
         };
         match &change.forgot {
             Some(forgot) => self.erase(&change.id, forgot),
-            None => self.write_pages(&change),
+            None => {
+                self.put_right(&change)?;
+                self.write_pages(&change)
+            }
         }
         .map(Some)
     }
 
+    /// The user's line came back, or went again, while a change that says what they did was cut short:
+    /// it is not so any more, and what it had done to the other pages is taken back.
+    fn put_right(&mut self, change: &Change) -> Result<(), StoreError> {
+        let open = |why| StoreError::Unfinished(Box::new(why));
+        if change.by_hand.is_none() {
+            return Ok(());
+        }
+        let mut so = true;
+        for edit in change.edits.iter().filter(|e| at_home(e)) {
+            so &= !matches!(self.is_so(Edit::Line(edit)).map_err(open)?, Wrote::Left);
+        }
+        let back = fact::undo(change, &change.id, &change.at);
+        let others = edits(&back).filter(|edit| !matches!(edit, Edit::Line(e) if at_home(e)));
+        for edit in others.filter(|_| !so) {
+            self.write_edit(edit).map_err(open)?;
+        }
+        Ok(())
+    }
+
     /// Removes the temporary files a crash left: they hold the user's words.
     fn sweep(&self) -> Result<(), StoreError> {
+        for path in self.leftovers()? {
+            let _ = std::fs::remove_file(path);
+        }
+        Ok(())
+    }
+
+    /// The temporary files of ours that are still there.
+    pub(crate) fn leftovers(&self) -> Result<Vec<PathBuf>, StoreError> {
         let mut dirs = vec![self.root.clone()];
         dirs.extend(FOLDERS.iter().chain([&OWN]).map(|f| self.root.join(f)));
+        let mut all = Vec::new();
         for dir in dirs.iter().filter(|d| is_real_dir(d)) {
             for entry in std::fs::read_dir(dir).map_err(StoreError::Disk)?.flatten() {
                 let name = entry.file_name();
@@ -360,11 +447,11 @@ impl<D: Disk> KnowledgeStore<D> {
                 };
                 // The folder itself holds one file of ours; the rest there is the user's.
                 if *dir != self.root || of == ME {
-                    let _ = std::fs::remove_file(entry.path());
+                    all.push(entry.path());
                 }
             }
         }
-        Ok(())
+        Ok(all)
     }
 
     /// The log's last change, when it is not marked done.
@@ -394,8 +481,28 @@ impl<D: Disk> KnowledgeStore<D> {
     /// What the user struck, which is not learned again of the same page (R-14, K-13).
     /// What was struck on a page is struck on the one it was merged into.
     pub fn struck(&self) -> Result<HashSet<Struck>, StoreError> {
-        let mut all = Vec::new();
-        self.each_change(|change| {
+        let (mut all, mut deleted) = (Vec::new(), HashSet::new());
+        self.each_made(|_, change, left| {
+            // A line that was there after all: nothing was wrong, and nothing came back.
+            if change.was_not_so(left) {
+                return;
+            }
+            if change.by_hand == Some(ByHand::Deleted) {
+                deleted.insert(change.id.clone());
+            }
+            // One that could not be put back is as deleted as before.
+            let of_deleted = change
+                .undoes
+                .as_ref()
+                .is_some_and(|id| deleted.contains(id));
+            if of_deleted
+                && change
+                    .edits
+                    .iter()
+                    .any(|e| at_home(e) && left.contains(&e.path))
+            {
+                return;
+            }
             let merged = change.gone_pages.first();
             let merged = merged.and_then(|gone| {
                 let kept = edits(&change).next()?.page().to_owned();
@@ -429,27 +536,9 @@ impl<D: Disk> KnowledgeStore<D> {
         Ok(struck)
     }
 
-    /// The pairs that do not agree and that the user keeps, each in the order of their ids (R-108).
-    pub fn both(&self) -> Result<HashSet<[String; 2]>, StoreError> {
-        let mut all = Vec::new();
-        self.each_change(|change| {
-            if change.undoes.is_some() || change.both.is_some() {
-                all.push((change.id, change.undoes, change.both));
-            }
-        })?;
-        let (mut both, mut undone) = (HashSet::new(), HashSet::new());
-        for (id, undoes, pair) in all.into_iter().rev() {
-            if !undone.contains(&id) {
-                undone.extend(undoes);
-                both.extend(pair);
-            }
-        }
-        Ok(both)
-    }
-
     /// Every change in the log, oldest first, one line in memory at a time.
     pub(crate) fn each_change(&self, mut each: impl FnMut(Change)) -> Result<(), StoreError> {
-        self.each_logged(|mut entry| {
+        self.each_logged(|_, mut entry| {
             if entry.get("change").is_some() {
                 each(serde_json::from_value(entry["change"].take())?);
             }
@@ -457,18 +546,130 @@ impl<D: Disk> KnowledgeStore<D> {
         })
     }
 
-    /// Each line of the log. An error of `each` says that it cannot be read.
+    /// The same, with the hash of all that was read: two looks read one log only when it is the same.
+    pub(crate) fn each_change_printed(
+        &self,
+        mut each: impl FnMut(Change),
+    ) -> Result<Print, StoreError> {
+        self.each_entry_printed(|entry| {
+            if let Entry::Change(change) = entry {
+                each(*change);
+            }
+        })
+    }
+
+    /// The same, with the lines that say which pages could not be written.
+    pub(crate) fn each_entry_printed(
+        &self,
+        mut each: impl FnMut(Entry),
+    ) -> Result<Print, StoreError> {
+        let mut hash = Sha256::new();
+        self.each_line(
+            |line| hash.update(line),
+            |_, mut entry| {
+                if entry.get("change").is_some() {
+                    each(Entry::Change(serde_json::from_value(
+                        entry["change"].take(),
+                    )?));
+                } else if let Some(left) = entry.get_mut("left") {
+                    each(Entry::Left(
+                        serde_json::from_value(left.take()).unwrap_or_default(),
+                    ));
+                }
+                Ok(())
+            },
+        )?;
+        Ok(hash.finalize().into())
+    }
+
+    /// The same, each with the place where its line starts, for [`Self::changes_at`], and with the
+    /// pages it left as they were.
+    pub(crate) fn each_made(
+        &self,
+        mut each: impl FnMut(u64, Change, &[String]),
+    ) -> Result<(), StoreError> {
+        let mut last: Option<(u64, Change)> = None;
+        self.each_logged(|at, mut entry| {
+            if entry.get("done").is_some() {
+                let left: Vec<String> = match entry.get_mut("left") {
+                    Some(left) => serde_json::from_value(left.take())?,
+                    None => Vec::new(),
+                };
+                if let Some((at, change)) = last.take() {
+                    each(at, change, &left);
+                }
+            } else if entry.get("change").is_some() {
+                let next = serde_json::from_value(entry["change"].take())?;
+                if let Some((at, change)) = last.replace((at, next)) {
+                    each(at, change, &[]);
+                }
+            }
+            Ok(())
+        })?;
+        if let Some((at, change)) = last {
+            each(at, change, &[]);
+        }
+        Ok(())
+    }
+
+    /// The changes at these places. `false` when one of them has none: the log is not as it was.
+    pub(crate) fn changes_at(
+        &self,
+        places: &[u64],
+        mut each: impl FnMut(Change),
+    ) -> Result<bool, StoreError> {
+        let Some(path) = self.own_file(LOG)? else {
+            return Ok(places.is_empty());
+        };
+        let file = std::fs::File::open(path).map_err(StoreError::Disk)?;
+        let (mut file, mut line) = (BufReader::new(file), Vec::new());
+        for at in places {
+            line.clear();
+            file.seek(SeekFrom::Start(*at))
+                .and_then(|_| file.read_until(b'\n', &mut line))
+                .map_err(StoreError::Disk)?;
+            let entry = serde_json::from_slice::<Value>(&line).ok();
+            let change = entry.and_then(|mut entry| entry.get_mut("change").map(Value::take));
+            let Some(Ok(change)) = change.map(serde_json::from_value) else {
+                return Ok(false);
+            };
+            each(change);
+        }
+        Ok(true)
+    }
+
+    /// Each line of the log, with the place where it starts. An error of `each` says that it cannot be
+    /// read.
     fn each_logged(
         &self,
-        mut each: impl FnMut(Value) -> serde_json::Result<()>,
+        each: impl FnMut(u64, Value) -> serde_json::Result<()>,
+    ) -> Result<(), StoreError> {
+        self.each_line(|_| (), each)
+    }
+
+    /// The same. `seen` has every byte that was read, a line at a time.
+    fn each_line(
+        &self,
+        mut seen: impl FnMut(&[u8]),
+        mut each: impl FnMut(u64, Value) -> serde_json::Result<()>,
     ) -> Result<(), StoreError> {
         let Some(path) = self.own_file(LOG)? else {
             return Ok(());
         };
         let file = std::fs::File::open(path).map_err(StoreError::Disk)?;
-        let mut cut = false;
-        for line in BufReader::new(file).split(b'\n') {
-            let line = line.map_err(StoreError::Disk)?;
+        let (mut file, mut line) = (BufReader::new(file), Vec::new());
+        let (mut next, mut cut) = (0, false);
+        loop {
+            line.clear();
+            let read = file
+                .read_until(b'\n', &mut line)
+                .map_err(StoreError::Disk)?;
+            if read == 0 {
+                return Ok(());
+            }
+            seen(&line);
+            let at = next;
+            next += read as u64;
             if line.trim_ascii().is_empty() {
                 continue;
             }
@@ -480,9 +681,8 @@ impl<D: Disk> KnowledgeStore<D> {
                 cut = true;
                 continue;
             };
-            each(entry).map_err(|_| StoreError::BrokenLog)?;
+            each(at, entry).map_err(|_| StoreError::BrokenLog)?;
         }
-        Ok(())
     }
 
     /// The names a link can have, one page in memory at a time.
@@ -519,11 +719,25 @@ impl<D: Disk> KnowledgeStore<D> {
     /// it. It reads every page, one at a time. A page where the fact still stands is in `left`, and so
     /// is one that cannot be read, which may have it. `None` when there is no such change.
     pub fn undo(&mut self, change: &str, id: &str, at: &str) -> Result<Option<Done>, StoreError> {
+        let (mut found, mut marked) = (None, Vec::new());
+        self.each_change(|next| {
+            marked.extend_from_slice(&next.marked);
+            if next.id == change {
+                found = Some(next);
+                marked.clear();
+            }
+        })?;
         // What was forgotten does not come back (R-18), and neither does its fingerprint go.
-        let Some(change) = self.change(change)?.filter(|c| c.forgot.is_none()) else {
+        let Some(change) = found.filter(|c| c.forgot.is_none()) else {
             return Ok(None);
         };
-        self.take_back(fact::undo(&change, id, at)).map(Some)
+        // A line put back goes where it was, and not where the user had taken it off before.
+        let more = change.by_hand.is_none();
+        let mut back = fact::undo(&change, id, at);
+        if !more {
+            keep_mark(&mut back, &marked);
+        }
+        self.take_back(back, more).map(Some)
     }
 
     /// The same for one of the facts a change brought, with the one it ended: the others stay (R-14).
@@ -536,7 +750,10 @@ impl<D: Disk> KnowledgeStore<D> {
         at: &str,
     ) -> Result<Option<Done>, StoreError> {
         let (mut part, mut ended, mut later) = (None, Vec::new(), Vec::new());
-        self.each_change(|one| {
+        self.each_made(|_, one, left| {
+            if one.was_not_so(left) {
+                return;
+            }
             // The user's key on "Replaces: …" is a change of its own, after the fact came in.
             let ends = |d: &Detail| d.fact == fact && d.said.is_empty() && d.against.is_some();
             if one.id == change {
@@ -544,7 +761,13 @@ impl<D: Disk> KnowledgeStore<D> {
             } else if one.details.iter().any(ends) {
                 ended.extend(one.edits);
             } else if part.is_some() {
-                later.extend(one.edits.into_iter().filter(|e| e.edit.fact == fact));
+                let of_it = |e: &PageEdit| e.edit.fact == fact;
+                let stayed = |e: &PageEdit| of_it(e) && left.contains(&e.path);
+                // What its own page did not take went to no other.
+                if !one.edits.iter().any(|e| at_home(e) && stayed(e)) {
+                    let wrote = |e: &PageEdit| of_it(e) && !stayed(e);
+                    later.extend(one.edits.into_iter().filter(wrote));
+                }
             }
         })?;
         let Some(mut part) = part else {
@@ -557,7 +780,7 @@ impl<D: Disk> KnowledgeStore<D> {
             undoes: None,
             ..fact::undo(&part, id, at)
         };
-        self.take_back(back).map(Some)
+        self.take_back(back, true).map(Some)
     }
 
     /// Forgets a fact (R-18): `change` says which, by ids and marks. The pages that still have it are
@@ -602,46 +825,35 @@ impl<D: Disk> KnowledgeStore<D> {
     /// What was forgotten and may still be read here (R-128). When no page has a fact any more and
     /// all can be read, as after the user took its last line away by hand, the log is cut now.
     pub(crate) fn not_gone(&mut self) -> Result<Vec<NotGone>, StoreError> {
-        // Each Forget, with the pages it left, and every fact the log still has words of.
-        let (mut forgets, mut worded) =
-            (Vec::<(String, Forgot, Vec<String>)>::new(), HashSet::new());
-        self.each_logged(|mut entry| {
+        // Each Forget, with the pages it left and what is found of it.
+        let mut forgets = Vec::<(String, Forgot, Vec<String>, Vec<NotGone>)>::new();
+        self.each_logged(|_, mut entry| {
             if let Some(id) = entry["done"].as_str()
-                && let Some((_, _, left)) = forgets.iter_mut().find(|(change, _, _)| change == id)
+                && let Some((_, _, left, _)) =
+                    forgets.iter_mut().find(|(change, _, _, _)| change == id)
             {
                 *left = serde_json::from_value(entry["left"].take()).unwrap_or_default();
             }
-            if entry.get("change").is_none() {
-                return Ok(());
+            if entry.get("change").is_some() {
+                let change: Change = serde_json::from_value(entry["change"].take())?;
+                let forgot = change.forgot;
+                forgets.extend(forgot.map(|forgot| (change.id, forgot, Vec::new(), Vec::new())));
             }
-            let change: Change = serde_json::from_value(entry["change"].take())?;
-            for edit in change.edits {
-                if edit.edit.from.is_some() || edit.edit.to.is_some() {
-                    worded.insert(edit.edit.fact);
-                }
-            }
-            worded.extend(change.details.into_iter().map(|detail| detail.fact));
-            forgets.extend(change.forgot.map(|forgot| (change.id, forgot, Vec::new())));
             Ok(())
         })?;
         if forgets.is_empty() {
             return Ok(Vec::new());
         }
-        let (mut texts, mut unread) = (Vec::new(), Vec::new());
+        let mut unread = Vec::new();
         for path in self.pages()? {
-            match self.read(&path) {
-                Ok(text) => texts.push((path, text)),
-                Err(_) => unread.push(path),
-            }
-        }
-        let mut all = Vec::new();
-        for (_, forgot, left) in &forgets {
-            let ids = || forgot.before.iter().chain([&forgot.fact]);
-            let mut there = Vec::new();
-            for (path, text) in &texts {
-                let has = |id: &&String| text.contains(id.as_str()) && page::names_fact(text, id);
-                if ids().any(|id| has(&id)) {
-                    let known = page::known(text).into_iter();
+            let Ok(text) = self.read(&path) else {
+                unread.push(path);
+                continue;
+            };
+            for (_, forgot, _, there) in &mut forgets {
+                let has = |id: &String| text.contains(id.as_str()) && page::names_fact(&text, id);
+                if has(&forgot.fact) || forgot.before.iter().any(has) {
+                    let known = page::known(&text).into_iter();
                     let lines = known.filter(|(id, _)| forgot.has(id));
                     let words = lines.map(|(_, placed)| {
                         Fact::read(&placed.line).map_or(placed.line, |fact| fact.words)
@@ -651,23 +863,45 @@ impl<D: Disk> KnowledgeStore<D> {
                         fact: forgot.fact.clone(),
                         path: Some(path.clone()),
                         words: words.map(read).collect(),
+                        unread: false,
                     });
                 }
             }
-            for path in left.iter().filter(|path| unread.contains(path)) {
+        }
+        // Of those that are on no page, the ones the log still has words of.
+        let mut worded = HashSet::new();
+        let only_log = |(_, _, left, there): &&(_, _, Vec<String>, Vec<_>)| {
+            there.is_empty() && !left.iter().any(|path| unread.contains(path))
+        };
+        let looked: Vec<&Forgot> = forgets.iter().filter(only_log).map(|one| &one.1).collect();
+        if !looked.is_empty() {
+            self.each_change(|change| {
+                let of = |fact: &str| looked.iter().any(|forgot| forgot.has(fact));
+                let edits = change.edits.into_iter().map(|edit| edit.edit);
+                let edits = edits.filter(|edit| edit.from.is_some() || edit.to.is_some());
+                let details = change.details.into_iter().map(|detail| detail.fact);
+                let facts = edits.map(|edit| edit.fact).chain(details);
+                worded.extend(facts.filter(|fact| of(fact)));
+            })?;
+        }
+        let mut all = Vec::new();
+        for (_, forgot, left, mut there) in forgets {
+            for path in left.into_iter().filter(|path| unread.contains(path)) {
                 there.push(NotGone {
                     fact: forgot.fact.clone(),
-                    path: Some(path.clone()),
+                    path: Some(path),
                     words: Vec::new(),
+                    unread: true,
                 });
             }
-            if there.is_empty() && ids().any(|id| worded.contains(id)) {
-                let cut = unread.is_empty() && self.writable()? && self.cut_log(forgot).is_ok();
+            if there.is_empty() && worded.iter().any(|id: &String| forgot.has(id)) {
+                let cut = unread.is_empty() && self.writable()? && self.cut_log(&forgot).is_ok();
                 if !cut {
                     there.push(NotGone {
-                        fact: forgot.fact.clone(),
+                        fact: forgot.fact,
                         path: None,
                         words: Vec::new(),
+                        unread: false,
                     });
                 }
             }
@@ -771,33 +1005,82 @@ impl<D: Disk> KnowledgeStore<D> {
         }
     }
 
-    /// Writes the log anew without what was forgotten, whole and swapped at once.
+    /// Writes the log anew without what was forgotten, whole and swapped at once, with one line of it in
+    /// memory at a time. When no line has anything of it nothing is written, not even beside it: finishing
+    /// after a full disk must not need room for a second log.
     fn cut_log(&mut self, forgot: &Forgot) -> Result<(), StoreError> {
         let path = self.own_file(LOG)?.ok_or(StoreError::BrokenLog)?;
-        let was = std::fs::read(&path).map_err(StoreError::Disk)?;
-        let mut new = Vec::with_capacity(was.len());
-        for line in was.split_inclusive(|b| *b == b'\n') {
-            let entry = serde_json::from_slice::<Value>(line).ok();
-            let change = entry.and_then(|mut e| e.get_mut("change").map(Value::take));
-            let change = change.map(serde_json::from_value::<Change>);
-            let change = change.transpose().map_err(|_| StoreError::BrokenLog)?;
-            match change.and_then(|change| forgot.cut(&change)) {
-                Some(cut) => new.extend(format!("{}\n", json!({ "change": cut })).into_bytes()),
-                None => new.extend(line),
+        let file = std::fs::File::open(&path).map_err(StoreError::Disk)?;
+        let (mut log, mut line) = (BufReader::new(file), Vec::new());
+        // Up to the first line that changes.
+        let (mut hash, mut same) = (Sha256::new(), 0);
+        let first = loop {
+            line.clear();
+            let read = log.read_until(b'\n', &mut line);
+            if read.map_err(StoreError::Disk)? == 0 {
+                return Ok(());
             }
-        }
-        if new == was {
-            return Ok(());
-        }
-        let same = || std::fs::read(&path).is_ok_and(|now| now == was);
-        match self.disk.replace(&path, &new, &same) {
+            if let Some(cut) = cut_line(&line, forgot)? {
+                break cut;
+            }
+            hash.update(&line);
+            same += line.len() as u64;
+        };
+        let was = hash.finalize();
+
+        let (read, mut wrong) = (Cell::new(None), None);
+        let mut write = |to: &mut dyn std::io::Write| {
+            let mut hash = Sha256::new();
+            log.rewind()?;
+            let mut left = same;
+            while left > 0 {
+                let some = log.fill_buf()?;
+                let some = &some[..some.len().min(usize::try_from(left).unwrap_or(usize::MAX))];
+                if some.is_empty() {
+                    break;
+                }
+                hash.update(some);
+                to.write_all(some)?;
+                let read = some.len();
+                left -= read as u64;
+                log.consume(read);
+            }
+            line.clear();
+            log.read_until(b'\n', &mut line)?;
+            // Not what was looked at a moment ago.
+            if hash.clone().finalize() != was
+                || !matches!(cut_line(&line, forgot), Ok(Some(cut)) if cut == first)
+            {
+                wrong = Some(StoreError::ChangedMeanwhile(LOG.to_owned()));
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+            while !line.is_empty() {
+                hash.update(&line);
+                match cut_line(&line, forgot) {
+                    Ok(Some(cut)) => to.write_all(&cut)?,
+                    Ok(None) => to.write_all(&line)?,
+                    Err(why) => {
+                        wrong = Some(why);
+                        return Err(std::io::ErrorKind::InvalidData.into());
+                    }
+                }
+                line.clear();
+                log.read_until(b'\n', &mut line)?;
+            }
+            read.set(Some(Print::from(hash.finalize())));
+            Ok(())
+        };
+        let same = || print_of_file(&path).ok() == read.get();
+        let done = self.disk.replace_with(&path, &mut write, &same);
+        match done {
             Ok(true) => Ok(()),
             Ok(false) => Err(StoreError::ChangedMeanwhile(LOG.to_owned())),
-            Err(e) => Err(StoreError::Disk(e)),
+            Err(e) => Err(wrong.unwrap_or(StoreError::Disk(e))),
         }
     }
 
-    fn take_back(&mut self, mut back: Change) -> Result<Done, StoreError> {
+    /// With `more`, its facts also go to pages that they name and that have no line of them.
+    fn take_back(&mut self, mut back: Change, more: bool) -> Result<Done, StoreError> {
         let mut left: Vec<String> = Vec::new();
         // A merge moves facts whole, with the page they were on.
         if back.new_pages.is_empty() && back.gone_pages.is_empty() {
@@ -820,7 +1103,23 @@ impl<D: Disk> KnowledgeStore<D> {
                 .map(|(id, path, text)| Page { id, path, text })
                 .collect();
             let whole: Vec<_> = pages.iter().filter(|p| !p.id.is_empty()).copied().collect();
+            if !more {
+                // Words of the user's on another page are no reason to refuse what they ask for here.
+                let theirs = |e: &PageEdit, p: &Page<'_>| {
+                    p.id == e.page && page::apply(p.text, &e.edit) == Ok(Applied::Theirs)
+                };
+                back.edits
+                    .retain(|e| at_home(e) || !pages.iter().any(|p| theirs(e, p)));
+            }
+            let own = back.edits.len();
             copies::spread(&mut back, &whole, &names);
+            if !more {
+                let spread = back.edits.split_off(own);
+                let there = spread.into_iter().filter(|e| e.edit.from.is_some());
+                back.edits.extend(there);
+            }
+            // Its own page first: what that one does not take goes to no other.
+            back.edits.sort_by_key(|edit| !at_home(edit));
             left.extend(copies::behind(&back, &pages).into_iter().map(str::to_owned));
         }
         let mut done = self.commit(&back)?;
@@ -915,6 +1214,10 @@ impl<D: Disk> KnowledgeStore<D> {
                 continue;
             }
             match edit.apply(&texts[at].1) {
+                // What the user did is not done for them.
+                Ok(Applied::Changed(_)) if change.by_hand.is_some() && !copy => {
+                    return Err(StoreError::ChangedMeanwhile(path()));
+                }
                 Ok(Applied::Changed(text)) => {
                     if let Edit::Line(line) = edit
                         && copy
@@ -968,15 +1271,22 @@ impl<D: Disk> KnowledgeStore<D> {
         let homeless = change.undoes.is_some() && !done.left.is_empty();
         // A fact that its own page did not take goes to no other.
         let mut not_home: HashSet<&str> = HashSet::new();
+        let mut still: Vec<&str> = Vec::new();
         for edit in edits(change) {
             if let Edit::Line(line) = edit
                 && edit.is_copy()
                 && not_home.contains(line.edit.fact.as_str())
             {
+                // Where it was, it still is.
+                if line.edit.from.is_some() {
+                    still.push(&line.path);
+                }
                 continue;
             }
             let wrote = if homeless {
                 Wrote::Left
+            } else if change.by_hand.is_some() && !edit.is_copy() {
+                self.is_so(edit).map_err(open)?
             } else {
                 self.write_edit(edit).map_err(open)?
             };
@@ -999,6 +1309,10 @@ impl<D: Disk> KnowledgeStore<D> {
         }
         self.log(&json!({ "done": change.id, "left": done.left }))
             .map_err(|e| open(StoreError::Disk(e)))?;
+        // For the user only: in the log it would put in doubt the other facts of that page.
+        for path in still {
+            done.note(path, Wrote::Left);
+        }
         done.stayed = self.stayed(change).ok();
         Ok(done)
     }
@@ -1074,6 +1388,20 @@ impl<D: Disk> KnowledgeStore<D> {
             Err(e) if is_the_pages_own(&e) => Ok(Wrote::Left),
             Err(e) => Err(StoreError::Disk(e)),
         }
+    }
+
+    /// Whether a page says already what an edit would make it say. Nothing is written.
+    fn is_so(&self, edit: Edit<'_>) -> Result<Wrote, StoreError> {
+        let text = match self.find(edit.page(), edit.path()) {
+            Ok((_, text)) => text,
+            Err(StoreError::Disk(e)) if !is_the_pages_own(&e) => return Err(StoreError::Disk(e)),
+            Err(StoreError::NoFolder) => return Err(StoreError::NoFolder),
+            Err(_) => return Ok(Wrote::Left),
+        };
+        Ok(match edit.apply(&text) {
+            Ok(Applied::Already) => Wrote::Already,
+            _ => Wrote::Left,
+        })
     }
 
     fn write_edit(&mut self, edit: Edit<'_>) -> Result<Wrote, StoreError> {
@@ -1233,6 +1561,42 @@ impl<D: Disk> KnowledgeStore<D> {
     }
 }
 
+/// A line of the log without what was forgotten. `None` when it stays as it is.
+fn cut_line(line: &[u8], forgot: &Forgot) -> Result<Option<Vec<u8>>, StoreError> {
+    let entry = serde_json::from_slice::<Value>(line).ok();
+    let change = entry.and_then(|mut e| e.get_mut("change").map(Value::take));
+    let change = change.map(serde_json::from_value::<Change>);
+    let change = change.transpose().map_err(|_| StoreError::BrokenLog)?;
+    let cut = change.and_then(|change| forgot.cut(&change));
+    Ok(cut.map(|cut| format!("{}\n", json!({ "change": cut })).into_bytes()))
+}
+
+/// The pairs that do not agree and that the user keeps, each in the order of their ids (R-108), from every
+/// change of the log in its order.
+#[derive(Default)]
+pub(crate) struct Both(Vec<(String, Option<String>, Option<[String; 2]>)>);
+
+impl Both {
+    pub(crate) fn take(&mut self, change: &Change) {
+        if change.undoes.is_some() || change.both.is_some() {
+            let (undoes, both) = (change.undoes.clone(), change.both.clone());
+            self.0.push((change.id.clone(), undoes, both));
+        }
+    }
+
+    pub(crate) fn settled(self) -> HashSet<[String; 2]> {
+        // The last first: an undo that was itself undone takes nothing back.
+        let (mut both, mut undone) = (HashSet::new(), HashSet::new());
+        for (id, undoes, pair) in self.0.into_iter().rev() {
+            if !undone.contains(&id) {
+                undone.extend(undoes);
+                both.extend(pair);
+            }
+        }
+        both
+    }
+}
+
 /// An edit of a fact's line, or of another part of a page.
 #[derive(Clone, Copy)]
 enum Edit<'a> {
@@ -1316,8 +1680,187 @@ fn is_real_dir(path: &Path) -> bool {
 }
 
 #[cfg(test)]
+mod before;
+
+#[cfg(test)]
 mod tests {
-    use super::append_whole;
+    use super::*;
+
+    fn folder(name: &str, log: &str) -> KnowledgeStore {
+        let root = std::env::temp_dir().join(format!("hyperme-kb-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut store = KnowledgeStore::new(root, "this-mac");
+        store.create().unwrap();
+        std::fs::write(store.root.join(OWN).join(LOG), log).unwrap();
+        store
+    }
+
+    fn forgot() -> Forgot {
+        Forgot {
+            fact: "f1".to_owned(),
+            ..Forgot::default()
+        }
+    }
+
+    fn logged(fact: &str, id: &str) -> String {
+        let to = json!({ "section": "now", "line": format!("- says ñ and \\u00e9 (2026-03-03) ^{fact}") });
+        let edit =
+            json!({ "page": "p", "path": "people/P.md", "fact": fact, "from": null, "to": to });
+        format!(
+            "{}\n",
+            json!({ "change": { "id": id, "at": "2026", "edits": [edit] } })
+        )
+    }
+
+    /// AC-8b, R-18: the lines that have it lose it, and every other stays byte for byte, with every kind of
+    /// line in it and whatever the last one is.
+    #[test]
+    fn a_cut_log_is_the_same_bytes() {
+        let odd = "\n  \r\n{ \"done\" : \"c0\" }\r\n{\"other\":1}\n";
+        let (ours, other) = (logged("f1", "c1"), logged("f2", "c2"));
+        // As somebody else would write it: HyperMe's own way is not put on it.
+        let spaced = other.replace(':', " : ");
+        let mut emptied: Value = serde_json::from_str(&ours).unwrap();
+        let mut change: Change = serde_json::from_value(emptied["change"].take()).unwrap();
+        change.edits[0].edit.to = None;
+        let emptied = format!("{}\n", json!({ "change": change }));
+        for start in ["", odd, &other] {
+            for end in [
+                "",
+                &*other,
+                &spaced,
+                &ours,
+                ours.trim_end(),
+                other.trim_end(),
+                "{\"change\":{\"id",
+            ] {
+                let log = format!("{start}{ours}{odd}{spaced}{ours}{end}");
+                let mut store = folder("cut", &log);
+                store.cut_log(&forgot()).unwrap();
+                let end = if end == ours.trim_end() { &ours } else { end };
+                assert_eq!(
+                    std::fs::read_to_string(store.root.join(OWN).join(LOG)).unwrap(),
+                    format!("{start}{ours}{odd}{spaced}{ours}{end}").replace(&ours, &emptied)
+                );
+            }
+        }
+    }
+
+    /// R-18: with nothing of it in the log no file is made, so that finishing needs no room for a second
+    /// log. A change that cannot be read stops it, wherever it is, and the log is as it was.
+    #[test]
+    fn a_log_with_nothing_to_cut_or_a_broken_line() {
+        struct Full;
+        impl Disk for Full {
+            fn append(&mut self, _: &Path, _: &[u8]) -> std::io::Result<()> {
+                Err(std::io::ErrorKind::StorageFull.into())
+            }
+            fn replace(
+                &mut self,
+                _: &Path,
+                _: &[u8],
+                _: &dyn Fn() -> bool,
+            ) -> std::io::Result<bool> {
+                Err(std::io::ErrorKind::StorageFull.into())
+            }
+            fn remove(&mut self, _: &Path, _: &dyn Fn() -> bool) -> std::io::Result<bool> {
+                Err(std::io::ErrorKind::StorageFull.into())
+            }
+        }
+        let root = folder("nothing", &logged("f2", "c2")).root;
+        let mut full = KnowledgeStore::with_disk(root, "this-mac", Full);
+        full.cut_log(&forgot()).unwrap();
+
+        let (ours, broken) = (logged("f1", "c1"), "{\"change\":{\"id\":1}}\n");
+        for log in [format!("{broken}{ours}"), format!("{ours}{broken}{ours}")] {
+            let mut store = folder("broken", &log);
+            let error = store.cut_log(&forgot()).unwrap_err();
+            assert!(matches!(error, StoreError::BrokenLog), "{error}");
+            let own = store.root.join(OWN);
+            assert_eq!(std::fs::read_to_string(own.join(LOG)).unwrap(), log);
+            assert_eq!(
+                std::fs::read_dir(own).unwrap().count(),
+                1,
+                "nothing stays beside it"
+            );
+        }
+    }
+
+    /// Somebody else writes in the log while it is cut: all of it before it is read again, or a line after.
+    struct Meanwhile {
+        before: Option<String>,
+        after: &'static [u8],
+    }
+
+    impl Disk for Meanwhile {
+        fn append(&mut self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+            OnDisk.append(path, bytes)
+        }
+        fn replace(
+            &mut self,
+            path: &Path,
+            bytes: &[u8],
+            still: &dyn Fn() -> bool,
+        ) -> std::io::Result<bool> {
+            OnDisk.replace(path, bytes, still)
+        }
+        fn replace_with(
+            &mut self,
+            path: &Path,
+            write: &mut dyn FnMut(&mut dyn std::io::Write) -> std::io::Result<()>,
+            still: &dyn Fn() -> bool,
+        ) -> std::io::Result<bool> {
+            if let Some(log) = &self.before {
+                std::fs::write(path, log)?;
+            }
+            let after = self.after;
+            let mut and_then = |to: &mut dyn std::io::Write| {
+                write(to)?;
+                OnDisk.append(path, after)
+            };
+            OnDisk.replace_with(path, &mut and_then, still)
+        }
+        fn remove(&mut self, path: &Path, still: &dyn Fn() -> bool) -> std::io::Result<bool> {
+            OnDisk.remove(path, still)
+        }
+    }
+
+    /// The cut is refused, and the log is as the other left it.
+    fn refused(name: &str, log: &str, meanwhile: Meanwhile, now: &str) {
+        let root = folder(name, log).root;
+        let mut store = KnowledgeStore::with_disk(root, "this-mac", meanwhile);
+        let error = store.cut_log(&forgot()).unwrap_err();
+        assert!(matches!(error, StoreError::ChangedMeanwhile(_)), "{error}");
+        let log = std::fs::read_to_string(store.root.join(OWN).join(LOG)).unwrap();
+        assert_eq!(log, now);
+    }
+
+    /// R-18: a line that is added to the log while it is written anew is not lost.
+    #[test]
+    fn a_log_written_to_meanwhile_stays() {
+        let log = logged("f1", "c1");
+        let meanwhile = Meanwhile {
+            before: None,
+            after: b"{}\n",
+        };
+        refused("after", &log, meanwhile, &format!("{log}{{}}\n"));
+    }
+
+    /// R-18: a log that is another when it is read again is not cut, when only what is before the first line
+    /// to cut has changed and when only that line has. In the first, what came has the fact too, and would
+    /// stay as it is.
+    #[test]
+    fn a_log_changed_before_it_is_read_again_stays() {
+        let log = logged("f2", "c2") + &logged("f1", "c1");
+        for now in [
+            logged("f1", "c2") + &logged("f1", "c1"),
+            logged("f2", "c2") + &logged("f1", "c3"),
+        ] {
+            assert_eq!(now.len(), log.len());
+            let before = Some(now.clone());
+            refused("before", &log, Meanwhile { before, after: b"" }, &now);
+        }
+    }
 
     /// AC-1, R-3: a log line the disk did not take is not in the log, so nothing finishes it later.
     #[test]

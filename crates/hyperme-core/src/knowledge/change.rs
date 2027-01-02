@@ -39,6 +39,23 @@ pub struct Change {
     /// What the user forgot, by ids and marks: such a change has no edits and no undo (R-18).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forgot: Option<Forgot>,
+    /// It says what the user did in the files, so its edit of the fact's own page is there already and
+    /// is never written (R-141, R-146).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_hand: Option<ByHand>,
+    /// The facts that the user marked `#private` in the files, seen there since HyperMe last wrote their
+    /// lines: the line that comes back after one is deleted has the mark too (R-26).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marked: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ByHand {
+    /// The line was deleted.
+    Deleted,
+    /// It is there again. `undoes` has the change that saw it deleted.
+    Back,
 }
 
 /// Words that are wrong of whom one page is about, and of nobody else (K-13).

@@ -2454,6 +2454,126 @@ for case in "well|ok" "never|at 31 days its sound is 'kept'" "eager|sound of tod
   said=$(old_sound "${case%%|*}")
   if [ "$said" = "${case#*|}" ]; then pass "#1356: old sound, app '${case%%|*}'"; else fail "#1356: old sound, app '${case%%|*}' (it said: '$said')"; fi
 done
+# Spec 12 AC-12: what the request of a "remember" held, when the rig also shows the one before it, which
+# had the other fact and the form's example. `app` is what it does wrong, if anything.
+remembers() { # <app>
+  (
+    app=$1
+    setup "remembers-$1" > /dev/null
+    data_dir="$work/data" alex="$work/data/Knowledge/people/Alex Example.md"
+    form='the form: \"prefers a call to email\"'
+    mkdir -p "${alex%/*}"
+    echo "- likes tea" > "$alex"
+    echo 1 > "$work/asked"
+    printf '{"1":{"rig":["%s. Alex Example likes tea"]}}' "$form" > "$work/said"
+    rig_get() { case "$1" in /rig/requests) echo "{\"rig\":$(cat "$work/asked")}" ;; /rig/said) cat "$work/said" ;; esac; }
+    remember_said() {
+      echo "- prefers a call" >> "$alex"
+      echo $(($(cat "$work/asked") + 1)) > "$work/asked"
+      if [ "$app" = unseen ]; then return; fi
+      jq -c --arg b "$form. Alex Example prefers a call$([ "$app" != leaks ] || echo ". Known: likes tea")" \
+        '."1".rig += [$b]' "$work/said" > "$work/said.new" && mv "$work/said.new" "$work/said"
+    }
+    take_back() { grep -v "prefers a call" "$alex" > "$work/page"; mv "$work/page" "$alex"; }
+    card_press() { if [ "$1" = Undo ]; then take_back; fi; }
+    undo_on_page() { take_back; }
+    page_has() { true; }
+    open_home() { true; }
+    gone_home() { :; }
+    command_ended_as() { true; }
+    clear_pill() { :; }
+    shot() { :; }
+    remember_a_fact > /dev/null 2>&1
+    sed -n 's/^ok .*/ok/p; s/^#   //p' "$tap"
+  )
+}
+for case in "well|ok" "leaks|the request had a fact of the page" \
+  "unseen|the rig does not show the request, so what it held is not known"; do
+  said=$(remembers "${case%%|*}")
+  if [ "$said" = "${case#*|}" ]; then pass "AC-12: one remember's request, app '${case%%|*}'"; else fail "AC-12: one remember's request, app '${case%%|*}' (it said: '$said')"; fi
+done
+# Spec 12 AC-97: Forget's card made again keeps its button off for a second, and what any model gets
+# afterwards is read. Everything before that card is as it should be.
+forgets_again() { # <app>
+  (
+    app=$1
+    setup "again-$1" > /dev/null
+    data_dir="$work/data"
+    echo 0 > "$work/let-go"
+    echo 0 > "$work/looks"
+    learn_restart() { true; }
+    agent_opened() { true; }
+    remember_said() { :; }
+    known_has() { true; }
+    clear_pill() { :; }
+    invoke() { :; }
+    chat_asks() { echo 7; }
+    answer() { echo '{"ok":7}'; }
+    turn_is() { true; }
+    turns_of() { echo "answered:|answered:"; }
+    open_home() { true; }
+    home_is_open() { false; }
+    forget_open() { true; }
+    page_has() { true; }
+    insert_times() { echo "pasted 9"; }
+    inserts_kept() { true; }
+    insert_verdict() { true; }
+    key_pressed() { true; }
+    in_progress() { true; }
+    not_busy() { true; }
+    newest_done() { echo 1; }
+    newer_done() { true; }
+    newest_failed() { echo 2; }
+    newer_failed() { true; }
+    kept_with_its_sound() { true; }
+    sql() { echo "Your knowledge is changing right now. Try again in a moment."; }
+    rig_post() { echo '{"hold_answer":true}'; }
+    forget_waits() { true; }
+    forget_hold() { true; }
+    forget_held() { true; }
+    forget_said() { true; }
+    forget_kept() { :; }
+    forget_let_go() { echo $(($(cat "$work/let-go") + 1)) > "$work/let-go"; }
+    # The button is off for the first two looks at the card made again, or for good.
+    js() {
+      case "$2" in *"=== 'Forget' "*) ;; *) echo true; return ;; esac
+      if [ "$(cat "$work/let-go")" = 1 ]; then
+        echo $(($(cat "$work/looks") + 1)) > "$work/looks"
+        if [ "$app" = stuck ] || [ "$(cat "$work/looks")" -le 2 ]; then echo false; return; fi
+      fi
+      echo true
+    }
+    asked_of() { if [ "$(cat "$work/let-go")" = 2 ]; then echo 2; else echo 1; fi; }
+    # Before the last Forget two models have had the word, rightly. After it the agent's gets the question.
+    rig_get() {
+      local agent='"And when is it free?"' chat='"and cello before"' other="" terms="" after=""
+      if [ "$app" = silent ] || { [ "$app" = stops ] && [ "$(cat "$work/let-go")" = 2 ]; }; then return; fi
+      if [ "$(cat "$work/let-go")" = 2 ] && [ "$app" != unseen ]; then
+        case "$app" in
+          leaks) agent='"And when is it free? Alex Example plays the cello"' ;;
+          elsewhere) other=',"rig-learning":["Alex Example plays the cello"]' ;;
+          again) chat="$chat,\"Alex Example plays the cello\"" ;;
+          spoken) terms=',{"vocabulary":["cello"]}' ;;
+        esac
+        after=",$agent"
+      fi
+      case "$1" in
+        /rig/said) echo "{\"1\":{\"rig-agent\":[\"cello before\"$after],\"rig-chat\":[$chat]$other}}" ;;
+        /rig/speech-starts) echo "[{\"vocabulary\":[\"cello\"]}$terms]" ;;
+      esac
+    }
+    forget_while_chat_is_used > /dev/null 2>&1
+    sed -n 's/^ok .*/ok/p; s/^#   //p' "$tap"
+  )
+}
+for case in "well|ok" "stuck|Forget was not kept back again: true" \
+  "leaks|its word was sent after Forget, to: rig-agent" "elsewhere|its word was sent after Forget, to: rig-learning" \
+  "again|its word was sent after Forget, to: rig-chat" "spoken|its word was sent after Forget, to: speech" \
+  "unseen|the rig does not show what the agent's model got" "silent|the rig does not show what was asked before" \
+  "stops|the rig does not show what the agent's model got"; do
+  said=$(forgets_again "${case%%|*}")
+  if [ "$said" = "${case#*|}" ]; then pass "AC-97: Forget's card made again, app '${case%%|*}'"; else fail "AC-97: Forget's card made again, app '${case%%|*}' (it said: '$said')"; fi
+done
 # #1502: the test of the meetings' settings, with a stand-in for the app and its page. `app` is what
 # it does wrong, if anything.
 meet_choices() { # <app>

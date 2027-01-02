@@ -19,10 +19,11 @@ use time::OffsetDateTime;
 
 use crate::history::ThreadId;
 use crate::intake_store::{Folder, IntakeStore, Was};
-use crate::knowledge_store::{Disk, Done, KnowledgeStore, StoreError};
+use crate::knowledge_store::{Both, Disk, Done, KnowledgeStore, StoreError};
 use crate::learned::{self, Row, State};
 use crate::learning::{Outcome, Place};
 use crate::questions::{App, chat_of, chats, rfc3339};
+use crate::reading::{Found, Reading, Which};
 pub use crate::remembering::Why;
 use crate::remembering::{Moment, commit, file, told_apart, with};
 
@@ -40,10 +41,16 @@ pub struct Page {
     pub disagree: Vec<[Side; 2]>,
     /// The newest first.
     pub learned: Vec<Learned>,
+    /// There is more of [`Self::learned`] than was asked for.
+    pub more: bool,
     /// Every page a fact can be of, for "Someone else…".
     pub pages: Vec<Named>,
-    /// Pages and waiting facts that cannot be read.
+    /// Pages whose header cannot be read, and waiting facts that cannot.
     pub unread: usize,
+    /// Pages whose text cannot be read, by name: whether lines were deleted is not known (R-143).
+    pub no_text: Vec<String>,
+    /// How many facts are gone from their pages, whatever is searched for (R-145).
+    pub gone: usize,
     /// Pages that are not in the folder, by name.
     pub missing: Vec<String>,
     /// What was forgotten and can still be read somewhere (R-128).
@@ -163,6 +170,10 @@ pub enum Do {
         to: Option<String>,
     },
     NotPrivate,
+    /// A line deleted by hand goes back to its page (R-141), private or not as its row had said.
+    PutBack {
+        private: bool,
+    },
 }
 
 /// What a click did.
@@ -353,80 +364,151 @@ pub fn worth_keeping(outcome: Outcome) -> Option<Option<Outcome>> {
     }
 }
 
-/// Reads it all, and puts on its page what a yes had left half done, with learning off too (R-121).
+/// All of it, with nothing searched for.
 pub fn open(app: &impl App) -> Result<Page, Why> {
+    view(app, "", usize::MAX, false)
+}
+
+/// What there is with these words, and of what was learned the newest `limit` (R-106), or with `gone`
+/// of the facts that are gone from their pages (R-145). Puts on its page what a yes had left half done,
+/// with learning off too (R-121).
+pub fn view(app: &impl App, words: &str, limit: usize, gone: bool) -> Result<Page, Why> {
     let now = Now::of(app);
+    let which = if gone { Which::Gone } else { Which::All };
     let page = turn(app, |store, folder| {
         let read = store
             .finish(folder, &now.at)
             .map_err(Why::from)
-            .and_then(|_| read(app, store, folder));
+            .and_then(|_| {
+                // Without History no fact has a link to its chat, and all the rest is as it is.
+                let chats = chats(app).unwrap_or_default();
+                read(&chats, store, folder, (words, limit, which))
+            });
         // Then only what has a yes can be said: the rest needs the names of the pages.
         read.or_else(|why| {
             let kept = store.kept()?;
-            Ok(Page {
+            let mut page = Page {
                 closed: Some(why.to_string()),
                 kept: kept.iter().map(|(id, fact)| bare(id, fact)).collect(),
                 ..Page::default()
-            })
+            };
+            search(&mut page, words);
+            Ok(page)
         })
     })?;
     Ok(page.unwrap_or_default())
 }
 
 fn read<D: Disk>(
-    app: &impl App,
+    chats: &HashSet<String>,
     store: &IntakeStore,
     folder: &mut KnowledgeStore<D>,
+    (words, limit, which): (&str, usize, Which<'_>),
 ) -> Result<Page, Why> {
+    // Before the rows: what it takes out of the log is in none of them.
     let not_gone = folder.not_gone()?;
     let folder = &*folder;
-    let now = Folder::read(folder)?;
+    let mut look = First::look(folder, words)?;
+    let found = match look.reading.rows(folder, limit, &look.settled, which)? {
+        Some(found) => found,
+        // Somebody wrote in the folder just now: once more, from the start.
+        None => {
+            look = First::look(folder, words)?;
+            let found = look.reading.rows(folder, limit, &look.settled, which)?;
+            found.ok_or(StoreError::BrokenLog)?
+        }
+    };
+    let First {
+        mut reading,
+        settled,
+    } = look;
+    let Found { rows, listed, more } = found;
     let mut waiting = store.waiting()?;
     // Stable: the oldest first among those that matter as much.
     waiting.sort_by_key(|(_, fact)| std::cmp::Reverse(fact.matters));
     let kept = store.kept()?;
-    let unread = store.unreadable()? + now.unread().len();
-    let rows = learned::list(folder)?;
-    let settled = folder.both()?;
-    let missing = missing(folder, &now)?;
+    let unread =
+        store.unreadable()? + reading.folder.unread().len() - reading.folder.no_text().len();
+    let no_text = reading.folder.no_text();
+    let no_text = no_text.iter().map(|path| file(path)).collect();
     let not_gone = not_gone.into_iter().map(|one| Still {
-        again: rows.iter().any(|row| row.fact == one.fact),
+        again: reading.has(&one.fact),
         fact: one.fact,
         page: one.path.map(|path| file(&path)),
     });
     let not_gone = not_gone.collect();
-    // Without History no fact has a link to its chat, and all the rest is as it is.
-    let chats = chats(app).unwrap_or_default();
-    Ok(now.with(&HashSet::new(), &[], |base| {
-        let known = base.known.iter().filter(|k| k.kind != Kind::Meeting);
-        let mut pages: Vec<_> = known
-            .map(|k| Named {
-                id: k.id.clone(),
-                name: k.name.clone(),
-                kind: k.kind,
-            })
-            .collect();
-        pages.sort_by_key(|page| page.name.to_lowercase());
-        let not_yet = |(id, fact): &(String, Checked)| Waiting {
-            asks: Asks::NotYet,
-            ..waits(id, fact, base)
-        };
-        Page {
-            closed: None,
-            waiting: waiting
-                .iter()
-                .map(|(id, fact)| waits(id, fact, base))
-                .collect(),
-            kept: kept.iter().map(not_yet).collect(),
-            disagree: disagree(&rows, &settled, base),
-            learned: rows.into_iter().map(|row| in_list(row, &chats)).collect(),
-            pages,
-            unread,
-            missing,
-            not_gone,
-        }
-    }))
+    // One at a time: the texts of every page where something waits would be held together.
+    let mut row = |(id, fact): (String, Checked)| {
+        let texts = texts(&reading, &fact);
+        reading.with_texts(folder, texts, |base| waits(&id, &fact, base))
+    };
+    let waiting = waiting.into_iter().map(&mut row).collect();
+    let not_yet = |row| Waiting {
+        asks: Asks::NotYet,
+        ..row
+    };
+    let kept = kept.into_iter().map(&mut row).map(not_yet).collect();
+    let disagree = disagree(folder, &mut reading, &rows, &settled);
+    let known = reading.folder.known().iter();
+    let known = known.filter(|k| k.kind != Kind::Meeting);
+    let mut pages: Vec<_> = known
+        .map(|k| Named {
+            id: k.id.clone(),
+            name: k.name.clone(),
+            kind: k.kind,
+        })
+        .collect();
+    pages.sort_by_key(|page| page.name.to_lowercase());
+    let mut learned = Vec::with_capacity(listed.len());
+    let rows = rows.into_iter().filter(|row| listed.contains(&row.fact));
+    learned.extend(rows.map(|row| in_list(row, chats)));
+    let mut page = Page {
+        closed: None,
+        waiting,
+        kept,
+        disagree,
+        learned,
+        more,
+        pages,
+        unread,
+        no_text,
+        gone: reading.deleted(),
+        missing: reading.missing(),
+        not_gone,
+    };
+    search(&mut page, words);
+    Ok(page)
+}
+
+/// The first look at the folder, and what the log says of more than one fact.
+struct First {
+    reading: Reading,
+    /// The pairs that the user keeps.
+    settled: HashSet<[String; 2]>,
+}
+
+impl First {
+    fn look<D: Disk>(folder: &KnowledgeStore<D>, words: &str) -> Result<Self, StoreError> {
+        let mut both = Both::default();
+        let reading = Reading::of(folder, words, |change| both.take(change))?;
+        Ok(Self {
+            settled: both.settled(),
+            reading,
+        })
+    }
+}
+
+/// The pages whose text a waiting fact needs: where it goes, and the ones it may be of.
+fn texts(reading: &Reading, fact: &Checked) -> Vec<u32> {
+    let home = fact.home.iter();
+    let mut all: Vec<u32> = home.flat_map(|home| reading.with_id(home)).collect();
+    let asks = reading
+        .folder
+        .with(&HashSet::new(), &[], |base| asks(fact, base));
+    if let Asks::Whose { pages, .. } = asks {
+        all.extend(pages.iter().flat_map(|(_, id)| reading.with_id(id)));
+    }
+    all
 }
 
 fn in_list(row: Row, chats: &HashSet<String>) -> Learned {
@@ -539,36 +621,14 @@ fn is_other(fact: &Checked, page: &str, base: &Base<'_>) -> bool {
     owes || me.is_some_and(|me| me.id == page)
 }
 
-/// Pages the log knows and the folder does not have. One that a merge or an undo took away is not
-/// missed, and one that cannot be read is counted as such.
-fn missing<D: Disk>(folder: &KnowledgeStore<D>, now: &Folder) -> Result<Vec<String>, Why> {
-    let (mut seen, mut gone) = (HashMap::new(), HashSet::new());
-    let id = |text: &str| page::header(text).ok().map(|header| header.id);
-    folder.each_change(|change| {
-        for new in &change.new_pages {
-            if let Some(id) = id(&new.text) {
-                gone.remove(&id);
-                seen.insert(id, new.path.clone());
-            }
-        }
-        for edit in &change.edits {
-            seen.insert(edit.page.clone(), edit.path.clone());
-        }
-        gone.extend(change.gone_pages.iter().filter_map(|gone| id(&gone.text)));
-    })?;
-    let here = now.ids();
-    let missing = seen.into_iter().filter(|(id, path)| {
-        !here.contains(id.as_str()) && !gone.contains(id) && !now.unread().contains(path)
-    });
-    let mut names: Vec<_> = missing.map(|(_, path)| file(&path)).collect();
-    names.sort();
-    names.dedup();
-    Ok(names)
-}
-
 /// Those that do not agree and are both current, unless the user keeps both.
-fn disagree(rows: &[Row], settled: &HashSet<[String; 2]>, base: &Base<'_>) -> Vec<[Side; 2]> {
-    let side = |id: &str| {
+fn disagree<D: Disk>(
+    folder: &KnowledgeStore<D>,
+    reading: &mut Reading,
+    rows: &[Row],
+    settled: &HashSet<[String; 2]>,
+) -> Vec<[Side; 2]> {
+    let side = |id: &str, base: &Base<'_>| {
         let row = rows.iter().find(|row| row.fact == id);
         base.pages.iter().find_map(|page| {
             let fact = page.current().into_iter().find(|f| f.id == id)?;
@@ -593,7 +653,11 @@ fn disagree(rows: &[Row], settled: &HashSet<[String; 2]>, base: &Base<'_>) -> Ve
         let (other, _) = row.against.as_ref()?;
         let two = pair(&row.fact, other);
         (!settled.contains(&two)).then_some(())?;
-        Some([side(&row.fact)?, side(other)?])
+        let mut pages = reading.homes(&row.fact);
+        pages.extend(reading.homes(other));
+        reading.with_texts(folder, pages, |base| {
+            Some([side(&row.fact, base)?, side(other, base)?])
+        })
     };
     rows.iter().filter_map(two).collect()
 }
@@ -898,20 +962,32 @@ pub fn act(app: &impl App, held: &mut Held, seen: &Seen, act: &Do) -> Result<Did
     let now = Now::of(app);
     let did = turn(app, |store, folder| {
         store.finish(folder, &now.at)?;
-        let rows = learned::list(folder)?;
-        let same = |row: &&Row| {
+        let is = match act {
+            Do::PutBack { .. } => State::Deleted,
+            _ => State::Current,
+        };
+        let same = |row: &Row| {
             row.fact == seen.fact
-                && row.state == State::Current
+                && row.state == is
                 && row.words == seen.words
                 && seen.page.as_ref() == Some(&row.page.1)
+                && !matches!(act, Do::PutBack { private } if *private != row.private)
         };
-        let Some(row) = rows.iter().find(same) else {
+        let row = learned::one(folder, &seen.fact)?.filter(same);
+        let Some(row) = &row else {
             return Ok(Did::only(What::Changed));
         };
         let moment = now.moment();
         let (change, left) = match act {
             Do::Undo => {
                 let left = learned::undo(folder, row, moment)?;
+                return Ok(Did {
+                    left,
+                    ..Did::only(What::Done)
+                });
+            }
+            Do::PutBack { .. } => {
+                let left = learned::put_back(folder, row, moment)?;
                 return Ok(Did {
                     left,
                     ..Did::only(What::Done)
@@ -1176,7 +1252,7 @@ pub fn stopped(last: Outcome, at: &str, now: &str) -> Option<Stopped> {
 
 /// Leaves the rows that have these words, in the fact, its page's name or the words it comes from
 /// (R-106).
-pub fn search(page: &mut Page, words: &str) {
+fn search(page: &mut Page, words: &str) {
     let words = words.trim().to_lowercase();
     let has = |all: &[&str]| all.iter().any(|text| text.to_lowercase().contains(&words));
     let waits = |row: &Waiting| {
@@ -1194,3 +1270,8 @@ pub fn search(page: &mut Page, words: &str) {
     page.learned
         .retain(|l| has(&[&l.row.words, &l.row.page.0, &l.row.said]));
 }
+
+#[cfg(test)]
+mod before;
+#[cfg(test)]
+mod tests;

@@ -10,6 +10,7 @@ pub mod bubble;
 pub mod call_sense;
 pub mod card_keys;
 pub mod crash;
+pub mod deleted;
 pub mod deleted_words;
 pub mod dictionary_store;
 // Spec 1293: the made-up streams and recognizer of a meeting, for tests and the rig. Never in a
@@ -55,6 +56,7 @@ pub mod presence;
 // Spec 1049: the native quick panel's C interface.
 pub mod questions;
 pub mod quick_panel;
+mod reading;
 pub mod remembering;
 pub mod sample_store;
 #[cfg(target_os = "macos")]
@@ -62,6 +64,7 @@ pub mod selection;
 #[cfg(target_os = "macos")]
 pub mod sounds;
 pub mod store_lock;
+pub mod synced;
 pub mod task_store;
 pub mod timing;
 pub mod trace_store;

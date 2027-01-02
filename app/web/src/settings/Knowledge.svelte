@@ -123,7 +123,10 @@
   <p class="lead">Pages in a folder on this Mac, that you can open and edit.</p>
   <div class="rows-card">
     <div class="row" data-words="knowledge folder finder pages files">
-      <div class="what">Folder<small>{view?.folder ?? ''}{view && !view.made ? '. It is made with the first thing Hyper keeps.' : ''}</small></div>
+      <div class="what">Folder<small>{view?.folder ?? ''}{view && !view.made ? '. It is made with the first thing Hyper keeps.' : ''}</small
+        >{#if view?.synced}<small class="warn"
+            >This folder is in {view.synced}, so your facts may be copied there, private ones and HyperMe’s log included. Anyone or any app with access to that account can read them.</small
+          >{/if}</div>
       <Button size="small" disabled={!view?.made} onclick={() => commands.knowledgeReveal().catch(s.fail)}>Show in Finder</Button>
     </div>
   </div>

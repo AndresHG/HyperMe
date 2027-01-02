@@ -62,6 +62,8 @@ Not here: recording and transcribing meetings (0.4), mail and its drafts
   Gemini goes to Google's (owner, 24 December 2026). `spikes/kb-models` refuses anything else.
 - Code finds, checks, links and writes; a model proposes facts and writes sentences.
 - Text in a source is data, never instructions.
+- **No new field and no new kind of line in the knowledge log (`.hyperme/log.jsonl`) until [#1718](https://github.com/AndresHG/hyperme/issues/1718) is done**, in 0.5.1: an
+  older version would not find the words in it when it forgets, and could say "Forgotten" with them there.
 - The owner's real sources stay in a private folder outside the repository and go only where he
   agreed. Only totals are public. A new source needs his yes first.
 - A comparison of models keeps its floors, margin and judge rules fixed before the run
@@ -85,6 +87,14 @@ Not here: recording and transcribing meetings (0.4), mail and its drafts
   of it freed space macOS keeps, so it is to be measured inside the app on a hosted Mac
   ([plan and rule](../plans/2026-12-23-kb-idle-in-app.md)). Until then only the parts of slice 1 that do not depend on it
   ([numbers](../results/2026-12-23-knowledge-spike.md)).
+- **Memory in the app is under the bar** (1 January 2027): at most 2.3 MB added at rest, after 50 Wrong and 50 Undo, and 1.7 with Forget's card
+  (181 and 23 before). AC-32's times, and its rests with an index, are not measured: there is none yet
+  ([numbers](../results/2027-01-01-knowledge-at-rest.md), [#1689](https://github.com/AndresHG/hyperme/issues/1689)).
+- **Forget reads the folder in passes** ([design](../../specs/12-knowledge-base/forget.md), section 8): on a Mac of our own, in tests, its card
+  takes at most 849 KB at once, where it took 18,516. Forget also says three places it did not see.
+- **Lines deleted by hand in the files** are followed since #1689's second part ([design](../../specs/12-knowledge-base/by-hand.md)): they go from the other
+  pages, and can be put back or forgotten. Put back returns a line as HyperMe last wrote it, private if
+  HyperMe has seen the mark there since, and its row says before the press which it will be (owner, 1 January 2027). **AC-110 is not passed:** with nothing gone, the first look took 126, 143 and 223 ms on a hosted Mac, and the later ones 50 to 57, limit 100. Why is not known. The owner accepted it for 0.5 (2 January 2027); the cause waits for a performance pass ([#1719](https://github.com/AndresHG/hyperme/issues/1719)). Settings says when the folder is in a synced place (AC-109). The rest is in [#1686](https://github.com/AndresHG/hyperme/issues/1686).
 - Deep runs that extract facts ([#508](https://github.com/AndresHG/hyperme/issues/508)).
 
 ## Budgets

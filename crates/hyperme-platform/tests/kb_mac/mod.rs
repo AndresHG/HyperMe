@@ -3,6 +3,7 @@
 #![allow(dead_code, reason = "each test file uses its part of it")]
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -13,8 +14,10 @@ use hyperme_core::llm::{End, Event, LanguageModel, Request};
 use hyperme_core::schedule::Zone;
 use hyperme_core::traits::{Error, ErrorKind};
 use hyperme_platform::history::{ChatSettings, HistorySettings, SqliteHistory};
+use hyperme_platform::knowledge_page::{Learned, Seen, open};
+use hyperme_platform::learned::State;
 use hyperme_platform::learning::{Home, Outcome};
-use hyperme_platform::questions::App;
+use hyperme_platform::questions::{App, look};
 use serde_json::{Value, json};
 use time::{UtcDateTime, UtcOffset};
 
@@ -194,22 +197,9 @@ impl LanguageModel for Mac {
 pub fn mac() -> Mac {
     let home = home();
     let clock = Arc::new(AtomicI64::new(START));
-    let now = clock.clone();
-    let history = SqliteHistory::open_with_clock(
-        &home.0.join("history"),
-        HistorySettings {
-            enabled: true,
-            retention: Retention::Unlimited,
-            size_limit_bytes: 1 << 30,
-        },
-        ChatSettings {
-            keep: true,
-            retention: Retention::Unlimited,
-        },
-        move || now.load(Ordering::Relaxed),
-    );
+    let history = history(&home.0, clock.clone());
     Mac(Arc::new(Inner {
-        history: Mutex::new(history.unwrap()),
+        history: Mutex::new(history),
         home,
         turn: Mutex::new(()),
         clock,
@@ -245,6 +235,23 @@ pub fn mac() -> Mac {
     }))
 }
 
+fn history(home: &std::path::Path, now: Arc<AtomicI64>) -> SqliteHistory {
+    let history = SqliteHistory::open_with_clock(
+        &home.join("history"),
+        HistorySettings {
+            enabled: true,
+            retention: Retention::Unlimited,
+            size_limit_bytes: 1 << 30,
+        },
+        ChatSettings {
+            keep: true,
+            retention: Retention::Unlimited,
+        },
+        move || now.load(Ordering::Relaxed),
+    );
+    history.unwrap()
+}
+
 impl Mac {
     pub fn chats<T>(&self, work: impl FnOnce(&mut SqliteHistory) -> Result<T, Error>) -> T {
         work(&mut self.0.history.lock().unwrap()).unwrap()
@@ -252,6 +259,11 @@ impl Mac {
     /// A question with its answer, in a chat or in a new one: the chat's number and the question's.
     pub fn ask(&self, chat: Option<i64>, question: &str) -> (i64, i64) {
         self.chats(|h| h.ask_answered(chat, question, None, "HIDDEN answer"))
+    }
+    /// History as the next launch of HyperMe finds it.
+    pub fn restart(&self) {
+        let again = history(&self.0.home.0, self.0.clock.clone());
+        *self.0.history.lock().unwrap() = again;
     }
     pub fn later(&self, ms: i64) {
         self.0.clock.fetch_add(ms, Ordering::Relaxed);
@@ -274,5 +286,64 @@ impl Mac {
         let asked = self.ask(None, question);
         self.later(10 * MINUTE);
         asked
+    }
+}
+
+/// Names somebody known, somebody new, two of one name and a company.
+pub const MET: &str = "Ana Ruiz met Kim Sample and Alex at Acme, what did they agree?";
+pub const QUOTE: &str = "Ana Ruiz met Kim Sample and Alex at Acme";
+
+pub fn fact(about: Option<&str>, sentence: &str, more: &Value) -> Value {
+    let mut fact = json!({
+        "sentence": sentence, "names": [], "sensitive": false, "piece": 1, "quote": QUOTE,
+    });
+    if let Some(name) = about {
+        fact["about"] = json!({"said": name, "whole": name, "other": ""});
+    }
+    let more = more.as_object().unwrap().clone();
+    fact.as_object_mut().unwrap().extend(more);
+    fact
+}
+
+pub fn plain(about: &str, sentence: &str) -> Value {
+    fact(Some(about), sentence, &json!({}))
+}
+
+/// The user asks, and the model writes this down. The number of the chat.
+pub async fn learn(mac: &Mac, facts: Vec<Value>) -> i64 {
+    *mac.0.says.lock().unwrap() = facts;
+    let (chat, _) = mac.asks(MET);
+    look(mac).await.unwrap();
+    chat
+}
+
+pub fn path(mac: &Mac, page: &str) -> PathBuf {
+    mac.0.home.0.join("kb").join(page)
+}
+
+#[track_caller]
+pub fn learned(mac: &Mac, words: &str) -> Learned {
+    let mut rows = open(mac).unwrap().learned.into_iter();
+    let row = rows.find(|learned| learned.row.words == words);
+    row.unwrap_or_else(|| panic!("{words} is not learned"))
+}
+
+pub fn is_learned(mac: &Mac, words: &str) -> bool {
+    let page = open(mac).unwrap();
+    let current = |l: &&Learned| l.row.state == State::Current;
+    page.learned
+        .iter()
+        .filter(current)
+        .any(|l| l.row.words == words)
+}
+
+/// A learned fact as the page shows it.
+pub fn seen(learned: &Learned) -> Seen {
+    Seen {
+        fact: learned.row.fact.clone(),
+        words: learned.row.words.clone(),
+        page: Some(learned.row.page.1.clone()),
+        ends: None,
+        against: None,
     }
 }

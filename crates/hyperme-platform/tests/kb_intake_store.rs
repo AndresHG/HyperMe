@@ -216,10 +216,10 @@ fn a_locked_page() {
         .store()
         .undo_read(&mut home.locked(), &asked.read, AT)
         .unwrap();
-    assert_eq!(
-        (undone.stay.len(), undone.left),
-        (0, vec!["people/Ana Ruiz.md".to_owned()])
-    );
+    // Hers could not be written, so the line on the other page stays too, and both are named.
+    assert!(undone.stay.is_empty());
+    assert_eq!(undone.left, ["organisations/Acme.md", "people/Ana Ruiz.md"]);
+    assert!(home.page("organisations/Acme.md").contains("- signs the"));
     assert!(home.page("people/Ana Ruiz.md").contains("- signs the"));
     let undone = home
         .store()
@@ -227,6 +227,36 @@ fn a_locked_page() {
         .unwrap();
     assert_eq!(undone, Undone::default());
     assert_eq!(home.texts(), before);
+}
+
+/// R-141: an undo that left one fact on two pages, as its own was locked, puts no other fact of the
+/// second page in doubt: the one it brought back there is seen when the user deletes it.
+#[test]
+fn a_locked_page_and_the_others_of_the_next() {
+    let home = home();
+    let (asked, old) = home.read("m0 Acme has a plan", &[("Acme", "has a plan", false)]);
+    home.store().keep(&asked, &old, "c0", AT).unwrap();
+    home.store().finish(&mut home.folder(), AT).unwrap();
+    let (asked, mut facts) = home.read(TEXT, &MIXED);
+    facts[1].1.ends = Some(old[0].0.clone());
+    home.store().keep(&asked, &facts, "c1", AT).unwrap();
+    home.store().finish(&mut home.folder(), AT).unwrap();
+    assert!(!page_now(&home.page("organisations/Acme.md")).contains("has a plan"));
+
+    let undone = home
+        .store()
+        .undo_read(&mut home.locked(), &asked.read, AT)
+        .unwrap();
+    assert_eq!(undone.left, ["organisations/Acme.md", "people/Ana Ruiz.md"]);
+    let acme = home.page("organisations/Acme.md");
+    let line = acme.lines().find(|l| l.contains("has a plan")).unwrap();
+    assert!(page_now(&acme).contains(line));
+    let without = acme.replace(&format!("{line}\n"), "");
+    std::fs::write(home.0.join("kb/organisations/Acme.md"), without).unwrap();
+    hyperme_platform::deleted::look(&mut home.folder(), LATER.at).unwrap();
+    let rows = learned::list(&home.folder()).unwrap();
+    let row = rows.iter().find(|r| r.words == "has a plan").unwrap();
+    assert_eq!(row.state, State::Deleted);
 }
 
 /// R-75: a page that is gone, or cannot be read, does not stop the undo of the others.
@@ -664,8 +694,16 @@ fn learned_leaves_an_edit() {
 fn learned_strikes_a_wrong_one() {
     let home = after_a_read();
     let row = learned::list(&home.folder()).unwrap().remove(1);
+    // Its copy on the page that it names goes with it (#1689).
+    let stands = || {
+        let acme = home.page("organisations/Acme.md");
+        let mut copies = acme.lines().filter(|line| line.contains("signs the"));
+        copies.any(|line| !line.contains("~~"))
+    };
+    assert!(stands());
     let (change, left) = learned::wrong(&mut home.folder(), &row, LATER).unwrap();
     assert_eq!(left, Vec::<String>::new());
+    assert!(!stands());
     let now = learned::list(&home.folder()).unwrap().remove(1);
     assert_eq!(
         (&*now.words, now.state),

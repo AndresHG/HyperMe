@@ -105,5 +105,5 @@ The pages of people, companies and projects are not in this: they are files he c
 - AC-82. The key refused and the limit reached each show their reason in Settings. (R-117) [check: kb_page::why_it_stopped]
 - AC-83. In the app, on the test rig: a question teaches, Home says that something waits, Keep saves it on its page, Undo takes it off. [check: e2e::knowledge_page]
 - AC-84. No planted word of a fact, a quote or a name is in the app's log after all of these. (R-79) [check: kb_page::no_words_in_the_log]
-- AC-85. The page, the opened fact, the settings and the empty page look as approved, light and dark, at 900 × 600 and wider; all is reached by keyboard. (AC-33) [check: pages::knowledge, pages::knowledge_settings]
+- AC-85. The page, the opened fact, the settings and the empty page look as approved, light and dark, at 900 × 600 and wider; all is reached by keyboard. **Not done: that each control of the settings shows that it has the keyboard; moved to 0.6, [#1707](https://github.com/AndresHG/hyperme/issues/1707).** (AC-33) [check: pages::knowledge, pages::knowledge_settings, pages::knowledge-by-keyboard]
 - AC-90. Discarded words are not asked again for that page from another chat, and are kept as a mark, never as words. (L-4) [check: kb_page::not_asked_again]

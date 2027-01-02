@@ -26,6 +26,9 @@ rusqlite.workspace = true
 # The trace store's span fields and events, as small JSON objects (trace_store.rs). Already in
 # the workspace.
 serde_json.workspace = true
+# Whether the knowledge folder is the one that was read a moment ago (forgetting/passes.rs, #1689). Already in
+# the tree through hyperme-core, same version.
+sha2 = "0.11.0"
 # The microphone's errors as warning events (spec 182, R-14). Already in the tree.
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 # The task store's local dates (task_store.rs), as in hyperme-core.

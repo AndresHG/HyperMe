@@ -17,6 +17,7 @@ use hyperme_core::knowledge::page::{self, Placed, Section};
 use hyperme_core::knowledge::who::Known;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
+use crate::deleted;
 use crate::knowledge_store::{Disk, KnowledgeStore, StoreError};
 
 /// One entry per schema version: entry n takes `user_version` from n to n + 1.
@@ -171,17 +172,31 @@ pub(crate) struct Was {
 /// The folder as it is now, one copy of each page.
 pub(crate) struct Folder {
     pages: Vec<(String, String, String)>,
-    /// The paths of those that cannot be read.
+    /// The paths of those that cannot be read. Among them, the ones with no text, and those with no
+    /// header at all.
     unread: Vec<String>,
+    no_text: Vec<String>,
+    notes: Vec<String>,
     known: Vec<Known>,
     files: Names,
 }
 
 impl Folder {
     pub(crate) fn read<D: Disk>(store: &KnowledgeStore<D>) -> Result<Self, StoreError> {
+        Self::read_some(store, |_, _, _| true)
+    }
+
+    /// Every name, and the text of those pages that `keep` says, by id, path and text: of the others one
+    /// at a time is in memory.
+    pub(crate) fn read_some<D: Disk>(
+        store: &KnowledgeStore<D>,
+        mut keep: impl FnMut(&str, &str, &str) -> bool,
+    ) -> Result<Self, StoreError> {
         let mut folder = Self {
             pages: Vec::new(),
             unread: Vec::new(),
+            no_text: Vec::new(),
+            notes: Vec::new(),
             known: Vec::new(),
             files: Names::default(),
         };
@@ -189,8 +204,17 @@ impl Folder {
             let text = store.read(&path).ok();
             folder.files.add(&path, text.as_deref());
             folder.known.extend(Known::of(&path, text.as_deref()));
+            match &text {
+                None => folder.no_text.push(path.clone()),
+                Some(text) if !page::has_header(text) => folder.notes.push(path.clone()),
+                Some(_) => {}
+            }
             match text.and_then(|t| page::header(&t).ok().map(|h| (t, h))) {
-                Some((text, header)) => folder.pages.push((header.id, path, text)),
+                Some((text, header)) => {
+                    if keep(&header.id, &path, &text) {
+                        folder.pages.push((header.id, path, text));
+                    }
+                }
                 None => folder.unread.push(path),
             }
         }
@@ -218,9 +242,32 @@ impl Folder {
         &self.unread
     }
 
-    /// The ids of those that can.
-    pub(crate) fn ids(&self) -> HashSet<&str> {
-        self.pages.iter().map(|(id, _, _)| id.as_str()).collect()
+    pub(crate) fn known(&self) -> &[Known] {
+        &self.known
+    }
+
+    pub(crate) fn files(&self) -> &Names {
+        &self.files
+    }
+
+    /// A page that [`Self::read_some`] did not keep.
+    pub(crate) fn put(&mut self, id: &str, path: &str, text: String) {
+        self.pages.push((id.to_owned(), path.to_owned(), text));
+    }
+
+    /// The names stay.
+    pub(crate) fn drop_texts(&mut self) {
+        self.pages.clear();
+    }
+
+    /// Those of which not even the text can: nothing counts as deleted meanwhile (R-143).
+    pub(crate) fn no_text(&self) -> &[String] {
+        &self.no_text
+    }
+
+    /// Those with a text and no header at all: notes of the user's own.
+    pub(crate) fn notes(&self) -> &[String] {
+        &self.notes
     }
 
     /// Whether some page is this fact's home.
@@ -361,11 +408,30 @@ impl IntakeStore {
 
     /// What waits for the user, with its id, oldest first.
     pub fn waiting(&self) -> Result<Vec<(String, Checked)>, IntakeError> {
-        let mut all = self
-            .db
-            .prepare("SELECT id, body FROM fact WHERE change IS NULL ORDER BY rowid")?;
-        let rows = all.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(facts(rows.collect::<Result<_, _>>()?))
+        let mut all = Vec::new();
+        self.each_waiting(|id, fact| {
+            all.push((id, fact));
+            Ok::<_, IntakeError>(())
+        })?;
+        Ok(all)
+    }
+
+    /// The same, one in memory at a time. One that cannot be read is passed over.
+    pub(crate) fn each_waiting<E: From<IntakeError>>(
+        &self,
+        mut each: impl FnMut(String, Checked) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let store = |e| E::from(IntakeError::Store(e));
+        let all = "SELECT id, body FROM fact WHERE change IS NULL ORDER BY rowid";
+        let mut all = self.db.prepare(all).map_err(store)?;
+        let mut rows = all.query([]).map_err(store)?;
+        while let Some(row) = rows.next().map_err(store)? {
+            let body: String = row.get(1).map_err(store)?;
+            if let Ok(fact) = serde_json::from_str(&body) {
+                each(row.get(0).map_err(store)?, fact)?;
+            }
+        }
+        Ok(())
     }
 
     /// What has the user's yes and is not on its page yet, oldest first.
@@ -491,10 +557,13 @@ impl IntakeStore {
 
     /// How many facts of the file cannot be read, for the user to know.
     pub fn unreadable(&self) -> Result<usize, IntakeError> {
-        let mut all = self.db.prepare("SELECT id, body FROM fact")?;
-        let rows = all.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        let rows = rows.collect::<Result<Vec<_>, _>>()?;
-        Ok(rows.len() - facts(rows.clone()).len())
+        let mut all = self.db.prepare("SELECT body FROM fact")?;
+        let (mut rows, mut count) = (all.query([])?, 0);
+        while let Some(row) = rows.next()? {
+            let body: String = row.get(0)?;
+            count += usize::from(serde_json::from_str::<Checked>(&body).is_err());
+        }
+        Ok(count)
     }
 
     /// The facts that a change is to save.
@@ -564,7 +633,7 @@ impl IntakeStore {
         folder: &mut KnowledgeStore<D>,
         at: &str,
     ) -> Result<usize, IntakeError> {
-        folder.recover()?;
+        deleted::look(folder, at)?;
         let changes: Vec<String> = {
             let mut all = self.db.prepare("SELECT change FROM fact WHERE change IS NOT NULL GROUP BY change ORDER BY min(rowid)")?;
             all.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?

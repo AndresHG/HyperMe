@@ -17,6 +17,7 @@ use hyperme_core::llm::{Event, LanguageModel, Message, Output, Request, ToolChoi
 use hyperme_core::traits::ErrorKind;
 use serde_json::Value;
 
+use crate::deleted;
 use crate::intake_store::{Ended, Folder, IntakeError, IntakeStore};
 use crate::knowledge_store::{Disk, KnowledgeStore, OnDisk};
 
@@ -242,7 +243,7 @@ impl<M: LanguageModel + Sync, P: Place> Learning<'_, M, P> {
     fn look(
         &self,
         store: &mut IntakeStore,
-        folder: &KnowledgeStore<P::On>,
+        folder: &mut KnowledgeStore<P::On>,
         source: &Source,
         allows: &impl Allows,
         schema: &Value,
@@ -257,6 +258,7 @@ impl<M: LanguageModel + Sync, P: Place> Learning<'_, M, P> {
             return Ok(Err(Outcome::Nothing(No::NothingNew)));
         }
         let waiting = waiting(store)?;
+        deleted::look(folder, at)?;
         let mut struck = folder.struck()?;
         struck.extend(store.discarded()?);
         let now = Folder::read(folder)?;
@@ -352,6 +354,8 @@ fn keep<D: Disk>(
     };
     // Or as it was before, when it cannot be read any more.
     let waiting = waiting(store)?;
+    // A line deleted while the model answered. What this cannot do, `finish` says below.
+    let _ = deleted::look(folder, at);
     let mut struck = folder.struck().unwrap_or(ready.struck);
     struck.extend(store.discarded()?);
     let now = Folder::read(folder).unwrap_or(ready.folder);

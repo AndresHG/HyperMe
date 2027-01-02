@@ -3,12 +3,14 @@
 //! `hyperme_platform::forgetting::card`'s. Its words are held under a number until the card is closed;
 //! none reaches a log, so no type here prints them.
 
+use hyperme_core::config::Config;
 use hyperme_platform::forgetting::card::{self, App, Card, Choice, End, No, Part};
 use hyperme_platform::forgetting::everywhere::{Item, Open, Places};
 use hyperme_platform::history::SqliteHistory;
 use serde::Serialize;
 use tauri::AppHandle;
 
+use crate::door::{DOOR, LONGEST};
 use crate::knowledge_page::away;
 use crate::learn_questions::Here;
 use crate::runtime;
@@ -60,6 +62,8 @@ pub enum ForgetSays {
     Forgotten,
     Still {
         parts: Vec<ForgetPart>,
+        /// Those that may have the words: nobody could look.
+        may: Vec<ForgetPart>,
         /// Some of its words were not looked for elsewhere.
         short: bool,
     },
@@ -68,6 +72,8 @@ pub enum ForgetSays {
         /// It can be forgotten again.
         again: bool,
         still: Vec<ForgetPart>,
+        /// As above.
+        may: Vec<ForgetPart>,
     },
     Halfway {
         why: String,
@@ -117,6 +123,8 @@ fn no(no: No) -> ForgetSays {
 
 impl Open for Here {
     fn places<T>(&self, work: impl FnOnce(&mut Places<'_>) -> T) -> Result<T, String> {
+        #[cfg(feature = "rig")]
+        crate::rig::hold_forget();
         let tasks = crate::tasks::shared_store(&self.0)
             .ok_or_else(|| "The app's data file could not open; restart HyperMe".to_owned())?;
         crate::samples::with_store(&self.0, |samples| {
@@ -135,6 +143,11 @@ impl Open for Here {
     }
 }
 
+/// Whatever the switch and `keep_thread` say now: a thread may be from before.
+fn has_deep_projects(config: &Config) -> bool {
+    !config.deep_runs.projects.is_empty()
+}
+
 impl App for Here {
     fn in_the_way(&self) -> Option<&'static str> {
         if runtime::command_on_screen(&self.0) {
@@ -148,12 +161,14 @@ impl App for Here {
 
     /// A settings file that cannot be read may have one.
     fn deep_projects(&self) -> bool {
-        runtime::config(&self.0).map_or(true, |config| !config.deep_runs.projects.is_empty())
+        runtime::config(&self.0).map_or(true, |config| has_deep_projects(&config))
     }
 
+    type Quiet = crate::door::Closed;
+
     /// The agent's too, which go on without a card and would send or keep the words after the yes.
-    fn stop_answer(&self) {
-        crate::chats::cancel_every_answer();
+    fn no_answers(&self) -> Option<Self::Quiet> {
+        DOOR.close_here(crate::chats::cancel_every_answer, LONGEST)
     }
 
     fn erased(&self, all: &[Item], has: &dyn Fn(&str) -> bool) {
@@ -211,18 +226,25 @@ pub async fn knowledge_forget(
             Err(why) => no(why),
             Ok(End::Again(card)) => says(card),
             Ok(End::Forgotten) => ForgetSays::Forgotten,
-            Ok(End::Still { parts: all, short }) => ForgetSays::Still {
+            Ok(End::Still {
+                parts: all,
+                may,
+                short,
+            }) => ForgetSays::Still {
                 parts: parts(all),
+                may: parts(may),
                 short,
             },
             Ok(End::NotAll {
                 pages,
                 again,
                 still,
+                may,
             }) => ForgetSays::NotAll {
                 pages: parts(pages),
                 again,
                 still: parts(still),
+                may: parts(may),
             },
             Ok(End::Halfway {
                 why,
@@ -249,4 +271,35 @@ pub async fn knowledge_forget_close(app: AppHandle) -> Result<(), String> {
         Ok(())
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use hyperme_core::config::DEFAULT_CONFIG;
+
+    use super::*;
+
+    /// Spec 12, AC-92 (R-124): with a project, whatever its `keep_thread` and the switch; none without one.
+    #[test]
+    fn threads_are_named_with_any_project() {
+        let has = |switch: bool, project: &str| {
+            let text = DEFAULT_CONFIG.replacen(
+                "[deep_runs]\nenabled = false",
+                &format!("[deep_runs]\nenabled = {switch}\n{project}"),
+                1,
+            );
+            let config = Config::parse(&text, std::path::Path::new("config.toml")).unwrap();
+            assert_eq!(config.deep_runs.enabled, switch);
+            has_deep_projects(&config)
+        };
+        for switch in [false, true] {
+            assert!(!has(switch, ""));
+            for keep in [false, true] {
+                let project = format!(
+                    "[[deep_runs.projects]]\nname = \"Sample\"\nfolders = [\"/p\"]\nkeep_thread = {keep}\n"
+                );
+                assert!(has(switch, &project), "{switch} {keep}");
+            }
+        }
+    }
 }

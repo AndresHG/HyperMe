@@ -46,6 +46,8 @@ pub struct ChatDraft {
     pub second: bool,
     /// The thread's turns when the draft was asked, as data for the request (R-15).
     pub earlier: Vec<hyperme_core::chat::Earlier>,
+    /// How often Forget had run when `earlier` was copied.
+    pub forgets: u64,
     /// The agent prepared it (spec 922, slice 7): the model gets the thread and `words`, and nothing
     /// else of the chat.
     pub agent: bool,
@@ -80,6 +82,7 @@ impl Target {
             said: reply.messages,
             second: last.is_some_and(|last| last.saved),
             earlier: Vec::new(),
+            forgets: 0,
             agent: true,
             sender: Some(reply.sender),
         });
@@ -2064,6 +2067,7 @@ mod tests {
             said: vec!["Yes".to_owned()],
             second: false,
             earlier: Vec::new(),
+            forgets: 0,
             agent: true,
             sender: None,
         });
