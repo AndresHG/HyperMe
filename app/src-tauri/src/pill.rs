@@ -3321,6 +3321,21 @@ mod tests {
         );
     }
 
+    /// Spec 12 AC-97 (R-130): a question spoken while Forget is under way was not lost with the connection,
+    /// and the pill says so in words that fit in its widest with Retry.
+    #[test]
+    fn a_question_refused_by_forget_is_not_a_lost_connection() {
+        let refused = view(Status::Failed {
+            message: hyperme_platform::forgetting::Stop::Changing.to_string(),
+            retry: true,
+        });
+        assert!(width_for(&refused) < 420.0, "{}", refused.label);
+        assert_eq!(
+            refused.label,
+            "Your knowledge is changing right now · Retry"
+        );
+    }
+
     /// A speech provider at its plan's limit of sessions at once says it is busy, not that the
     /// connection was lost: 62 of the owner's dictations showed "Connection lost" for
     /// Speechmatics' `quota_exceeded` (28 and 29 November 2026).

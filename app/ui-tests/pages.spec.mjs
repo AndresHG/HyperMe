@@ -6601,6 +6601,22 @@ test('pill-cancelled-undo', async ({ page }) => {
   await expect.poll(async () => (await invokes(page, 'pill_clicked')).length).toBe(1);
 });
 
+// Spec 12 AC-97 (R-130): what the pill says of a question refused by Forget fits whole with Retry, drawn
+// at the width pill.rs gives it (`width_for`). The whole sentence does not, in the widest pill.
+test('pill-question-refused-by-forget', async ({ page }) => {
+  const width = (label) => Math.min(420, Math.round(60 + label.length * 7.2));
+  const cut = async (label) => {
+    await page.setViewportSize({ width: width(label), height: 32 });
+    await page.evaluate((label) => window.__mockEmit('pill', { kind: 'retry', label, hide_after_ms: null, retry: true }), label);
+    await expect(page.locator('.label')).toHaveText(label);
+    return page.locator('.label').evaluate((el) => el.scrollWidth > el.clientWidth);
+  };
+  await open(page, 'pill.html', { width: 420, height: 32 });
+  expect(await cut('Your knowledge is changing right now. Try again in a moment. · Retry')).toBe(true);
+  expect(await cut('Your knowledge is changing right now · Retry')).toBe(false);
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
 // Spec 151, R-18, R-19, R-19a (review of PR 324): an edit that could not be pasted shows whole in
 // the card, on several lines, with Copy and Close; Copy calls the card's action.
 test('pill-edited-card', async ({ page }) => {
