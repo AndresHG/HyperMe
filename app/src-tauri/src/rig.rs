@@ -1039,6 +1039,11 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
         HOLD_HISTORY.store(u8::from(on), std::sync::atomic::Ordering::SeqCst);
         return Some(("202 Accepted", json!({"hold_history": on}).to_string()));
     }
+    // Throwaway branch: the app in front, as HyperMe reads it.
+    if line.starts_with("GET /rig/front ") {
+        let front = hyperme_platform::paste::macos::frontmost().map(|(_, name)| name);
+        return Some(("200 OK", json!({"front": front}).to_string()));
+    }
     if line.starts_with("GET /rig/hold-history ") {
         let held = HOLD_HISTORY.load(std::sync::atomic::Ordering::SeqCst) == 2;
         return Some(("200 OK", json!({"held": held}).to_string()));

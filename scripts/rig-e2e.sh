@@ -600,6 +600,9 @@ fi
 # AC-32 (spec 975): every packet of the run, from before the app starts.
 capture_start
 
+# Throwaway branch: one scene in the place of the tests.
+# shellcheck source=scripts/rig-front.sh
+. "$root/scripts/rig-front.sh"
 for t in $tests; do
   want=$(start_of "$t")
   if [ -n "$want" ] && [ "$want" != "$started" ] && ! start_app "$want"; then
