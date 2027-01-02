@@ -70,6 +70,20 @@ const BREAK: Duration = Duration::from_millis(5);
 const DEAD: Duration = Duration::from_millis(500);
 /// How often a dead stream may be opened again.
 const REOPEN: Duration = Duration::from_secs(2);
+/// The call's sound is torn when so many crumbs of it come within [`TORN`]. A crumb is a piece of
+/// sound shorter than [`CRUMB`] between two stretches of exact zeros of [`GAP`] or more. A virtual
+/// Mac gave 1.4 to 4 ms of zeros in every block of 10.7 ms (30 December 2026). A syllable is no
+/// crumb. Nor is a piece that nobody hears, with no sample of [`AUDIBLE`]: any sound that fades out
+/// in 16 bits ends in such pieces, its last steps up and down with zeros between them.
+const CRUMBS: usize = 5;
+const TORN: Duration = Duration::from_secs(5);
+const CRUMB: Duration = Duration::from_millis(50);
+const GAP: Duration = Duration::from_millis(1);
+/// About -60 dB.
+const AUDIBLE: f32 = 0.001;
+/// The most that a torn stream waits to be opened again, and how long none may be torn for the next
+/// one to wait [`REOPEN`] again.
+const CALM: Duration = Duration::from_secs(60);
 /// With so many earlier streams of the call that have not closed, no other is opened.
 const MOST_LEFT: usize = 2;
 
@@ -352,6 +366,9 @@ struct Watch {
     /// The last block followed on from the one before. When none does it is the rate that is wrong.
     follows: bool,
     doubt: Option<Doubt>,
+    tear: Tear,
+    /// [`Call::place`], until this stream gives sound.
+    place: Option<(At, Duration)>,
 }
 
 /// A break after which the stream may have died.
@@ -364,13 +381,66 @@ struct Doubt {
     waits: bool,
 }
 
+/// Looks for crumbs of sound ([`CRUMBS`]): macOS may put zeros into every block for good, with no
+/// break in time.
+#[derive(Default)]
+struct Tear {
+    /// How many zeros there are since the last sound.
+    zeros: usize,
+    /// The frames since the last stretch of zeros. `None` before the first.
+    frames: Option<usize>,
+    /// The loudest sample since then.
+    peak: f32,
+    /// When the last crumbs came, the oldest first.
+    crumbs: [Option<At>; CRUMBS],
+}
+
+impl Tear {
+    fn take(&mut self, ear: &Ear) {
+        let [gap, crumb] =
+            [GAP, CRUMB].map(|long| long.as_millis() as usize * ear.rate as usize / 1000);
+        for sample in &ear.block {
+            self.frames = self.frames.map(|frames| frames + 1);
+            if *sample != 0.0 {
+                self.peak = self.peak.max(sample.abs());
+                self.zeros = 0;
+                continue;
+            }
+            self.zeros += 1;
+            if self.zeros < gap {
+                continue;
+            }
+            if self.zeros == gap
+                && self.peak >= AUDIBLE
+                && self.frames.is_some_and(|frames| frames - gap < crumb)
+            {
+                self.crumbs.rotate_left(1);
+                self.crumbs[CRUMBS - 1] = Some(ear.came);
+            }
+            self.frames = Some(0);
+            self.peak = 0.0;
+        }
+    }
+}
+
 impl Watch {
     /// Takes the block that began at `from`. True when it is to be kept back: zeros that may be of
     /// a dead stream.
     fn take(&mut self, from: At, ear: &Ear) -> bool {
+        self.tear.take(ear);
         let long = lasting(ear.block.len(), ear.rate);
+        let silent = ear.block.iter().all(|sample| *sample == 0.0);
+        if !silent && self.place.take().is_some() {
+            // A break before this sound is judged as any other.
+            self.doubt = None;
+        }
         let Some(end) = self.end else {
             self.end = Some(ear.came);
+            self.doubt = self.place.map(|(after, _)| Doubt {
+                broke: (after.min(from), from),
+                zeros: Some(long),
+                waits: false,
+            });
             return false;
         };
         let apart = ear.timed && from > end + BREAK;
@@ -388,7 +458,7 @@ impl Watch {
                 waits: false,
             });
         }
-        if ear.block.iter().any(|sample| *sample != 0.0) {
+        if !silent {
             // Zeros may still begin after this sound, but not go on.
             self.doubt.take_if(|doubt| doubt.zeros.is_some());
             return false;
@@ -400,13 +470,20 @@ impl Watch {
             return false;
         }
         *doubt.zeros.get_or_insert_default() += long;
-        true
+        // One in a place may wait for long, and the recorder takes a side with no frames for lost.
+        self.place.is_none()
     }
 
     /// The break that the stream died after, if it is dead.
     fn died(&mut self) -> Option<&mut Doubt> {
         let doubt = self.doubt.as_mut();
         doubt.filter(|d| d.zeros.is_some_and(|long| long >= DEAD))
+    }
+
+    /// Since when the sound is torn, if it still is.
+    fn torn(&self) -> Option<At> {
+        let since = self.tear.crumbs[0]?;
+        (self.end?.saturating_sub(since) <= TORN).then_some(since)
     }
 }
 
@@ -522,13 +599,37 @@ struct Wrong {
     again: At,
 }
 
+/// The torn streams of a call. One still gives most of its sound, and the next may be torn too: so
+/// each waits twice as long as the one before.
+#[derive(Default)]
+struct Torn {
+    seen: Option<At>,
+    wait: Duration,
+}
+
+impl Torn {
+    /// One is torn `now`. How long after the last opening it may be opened again.
+    fn waits(&mut self, now: At) -> Duration {
+        if self.seen.is_none_or(|at| now > at + CALM) {
+            self.wait = REOPEN;
+        }
+        self.seen = Some(now);
+        self.wait
+    }
+}
+
 #[derive(Default)]
 struct Call {
     lease: Lease,
     sides: BTreeMap<Side, Start>,
     wrong: BTreeMap<Side, Wrong>,
-    /// When the call's side was last opened again because its stream had died.
+    /// When the call's side was last opened again because its stream had died or was torn.
     reopened: Option<At>,
+    torn: Torn,
+    /// Set when the call's stream was opened in the place of a torn one: when that one ended, and how
+    /// long after the last opening the new one is opened again if it gives only zeros from its first
+    /// block. It is dead, or nobody speaks: so the next in its place waits twice as long.
+    place: Option<(At, Duration)>,
 }
 
 impl Call {
@@ -682,6 +783,8 @@ impl<D: Devices> Shared<D> {
                         self.tell(meeting, side, part);
                     }
                 }
+                let watch = listening.watch.as_ref();
+                let (end, place) = watch.map_or((None, None), |w| (w.end, w.place));
                 if let Some(gives) = listening.off {
                     ended = true;
                     let wrong = call.wrong.entry(side).or_default();
@@ -700,16 +803,40 @@ impl<D: Devices> Shared<D> {
                 } else if !start.on_trial
                     && let Some(doubt) = listening.watch.as_mut().and_then(Watch::died)
                 {
-                    if call.reopened.is_some_and(|at| now < at + REOPEN) {
+                    let open = left_open(&state.streams, meeting, side, Some(start.number)) > 0;
+                    // One in a place may only be quiet: it is not lost at once while the torn one closes.
+                    let wait = place.map_or(REOPEN, |(_, wait)| if open { CALM } else { wait });
+                    if call.reopened.is_some_and(|at| now < at + wait) {
                         if !std::mem::replace(&mut doubt.waits, true) {
                             tracing::warn!("meeting: the stream of {side:?} died again, and waits");
                         }
-                    } else if left_open(&state.streams, meeting, side, Some(start.number)) > 0 {
+                    } else if open {
                         tracing::warn!("meeting: the stream of {side:?} died, one is still open");
                         ended = true;
                     } else {
                         call.reopened = Some(now);
+                        call.place = place.and(end).map(|end| (end, (2 * wait).min(CALM)));
                         tracing::warn!("{}", doubt.line(now));
+                        dead.push((meeting, side));
+                    }
+                } else if !start.on_trial
+                    && let Some(since) = listening.watch.as_ref().and_then(Watch::torn)
+                {
+                    let wait = call.torn.waits(now);
+                    // While it may not, the torn one stays: it is better than none.
+                    if call.reopened.is_none_or(|at| now >= at + wait)
+                        && left_open(&state.streams, meeting, side, Some(start.number)) == 0
+                    {
+                        call.torn.wait = (2 * wait).min(CALM);
+                        call.place = end.map(|end| (end, REOPEN));
+                        call.reopened = Some(now);
+                        // The live checks look for these words. `since` is the oldest of the last
+                        // crumbs at this look: 100 ms or more after the first of the tear.
+                        tracing::warn!(
+                            "meeting: the others' recording is torn since {}, opening it again at {}",
+                            since.as_millis(),
+                            now.as_millis()
+                        );
                         dead.push((meeting, side));
                     }
                 }
@@ -849,10 +976,14 @@ impl<D: Devices> Owner<D> {
             .calls
             .get_mut(&self.meeting)
             .filter(|call| call.lease.holds(now))
-            .and_then(|call| call.sides.get_mut(&self.side))
-            .filter(|start| start.number == self.number && may_be_heard);
-        if let Some(start) = mine {
-            start.listening = Some(Listening::new(ear, self.flow.clone(), self.side));
+            .and_then(|call| Some((call.place, call.sides.get_mut(&self.side)?)))
+            .filter(|(_, start)| start.number == self.number && may_be_heard);
+        if let Some((place, start)) = mine {
+            let mut listening = Listening::new(ear, self.flow.clone(), self.side);
+            if let Some(watch) = &mut listening.watch {
+                watch.place = place;
+            }
+            start.listening = Some(listening);
             while self.is_wanted(&state) {
                 state = shared
                     .changed
@@ -1011,6 +1142,9 @@ impl<D: Devices> MeetingCapture for Capture<D> {
             }
             wrong.again = now + AGAIN;
             on_trial = true;
+        }
+        if side == Side::Them {
+            call.place = None;
         }
         let new = state.begin(meeting, side, on_trial);
         let keeper = !std::mem::replace(&mut state.keeper, true);

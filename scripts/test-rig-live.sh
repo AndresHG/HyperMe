@@ -2651,7 +2651,8 @@ expect 0 "#1630: two files that never had any sound" lost_tool false "" ""
 # Everything is in seconds of the meeting, which began at 100 of the other's clock, and at 7100 of HyperMe's: that
 # one went on while the Mac slept. `them` and `ear` are the
 # stretches with the tone; `breaks` `<at>:<ms>` are in the other's log, and what its file leaves out; `swaps`
-# `<at>:<ms>:<opened>` in HyperMe's. EAR_HZ is the other's tone. `me` is the microphone's, for `frozen`. <change>: shell run on the files.
+# `<at>:<ms>:<opened>` in HyperMe's, or `torn:<since>:<opened>`. EAR_HZ is the other's tone. THEM_TORN and EAR_TORN are
+# stretches of a file with TEAR_MS of zeros in every 10.67 ms, as macOS tears a recording. `me` is the microphone's, for `frozen`. <change>: shell run on the files.
 made_up_call() { # <folder> <them> <ear> <breaks> <swaps> [me]
   mkdir -p "$1"
   python3 -I - "$@" << 'PY'
@@ -2659,7 +2660,8 @@ import array, json, math, os, sys, wave
 d, them, ear, breaks, swaps = sys.argv[1:6]
 def spans(text): return [tuple(map(float, x.split("-"))) for x in text.split()]
 def write(name, rate, times, has, hz):
-    has = spans(has)
+    has, torn, tear = spans(has), spans(os.environ.get({"them": "THEM_TORN", "heard": "EAR_TORN"}.get(name, ""), "")), float(os.environ.get("TEAR_MS", 4)) / 1000
+    if torn: times = [-1 if any(a <= t < b and (t - a) % (512 / 48000) < tear for a, b in torn) else t for t in times]
     with wave.open(f"{d}/{name}.wav", "wb") as w:
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
         w.writeframes(array.array("h", (int(3000 * math.cos(2 * math.pi * hz * t)) if any(a <= t < b for a, b in has) else 0 for t in times)).tobytes())
@@ -2679,6 +2681,10 @@ open(f"{d}/heard.jsonl", "w").write("".join(json.dumps(x) + "\n" for x in said))
 with open(f"{d}/app.log", "w") as f:
     f.write("1000500\tWARN\thyperme::meeting\tmeeting: something else\n")
     for x in swaps.split():
+        if x.startswith("torn:"):
+            since, opened = map(float, x.split(":")[1:])
+            f.write(f"1000500\tWARN\thyperme_platform::meeting_capture\tmeeting: the others' recording is torn since {(7100 + since) * 1000:.0f}, opening it again at {(7100 + opened) * 1000:.0f}\n")
+            continue
         at, ms, opened = map(float, x.split(":"))
         f.write(f"1000500\tWARN\thyperme_platform::meeting_capture\tmeeting: the others' recording went silent after a break of {int(ms)} ms at {(7100 + at) * 1000:.0f}, opening it again at {(7100 + opened) * 1000:.0f}, {(opened - at) * 1000:.0f} ms not heard so far\n")
 PY
@@ -2743,6 +2749,60 @@ for change in 'rm heard.jsonl' ': > heard.jsonl' 'sed -i.b "/\"breaks\"/d" heard
   expect 0 "#1630: and is never the Mac's fault ($change)" call_tool "[false,0,true]" "0.1-6" "0.1-6" "6:270" "" "$change"
 done
 expect 0 "#1630: with no log of HyperMe's nothing was opened again" call_tool "[false,0,true]" "0.1-6 6.8-16" "0.1-6" "6:270" "6:270:6.7" "rm app.log"
+# HyperMe opens it again because it is torn: that excuses what is missing from the "torn since" of its line to the tone's
+# return, within 2 s of the opening, and only when both recordings were torn. torn_tool <as call_tool, after the
+# stretches in which HyperMe's file and the other's are torn> ; TORN_SAYS is what it has to say.
+torn_tool() {
+  local -x THEM_TORN=$1 EAR_TORN=$2
+  shift 2
+  call_tool "$@" || return 1
+  [ -z "${TORN_SAYS:-}" ] || jq -e --arg s "$TORN_SAYS" '.wrong | any(contains($s))' "$scratch/call-tool/said.json" > /dev/null || { cat "$scratch/call-tool/said.json"; return 1; }
+}
+back="0.1-6.4 6.9-16"
+crumbs="6.03-6.04 7.23-7.24 8.43-8.44 9.63-9.64 10.83-10.84"
+expect 0 "#1630: a torn recording that was opened again passes" torn_tool 6-6.4 6-20 "[false,1,false]" "$back" "0.1-20" "" "torn:6.05:6.4"
+TEAR_MS=1.4 expect 0 "#1630: with 1.4 ms of zeros in each block too" torn_tool 6-6.4 6-20 "[false,1,false]" "$back" "0.1-20" "" "torn:6.05:6.4"
+expect 0 "#1630: also when the other was opened again by it" torn_tool 6-6.4 6-6.4 "[false,1,false]" "$back" "0.1-20" "" "torn:6.05:6.4"
+expect 0 "#1630: back just under 2 s after the first zeros passes" torn_tool 6-6.4 6-20 "[false,1,false]" "0.1-6.4 7.9-16" "0.1-20" "" "torn:6.05:6.4"
+expect 0 "#1630: over 2 s after it is red" torn_tool 6-6.4 6-20 "[false,0,true]" "0.1-6.4 8.5-16" "0.1-20" "" "torn:6.05:6.4"
+expect 0 "#1630: opened again as torn and never back is red" torn_tool 6-6.4 6-20 "[false,0,true]" "0.1-6.4" "0.1-20" "" "torn:6.05:6.4"
+expect 0 "#1630: what was torn before 'torn since' is red" torn_tool 6-8 6-20 "[false,0,true]" "0.1-8 8.5-16" "0.1-20" "" "torn:7.5:8"
+TORN_SAYS="before the 6.35 s" expect 0 "#1630: also when that was a few crumbs" torn_tool 6-6.4 6-20 "[false,0,true]" "$back" "0.1-20" "" "torn:6.35:6.4"
+expect 0 "#1630: a tear that began up to 0.25 s before it says so passes: its since is the last five crumbs'" torn_tool 6-6.3 6-20 "[false,1,false]" "0.1-6.3 6.8-16" "0.1-20" "" "torn:6.24:6.3"
+TORN_SAYS="missing from 5.50 to 5.80 s" expect 0 "#1630: so is what was silent before 'torn since'" torn_tool 6-6.4 6-20 "[false,1,true]" "0.1-5.5 6-6.4 6.9-16" "0.1-20" "" "torn:6.05:6.4"
+TORN_SAYS="left it so" expect 0 "#1630: so is one torn from the first seconds on" torn_tool 2.1-4.9 2-20 "[false,0,true]" "0.1-16" "0.1-20" "" ""
+expect 0 "#1630: so is a torn one that was opened again and stayed torn" torn_tool 6-9 6-20 "[false,0,true]" "0.1-16" "0.1-20" "" "torn:6.05:6.1"
+expect 0 "#1630: also when a later opening mended it" torn_tool 6-10 6-20 "[false,0,true]" "0.1-10 10.5-16" "0.1-20" "" "torn:6.05:6.1 torn:9.95:10"
+TORN_SAYS="left the call's sound torn" expect 0 "#1630: and one opened again seconds after the fifth crumb" torn_tool 6-8 6-20 "[false,0,true]" "0.1-8 8.5-16" "0.1-20" "" "torn:6.05:8"
+TORN_SAYS="over 2 s" expect 0 "#1630: crumbs 1.2 s apart are a tear, and too much is lost in it" torn_tool "" 6-20 "[false,0,true]" "0.1-6 $crumbs 11.4-16" "0.1-20" "" "torn:6.05:10.9"
+TORN_SAYS=HARM expect 0 "#1630: a tear mended before does not excuse the next opening" torn_tool 6-6.4 6-20 "[false,1,true]" "$back" "0.1-20" "" "torn:6.05:6.4 torn:9.5:9.6"
+TORN_SAYS="over 2 s" expect 0 "#1630: 2 s in all, from the first zeros to the tone's return" torn_tool 6-6.4 6-20 "[false,0,true]" "0.1-6.4 8.1-16" "0.1-20" "" "torn:6.05:6.4"
+TORN_SAYS="missing from 7.00 to 7.50 s" expect 0 "#1630: a hole with good sound on both sides is not the tear's" torn_tool "6-6.03 8-8.04" 8-20 "[false,1,true]" "0.1-7 7.5-8.04 8.5-16" "0.1-20" "" "torn:6.02:8.05"
+TORN_SAYS=HARM expect 0 "#1630: opened again 0.6 s after the last crumb is harm" torn_tool 6-6.1 6-20 "[false,0,true]" "0.1-6.7 7.1-16" "0.1-20" "" "torn:6.03:6.7"
+TORN_SAYS=HARM expect 0 "#1630: so is a second opening right after the tone was back" torn_tool 6-6.2 6-20 "[false,1,true]" "0.1-6.2 6.6-16" "0.1-20" "" "torn:6.03:6.1 torn:6.6:6.65"
+TORN_SAYS=HARM expect 0 "#1630: and one right after a death's" torn_tool 6-6.1 6-20 "[false,1,true]" "0.1-6.1 6.5-16" "0.1-6.1" "6:20" "6:20:6.2 torn:6.5:6.55"
+# Silence since the tear is no good sound: red, and no harm.
+TORN_SAYS="before the 6.95 s" expect 0 "#1630: opened again 1.2 s after the last crumb, silent since, is no harm" torn_tool 6-7 6-20 "[false,0,true]" "0.1-7 8.6-16" "0.1-20" "" "torn:6.95:8.2"
+TORN_SAYS="before the 4.95 s" expect 0 "#1630: nor is it 6 s after" torn_tool 4-5 4-20 "[false,0,true]" "0.1-5 12-16" "0.1-20" "" "torn:4.95:11"
+TORN_SAYS="over 2 s" expect 0 "#1630: nor where the first crumb came after a death's opening, in its silence" torn_tool "" 6-20 "[false,0,true]" "0.1-6 6.55-6.56 6.9-6.91 7.3-7.31 7.8-7.81 8.45-8.46 8.9-16" "0.1-20" "6:20" "6:20:6.1 torn:6.56:8.5"
+TORN_SAYS=HARM expect 0 "#1630: nor one that says it was torn when it was not any more" torn_tool 6-7 6-20 "[false,0,true]" "0.1-16" "0.1-20" "" "torn:9.5:9.6"
+expect 0 "#1630: a torn one that was never opened again is red" torn_tool 6-7 6-7 "[false,0,true]" "0.1-16" "0.1-20" "" ""
+TEAR_MS=1.4 expect 0 "#1630: with 1.4 ms of zeros too" torn_tool 6-7 6-7 "[false,0,true]" "0.1-16" "0.1-20" "" ""
+expect 0 "#1630: a death's opening does not excuse what was torn before it" torn_tool 6-8 6-8 "[false,1,true]" "0.1-8 8.7-16" "0.1-8" "8:20" "8:20:8.5"
+expect 0 "#1630: a hole of 20 ms elsewhere is red beside it" torn_tool 6-6.4 6-20 "[false,1,true]" "0.1-6.4 6.9-11 11.02-16" "0.1-20" "" "torn:6.05:6.4"
+expect 0 "#1630: and one torn elsewhere" torn_tool "6-6.4 11-12" 6-20 "[false,1,true]" "$back" "0.1-20" "" "torn:6.05:6.4"
+TORN_SAYS=HARM expect 0 "#1630: opened again as torn where the sound was good is harm" torn_tool "" 6-20 "[false,0,true]" "$back" "0.1-20" "" "torn:6.05:6.4"
+TORN_SAYS=HARM expect 0 "#1630: also when nothing was lost by it" torn_tool "" "" "[false,0,true]" "0.1-16" "0.1-20" "" "torn:6.05:6.4"
+TORN_SAYS=HARM expect 0 "#1630: 4 pieces of sound between zeros are not torn" torn_tool 6-6.0474 6-20 "[false,0,true]" "$back" "0.1-20" "" "torn:6.05:6.4"
+TORN_SAYS=HARM expect 0 "#1630: nor with a tear over 5 s before them" torn_tool "1-1.1 6-6.0474" 1-20 "[false,0,true]" "$back" "0.1-20" "" "torn:6.05:6.4"
+TORN_SAYS=HARM expect 0 "#1630: nor is what was torn over 5 s before" torn_tool 1-1.2 1-20 "[false,0,true]" "$back" "0.1-20" "" "torn:6.05:6.4"
+TORN_SAYS="still heard the call" expect 0 "#1630: torn in HyperMe's recording alone is red" torn_tool 6-6.4 "" "[false,0,true]" "$back" "0.1-20" "" "torn:6.05:6.4"
+TORN_SAYS="still heard the call" expect 0 "#1630: and in the other's only a second later" torn_tool 6-6.4 7.6-20 "[false,0,true]" "$back" "0.1-20" "" "torn:6.05:6.4"
+expect 0 "#1630: with no log of breaks it is red" torn_tool 6-6.4 6-20 "[false,0,true]" "$back" "0.1-20" "" "torn:6.05:6.4" "rm heard.jsonl"
+for change in 's/opening it again at/again at/' 's/torn since/torn from/' 's/since [0-9]*,/since,/' 's/, opening it.*//' 's/$/ ms/' 's/is torn/was torn/'; do
+  expect 0 "#1630: its line in other words is red, also with nothing lost ($change)" torn_tool "" "" "[false,0,true]" "0.1-16" "0.1-20" "" "torn:-60:-59" "sed -i.b '/recording/$change' app.log"
+done
+expect 0 "#1630: as it is known, one of before the recording is no fault of this one" torn_tool "" "" "[false,0,false]" "0.1-16" "0.1-20" "" "torn:-60:-59"
 expect 0 "#1630: a line of HyperMe's in other words is red, also with nothing lost" call_tool "[false,0,true]" "0.1-16" "0.1-20" "" "6:270:6.7" "sed -i.b 's/opening it again at/again at/' app.log"
 # made_up_breaks <folder> <breaks> [death] [alone]: a call of 26 s with a dictation, on a Mac that drops all sound for
 # each `<at>:<ms>`, as HyperMe writes it. It looks each 0.1 s, and joins what came if no more than 50 ms are missing
@@ -2902,6 +2962,16 @@ expect 0 "1293 AC-36: a hole elsewhere is red" frozen_tool "[true,1,true]" "0.1-
 expect 0 "1293 AC-36: a microphone away for longer is red" frozen_tool "[true,1,true]" "0.1-6 6.8-16" "0.1-6 6.7-16" "6:270:6.7"
 expect 0 "1293 AC-36: a microphone that never came back is red" frozen_tool "[true,1,true]" "0.1-6 6.8-16" "0.1-6" "6:270:6.7"
 expect 0 "1293 AC-36: a microphone's hole elsewhere is red" frozen_tool "[true,1,true]" "0.1-6 6.8-16" "0.1-6 6.28-10 10.1-16" "6:270:6.7"
+torn_frozen() { local -x THEM_TORN=$1; shift; frozen_tool "$@"; } # <where it is torn> <as frozen_tool>
+expect 0 "1293 AC-36: held, torn, and HyperMe had it back" torn_frozen 6.2-6.5 "[true,1,false]" "0.1-6 6.2-6.5 7-16" "0.1-6 6.28-16" "torn:6.25:6.5"
+told_how_long() { jq -e '.back > 0.9 and .back < 1.1' "$scratch/frozen-tool/said.json" > /dev/null; }
+expect 0 "1293 AC-36: and how long it was away is told" told_how_long
+expect 0 "1293 AC-36: torn a second after the hold, and had back" torn_frozen 7.2-7.5 "[true,1,false]" "0.1-7.5 8-16" "0.1-6 6.28-16" "torn:7.25:7.5"
+told_later() { jq -e '.back > 0.7 and .back < 0.9' "$scratch/frozen-tool/said.json" > /dev/null; }
+expect 0 "1293 AC-36: is told too" told_later
+expect 0 "1293 AC-36: torn and never opened again" torn_frozen 6.2-7.5 "[true,0,true]" "0.1-6 6.2-16" "0.1-6 6.28-16" ""
+expect 0 "1293 AC-36: opened again as torn, and torn after it" torn_frozen 6.2-9 "[true,1,true]" "0.1-6 6.2-16" "0.1-6 6.28-16" "torn:6.25:6.3"
+expect 0 "1293 AC-36: opened again as torn where the sound was good" torn_frozen "" "[true,1,true]" "0.1-6 6.28-16" "0.1-6 6.28-16" "torn:6.5:6.6"
 held_outside() { ! python3 -I "$root/rig/live/lost.py" frozen "$scratch/frozen-tool/them.wav" "$scratch/frozen-tool/me.wav" 1000000 "$scratch/frozen-tool/app.log" 900 -6100 114 114.2 440 880 2> /dev/null; }
 expect 0 "1293 AC-36: held after the recording says nothing" held_outside
 # The sound of a person's Mac is never held: both the script and the tool refuse, and nothing is asked of sudo.
