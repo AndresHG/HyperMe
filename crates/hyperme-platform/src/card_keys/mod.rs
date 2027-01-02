@@ -14,7 +14,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[cfg(target_os = "macos")]
@@ -40,24 +40,91 @@ pub const LOOK_FIRST: Duration = Duration::from_millis(500);
 /// A key the user pressed has reached the hotkey listener since HyperMe started.
 static HEARD: AtomicBool = AtomicBool::new(false);
 
+/// A key typed in another app has reached it ([`proves`]), which the agent's card waits for.
+static KEY_HEARD: AtomicBool = AtomicBool::new(false);
+
+/// When the first of those was heard, in Unix ms.
+static PROVED_MS: AtomicU64 = AtomicU64::new(0);
+
+/// What of HyperMe's has the keyboard, one bit for each [`Ours`]: all of them until it is known.
+static OURS: AtomicU8 = AtomicU8::new(0b111);
+
+/// When the last of them let it go, in Unix ms.
+static LEFT_US_MS: AtomicU64 = AtomicU64::new(0);
+
+/// How HyperMe can have the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Ours {
+    /// A window of its own is the key one, the panels included.
+    Window = 1,
+    /// It is the active app, with a window or none.
+    App = 2,
+    /// A menu of its own is open.
+    Menu = 4,
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-/// A key went down somewhere: the hotkey listener calls this for every key-down.
-pub fn note_key_down() {
-    LAST_KEY_DOWN_MS.store(now_ms(), Ordering::Relaxed);
+/// A key went down somewhere: the hotkey listener calls this for every key-down, with its source user
+/// data. Each is counted; the count is known from the first that [`proves`] on.
+pub fn note_key_down(user_data: i64) {
+    let now = now_ms();
+    LAST_KEY_DOWN_MS.store(now, Ordering::Relaxed);
     KEY_DOWNS.fetch_add(1, Ordering::Relaxed);
+    if !KEY_HEARD.load(Ordering::Relaxed) && proves(user_data, now) {
+        PROVED_MS.store(now, Ordering::SeqCst);
+        KEY_HEARD.store(true, Ordering::SeqCst);
+        // HyperMe took the keyboard meanwhile: either this sees it, or `keyboard_in_ours` sees the time.
+        if !proves(user_data, now) {
+            KEY_HEARD.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
+/// Whether a key that reached the listener was typed in another app (spec 922, R-33): HyperMe did not
+/// post it, and has not had the keyboard for the last half second.
+fn proves(user_data: i64, now: u64) -> bool {
+    !is_ours(user_data)
+        && OURS.load(Ordering::SeqCst) == 0
+        && !typing_at(LEFT_US_MS.load(Ordering::Relaxed), now)
+}
+
+/// HyperMe has the keyboard in this way now, or not any more. The news may come later than the first key
+/// typed there, so one heard just before does not count. Called on the main thread only.
+pub fn keyboard_in_ours(how: Ours, now_it_is: bool) {
+    let now = now_ms();
+    if now_it_is {
+        OURS.fetch_or(how as u8, Ordering::SeqCst);
+        if typing_at(PROVED_MS.load(Ordering::SeqCst), now) {
+            KEY_HEARD.store(false, Ordering::SeqCst);
+        }
+    } else {
+        // The time first: who sees that none is left sees it too.
+        LEFT_US_MS.store(now, Ordering::Relaxed);
+        OURS.fetch_and(!(how as u8), Ordering::AcqRel);
+    }
+}
+
+/// The rig says that a key was typed in another app, whatever has the keyboard: its runs type none.
+#[cfg(feature = "rig")]
+pub fn rig_heard_a_key() {
+    note_key_down(0);
+    PROVED_MS.store(0, Ordering::Relaxed);
+    KEY_HEARD.store(true, Ordering::Release);
 }
 
 /// How many keys went down so far, to know whether one did since the user asked for something (spec 922,
-/// R-33). One typed in a password field is not seen. `None` until the first is heard: a listener that
-/// hears nothing (no Input Monitoring, a grant gone stale, a copy that starts none) looks the same as
-/// nobody typing.
+/// R-33): for the agent's card. One typed in a password field is not seen. `None` until one typed
+/// in another app was heard: until then it cannot be told from nobody typing.
 pub fn key_downs() -> Option<u64> {
-    Some(KEY_DOWNS.load(Ordering::Relaxed)).filter(|&heard| heard > 0)
+    KEY_HEARD
+        .load(Ordering::Acquire)
+        .then(|| KEY_DOWNS.load(Ordering::Relaxed))
 }
 
 /// A key event reached the hotkey listener, a modifier's too, with this source user data. One that
@@ -651,7 +718,8 @@ mod tests {
     /// forgotten, leaves the next card's keys held.
     #[test]
     fn a_forgotten_key_is_not_typing() {
-        super::note_key_down();
+        let _alone = TYPED.lock().unwrap_or_else(|p| p.into_inner());
+        super::note_key_down(0);
         assert!(super::typing_now());
         super::forget_typing();
         assert!(!super::typing_now());
@@ -661,12 +729,96 @@ mod tests {
     /// forgotten, so the agent's card takes a click only.
     #[test]
     fn a_key_then_forget_typing_still_means_click() {
-        super::note_key_down();
+        let _alone = TYPED.lock().unwrap_or_else(|p| p.into_inner());
+        elsewhere();
+        super::note_key_down(0);
         let asked = super::key_downs();
         assert!(asked.is_some());
-        super::note_key_down();
+        super::note_key_down(0);
         super::forget_typing();
         assert_ne!(super::key_downs(), asked);
+    }
+
+    /// What is typed is one for the process, so the tests that type take turns.
+    static TYPED: Mutex<()> = Mutex::new(());
+
+    /// The keyboard has been in other apps for a while.
+    fn elsewhere() {
+        for how in [super::Ours::Window, super::Ours::App, super::Ours::Menu] {
+            super::keyboard_in_ours(how, false);
+        }
+        std::thread::sleep(super::TYPING_GRACE);
+    }
+
+    /// HyperMe as it starts, with no key heard.
+    fn started() {
+        super::KEY_HEARD.store(false, Ordering::Relaxed);
+    }
+
+    /// Spec 922 R-33: the agent's card takes a click until a key is heard in another app. None that
+    /// HyperMe posted, none typed while it has the keyboard, and none as it lets it go.
+    #[test]
+    fn the_agents_card_waits_for_a_key_in_another_app() {
+        let _alone = TYPED.lock().unwrap_or_else(|p| p.into_inner());
+        let known = |user_data| {
+            super::note_key_down(user_data);
+            super::key_downs().is_some()
+        };
+        for how in [super::Ours::Window, super::Ours::App, super::Ours::Menu] {
+            elsewhere();
+            started();
+            super::keyboard_in_ours(how, true);
+            std::thread::sleep(super::TYPING_GRACE);
+            assert!(!known(0), "{how:?}");
+            super::keyboard_in_ours(how, false);
+            assert!(!known(0), "{how:?} just left");
+        }
+        elsewhere();
+        assert!(!known(super::OWN_KEY_TAG), "one of HyperMe's own");
+        assert!(known(0), "typed in another app");
+        let asked = super::key_downs();
+        // Once known for a while, every key-down is one more, wherever it was.
+        std::thread::sleep(super::TYPING_GRACE);
+        super::keyboard_in_ours(super::Ours::Window, true);
+        super::note_key_down(super::OWN_KEY_TAG);
+        assert!(super::key_downs().is_some_and(|now| Some(now) != asked));
+    }
+
+    /// Spec 922 R-33: with one window of ours gone, HyperMe may still be the active app. And a key that
+    /// came just before the news that HyperMe has the keyboard may have been typed there.
+    #[test]
+    fn the_agents_card_still_waits_while_hyperme_has_the_keyboard() {
+        let _alone = TYPED.lock().unwrap_or_else(|p| p.into_inner());
+        elsewhere();
+        started();
+        super::keyboard_in_ours(super::Ours::App, true);
+        super::keyboard_in_ours(super::Ours::Window, true);
+        super::keyboard_in_ours(super::Ours::Window, false);
+        std::thread::sleep(super::TYPING_GRACE);
+        super::note_key_down(0);
+        assert!(super::key_downs().is_none(), "still the active app");
+
+        elsewhere();
+        super::note_key_down(0);
+        assert!(super::key_downs().is_some());
+        super::keyboard_in_ours(super::Ours::Window, true);
+        assert!(super::key_downs().is_none(), "the news came after the key");
+
+        elsewhere();
+        super::note_key_down(0);
+        std::thread::sleep(super::TYPING_GRACE);
+        super::keyboard_in_ours(super::Ours::Window, true);
+        assert!(super::key_downs().is_some(), "heard long before");
+    }
+
+    /// Spec 922 R-33 is the agent's card's: the other cards do not change with it.
+    #[test]
+    fn other_cards_are_as_before() {
+        let _alone = TYPED.lock().unwrap_or_else(|p| p.into_inner());
+        super::HEARD.store(false, Ordering::Relaxed);
+        super::keyboard_in_ours(super::Ours::Window, true);
+        super::note_heard(0);
+        assert!(super::heard() && !super::deaf(super::heard(), || false));
     }
 
     use std::sync::Mutex;
@@ -977,6 +1129,8 @@ mod tests {
     /// Only a key of the user's proves that keys are heard, not the paste's own ⌘V.
     #[test]
     fn a_key_hyperme_posts_is_not_a_key_heard() {
+        let _alone = TYPED.lock().unwrap_or_else(|p| p.into_inner());
+        super::HEARD.store(false, Ordering::Relaxed);
         super::note_heard(super::OWN_KEY_TAG);
         assert!(!super::heard());
         super::note_heard(0);

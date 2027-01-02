@@ -2224,6 +2224,7 @@ only_starts() ( # <names> <start>
 )
 expect 0 "#1630: the start of a named check is made" only_starts "black_pill_held bubble_countdown" black-pill-reduced
 expect 0 "spec 922: the start that gives the agent its model is made for its checks" only_starts "agent_words_pasted" run2l
+expect 0 "spec 922: the start with a key typed in Home is made for its check" only_starts "agent_card_after_typing" run2l-home
 # A start of the agent's run that no name asks for would be skipped in a run by name, and its half not seen.
 agent_starts_named() { # <rig-live.sh>
   local s t starts=" "
@@ -3620,12 +3621,15 @@ expect 0 "922 R-33: an answer after a key that leaves Return to the app is green
 expect 1 "922 R-33: an answer after a key with its keys is red" agent_answered_verdict "held 0"
 expect 1 "922 R-33: an answer after a key that leaves Return to nobody is red" agent_answered_verdict "click 0"
 expect 1 "922 R-33: an answer after a key never seen is red" agent_answered_verdict ""
-expect 0 "922 AC-24: a Return for the app after a key, and for the card after none, is green" agent_typing_verdict "click 0 1 0" "click 1 1 0" "held 0 0 1"
-expect 1 "922 AC-24: a card with its keys after a key is red" agent_typing_verdict "held 0 0 1" "click 1 1 0" "held 0 0 1"
-expect 1 "922 AC-24: a Return while the agent works, wrong card, is red" agent_typing_verdict "click 0 1 0" "held 1 0 1" "held 0 0 1"
-expect 1 "922 R-33: a Return that did not reach the app is red" agent_typing_verdict "click 0 1 0" "click 0 1 0" "held 0 0 1"
-expect 1 "922 AC-24: a card that never takes Return is red" agent_typing_verdict "click 0 1 0" "click 1 1 0" "click 0 1 0"
-expect 1 "922 AC-24: a card never seen is red" agent_typing_verdict "" "" ""
+expect 0 "922 AC-24: a Return for the app after a key, and for the card after none, is green" agent_typing_verdict "click 0 1 0" "click 1 1 0" "held 0 0 1" "click 0 1 0" "held 0 0 1"
+expect 1 "922 AC-24: a card with its keys after a key is red" agent_typing_verdict "held 0 0 1" "click 1 1 0" "held 0 0 1" "click 0 1 0" "held 0 0 1"
+expect 1 "922 AC-24: a Return while the agent works, wrong card, is red" agent_typing_verdict "click 0 1 0" "held 1 0 1" "held 0 0 1" "click 0 1 0" "held 0 0 1"
+expect 1 "922 R-33: a Return that did not reach the app is red" agent_typing_verdict "click 0 1 0" "click 0 1 0" "held 0 0 1" "click 0 1 0" "held 0 0 1"
+expect 1 "922 AC-24: a card that never takes Return is red" agent_typing_verdict "click 0 1 0" "click 1 1 0" "click 0 1 0" "click 0 1 0" "held 0 0 1"
+expect 1 "922 AC-24: a card never seen is red" agent_typing_verdict "" "" "" "" ""
+expect 1 "922 R-33: the case in Home with any other result is red" agent_typing_verdict "click 0 1 0" "click 1 1 0" "held 0 0 1" "held 0 0 1" "held 0 0 1"
+expect 1 "922 R-33: the cases in Home never run are red" agent_typing_verdict "click 0 1 0" "click 1 1 0" "held 0 0 1"
+expect 1 "922 R-33: a card that never has its keys again after Home is red" agent_typing_verdict "click 0 1 0" "click 1 1 0" "held 0 0 1" "click 0 1 0" "click 0 1 0"
 expect 0 "922 AC-24: an early Return is the app's, a click adds the event, a later Return adds another card's" agent_event_verdict "280 click 1 0" 1 "1240 added 0 1" "0 0 1 1 1 1"
 expect 1 "922 AC-24: an early Return that confirms is red" agent_event_verdict "280 added 0 1" 1 "1240 added 0 1" "0 0 1 1 1 1"
 expect 1 "922 AC-24: a later Return that does nothing is red" agent_event_verdict "280 click 1 0" 1 "1240 other 0 0" "0 0 1 1 0 0"

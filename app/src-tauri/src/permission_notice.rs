@@ -11,6 +11,8 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
+use hyperme_platform::permission_names::{self, Writing};
+
 use crate::pill::AlertView;
 
 /// What the card's button opens: Settings → Setup check, which has an Allow and an Open button
@@ -50,12 +52,20 @@ impl Permission {
         }
     }
 
-    /// Its name in System Settings, as the walkthrough and Setup check write it.
+    /// Its name in `permissions.log`, the same in every macOS.
     pub fn name(self) -> &'static str {
         match self {
             Permission::InputMonitoring => "Input Monitoring",
             Permission::Accessibility => "Accessibility",
             Permission::Microphone => "Microphone",
+        }
+    }
+
+    /// Its name in System Settings, as the walkthrough and Setup check write it (#1550).
+    fn shown(self, writing: &Writing) -> &'static str {
+        match self {
+            Permission::Accessibility => writing.name,
+            other => other.name(),
         }
     }
 }
@@ -105,9 +115,15 @@ impl Missing {
     }
 }
 
-/// The card for what is missing; `None` when nothing is. An alert without copy has one line of
-/// detail (`pill::Card::size`), about 46 characters.
+/// The card for what is missing; `None` when nothing is.
 pub fn card(missing: Missing) -> Option<AlertView> {
+    card_with(missing, permission_names::writing())
+}
+
+/// An alert without copy has one line of detail (`pill::Card::size`), about 46 characters: a long
+/// name is said alone, with how many more there are. Setup check has them all.
+fn card_with(missing: Missing, writing: &Writing) -> Option<AlertView> {
+    let long = writing.name.chars().count() > 20;
     let list = missing.list();
     let (title, detail) = match list.as_slice() {
         [] => return None,
@@ -120,14 +136,19 @@ pub fn card(missing: Missing) -> Option<AlertView> {
             .to_owned(),
             match one {
                 Permission::Microphone => "Microphone access is off for HyperMe.".to_owned(),
-                other => format!("{} is off for HyperMe.", other.name()),
+                Permission::Accessibility if long => format!("{} is off.", writing.name),
+                other => format!("{} is off for HyperMe.", other.shown(writing)),
             },
+        ),
+        several if long && missing.has(Permission::Accessibility) => (
+            format!("HyperMe needs {} permissions", several.len()),
+            format!("{} and {} more", writing.name, several.len() - 1),
         ),
         several => (
             format!("HyperMe needs {} permissions", several.len()),
             several
                 .iter()
-                .map(|p| p.name())
+                .map(|p| p.shown(writing))
                 .collect::<Vec<_>>()
                 .join(", "),
         ),
@@ -586,10 +607,20 @@ mod tests {
     /// at the callout size, `pill::text_lines`).
     #[test]
     fn every_card_fits_its_lines() {
-        for bits in 1..8u8 {
-            let card = card(Missing(bits)).unwrap();
-            assert_eq!(crate::pill::text_lines(&card.detail), 1, "{}", card.detail);
-            assert!(card.title.chars().count() <= 36, "{}", card.title);
+        for version in [(27, 2), (27, 3)] {
+            for bits in 1..8u8 {
+                let writing = permission_names::writing_on(version);
+                let card = card_with(Missing(bits), writing).unwrap();
+                assert_eq!(crate::pill::text_lines(&card.detail), 1, "{}", card.detail);
+                assert!(card.title.chars().count() <= 36, "{}", card.title);
+                // #1550: the name this macOS uses.
+                assert_eq!(
+                    card.detail.contains(writing.name),
+                    Missing(bits).has(Permission::Accessibility),
+                    "{}",
+                    card.detail
+                );
+            }
         }
     }
 

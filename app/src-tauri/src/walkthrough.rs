@@ -345,6 +345,15 @@ fn input_monitoring_with(preflight: impl FnOnce() -> bool, tap: impl FnOnce() ->
 pub struct ThisCopy {
     name: String,
     listens_to_keys: bool,
+    /// What this macOS calls the permission to paste (#1550).
+    writing: WritingPermission,
+}
+
+#[derive(Debug, Serialize, specta::Type)]
+pub struct WritingPermission {
+    name: &'static str,
+    /// What to do in System Settings, when switching this copy on in the list is not all.
+    steps: Option<&'static str>,
 }
 
 #[tauri::command(async)]
@@ -353,6 +362,13 @@ pub fn this_copy() -> ThisCopy {
     ThisCopy {
         name: crate::install::running_app_name().to_owned(),
         listens_to_keys: crate::global_keys::listens_now(),
+        writing: {
+            let writing = hyperme_platform::permission_names::writing();
+            WritingPermission {
+                name: writing.name,
+                steps: writing.steps,
+            }
+        },
     }
 }
 

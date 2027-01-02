@@ -3382,7 +3382,7 @@ test('onboarding', async ({ page }) => {
 
 // #849: the walkthrough names the copy macOS lists. The installed app's texts are exactly as
 // before (AC-3); the dev app says "HyperMe Dev" wherever the person must find it.
-const DEV_COPY = { name: 'HyperMe Dev', listens_to_keys: false };
+const DEV_COPY = { name: 'HyperMe Dev', listens_to_keys: false, writing: { name: 'Accessibility', steps: null } };
 
 test('onboarding-permissions-installed-texts', async ({ page }) => {
   await open(page, 'onboarding.html#permissions', { width: 640, height: 620 });
@@ -3458,7 +3458,7 @@ test('setup-names-wait-for-this-copy', async ({ page }) => {
   });
   await open(page, 'home.html#home');
   await page.evaluate(() => window.openSettings('setup'));
-  await expect(page.locator('#setup .row[data-words^="accessibility"]')).toBeVisible();
+  await expect(page.locator('#setup .row[data-words^="accessibility"]')).toContainText('Accessibility');
   await expect(page.locator('#setup .row[data-words^="microphone"] small')).toHaveText('');
   await expect(page.locator('#setup #reopen-row')).toHaveCount(0);
 });
@@ -3469,6 +3469,7 @@ test('onboarding-permissions-lead-waits-for-this-copy', async ({ page }) => {
   await page.addInitScript(() => { window.__mockOverrides = { this_copy: () => new Promise(() => {}) }; });
   await open(page, 'onboarding.html#permissions', { width: 640, height: 620 });
   await expect(page.locator('#im-state')).toBeVisible();
+  await expect(page.locator('.perm').first()).toContainText('Accessibility');
   await expect(page.locator('#host-note')).toHaveText('');
 });
 
@@ -3489,7 +3490,7 @@ for (const [label, copy, name] of [['installed', null, 'HyperMe'], ['dev', DEV_C
 test('this-copy-asks-again-after-a-failure', async ({ page }) => {
   await page.addInitScript(() => {
     let asks = 0;
-    window.__mockOverrides = { this_copy: () => (++asks === 1 ? Promise.reject(new Error('no answer')) : { name: 'HyperMe Dev', listens_to_keys: false }) };
+    window.__mockOverrides = { this_copy: () => (++asks === 1 ? Promise.reject(new Error('no answer')) : { name: 'HyperMe Dev', listens_to_keys: false, writing: { name: 'Accessibility', steps: null } }) };
   });
   await open(page, 'onboarding.html#microphone', { width: 640, height: 620 });
   await expect(page.locator('[data-step="microphone"] .lead')).toHaveText('Say a few words.');
@@ -6846,6 +6847,9 @@ for (const [name, title, detail] of [
   ['accessibility', "Hyper can't paste your words", 'Accessibility is off for HyperMe.'],
   ['microphone', "Hyper can't hear you", 'Microphone access is off for HyperMe.'],
   ['several', 'HyperMe needs 3 permissions', 'Input Monitoring, Accessibility, Microphone'],
+  // #1550: the longer name of macOS 27.3.
+  ['macos-27-3', "Hyper can't paste your words", 'System & App Protection Override is off.'],
+  ['several-macos-27-3', 'HyperMe needs 3 permissions', 'System & App Protection Override and 2 more'],
 ]) {
   test(`pill-permission-card-${name}`, async ({ page }) => {
     // 2 × 20 pt padding, the title, one line and the keys (pill.rs `Card::size` for an alert).
@@ -7944,6 +7948,29 @@ for (const [name, setup] of [
     expect(await page.evaluate(() => window.__mockCalls)).toContain('app_restart');
   });
 }
+
+// #1550: on macOS 27.3 the permission to paste has another name and its own steps,
+// in Setup check and in the walkthrough.
+test('permission-to-paste-on-macos-27-3', async ({ page }) => {
+  const steps = 'Open System & App Protection Override, click + and add HyperMe. Choose “Bypass System Protections”, not “Choose Apps”, then “Allow System & App Protection Override”.';
+  await page.addInitScript((steps) => {
+    window.__mockOverrides = { this_copy: { name: 'HyperMe', listens_to_keys: true, writing: { name: 'System & App Protection Override', steps } }, onboarding_checks: { accessibility: false, input_monitoring: true, host_app: null, bundled: true, speech_provider: 'groq', cleanup_provider: 'groq' } };
+    window.__mockSettingsPatch = { setup: { accessibility: false, input_monitoring: true, microphone_blocked: false, host_app: null } };
+  }, steps);
+  await open(page, 'home.html#home');
+  await page.evaluate(() => window.openSettings('setup'));
+  const row = page.locator('#setup .row[data-words^="accessibility"]');
+  await expect(row).toContainText('System & App Protection Override');
+  await expect(row).toContainText(steps);
+  await expect(page.locator('#setup')).not.toContainText('Accessibility');
+  expect(await layoutProblems(page, '.settings')).toEqual([]);
+  await expect(page).toHaveScreenshot('setup-permission-missing-macos-27-3.png');
+  await open(page, 'onboarding.html#permissions', { width: 640, height: 620 });
+  await expect(page.locator('.perm').first()).toContainText(steps);
+  await expect(page.locator('main, body').first()).not.toContainText('Accessibility');
+  expect(await layoutProblems(page)).toEqual([]);
+  await expect(page).toHaveScreenshot('onboarding-permissions-macos-27-3.png');
+});
 
 test('setup-permissions-all-granted', async ({ page }) => {
   await open(page, 'home.html#home');

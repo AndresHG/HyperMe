@@ -3907,6 +3907,8 @@ agent_answered=""
 agent_typed=""
 agent_entered=""
 agent_quiet=""
+agent_home=""
+agent_back=""
 agent_early=""
 agent_click=""
 agent_late=""
@@ -3998,6 +4000,28 @@ if HYPERME_NO_WALKTHROUGH=1 start_app run2l "$agent_scenario"; then
 else
   stop
   say "#   run 2l: the rig build's driver did not answer in 60 s"
+fi
+# AC-24, R-33: a start of its own, where the only key is one typed in Home: no key of another app was heard, so
+# the card of the to-do takes a click. After one typed in the fixture, the next card has its keys.
+if [ "$agent_up" = 1 ]; then
+  # Home over the fixture's field, as home_up looks for it.
+  printf '{"x":60,"y":40,"width":900,"height":680}' > "$data_dir/home-window.json"
+  if HYPERME_NO_WALKTHROUGH=1 start_app run2l-home "$(printf '%s\n' "$agent_scenario" | sed "s|^transcripts = .*|transcripts = [\"$AGENT_CAR_ASK\", \"$AGENT_CAR_ASK\"]|")"; then
+    sleep "$SETTLED_S" # #1221
+    if until_n 10 page_has pill "Good morning"; then clear_pill; fi
+    if open_home history && until_n 10 home_up && "$gesture" key left hid && sleep 1 && gone_home; then
+      # car_return clicks the fixture to the front first.
+      agent_home=$(car_return none)
+      "$gesture" key left hid
+      sleep 1
+      agent_back=$(car_return none)
+    else
+      say "#   run 2l: no key was typed in Home"
+    fi
+  else
+    say "#   run 2l: the rig build's driver did not answer in 60 s for the key in Home"
+  fi
+  stop
 fi
 front
 held=$(sel_of "$last_front")
@@ -4189,7 +4213,7 @@ report_check agent_esc_cancels agent_esc_verdict "$esc_turn" "$esc_before" "$esc
 report_check agent_words_pasted agent_words_verdict "$agent_live/words.txt" "$words_said" "$words_turn" "$words_before" "$words_after" "rig-live words" "$words_clip"
 report_check agent_words_placed agent_words_placed_verdict "$agent_live/placed.txt" "$placed_words" "$placed_card" "$(secure_of placed)" "$placed_clip"
 report_check agent_answer_after_typing agent_answered_verdict "$agent_answered"
-report_check agent_card_after_typing agent_typing_verdict "$agent_typed" "$agent_entered" "$agent_quiet"
+report_check agent_card_after_typing agent_typing_verdict "$agent_typed" "$agent_entered" "$agent_quiet" "$agent_home" "$agent_back"
 report_check agent_event_takes_return agent_event_verdict "$agent_early" "$agent_click" "$agent_late" "$agent_told"
 fx "clear"
 expect=$expect_before

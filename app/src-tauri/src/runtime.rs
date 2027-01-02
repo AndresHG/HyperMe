@@ -31,6 +31,7 @@ use hyperme_platform::meeting_capture::{Beside, Heard};
 use hyperme_platform::microphone::CpalMicrophone;
 use hyperme_platform::output_mute::SystemOutputMute;
 use hyperme_platform::paste::macos::{MacFocus, inserter};
+use hyperme_platform::permissions::input_monitoring;
 use hyperme_platform::sounds::{START_SOUND, SystemSounds};
 use hyperme_platform::timing::{FileTimingLog, Names};
 use hyperme_platform::trace_store::{Labels, TraceSettings, TraceStore};
@@ -2936,17 +2937,15 @@ fn since_now(shared: &Shared) -> crate::agent::Since {
     }
 }
 
-/// `since`, its keys unknown when macOS does not let HyperMe hear them. Asked of macOS only for the
-/// agent, never as a dictation ends.
-fn if_heard(since: crate::agent::Since) -> crate::agent::Since {
+/// `since`, its keys unknown when macOS does not let HyperMe hear them, which `allowed` asks of it. Asked
+/// only for the agent, never as a dictation ends.
+fn if_heard(since: crate::agent::Since, allowed: impl FnOnce() -> bool) -> crate::agent::Since {
     #[cfg(feature = "rig")]
     if crate::rig::hears_keys() {
         return since;
     }
     crate::agent::Since {
-        keys: since
-            .keys
-            .filter(|_| hyperme_platform::permissions::input_monitoring()),
+        keys: since.keys.filter(|_| allowed()),
         ..since
     }
 }
@@ -2962,7 +2961,7 @@ pub fn asked_now(app: &AppHandle) {
 /// take as it starts.
 pub fn asked(app: &AppHandle, aloud: bool) -> crate::agent::Since {
     let since = lock(app).asked.of(aloud);
-    if_heard(since)
+    if_heard(since, input_monitoring)
 }
 
 /// The step of the command card on screen, if it holds one.
@@ -2976,9 +2975,10 @@ fn step_on_screen(shared: &Shared) -> Option<&crate::voice_commands::Step> {
 /// The card on screen is a change of the agent's, and a key went down or a dictation began since it was
 /// asked for, or may have, when HyperMe cannot hear the keys (spec 922, AC-24).
 fn typed_since(shared: &Shared) -> bool {
+    let latest = || if_heard(since_now(shared), input_monitoring);
     step_on_screen(shared)
         .and_then(crate::voice_commands::Step::prepared)
-        .is_some_and(|prepared| !prepared.since.nothing_until(if_heard(since_now(shared))))
+        .is_some_and(|prepared| !prepared.since.nothing_until(latest()))
 }
 
 /// The agent's chat whose change waits on the card on screen: a request to the agent goes on there, as
@@ -6840,6 +6840,22 @@ mod tests {
         assert_eq!(tap_gap(Some("100")), Duration::from_millis(1600));
         assert_eq!(tap_gap(Some("99999999999")), Duration::from_millis(1600));
         assert_eq!(tap_gap(Some("soon")), Duration::from_millis(1600));
+    }
+
+    /// Spec 922 AC-24 (R-33): the count of keys is kept only where macOS lets HyperMe hear them.
+    #[test]
+    fn the_count_of_keys_is_known_only_where_they_are_heard() {
+        let since = crate::agent::Since {
+            keys: Some(4),
+            dictations: 1,
+        };
+        assert_eq!(if_heard(since, || true), since);
+        let unknown = crate::agent::Since {
+            keys: None,
+            ..since
+        };
+        assert_eq!(if_heard(since, || false), unknown);
+        assert_eq!(if_heard(unknown, || true), unknown);
     }
 
     /// Spec 1049 AC-8, R-14a (5.4, 5.6): the ⋯ menu lets go of the panel keys and holds them

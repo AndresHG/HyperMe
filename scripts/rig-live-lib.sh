@@ -2934,9 +2934,18 @@ agent_answered_verdict() {
 
 # Spec 922 AC-24, R-33: the card of a change after a real arrow pressed while the agent worked, after a
 # Return, then after no key: what the card said of its keys (`click` or `held`), how many Returns reached the
-# fixture before it came and how many after, and how many to-dos came.
+# fixture before it came and how many after, and how many to-dos came. <home>: the same in a start of its own,
+# with no key but one typed in Home before the request. <back>: the same there, after a key typed in the fixture.
 agent_typing_verdict() {
-  local typed=$1 entered=$2 quiet=$3 bad=0
+  local typed=$1 entered=$2 quiet=$3 home=${4-} back=${5-} bad=0
+  if [ "$home" != "click 0 1 0" ]; then
+    echo "after a key in Home alone: \"$home\", not a card to click, a Return for the app and no to-do"
+    bad=1
+  fi
+  if [ "$back" != "held 0 0 1" ]; then
+    echo "after a key in another app once Home had closed: \"$back\", not a card with its keys, no Return for the app and one to-do"
+    bad=1
+  fi
   if [ "$typed" != "click 0 1 0" ]; then
     echo "after a key: \"$typed\", not a card to click, a Return for the app and no to-do"
     bad=1
@@ -3382,7 +3391,8 @@ live_starts_of() {
     black_pill_held | black_pill_cut_short | black_pill_buttons | black_pill_second_click | black_pill_beside_panel | black_pill_dragged | black_pill_keeps_focus | black_pill_full_screen) echo black-pill black-pill-reduced ;;
     nothing_recorded_before_yes | each_side_in_its_own_file | dictation_inside_a_meeting | stops_after_hang_up | killed_while_recording) echo real-streams real-streams-killed ;;
     lost_sound_comes_back) echo real-freeze ;;
-    agent_card_keeps_focus | agent_esc_cancels | agent_words_pasted | agent_words_placed | agent_answer_after_typing | agent_card_after_typing | agent_event_takes_return) echo run2l run2l-agent ;;
+    agent_card_keeps_focus | agent_esc_cancels | agent_words_pasted | agent_words_placed | agent_answer_after_typing | agent_event_takes_return) echo run2l run2l-agent ;;
+    agent_card_after_typing) echo run2l run2l-agent run2l-home ;;
     agent_card_picture) echo run2l run2l-picture ;;
     *) return 1 ;;
   esac

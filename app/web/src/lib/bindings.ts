@@ -813,7 +813,7 @@ export const commands = {
 	 */
 	onboardingRelaunch: (step: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("onboarding_relaunch", { step }, options),
 	onboardingDone: (options?: InvokeOptions) => __TAURI_INVOKE<void>("onboarding_done", undefined, options),
-	thisCopy: (options?: InvokeOptions) => __TAURI_INVOKE<ThisCopy>("this_copy", undefined, options),
+	thisCopy: (options?: InvokeOptions) => __TAURI_INVOKE<ThisCopy_Serialize>("this_copy", undefined, options),
 };
 
 /** Events */
@@ -4555,9 +4555,30 @@ export type TaskRowView = {
  *  tells the person which app to pick (#849 AC-3), and whether it listens to the dictation key,
  *  for the Try it step (#849 AC-1). Asked by the walkthrough and by Settings → Setup check.
  */
-export type ThisCopy = {
+export type ThisCopy = ThisCopy_Serialize | ThisCopy_Deserialize;
+
+/**
+ *  What the pages need to know about this copy: its name as macOS shows it, for every text that
+ *  tells the person which app to pick (#849 AC-3), and whether it listens to the dictation key,
+ *  for the Try it step (#849 AC-1). Asked by the walkthrough and by Settings → Setup check.
+ */
+export type ThisCopy_Deserialize = {
 	name: string,
 	listens_to_keys: boolean,
+	/**  What this macOS calls the permission to paste (#1550). */
+	writing: WritingPermission_Deserialize,
+};
+
+/**
+ *  What the pages need to know about this copy: its name as macOS shows it, for every text that
+ *  tells the person which app to pick (#849 AC-3), and whether it listens to the dictation key,
+ *  for the Try it step (#849 AC-1). Asked by the walkthrough and by Settings → Setup check.
+ */
+export type ThisCopy_Serialize = {
+	name: string,
+	listens_to_keys: boolean,
+	/**  What this macOS calls the permission to paste (#1550). */
+	writing: WritingPermission_Serialize,
 };
 
 /**  The Today block: meetings, then the tasks in order, then "Waiting on", then what comes later. */
@@ -4768,6 +4789,20 @@ export type Working =
 "saving" | 
 /**  A deep draft's run (spec 507 R-19): its lines change while it lives. */
 "deep";
+
+export type WritingPermission = WritingPermission_Serialize | WritingPermission_Deserialize;
+
+export type WritingPermission_Deserialize = {
+	name: string,
+	/**  What to do in System Settings, when switching this copy on in the list is not all. */
+	steps?: string | null,
+};
+
+export type WritingPermission_Serialize = {
+	name: string,
+	/**  What to do in System Settings, when switching this copy on in the list is not all. */
+	steps: string | null,
+};
 
 /* Tauri Specta runtime */
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;

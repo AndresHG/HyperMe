@@ -1,7 +1,7 @@
 <script lang="ts">
   // Setup check: what HyperMe needs before dictation works, and every fallback whose key went
   // missing (specs/96, R-24a), and the connector accounts that need you.
-  import { commands } from '../lib/ipc';
+  import { commands, type WritingPermission } from '../lib/ipc';
   import ConnectorRows from './connectors/ConnectorRows.svelte';
   import StateMark from './StateMark.svelte';
   import { thisCopy } from '../lib/this-copy';
@@ -13,7 +13,9 @@
   const host = $derived(v?.setup.host_app);
   // The name to find in System Settings: "HyperMe Dev" in the dev app (#849).
   let name = $state('');
-  thisCopy().then((c) => (name = c.name), () => {});
+  // What this macOS calls the permission to paste (#1550).
+  let writing = $state<WritingPermission | null>(null);
+  thisCopy().then((c) => ({ name, writing } = c), () => {});
   // Issue 692: a permission dictation needs is off, for HyperMe.app (a terminal has its own note).
   const off = $derived(v && !host ? [!v.setup.accessibility, !v.setup.input_monitoring, v.setup.microphone_blocked].filter(Boolean).length : 0);
 </script>
@@ -36,8 +38,8 @@
       <button id="reopen" onclick={() => commands.appRestart()}>Reopen {name}</button>
     </div>
   {/if}
-  <div class="row" data-words="accessibility paste permission">
-    <div class="what">Accessibility<small>Needed to paste at the cursor.</small></div>
+  <div class="row" data-words="accessibility paste permission system app protection override">
+    <div class="what">{writing?.name ?? 'Accessibility'}<small>Needed to paste at the cursor.{v && !v.setup.accessibility && writing?.steps ? ` ${writing.steps}` : ''}</small></div>
     <span><StateMark mark={v && mark(v.setup.accessibility, 'Allowed', 'Not allowed')} /> <button onclick={() => commands.settingsOpen('request-accessibility')}>Allow</button> <button onclick={() => commands.settingsOpen('accessibility')}>Open</button></span>
   </div>
   <div class="row" data-words="input monitoring hotkey keyboard permission">

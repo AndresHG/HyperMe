@@ -963,7 +963,7 @@ fn panel_request(request: &str, app: Option<&tauri::AppHandle>) -> Option<(&'sta
             })
     {
         if on {
-            hyperme_platform::card_keys::note_key_down();
+            hyperme_platform::card_keys::rig_heard_a_key();
         }
         HEARS_KEYS.store(on, std::sync::atomic::Ordering::SeqCst);
         return Some(("202 Accepted", json!({"hears_keys": on}).to_string()));
