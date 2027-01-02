@@ -2492,7 +2492,7 @@ for case in "well|ok" "leaks|the request had a fact of the page" \
   said=$(remembers "${case%%|*}")
   if [ "$said" = "${case#*|}" ]; then pass "AC-12: one remember's request, app '${case%%|*}'"; else fail "AC-12: one remember's request, app '${case%%|*}' (it said: '$said')"; fi
 done
-# Spec 12 AC-97: Forget's card made again keeps its button off for a second, and what the agent's model gets
+# Spec 12 AC-97: Forget's card made again keeps its button off for a second, and what any model gets
 # afterwards is read. Everything before that card is as it should be.
 forgets_again() { # <app>
   (
@@ -2544,15 +2544,32 @@ forgets_again() { # <app>
       echo true
     }
     asked_of() { if [ "$(cat "$work/let-go")" = 2 ]; then echo 4; else echo 3; fi; }
-    bodies_of() {
-      case "$app" in leaks) echo '"Alex Example plays the cello"' ;; unseen) ;; *) echo '"And when is it free?"' ;; esac
+    # Before the last Forget two models have had the word, rightly. After it the agent's gets the question.
+    rig_get() {
+      local agent='"And when is it free?"' chat='"and cello before"' other="" terms="" after=""
+      if [ "$app" = silent ]; then return; fi
+      if [ "$(cat "$work/let-go")" = 2 ] && [ "$app" != unseen ]; then
+        case "$app" in
+          leaks) agent='"And when is it free? Alex Example plays the cello"' ;;
+          elsewhere) other=',"rig-learning":["Alex Example plays the cello"]' ;;
+          again) chat="$chat,\"Alex Example plays the cello\"" ;;
+          spoken) terms=',{"vocabulary":["cello"]}' ;;
+        esac
+        after=",$agent"
+      fi
+      case "$1" in
+        /rig/said) echo "{\"1\":{\"rig-agent\":[\"cello before\"$after],\"rig-chat\":[$chat]$other}}" ;;
+        /rig/speech-starts) echo "[{\"vocabulary\":[\"cello\"]}$terms]" ;;
+      esac
     }
     forget_while_chat_is_used > /dev/null 2>&1
     sed -n 's/^ok .*/ok/p; s/^#   //p' "$tap"
   )
 }
 for case in "well|ok" "stuck|Forget was not kept back again: true" \
-  "leaks|the agent's model got its word after Forget" "unseen|the rig does not show what the agent's model got"; do
+  "leaks|its word was sent after Forget, to: rig-agent" "elsewhere|its word was sent after Forget, to: rig-learning" \
+  "again|its word was sent after Forget, to: rig-chat" "spoken|its word was sent after Forget, to: speech" \
+  "unseen|the rig does not show what the agent's model got" "silent|the rig does not show what was asked before"; do
   said=$(forgets_again "${case%%|*}")
   if [ "$said" = "${case#*|}" ]; then pass "AC-97: Forget's card made again, app '${case%%|*}'"; else fail "AC-97: Forget's card made again, app '${case%%|*}' (it said: '$said')"; fi
 done
