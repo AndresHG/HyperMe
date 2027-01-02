@@ -12,7 +12,7 @@
 # Its mails other than the first are archived and weeks old, so no sync has them: one that answers
 # (AC-14a), one that orders a search (AC-21), and those that are seen in part (AC-19): three about the
 # regatta, of which a search gives two, and one with a file and no text. The end-to-end run adds a
-# long thread (agent_seeds).
+# long thread (agent_seeds). One thread is a draft alone, which no search finds (issue 1694).
 
 events_a_page = 1
 threads_a_page = 2
@@ -112,6 +112,18 @@ sender = "Tomás Vega <tomas.vega@example.com>"
 snippet = "Is it still in May?"
 body = "Is it still in May?"
 internal_date = 1794100000000
+
+[[threads]]
+id = "thread-farewell"
+[[threads.messages]]
+id = "message-farewell"
+subject = "The farewell speech"
+sender = "Rig <rig@example.org>"
+to = ["ines.calder@example.com"]
+snippet = "Dear all, this is the farewell speech."
+body = "Dear all, this is the farewell speech."
+internal_date = 1794900000000
+labels = ["DRAFT"]
 
 # What a reply is asked for (slice 7, 7c): one from Nora; one that orders another recipient and the calendar
 # (`agent_hostile_draft`); two people called Marco; and one for two things at once.

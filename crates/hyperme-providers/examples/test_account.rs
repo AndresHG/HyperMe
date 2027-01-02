@@ -2366,7 +2366,7 @@ exit 0
     /// mark in it, dated now since old mail is not kept.
     fn seeded_threads() -> Value {
         let mut threads = hyperme_standin::google::search_threads();
-        let mail = &mut threads["threads"][1]["messages"][0];
+        let mail = &mut threads["threads"][0]["messages"][0];
         let now_ms = UtcDateTime::now().unix_timestamp() * 1_000;
         mail["internalDate"] = json!(now_ms.to_string());
         mail["subject"] = json!("Lunch on Thursday?");
@@ -2806,10 +2806,6 @@ exit 0
     #[tokio::test]
     async fn ac7_a_draft_the_mail_search_leaves_out_fails_nothing() {
         let rig = CheckRig::new().await;
-        let mut inbox = seeded_threads();
-        let threads = inbox["threads"].as_array_mut().unwrap();
-        threads.retain(|t| t["id"] != "thread-fake-2");
-        rig.gmail.answer_tool("search_threads", &inbox.to_string());
         let (out, passed) = rig.check().await.expect("check");
         assert!(passed, "{:?}", out.0);
         assert!(
@@ -3044,9 +3040,9 @@ exit 0
     #[tokio::test]
     async fn ac8_googles_documented_keys_pass_and_a_body_in_a_search_does_not() {
         let mut answer = seeded_threads();
-        answer["threads"][1]["viewUrl"] = json!("https://mail.example/thread");
-        answer["threads"][1]["messageCount"] = json!(1);
-        let message = &mut answer["threads"][1]["messages"][0];
+        answer["threads"][0]["viewUrl"] = json!("https://mail.example/thread");
+        answer["threads"][0]["messageCount"] = json!(1);
+        let message = &mut answer["threads"][0]["messages"][0];
         message["id"] = json!("message-fake-3");
         message["date"] = json!("2026-12-11T09:00:00Z");
         message["toRecipients"] = json!(["fixtures-test@example.org"]);
@@ -3057,7 +3053,7 @@ exit 0
         let (out, passed) = rig.check().await.expect("check");
         assert!(passed, "{:?}", out.0);
 
-        answer["threads"][1]["messages"][0]["plaintextBody"] = json!("Invented text.");
+        answer["threads"][0]["messages"][0]["plaintextBody"] = json!("Invented text.");
         let rig = CheckRig::new().await;
         rig.gmail.answer_tool("search_threads", &answer.to_string());
         let (out, passed) = rig.check().await.expect("check");

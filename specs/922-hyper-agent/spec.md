@@ -149,7 +149,7 @@ its source and its label.
   card says so. It is a click only, on the row of "Open in Chat", apart from Paste, which still pastes the answer. A line on the card that says something was copied takes its place.
   On a card that failed or stopped it is among the keys, as on Chat's, where ⌘↵ also pastes the words. "Where they were dictated" is the app in front when the request reaches the agent, a moment after the words, as for any dictation; Retry
   and Regenerate do not change it. Neither Chat's own answers nor a card that waits for a yes has it. (owner, 31 December 2026)
-  That line is read whole: beside it, on this card only, "Open in Chat" does not show ⌘O, which still works (the thread's default, the owner may veto it). Every other answer shows it always (spec 391, R-29).
+  That line is read whole: beside it, on Chat's own card too, "Open in Chat" does not show ⌘O, which still works (the thread's default, on both cards: shown to the owner 2 January 2027, no veto yet). Without that line every answer shows it while the card holds its keys. This amends spec 391, R-29.
 - **R-14.** A read that returns part of a list, a thread or a message says so, and so does an answer built on it.
 - **R-15.** When a service asks for approval of a read (Gmail can, spec 166), the read counts as failed and the answer says so and where to approve it.
   Later ([#1358](https://github.com/AndresHG/hyperme/issues/1358)): its card shows one at a time, the clock waits, and that Enter approves the read and nothing else.
@@ -277,7 +277,7 @@ A test named here comes with the slice that builds it. `e2e::` runs the app in t
 
 **The core, with no screen (slices 1, 2 and S)**. Slice 1 proves AC-1 to AC-5; slice 2 AC-6 and AC-8; S AC-7; 8b AC-5a.
 
-- **AC-1.** Every test Chat has today passes on the shared loop, and none asks for less than it did. (R-8) [check: answers::*, chat_answers::*, mail_summary::*] These changed with it, and every other is as it was:
+- **AC-1.** Every test Chat has today passes on the shared loop, and none asks for less than it did. (R-8) [check: answers::*, chat_answers::*, mail_summary::*] These changed with it, and every other in those three files is as it was:
   - what Chat is told of the day, which now has the guests' names: `chat_answers::day_context_holds_titles_times_and_states_only`, under a new name;
   - what the thinking passed back costs (AC-41): `answers::ac15_messages_passes_the_thinking_back_and_keeps_none`;
   - what a chat keeps and a card shows, in the app's own tests: eight of `chats` (`the_slot_is_taken_and_cancelled_under_the_panels_lock`, `issue707_a_late_piece_and_done_never_write_over_the_next_card`,
@@ -285,6 +285,10 @@ A test named here comes with the slice that builds it. `e2e::` runs the app in t
     `earlier_turns_skip_the_regenerated_one_and_are_bounded`, `spec381_mail_turns_are_marked_and_their_links_refused`) and three of `panel_chat` (`only_a_done_answer_copies_and_a_link_opens`,
     `an_answer_streams_as_the_last_turn`, `a_turn_s_state_is_the_one_home_s_chat_names`);
   - what Disconnect deletes: `chats::spec381_disconnect_deletes_that_accounts_mail_threads`.
+
+  Outside those three files other tests changed too. Two of them ask for less:
+  - `sync::the_pull_keeps_people_apart_and_sends_their_names_never_addresses`, under a new name: guests' names may reach the model (owner, 30 December 2026), never their addresses;
+  - `pill::every_answer_card_offers_open_in_chat`: a card with a note may leave out ⌘O beside "Open in Chat" (R-13a).
 - **AC-2.** In paused time, a scripted model that never stops ends at round 6, a slow one by 20 s, one at its cost limit there, and each says
   what was found. (R-9, R-47) [check: agent_run::limits]
 - **AC-3.** Reads of one reply start together; one that fails is named. (R-10) [check: agent_run::reads_together]
@@ -325,7 +329,7 @@ A test named here comes with the slice that builds it. `e2e::` runs the app in t
   [check: e2e::agent_data_path]
 - **AC-17.** After a restart, a follow-up on a thread that read a mail still passes the check before a ticket search and still has no web; an old thread counts as private. Proved with a second account in slice 6, with tickets in slice 8, and the web in slice 11. (R-19, R-22, R-25) [check: e2e::agent_label_survives]
 - **AC-17a.** With two accounts on, after an answer with text from one alone, a follow-up may search that one for what it said and sends the other only words the user wrote in the chat and days within a year of today, and a word of an address, a domain or a number only with words of one message; after a new sign-in, an answer still being written reads nothing more; after another source was read, a word of one letter costs, his or not, and a chat makes at most ten searches in a place other than the only one read. His to-dos count as another place, and close neither his calendar nor his mail. (R-19, R-22, R-24)
-  [check: e2e::agent_two_accounts]
+  [check: e2e::agent_two_accounts, agent_calendar::a_far_day_written_as_the_line_says_is_searched_for]
   In `hyperme-core`: [check: agent_calendar::with_two_accounts_his_yes_holds_for_the_one_that_answered] [check: agent_calendar::an_unknown_chat_stays_unknown] [check: agent_calendar::todos_count_as_read] [check: agent_calendar::todos_do_not_close_the_calendar] [check: agent_calendar::what_the_line_says_to_write_is_searched_for] [check: agent_access::follow_up_searches_are_checked_like_first_ones] [check: agent_access::a_domain_the_user_wrote_goes_alone] [check: agent_access::words_of_two_messages_go_together_but_for_an_address] [check: agent_access::a_follow_up_searches_elsewhere_for_his_words_alone] [check: agent_access::a_follow_up_may_ask_for_near_days] [check: agent_access::one_letter_or_figure_always_costs] [check: agent_access::a_chat_makes_ten_searches_in_another_place] [check: agent_access::todos_and_what_leaves_the_mac_never_go_together]
   With mail: [check: agent_mail::a_mark_opens_only_in_its_account] [check: agent_mail::three_mails_open_with_the_words_spent] [check: agent_mail::a_mark_is_free_only_as_a_mark]
   In `hyperme-platform`: [check: chats::a_new_sign_in_closes_its_chats] [check: chats::the_searches_of_a_chat_are_counted] [check: chats::the_accounts_that_gave_text_are_kept]
@@ -334,6 +338,7 @@ A test named here comes with the slice that builds it. `e2e::` runs the app in t
   field they were dictated in, once, with the clipboard as it was. Where they cannot go, the card says "Stopped" and why they were copied. Clicked on a whole answer, the words are pasted, not the answer. A second click pastes nothing. (R-13a)
   [check: chats::spec922_paste_as_text_*] [check: e2e::agent_paste_as_text] [check: live::agent_words_pasted] [check: live::agent_words_placed]
 - **AC-19.** With a second page of mail, the answer says it saw part; so it does when the calendar has more pages than are read (slice 1). (R-14) [check: e2e::agent_partial_list]
+  A search that finds no mail says to the model that drafts were not searched, and its rules, that Hyper cannot look for them and never says that there is none (issue 1694). (R-14) [check: e2e::agent_partial_list, agent_mail::the_search_says_that_it_finds_no_drafts]
   An account that does not answer in its 8 s is named, and the others count. (R-9, R-14) [check: agent_calendar::agent_slow_account_is_named]
   Of mail, in `hyperme-core`: [check: agent_mail::says_it_is_part] [check: agent_mail::an_empty_page_with_more_is_not_nothing] [check: agent_mail::accounts_share_the_room] [check: agent_mail::a_mailbox_is_named_until_it_answers] [check: agent_mail::first_lines_are_not_told_as_the_whole] [check: agent::request::what_was_not_seen_of_the_mail_is_said]
 - **AC-20.** When Gmail's stand-in asks for approval, the answer says that mail could not be read and why, and nothing is approved. (R-15) [check: e2e::agent_read_approval] [check: agent_mail::an_account_that_was_not_read_is_named]

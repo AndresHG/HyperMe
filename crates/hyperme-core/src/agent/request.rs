@@ -157,6 +157,9 @@ give its period when there is one. ";
 const OF_MAIL: &str = "A search of mail shows only the first lines of each mail: open a mail before you \
 say what it says. ";
 const OF_CLOSED_MAIL: &str = "You see only the first lines of each mail, and cannot open one. ";
+const OF_DRAFTS: &str = "No search finds a mail the user saved as a draft: when they ask for one, or whether \
+they wrote something that you did not find, say that you cannot look for drafts, and never that there is \
+none. ";
 const OF_SEARCHES: &str = "Search for words the user wrote in this chat, names and nouns alone, and for as \
 few others as you can: only three others may go in a whole chat, and a single letter or figure is one of \
 them. In one search, use words from one message of theirs: those of another count as others, and a number \
@@ -240,6 +243,7 @@ fn messages(request: &Request<'_>, offered: &[&str]) -> Vec<Message> {
         (calendar, OF_CALENDAR),
         (mail && has(READ_MAIL), OF_MAIL),
         (mail && !has(READ_MAIL), OF_CLOSED_MAIL),
+        (mail, OF_DRAFTS),
         (calendar || mail, OF_SEARCHES),
     ];
     let how: String = how.iter().filter(|how| how.0).map(|how| how.1).collect();
@@ -379,12 +383,12 @@ fn reply(
     }
     if unsent.contact {
         notes.push(if es {
-            "He dejado una búsqueda sin hacer: tenía que ver con una dirección o un número. Escribe en un solo \
-             mensaje todo lo que deba buscar, con las direcciones y los números completos."
+            "He dejado una búsqueda sin hacer: tenía que ver con una dirección, un número o una palabra con cifras, \
+             punto o @. Escribe en un solo mensaje todo lo que deba buscar, sin cortar nada."
                 .to_owned()
         } else {
-            "I left out one search: it had to do with an address or a number. Write all I should look for \
-             in one message, addresses and numbers whole."
+            "I left out one search: it had to do with an address, a number or a word with a digit, \
+             a dot or @ in it. Write all I should look for in one message, with nothing cut."
                 .to_owned()
         });
     }
@@ -393,13 +397,14 @@ fn reply(
         // The example is always this one, and what it says to write is searched for there.
         notes.push(if es {
             format!(
-                "He dejado una búsqueda sin hacer en: {names}. Después de una respuesta, ahí solo busco \
-                 palabras que escribas o días a menos de un año de hoy. Prueba con «Busca Nora Quay»."
+                "He dejado una búsqueda sin hacer en: {names}. Después de una respuesta, ahí solo uso \
+                 palabras tuyas. Escribe los días a más de un año así: 2024-03-05. Prueba \
+                 con «Busca Nora Quay»."
             )
         } else {
             format!(
-                "I left out one search in: {names}. After an answer, I look there only for words you write, \
-                 or days within a year of today. Try “Search for Nora Quay”."
+                "I left out one search in: {names}. After an answer, I use only your words there. \
+                 Write days over a year away like 2024-03-05. Try “Search for Nora Quay”."
             )
         });
     }
@@ -938,10 +943,10 @@ mod tests {
                 "I have reached the limit of words of my own that I can search for in this chat. \
                  Say all the words to look for in one message.",
                 "I have reached the limit of searches of this chat. Start a new one to search for more.",
-                "I left out one search: it had to do with an address or a number. Write all I should look for \
-                 in one message, addresses and numbers whole.",
-                "I left out one search in: studio. After an answer, I look there only for words you write, \
-                 or days within a year of today. Try “Search for Nora Quay”.",
+                "I left out one search: it had to do with an address, a number or a word with a digit, \
+                 a dot or @ in it. Write all I should look for in one message, with nothing cut.",
+                "I left out one search in: studio. After an answer, I use only your words there. \
+                 Write days over a year away like 2024-03-05. Try “Search for Nora Quay”.",
                 "I left out one search. Tell me in your own words what to look for.",
                 "I did not search in: work.",
             ]
@@ -952,10 +957,11 @@ mod tests {
                 "He llegado al límite de palabras mías que puedo buscar en este chat. Dime en un \
                  solo mensaje todas las palabras que busco.",
                 "He llegado al límite de búsquedas de este chat. Empieza uno nuevo para buscar más.",
-                "He dejado una búsqueda sin hacer: tenía que ver con una dirección o un número. Escribe en un solo \
-                 mensaje todo lo que deba buscar, con las direcciones y los números completos.",
-                "He dejado una búsqueda sin hacer en: studio. Después de una respuesta, ahí solo busco \
-                 palabras que escribas o días a menos de un año de hoy. Prueba con «Busca Nora Quay».",
+                "He dejado una búsqueda sin hacer: tenía que ver con una dirección, un número o una palabra con cifras, \
+                 punto o @. Escribe en un solo mensaje todo lo que deba buscar, sin cortar nada.",
+                "He dejado una búsqueda sin hacer en: studio. Después de una respuesta, ahí solo uso \
+                 palabras tuyas. Escribe los días a más de un año así: 2024-03-05. Prueba \
+                 con «Busca Nora Quay».",
                 "He dejado una búsqueda sin hacer. Dime con tus palabras qué busco.",
                 "No he buscado en: work.",
             ]
@@ -988,7 +994,10 @@ mod tests {
         let off = "which is not connected or is off in Settings";
         let mail = ["search_mail", "read_mail"];
 
+        // Issue 1694 AC-2: drafts are spoken of only with mail on offer, which never has them.
+        let drafts = "you cannot look for drafts, and never that there is none";
         let all = rules(&["read_calendar", mail[0], mail[1], "read_todos"]);
+        assert!(all.contains(drafts));
         assert!(all.contains("looking at their calendar, mail and to-do list with"));
         assert!(
             all.contains("Each event, mail and to-do comes with a mark such as [e1], [m2] or [t3]")
@@ -1000,14 +1009,17 @@ mod tests {
         assert!(calendar.contains("Each event and to-do comes with a mark such as [e1] or [t2]"));
         assert!(calendar.contains(&format!("cannot read mail, {off}, tickets or the web")));
         assert!(!calendar.contains("[m") && !calendar.contains("first lines"));
+        assert!(!calendar.contains("draft"));
 
         let closed = rules(&["read_calendar", mail[0], "read_todos"]);
         assert!(closed.contains("first lines of each mail, and cannot open one"));
+        assert!(closed.contains(drafts));
 
         let todos = rules(&["read_todos"]);
         assert!(todos.contains("Each to-do comes with a mark such as [t1]"));
         let neither = format!("cannot read the calendar, {off}, mail, {off}, tickets or the web");
         assert!(todos.contains(&neither) && !todos.contains("Search for words"));
+        assert!(!todos.contains("draft"));
 
         // AC-28: a change is spoken of only when it is on offer, and what it cannot do is.
         for reads in [&all, &calendar, &closed, &todos] {

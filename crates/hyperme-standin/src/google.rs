@@ -338,13 +338,11 @@ pub(crate) fn call(
             let thread = seed
                 .threads
                 .iter()
-                .find(|t| t.id == id)
+                .find(|t| t.id == id && not_drafts(t).next().is_some())
                 .ok_or_else(|| format!("Thread {id} not found"))?;
             Ok(json!({
                 "id": thread.id,
-                "messages": thread
-                    .messages
-                    .iter()
+                "messages": not_drafts(thread)
                     .map(|m| full_message(m, seed.names_apart))
                     .collect::<Vec<_>>(),
             }))
@@ -412,6 +410,13 @@ pub(crate) fn call(
     }
 }
 
+/// The messages of `thread` that `search_threads` and `get_thread` give: Google leaves drafts out
+/// of both, so a thread with nothing else is in neither (issue 1694).
+fn not_drafts(thread: &Thread) -> impl Iterator<Item = &Message> {
+    let draft = |m: &Message| m.labels.iter().any(|l| l == "DRAFT");
+    thread.messages.iter().filter(move |m| !draft(m))
+}
+
 /// `search_threads` over the seed: `in:trash` finds the trashed threads, `in:inbox` the others
 /// with a message labelled `INBOX`, anything else every thread not trashed that [`holds`] the
 /// query, the seed's one page of them; newest first. The view `THREAD_VIEW_IDS_ONLY` sends only ids
@@ -422,20 +427,18 @@ fn search(seed: &Seed, args: &Value) -> Value {
     let mut found: Vec<&Thread> = seed
         .threads
         .iter()
+        .filter(|t| not_drafts(t).next().is_some())
         .filter(|t| {
             if words.contains(&"in:trash") {
                 t.trashed
             } else if words.contains(&"in:inbox") {
-                !t.trashed
-                    && t.messages
-                        .iter()
-                        .any(|m| m.labels.iter().any(|l| l == "INBOX"))
+                !t.trashed && not_drafts(t).any(|m| m.labels.iter().any(|l| l == "INBOX"))
             } else {
                 !t.trashed && (words.is_empty() || holds(t, query))
             }
         })
         .collect();
-    let last = |t: &Thread| t.messages.last().and_then(|m| m.internal_date);
+    let last = |t: &Thread| not_drafts(t).last().and_then(|m| m.internal_date);
     found.sort_by_key(|t| std::cmp::Reverse(last(t)));
     if args["view"] == "THREAD_VIEW_IDS_ONLY" {
         return json!({
@@ -495,7 +498,7 @@ fn holds(thread: &Thread, query: &str) -> bool {
         let words = term.trim_matches('"');
         text.contains(words) || sender.contains(words)
     };
-    let mut messages = thread.messages.iter();
+    let mut messages = not_drafts(thread);
     messages.any(|m| terms.iter().all(|term| has(m, term)))
 }
 
@@ -504,8 +507,7 @@ fn threads(found: &[&Thread], names_apart: bool) -> Value {
     let threads: Vec<Value> = found
         .iter()
         .map(|t| {
-            let messages = t.messages.iter();
-            let messages = messages.map(|m| minimal_message(m, names_apart));
+            let messages = not_drafts(t).map(|m| minimal_message(m, names_apart));
             json!({ "id": t.id, "messages": messages.collect::<Vec<_>>() })
         })
         .collect();
@@ -766,17 +768,9 @@ fn created_event(e: &Event) -> Value {
 
 // The fixed answers the connector tests script, drawn by the same functions as the seed's.
 
-/// One inbox thread from an invented sender, and the thread of the draft `create_draft` makes.
+/// One inbox thread from an invented sender. The draft `create_draft` makes is not in it: a search
+/// lists no draft.
 pub fn search_threads() -> Value {
-    let draft = Thread {
-        id: "thread-fake-2".to_owned(),
-        messages: vec![Message {
-            subject: Some("hyperme-test: connector check".to_owned()),
-            labels: vec!["DRAFT".to_owned()],
-            ..Message::default()
-        }],
-        trashed: false,
-    };
     let inbox = Thread {
         id: "thread-fake-1".to_owned(),
         messages: vec![Message {
@@ -789,7 +783,7 @@ pub fn search_threads() -> Value {
         }],
         trashed: false,
     };
-    threads(&[&draft, &inbox], false)
+    threads(&[&inbox], false)
 }
 
 /// One invented event, plus an event for each `(id, summary)` in `more`.
@@ -903,5 +897,58 @@ mod tests {
             json!([{"method": "popup", "minutes": 5}])
         );
         assert_eq!(event["start"]["dateTime"], json!("2026-12-11T09:00:00Z"));
+    }
+
+    /// Issue 1694 AC-1: as Google, no search and no thread read gives a draft; the draft list does.
+    #[test]
+    fn drafts_are_in_no_search_and_no_thread() {
+        let message = |id: &str, body: &str, label: &str| Message {
+            id: Some(id.to_owned()),
+            body: Some(body.to_owned()),
+            labels: vec![label.to_owned()],
+            ..Message::default()
+        };
+        let thread = |id: &str, messages| Thread {
+            id: id.to_owned(),
+            messages,
+            trashed: false,
+        };
+        let mut seed = Seed {
+            threads: vec![
+                thread(
+                    "mixed",
+                    vec![
+                        message("sent", "The boat is ready.", "INBOX"),
+                        message("reply", "Wonderful news.", "DRAFT"),
+                    ],
+                ),
+                thread(
+                    "only",
+                    vec![message("alone", "A farewell speech.", "DRAFT")],
+                ),
+            ],
+            drafts: Seed::sample().drafts,
+            ..Seed::default()
+        };
+        let mut ask = |tool: &str, args: Value| call(&mut seed, tool, &args, 1);
+        for query in ["farewell", "wonderful"] {
+            let found = ask("search_threads", json!({ "query": query })).unwrap();
+            assert_eq!(found["threads"], json!([]), "{query}");
+        }
+        let found = ask("search_threads", json!({"query": ""})).unwrap();
+        assert_eq!(found["threads"].as_array().unwrap().len(), 1);
+        assert_eq!(found["threads"][0]["id"], "mixed");
+        let messages = found["threads"][0]["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0]["labelIds"], json!(["INBOX"]));
+        let ids = json!({"query": "", "view": "THREAD_VIEW_IDS_ONLY"});
+        let found = ask("search_threads", ids).unwrap();
+        assert_eq!(found["threads"], json!([{"id": "mixed"}]));
+        let read = ask("get_thread", json!({"threadId": "mixed"})).unwrap();
+        assert_eq!(read["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(read["messages"][0]["id"], "sent");
+        assert!(ask("get_thread", json!({"threadId": "only"})).is_err());
+        let drafts = ask("list_drafts", json!({})).unwrap();
+        assert_eq!(drafts["drafts"][0]["id"], "draft-seed-1");
     }
 }

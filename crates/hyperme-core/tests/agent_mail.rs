@@ -506,7 +506,17 @@ async fn says_it_is_part() {
     assert!(mail.no_text && mail.attachments && !mail.cut);
 }
 
-/// AC-19 (R-14): a page with no mail is "nothing" only when no more follow and none was held back.
+/// Issue 1694 AC-2: the search of mail says of itself that it finds no drafts.
+#[test]
+fn the_search_says_that_it_finds_no_drafts() {
+    let connector = google();
+    let (_, search, _) = reads_of(&connector).unwrap();
+    let said = &search.description;
+    assert!(said.contains("Drafts cannot be looked for"), "{said}");
+}
+
+/// AC-19 (R-14): a page with no mail is "nothing" only when no more follow and none was held back. Issue 1694
+/// AC-3: either way it says that drafts were not searched.
 #[tokio::test]
 async fn an_empty_page_with_more_is_not_nothing() {
     let search = async |answer: Value| {
@@ -515,7 +525,10 @@ async fn an_empty_page_with_more_is_not_nothing() {
         let seen = Seen::default();
         found(vec![account("work", gmail)], &seen).await.unwrap()
     };
-    assert!(search(json!({})).await.contains("No mail found."));
+    let drafts = "Drafts were not searched.";
+    let nothing = search(json!({})).await;
+    assert!(nothing.contains("No mail found."));
+    assert!(nothing.contains(drafts), "{nothing}");
     for unseen in [
         json!({"nextPageToken": "p1"}),
         json!({"threads": [], "nextPageToken": "p1"}),
@@ -525,6 +538,7 @@ async fn an_empty_page_with_more_is_not_nothing() {
         let told = search(unseen).await;
         assert!(!told.contains("No mail found."), "{told}");
         assert!(told.contains("do not say that there is none"), "{told}");
+        assert!(told.contains(drafts), "{told}");
     }
 }
 

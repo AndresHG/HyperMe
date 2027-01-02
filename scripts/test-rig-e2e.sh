@@ -2844,7 +2844,7 @@ EOF
 presses=$(sed -n '/^agent_door_closed()/,/^# These tests run in three starts/p' "$root/scripts/rig-e2e-lib.sh" | grep -cE '! say_(next|over)')
 # One press is in a loop of two, and one is held longer (agent_card_waits_for_a_dictation); one is of the
 # second start, which has a transcript of its own (agent_event_waits_for_enter).
-if [ "$agent_said" = "21 77 22" ] && [ "$presses" = 20 ]; then
+if [ "$agent_said" = "21 79 23" ] && [ "$presses" = 20 ]; then
   pass "the agent's start has its calls, its words and a transcript for each press"
 else
   fail "the agent's start has its calls, its words and a transcript for each press: $agent_said, $presses"
@@ -2872,7 +2872,7 @@ said = [r["said_has"] for r in tomllib.load(open(sys.argv[1], "rb"))["cleanup"][
 print(len(said), [w for w in said if w in code])
 EOF
 )
-if [ "$agent_words" = "18 []" ]; then
+if [ "$agent_words" = "19 []" ]; then
   pass "no reply of the agent's answers by words its tools or rules hold"
 else
   fail "no reply of the agent's answers by words its tools or rules hold: $agent_words"
