@@ -2247,3 +2247,80 @@ async fn remember_comes_back_as_remind_me_does() {
         assert_eq!(reminder(&store, applied.ids[0]).await, wanted, "{said}");
     }
 }
+
+/// Spec 27 R-11, spec 1291 R-43: the day it is counted from is in the words, so the model can count it
+/// and its date stands.
+#[tokio::test]
+async fn a_day_counted_from_one_that_was_said_is_kept() {
+    for (said, words, iso, day) in [
+        (
+            "remind me the day before 11 December to buy oil",
+            "the day before 11 December",
+            "2026-12-10",
+            date!(2026 - 12 - 10),
+        ),
+        (
+            "recuérdame el día antes del 11 de diciembre comprar aceite",
+            "el día antes del 11 de diciembre",
+            "2026-12-10",
+            date!(2026 - 12 - 10),
+        ),
+        (
+            "recuérdame el día antes del martes comprar aceite",
+            "el día antes del martes",
+            "2026-11-30",
+            date!(2026 - 11 - 30),
+        ),
+    ] {
+        let fields = json!({"remind": words, "remind_iso": iso});
+        let (task, questions) = one_added(said, "Buy oil", &fields).await;
+        assert!(questions.is_empty(), "{said}: {questions:?}");
+        let nine = Some(day.with_time(time!(9:00)));
+        assert_eq!(task.remind.map(|r| r.local_in(&Utc)), nine, "{said}");
+    }
+    for (said, words) in [
+        (
+            "the trip is on 11 December, add buy oil for the day before",
+            "the day before",
+        ),
+        (
+            "el viaje es el 11, añade comprar aceite para el día antes",
+            "el día antes",
+        ),
+        (
+            "the trip is in two weeks, add buy oil for the day before",
+            "the day before",
+        ),
+    ] {
+        let fields = json!({"day": words, "day_iso": "2026-12-10"});
+        let (task, _) = one_added(said, "Buy oil", &fields).await;
+        assert_eq!(task.day, Some(date!(2026 - 12 - 10)), "{said}");
+    }
+}
+
+/// Spec 1291, R-43 (`every_time_in_a_reminder_is_accounted_for`): a day said beside the reminder's own words
+/// is a time left over, so the reminder asks rather than choose.
+#[tokio::test]
+async fn a_day_said_apart_from_the_reminder_asks_when() {
+    let said = "the check-up is on 11 December, remind me the day before";
+    let fields = json!({"remind": "the day before", "remind_iso": "2026-12-10"});
+    let (task, questions) = one_added(said, "Car's check-up", &fields).await;
+    assert_eq!(task.remind, None);
+    assert!(
+        matches!(questions[..], [Question::When { .. }]),
+        "{questions:?}"
+    );
+}
+
+/// The one to-do that `said` adds, called `title` with the model's `fields`, and what its card asks.
+async fn one_added(said: &str, title: &str, fields: &Value) -> (AddTask, Vec<Question>) {
+    let mut item = fields.clone();
+    item["title"] = json!(title);
+    let store = MemoryTaskStore::default();
+    let tasks = json!({"tasks": [item]});
+    let plan = plan(&store, said, "add_tasks", tasks).await.unwrap();
+    let Change::Add(mut tasks) = plan.change else {
+        panic!("{said} {fields}");
+    };
+    (tasks.remove(0), plan.questions)
+}

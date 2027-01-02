@@ -5,14 +5,18 @@
 //! Invented accounts and events, a fake zone and a fake calendar server; no network. Tests cite
 //! `specs/232-calendar/spec.md`.
 
+#[path = "common/calendars.rs"]
+mod calendars;
+
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration as Wait;
 
+use calendars::{Madrid, READ, allowed, connectors, strings, two};
 use hyperme_core::actions::Preview;
 use hyperme_core::commands::event::{
-    self, CREATE_EVENT, Clash, Clashes, EventError, EventPlan, EventTime,
+    self, Asked, CREATE_EVENT, Clash, Clashes, EventError, EventPlan, EventTime, Found,
 };
 use hyperme_core::commands::handler::{Command, CommandHandler, Commands, Ran};
 use hyperme_core::commands::keywords::{Confidence, KeywordTable, Stage1};
@@ -20,26 +24,10 @@ use hyperme_core::commands::tools::{ListedTool, ToolClass, ToolRegistry};
 use hyperme_core::config::{Config, Connectors};
 use hyperme_core::connector_settings::{self as cs, AccountEntry};
 use hyperme_core::registry::{Registry, ToolAccess};
-use hyperme_core::schedule::Zone;
 use hyperme_core::sync::{Event, EventStore, MemoryEvents, SyncError, ToolCaller};
 use hyperme_core::tasks::DayRules;
 use serde_json::{Value, json};
 use time::{Date, Month, PrimitiveDateTime, Time, UtcDateTime, UtcOffset};
-
-const WRITE: &str = "https://www.googleapis.com/auth/calendar.events";
-const READ: [&str; 2] = [
-    "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
-    "https://www.googleapis.com/auth/calendar.events.readonly",
-];
-
-/// Madrid in winter: one hour east of UTC (no change of hour falls in these tests' days).
-struct Madrid;
-
-impl Zone for Madrid {
-    fn offset_at(&self, _at: UtcDateTime) -> UtcOffset {
-        UtcOffset::from_hms(1, 0, 0).unwrap()
-    }
-}
 
 fn date(year: i32, month: Month, day: u8) -> Date {
     Date::from_calendar_date(year, month, day).unwrap()
@@ -61,27 +49,6 @@ fn thursday() -> Date {
     date(2026, Month::December, 3)
 }
 
-fn strings(items: &[&str]) -> Vec<String> {
-    items.iter().map(|s| (*s).to_owned()).collect()
-}
-
-/// A Google account with the calendar on that may add events: the write feature saved and its
-/// scope granted (R-33).
-fn allowed(label: &str) -> AccountEntry {
-    AccountEntry {
-        connector: "google".to_owned(),
-        label: label.to_owned(),
-        enabled: true,
-        features: strings(&["calendar", "calendar.events_write"]),
-        default_repo: None,
-        repos: Vec::new(),
-        default_destination: None,
-        destinations: Vec::new(),
-        granted_scopes: Some(strings(&[READ[0], READ[1], WRITE])),
-        default_events: false,
-    }
-}
-
 /// An account signed in before 0.3: no saved switches ("the defaults"), no write scope.
 fn older(label: &str) -> AccountEntry {
     AccountEntry {
@@ -97,20 +64,6 @@ fn unticked(label: &str) -> AccountEntry {
         granted_scopes: Some(strings(&READ)),
         ..allowed(label)
     }
-}
-
-fn connectors(accounts: Vec<AccountEntry>) -> Connectors {
-    Connectors {
-        accounts,
-        ..Connectors::default()
-    }
-}
-
-/// "personal" (the default for events) and "work", both may add events.
-fn two() -> Connectors {
-    let mut personal = allowed("personal");
-    personal.default_events = true;
-    connectors(vec![personal, allowed("work")])
 }
 
 fn registry(connectors: &Connectors) -> Registry {
@@ -129,13 +82,23 @@ fn plan_for(
     connectors: &Connectors,
     cache: &MemoryEvents,
 ) -> Result<EventPlan, EventError> {
+    plan_at(now(), args, words, connectors, cache)
+}
+
+fn plan_at(
+    now: UtcDateTime,
+    args: &Value,
+    words: &str,
+    connectors: &Connectors,
+    cache: &MemoryEvents,
+) -> Result<EventPlan, EventError> {
     event::plan(
         args,
-        words,
+        Asked::Words(words),
         &registry(connectors),
         connectors,
-        now(),
-        &Madrid,
+        now,
+        (&Madrid, ""),
         cache,
         &DayRules::default(),
     )
@@ -155,21 +118,21 @@ fn line<'a>(preview: &'a Preview, label: &str) -> Option<&'a str> {
 #[test]
 fn lunch_on_thursday_at_one_is_thursday_13_00_for_30_minutes_on_the_default() {
     let plan = plan_for(&lunch(), LUNCH, &two(), &MemoryEvents::default()).unwrap();
-    assert_eq!(plan.account, "google:personal");
-    assert_eq!(plan.label, "personal");
+    assert_eq!(plan.preview.account(), "google:personal");
+    assert_eq!(plan.preview.label(), "personal");
     assert_eq!(plan.connector, "google");
     assert_eq!(plan.server, "calendar");
     assert_eq!(plan.tool, CREATE_EVENT);
     assert_eq!(
-        plan.when,
+        plan.when().unwrap(),
         EventTime::Timed {
             start: at(thursday(), 13, 0),
             end: at(thursday(), 13, 30),
         }
     );
     assert_eq!(
-        plan.arguments,
-        json!({
+        plan.preview.arguments(),
+        &json!({
             "calendarId": "primary",
             "summary": "Lunch with Sam",
             "startTime": "2026-12-03T13:00:00",
@@ -177,7 +140,7 @@ fn lunch_on_thursday_at_one_is_thursday_13_00_for_30_minutes_on_the_default() {
             "notificationLevel": "NONE",
         })
     );
-    assert!(plan.arguments.get("attendees").is_none());
+    assert!(plan.preview.arguments().get("attendees").is_none());
     assert_eq!(plan.preview.title, "New event in Google · personal");
     assert_eq!(
         plan.preview.lines,
@@ -201,10 +164,25 @@ fn in_my_work_calendar_picks_the_work_account() {
     let words =
         "put lunch with Sam on my calendar on Thursday at one in my work calendar at Casa Pepe";
     let plan = plan_for(&args, words, &two(), &MemoryEvents::default()).unwrap();
-    assert_eq!(plan.account, "google:work");
+    assert_eq!(plan.preview.account(), "google:work");
     assert_eq!(line(&plan.preview, "Calendar"), Some("work"));
     assert_eq!(line(&plan.preview, "Where"), Some("Casa Pepe"));
-    assert_eq!(plan.arguments["location"], "Casa Pepe");
+    assert_eq!(plan.preview.arguments()["location"], "Casa Pepe");
+}
+
+/// R-26: a label may hold a word that is dropped around a name, and "my-work" is not "work".
+#[test]
+fn a_label_with_a_small_word_in_it_is_found() {
+    let mut accounts = two();
+    let more = ["on-call", "my-work"].map(allowed);
+    accounts.accounts.extend(more);
+    for (said, label) in [("on call", "on-call"), ("my-work", "my-work")] {
+        let mut args = lunch();
+        args["calendar"] = json!(label);
+        let words = format!("{LUNCH} in the {said} calendar");
+        let plan = plan_for(&args, &words, &accounts, &MemoryEvents::default()).unwrap();
+        assert_eq!(plan.preview.label(), label);
+    }
 }
 
 /// AC-13, R-26: a calendar nobody has stops with the no-calendar line, and nothing is planned.
@@ -228,7 +206,7 @@ fn a_calendar_nobody_said_is_dropped() {
     let mut args = lunch();
     args["calendar"] = json!("work");
     let plan = plan_for(&args, LUNCH, &two(), &MemoryEvents::default()).unwrap();
-    assert_eq!(plan.account, "google:personal");
+    assert_eq!(plan.preview.account(), "google:personal");
 }
 
 /// AC-13, R-26: two accounts that may add events and no default: the card asks for one and
@@ -245,7 +223,7 @@ fn two_accounts_and_no_default_ask_for_a_default() {
     // An older account beside one that may add events: the one that may is used.
     let one = connectors(vec![older("old"), allowed("work")]);
     let plan = plan_for(&lunch(), LUNCH, &one, &MemoryEvents::default()).unwrap();
-    assert_eq!(plan.account, "google:work");
+    assert_eq!(plan.preview.account(), "google:work");
 }
 
 /// AC-13, R-25: "on Thursday, all day" gives an all-day event.
@@ -254,10 +232,10 @@ fn on_thursday_all_day_is_an_all_day_event() {
     let args = json!({"title": "Offsite", "when": "on Thursday, all day", "when_iso": "2026-12-03", "all_day": true});
     let words = "put the offsite on my calendar on Thursday, all day";
     let plan = plan_for(&args, words, &two(), &MemoryEvents::default()).unwrap();
-    assert_eq!(plan.when, EventTime::AllDay(thursday()));
-    assert_eq!(plan.arguments["allDay"], true);
-    assert_eq!(plan.arguments["startTime"], "2026-12-03T00:00:00");
-    assert_eq!(plan.arguments["endTime"], "2026-12-04T00:00:00");
+    assert_eq!(plan.when().unwrap(), EventTime::AllDay(thursday()));
+    assert_eq!(plan.preview.arguments()["allDay"], true);
+    assert_eq!(plan.preview.arguments()["startTime"], "2026-12-03T00:00:00");
+    assert_eq!(plan.preview.arguments()["endTime"], "2026-12-04T00:00:00");
     assert_eq!(line(&plan.preview, "When"), Some("Thu 3 Dec, all day"));
     // The model's flag alone, with "all day" never said, is not an all-day event.
     let args = json!({"title": "Offsite", "when": "on Thursday", "when_iso": "2026-12-03", "all_day": true});
@@ -328,7 +306,7 @@ fn spanish_a_la_una_is_13_00() {
     let words = "pon comida con Sam en mi calendario el jueves a la una";
     let plan = plan_for(&args, words, &two(), &MemoryEvents::default()).unwrap();
     assert_eq!(
-        plan.when,
+        plan.when().unwrap(),
         EventTime::Timed {
             start: at(thursday(), 13, 0),
             end: at(thursday(), 13, 30),
@@ -351,7 +329,7 @@ fn an_end_or_a_length_said_sets_the_end() {
         let said = format!("{LUNCH} {words}");
         let plan = plan_for(&args, &said, &two(), &MemoryEvents::default()).unwrap();
         assert_eq!(
-            plan.when,
+            plan.when().unwrap(),
             EventTime::Timed {
                 start: at(thursday(), 13, 0),
                 end: at(thursday(), hour, minute),
@@ -365,7 +343,7 @@ fn an_end_or_a_length_said_sets_the_end() {
     args["end_iso"] = json!("2026-12-03T15:00");
     let plan = plan_for(&args, LUNCH, &two(), &MemoryEvents::default()).unwrap();
     assert_eq!(
-        plan.when,
+        plan.when().unwrap(),
         EventTime::Timed {
             start: at(thursday(), 13, 0),
             end: at(thursday(), 13, 30),
@@ -628,6 +606,23 @@ fn clashes_inside_the_cache_come_from_it() {
     );
 }
 
+/// Spec 922 R-32a: the title of a clash, which another person may have written, is one line of 60 characters
+/// at most, with nothing hidden in it. An ordinary one is as it was.
+#[test]
+fn a_clash_title_is_clean_and_short() {
+    let of = |title: &str| {
+        let title = title.to_owned();
+        Clashes::Found(vec![Clash { title, start: None }]).lines()
+    };
+    let long = format!("Over\u{202e}due\n  {}", "x".repeat(80));
+    let shown = format!("Overlaps with \"Overdue {}…\" all day", "x".repeat(52));
+    assert_eq!(of(&long), [shown]);
+    assert_eq!(
+        of("Lunch, Sam & Co"),
+        ["Overlaps with \"Lunch, Sam & Co\" all day"]
+    );
+}
+
 /// The fake calendar server: answers `list_events` with `answer`, after `delay`, or fails.
 #[derive(Default)]
 struct FakeCalendar {
@@ -674,18 +669,18 @@ fn an_event_said_after_midnight_counts_from_the_day_start() {
     let plan = event::plan(
         &json!({"title": "Lunch with Sam", "when": "tomorrow at one",
                 "when_iso": "2026-12-05T13:00"}),
-        "put lunch with Sam on my calendar tomorrow at one",
+        Asked::Words("put lunch with Sam on my calendar tomorrow at one"),
         &registry(&accounts),
         &accounts,
         night,
-        &Madrid,
+        (&Madrid, ""),
         &MemoryEvents::default(),
         &DayRules::default(),
     )
     .unwrap();
     let day = date(2026, Month::December, 5);
     assert_eq!(
-        plan.when,
+        plan.when().unwrap(),
         EventTime::Timed {
             start: at(day, 13, 0),
             end: at(day, 13, 30),
@@ -703,18 +698,18 @@ async fn clashes_outside_the_cache_take_one_read_after_the_card() {
     let registry = registry(&accounts);
     let plan = event::plan(
         &args,
-        words,
+        Asked::Words(words),
         &registry,
         &accounts,
         now(),
-        &Madrid,
+        (&Madrid, ""),
         &MemoryEvents::default(),
         &DayRules::default(),
     )
     .unwrap();
     let day = date(2027, Month::January, 5);
     assert_eq!(
-        plan.when,
+        plan.when().unwrap(),
         EventTime::Timed {
             start: at(day, 13, 0),
             end: at(day, 13, 30),
@@ -754,11 +749,11 @@ async fn a_failed_or_slow_clash_read_says_not_checked() {
     let registry = registry(&accounts);
     let plan = event::plan(
         &args,
-        words,
+        Asked::Words(words),
         &registry,
         &accounts,
         now(),
-        &Madrid,
+        (&Madrid, ""),
         &MemoryEvents::default(),
         &DayRules::default(),
     )
@@ -810,11 +805,11 @@ async fn words_that_say_skip_the_card_still_give_a_card() {
     let registry = registry(&accounts);
     let plan = event::plan(
         &args,
-        words,
+        Asked::Words(words),
         &registry,
         &accounts,
         now(),
-        &Madrid,
+        (&Madrid, ""),
         &MemoryEvents::default(),
         &DayRules::default(),
     )
@@ -854,7 +849,7 @@ fn my_calendar_names_no_calendar() {
         args["calendar"] = json!(calendar);
         let plan = plan_for(&args, words, &two(), &MemoryEvents::default())
             .unwrap_or_else(|e| panic!("{calendar}: {e:?}"));
-        assert_eq!(plan.account, "google:personal", "{calendar}");
+        assert_eq!(plan.preview.account(), "google:personal", "{calendar}");
     }
 }
 
@@ -864,7 +859,7 @@ fn a_place_nobody_said_is_dropped() {
     let mut args = lunch();
     args["location"] = json!("Casa Pepe");
     let plan = plan_for(&args, LUNCH, &two(), &MemoryEvents::default()).unwrap();
-    assert!(plan.arguments.get("location").is_none());
+    assert!(plan.preview.arguments().get("location").is_none());
     assert_eq!(line(&plan.preview, "Where"), None);
 }
 
@@ -883,7 +878,7 @@ fn an_end_more_than_a_day_away_falls_back_to_the_default() {
         let said = format!("{LUNCH} until the end of the offsite");
         let plan = plan_for(&args, &said, &two(), &MemoryEvents::default()).unwrap();
         assert_eq!(
-            plan.when,
+            plan.when().unwrap(),
             EventTime::Timed {
                 start: at(thursday(), 13, 0),
                 end: at(thursday(), hour, minute),
@@ -955,7 +950,7 @@ fn an_end_with_minutes_keeps_them() {
         let plan = plan_for(&args, words, &two(), &MemoryEvents::default())
             .unwrap_or_else(|e| panic!("{words}: {e:?}"));
         assert_eq!(
-            plan.when,
+            plan.when().unwrap(),
             EventTime::Timed { start, end: finish },
             "{words}"
         );
@@ -1027,7 +1022,7 @@ fn a_paraphrased_date_is_read_from_the_users_words() {
         json!({"title": "Lunch with Sam", "when": "Thursday 1pm", "when_iso": "2026-12-03T13:00"});
     let plan = plan_for(&args, LUNCH, &two(), &MemoryEvents::default()).unwrap();
     assert_eq!(
-        plan.when,
+        plan.when().unwrap(),
         EventTime::Timed {
             start: at(thursday(), 13, 0),
             end: at(thursday(), 13, 30),
@@ -1048,4 +1043,450 @@ fn a_paraphrased_date_is_read_from_the_users_words() {
     let plan = plan_for(&args, LUNCH, &two(), &MemoryEvents::default()).unwrap();
     assert_eq!(line(&plan.preview, "When"), Some("Thu 3 Dec, 13:00–13:30"));
     assert!(line(&plan.preview, "Check").is_some());
+}
+
+/// R-25: a year that is not this one is on the card, of the event and of what the model had.
+#[test]
+fn another_year_is_on_the_card() {
+    let args =
+        json!({"title": "Lunch", "when": "on my birthday at one", "when_iso": "2031-05-03T13:00"});
+    let words = "put lunch on my calendar on my birthday at one";
+    let plan = plan_for(&args, words, &two(), &MemoryEvents::default()).unwrap();
+    assert_eq!(
+        line(&plan.preview, "When"),
+        Some("Sat 3 May 2031, 13:00–13:30")
+    );
+
+    let mut args = lunch();
+    args["when_iso"] = json!("2027-12-02T13:00");
+    let plan = plan_for(&args, LUNCH, &two(), &MemoryEvents::default()).unwrap();
+    assert_eq!(line(&plan.preview, "When"), Some("Thu 3 Dec, 13:00–13:30"));
+    assert_eq!(
+        line(&plan.preview, "Check"),
+        Some("Read from your words; the Commands model had Thu 2 Dec 2027, 13:00")
+    );
+}
+
+/// R-25: our reading of a part of what the user said about the day does not choose the day, when their
+/// words hold a sign of the model's. Said on Tuesday 29 December 2026, 10:00 in Madrid.
+#[test]
+fn a_day_read_in_part_is_the_models() {
+    let today = date(2026, Month::December, 29);
+    let now = UtcDateTime::new(today, Time::from_hms(9, 0, 0).unwrap());
+    let worked = "Hyper worked out this day. Check it.";
+    let had = |model: &str| format!("Read from your words; the Commands model had {model}");
+    let had_eighth = had("Fri 8 Jan 2027, 13:00");
+    let had_tomorrow = had("Wed 30 Dec, 13:00");
+    let past_friday = "Fri 25 Dec, 13:00–13:30";
+    let today = "Tue 29 Dec, 13:00–13:30";
+    let friday = "Fri 1 Jan 2027, 13:00–13:30";
+    let third = "Sun 3 Jan 2027, 13:00–13:30";
+    let eighth = "Fri 8 Jan 2027, 13:00–13:30";
+    let checked = |now: UtcDateTime, words: &str, when: &str, iso: &str| {
+        let args = json!({"title": "Lunch", "when": when, "when_iso": iso});
+        let plan = plan_at(now, &args, words, &two(), &MemoryEvents::default()).unwrap();
+        let of_the_day = line(&plan.preview, worked).map(|_| worked);
+        let check = line(&plan.preview, "Check").or(of_the_day).unwrap_or("");
+        let shown = line(&plan.preview, "When").unwrap();
+        (shown.to_owned(), check.to_owned())
+    };
+    for (words, when, iso, shown, check) in [
+        // Only the time is read: the day, said elsewhere, is the model's, and the time ours.
+        (
+            "lunch on 3 January at one",
+            "at one",
+            "2027-01-03T13:00",
+            third,
+            worked,
+        ),
+        (
+            "lunch on 3 January at one",
+            "at one",
+            "2027-01-03T01:00",
+            third,
+            worked,
+        ),
+        (
+            "lunch on 3 January at one",
+            "on 3 January",
+            "2027-01-03",
+            third,
+            worked,
+        ),
+        (
+            "lunch on 3 January at one",
+            "January 3rd, 1pm",
+            "2027-01-03T13:00",
+            third,
+            worked,
+        ),
+        (
+            "comida el 3 de enero a la una",
+            "a la una",
+            "2027-01-03T13:00",
+            third,
+            worked,
+        ),
+        (
+            "comida el viernes pasado a la una",
+            "a la una",
+            "2026-12-25T13:00",
+            past_friday,
+            worked,
+        ),
+        (
+            "lunch tomorrow with Sam at one",
+            "at one",
+            "2026-12-30T13:00",
+            "Wed 30 Dec, 13:00–13:30",
+            worked,
+        ),
+        (
+            "café el 3 de enero a las 10 de la mañana",
+            "a las 10 de la mañana",
+            "2027-01-03T10:00",
+            "Sun 3 Jan 2027, 10:00–10:30",
+            worked,
+        ),
+        (
+            "flight on 3 January at 12am",
+            "at 12am",
+            "2027-01-03T00:00",
+            "Sun 3 Jan 2027, 00:00–00:30",
+            worked,
+        ),
+        // A weekday is read without what moves it to another week.
+        (
+            "lunch last Friday at one",
+            "Friday at one",
+            "2026-12-25T13:00",
+            past_friday,
+            worked,
+        ),
+        (
+            "lunch at one on Friday the 8th",
+            "at one on Friday",
+            "2027-01-08T13:00",
+            eighth,
+            worked,
+        ),
+        (
+            "lunch next week on Friday at one",
+            "Friday at one",
+            "2027-01-08T13:00",
+            eighth,
+            worked,
+        ),
+        // The number stands beside the weekday, in or out of what was read.
+        (
+            "lunch at one on Friday 8",
+            "at one on Friday",
+            "2027-01-08T13:00",
+            eighth,
+            worked,
+        ),
+        (
+            "comida a la una el viernes 8",
+            "a la una el viernes",
+            "2027-01-08T13:00",
+            eighth,
+            worked,
+        ),
+        (
+            "comida el viernes 8 a la una",
+            "el viernes",
+            "2027-01-08T13:00",
+            eighth,
+            worked,
+        ),
+        // An hour beside the weekday is no day.
+        (
+            "leave at 5 for dinner Friday 8 pm",
+            "at 5",
+            "2027-01-08T17:00",
+            "Tue 29 Dec, 17:00–17:30",
+            had("Fri 8 Jan 2027, 17:00").as_str(),
+        ),
+        (
+            "salir a las 5 para la cena del viernes 8 p.m.",
+            "a las 5",
+            "2027-01-08T17:00",
+            "Tue 29 Dec, 17:00–17:30",
+            had("Fri 8 Jan 2027, 17:00").as_str(),
+        ),
+        (
+            "dinner Friday 8pm",
+            "Friday 8pm",
+            "2027-01-08T20:00",
+            "Fri 1 Jan 2027, 20:00–20:30",
+            had("Fri 8 Jan 2027, 20:00").as_str(),
+        ),
+        (
+            "cena el viernes 8pm",
+            "el viernes 8pm",
+            "2027-01-08T20:00",
+            "Fri 1 Jan 2027, 20:00–20:30",
+            had("Fri 8 Jan 2027, 20:00").as_str(),
+        ),
+        (
+            "salir a las 5 para la cena del viernes 8 de la tarde",
+            "a las 5",
+            "2027-01-08T17:00",
+            "Tue 29 Dec, 17:00–17:30",
+            had("Fri 8 Jan 2027, 17:00").as_str(),
+        ),
+        (
+            "leave at 5 for dinner Friday 8 p.m.",
+            "at 5",
+            "2027-01-08T17:00",
+            "Tue 29 Dec, 17:00–17:30",
+            had("Fri 8 Jan 2027, 17:00").as_str(),
+        ),
+        // Said at 10:00: 9 is tomorrow's, and "tomorrow" alone is no day in "the day after tomorrow".
+        (
+            "lunch the day after tomorrow at 9",
+            "at 9",
+            "2026-12-31T09:00",
+            "Thu 31 Dec, 09:00–09:30",
+            worked,
+        ),
+        // Our day is said, and the model's is of something else.
+        (
+            "lunch today about tomorrow's demo at 13:00",
+            "at 13:00",
+            "2026-12-30T13:00",
+            today,
+            had_tomorrow.as_str(),
+        ),
+        // What was read and the model's day contradict each other: ours, as with all of it read.
+        (
+            "lunch last Friday at one",
+            "Friday at one",
+            "2026-12-24T13:00",
+            friday,
+            had("Thu 24 Dec, 13:00").as_str(),
+        ),
+        (
+            "lunch next Friday at one",
+            "next Friday at one",
+            "2027-01-08T13:00",
+            friday,
+            had_eighth.as_str(),
+        ),
+        // A word about something else moves nothing.
+        (
+            "lunch next Friday at one after the standup",
+            "next Friday at one",
+            "2027-01-08T13:00",
+            friday,
+            had_eighth.as_str(),
+        ),
+        (
+            "dinner next Friday from 1 to 8",
+            "next Friday from 1",
+            "2027-01-08T13:00",
+            friday,
+            had_eighth.as_str(),
+        ),
+        (
+            "la reunión de la semana, el próximo viernes a la una",
+            "el próximo viernes a la una",
+            "2027-01-08T13:00",
+            friday,
+            had_eighth.as_str(),
+        ),
+        (
+            "comida con el cliente que viene el próximo viernes a la una",
+            "el próximo viernes a la una",
+            "2027-01-08T13:00",
+            friday,
+            had_eighth.as_str(),
+        ),
+        // No sign of the model's day in the words: ours, today or the next time the clock shows it.
+        (
+            "lunch at one",
+            "at one",
+            "2026-12-30T13:00",
+            today,
+            had_tomorrow.as_str(),
+        ),
+        (
+            "lunch at one for 30 minutes",
+            "at one",
+            "2026-12-30T13:00",
+            today,
+            had_tomorrow.as_str(),
+        ),
+        (
+            "lunch on my birthday at one",
+            "at one",
+            "2031-05-03T13:00",
+            today,
+            had("Sat 3 May 2031, 13:00").as_str(),
+        ),
+        (
+            "standup at nine",
+            "at nine",
+            "2026-12-29T09:00",
+            "Wed 30 Dec, 09:00–09:30",
+            had("Tue 29 Dec, 09:00").as_str(),
+        ),
+        // A month beside another number is no sign of the 4th.
+        (
+            "offsite from 4 to 8 January, all day",
+            "from 4",
+            "2027-01-04",
+            "Tue 29 Dec, all day",
+            had("Mon 4 Jan 2027").as_str(),
+        ),
+        // The model gives all of the user's words: its value stands, as before.
+        (
+            "lunch on 3 January at one",
+            "on 3 January at one",
+            "2027-01-03T13:00",
+            third,
+            "",
+        ),
+    ] {
+        let expected = (shown.to_owned(), check.to_owned());
+        assert_eq!(
+            checked(now, words, when, iso),
+            expected,
+            "{words}: {when}, {iso}"
+        );
+    }
+
+    // In March, "Marc" is no month.
+    let march = UtcDateTime::new(
+        date(2026, Month::March, 10),
+        Time::from_hms(9, 0, 0).unwrap(),
+    );
+    let expected = (
+        "Tue 10 Mar, 13:00–13:30".to_owned(),
+        had("Wed 11 Mar, 13:00"),
+    );
+    assert_eq!(
+        checked(
+            march,
+            "lunch with Marc at one",
+            "at one",
+            "2026-03-11T13:00"
+        ),
+        expected
+    );
+
+    // At 00:25, before the day starts, "tomorrow" is the date the clock shows.
+    let night = UtcDateTime::new(
+        date(2026, Month::December, 28),
+        Time::from_hms(23, 25, 0).unwrap(),
+    );
+    let words = "lunch tomorrow with Sam at one";
+    let expected = (today.to_owned(), had_tomorrow);
+    assert_eq!(
+        checked(night, words, "at one", "2026-12-30T13:00"),
+        expected
+    );
+}
+
+/// R-25: "p.m." with its dots is read, so 9 in the evening is never 9 in the morning.
+#[test]
+fn a_half_of_the_day_with_dots_is_read() {
+    for said in ["9 p.m.", "9 p. m.", "9p.m.", "9 pm"] {
+        let words = format!("put dinner on my calendar tomorrow at {said}");
+        let args =
+            json!({"title": "Dinner", "when": "tomorrow, 21:00", "when_iso": "2026-12-02T21:00"});
+        let plan = plan_for(&args, &words, &two(), &MemoryEvents::default()).unwrap();
+        assert_eq!(
+            line(&plan.preview, "When"),
+            Some("Wed 2 Dec, 21:00–21:30"),
+            "{said}"
+        );
+        assert_eq!(line(&plan.preview, "Check"), None, "{said}");
+    }
+}
+
+/// Monday 4 January 2027, 9:00 in Madrid.
+fn in_january() -> UtcDateTime {
+    let day = date(2027, Month::January, 4);
+    UtcDateTime::new(day, Time::from_hms(8, 0, 0).unwrap())
+}
+
+fn found_plan(args: &Value, found: Found<'_>) -> EventPlan {
+    let accounts = two();
+    event::plan(
+        args,
+        Asked::Found(found),
+        &registry(&accounts),
+        &accounts,
+        in_january(),
+        (&Madrid, "Europe/Madrid"),
+        &MemoryEvents::default(),
+        &DayRules::default(),
+    )
+    .unwrap()
+}
+
+/// Spec 922, AC-24a (R-32a): with a time that was found, the user's words need not hold it. The card
+/// says it, the calendar and then the lines it was given; a place the model adds is not taken.
+#[test]
+fn derived_values() {
+    let start = at(date(2027, Month::January, 7), 17, 30);
+    let found = Found {
+        when: EventTime::Timed {
+            start,
+            end: at(start.date(), 18, 0),
+        },
+        messages: &strings(&["find half an hour with Lucia this week"]),
+        lines: &[("Time chosen by Hyper".to_owned(), String::new())],
+    };
+    let args = json!({"title": "Lucia", "location": "Casa Pepe"});
+    let plan = found_plan(&args, found);
+    let line = |label: &str, text: &str| (label.to_owned(), text.to_owned());
+    assert_eq!(
+        plan.preview.lines,
+        [
+            line("What", "Lucia"),
+            line("When", "Thu 7 Jan, 17:30–18:00"),
+            line("Calendar", "personal"),
+            line("Time chosen by Hyper", ""),
+        ]
+    );
+}
+
+/// Spec 922, AC-25 (R-32): the When line says what the arguments hold.
+#[test]
+fn the_card_reads_the_arguments() {
+    let timed = |start, end| EventTime::Timed { start, end };
+    let thursday = date(2027, Month::January, 7);
+    let friday = date(2027, Month::January, 8);
+    for (when, sent, shown) in [
+        (
+            timed(at(thursday, 17, 30), at(thursday, 18, 0)),
+            ["2027-01-07T17:30:00", "2027-01-07T18:00:00"],
+            "Thu 7 Jan, 17:30–18:00",
+        ),
+        (
+            timed(at(thursday, 23, 30), at(friday, 0, 30)),
+            ["2027-01-07T23:30:00", "2027-01-08T00:30:00"],
+            "Thu 7 Jan, 23:30 – Fri 8 Jan, 00:30",
+        ),
+        (
+            EventTime::AllDay(thursday),
+            ["2027-01-07T00:00:00", "2027-01-08T00:00:00"],
+            "Thu 7 Jan, all day",
+        ),
+    ] {
+        let found = Found {
+            when,
+            messages: &[],
+            lines: &[],
+        };
+        let plan = found_plan(&json!({"title": "Lucia"}), found);
+        let arguments = plan.preview.arguments();
+        assert_eq!(arguments["startTime"], sent[0], "{shown}");
+        assert_eq!(arguments["endTime"], sent[1], "{shown}");
+        assert_eq!(arguments["timeZone"], "Europe/Madrid");
+        assert_eq!(line(&plan.preview, "When"), Some(shown));
+        assert_eq!(plan.when(), Some(when));
+    }
 }

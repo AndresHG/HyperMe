@@ -29,6 +29,9 @@
 #   2j. alerts, with the fixture in front: whose key ↵, Esc and the digits are, and a click on a
 #      choice of Later or elsewhere (spec 1291); a real pointer on the Done card (#1361);
 #   2k. a deep draft's question card: no key is its own until it is clicked (spec 507);
+#   2l. Hyper as an agent (spec 922, AC-22): its card rises with the step it is on, grows with the
+#      answer and goes with a real Escape, over the fixture; a real Escape while it reads the
+#      calendar stops it (AC-18);
 #   3. the soak (AC-8b-1): 30 scripted dictations a minute apart, the app's memory after the 5th
 #      and the 30th, the crash files of the whole job; then idle (design 9) and the budget report
 #      on the soak's own traces with --require key_down (design 4.1). Left out with --no-soak, the
@@ -131,7 +134,6 @@ printf 'ms\tcheck\tfront app\tprompt\tfixture frame\n' > "$after_checks"
 last_check=start
 last_prompt=down
 last_gesture="the start"
-front_app() { lsappinfo info -only name "$(lsappinfo front 2> /dev/null)" 2> /dev/null | sed -n 's/.*="\(.*\)"$/\1/p'; }
 # shellcheck disable=SC2329 # called as "$gesture"
 logged_gesture() {
   local status=0 out x y at end before after front
@@ -2885,35 +2887,40 @@ early_click=""
 late=""
 early_one=""
 late_one=""
-# card_rises <key's selector> <words>: asks for that and prints when its card first said its keys (Unix ms,
-# the page's own clock), or nothing. Looked for without a pause, since half a second is all there is.
+# card_rises <key's selector> <words> [title]: asks for that, or with no words presses the dictation key, and
+# prints when its card, the one with that title, first said its keys (Unix ms, the page's own clock), or
+# nothing. Looked for without a pause, since half a second is all there is.
 card_rises() {
-  local at
+  local at until
   clear_pill
   js pill "window.__risen = 0;
-    const look = () => { if (!window.__risen && document.querySelector('$1')) window.__risen = Date.now(); };
+    const look = () => { if (!window.__risen && document.querySelector('$1') && document.getElementById('card').textContent.includes('${3:-}')) window.__risen = Date.now(); };
     window.__look?.disconnect();
     window.__look = new MutationObserver(look);
     window.__look.observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true});
     return true" > /dev/null
-  invoke event sheet_ask "{\"thread\":null,\"text\":\"$2\"}"
-  for _ in $(seq 1 400); do
+  if [ -n "$2" ]; then invoke event sheet_ask "{\"thread\":null,\"text\":\"$2\"}"; else rig_post /rig/press > /dev/null; fi
+  until=$((SECONDS + 20))
+  while [ "$SECONDS" -lt "$until" ]; do
     at=$(js pill "return window.__risen || 0")
     if [ "${at:-0}" != 0 ]; then echo "$at"; return; fi
   done
 }
-# event_return <wait s>: that card, the wait and a real Return: how long after the card's keys the Return went
+# The agent's written answer comes first, with a card that names the event and has a key too: `.question` is only on
+# that one, so it is never taken for the event's.
+# event_return <wait s> [words] [title]: the card of an event, the wait and a real Return: how long after the card's keys the Return went
 # down at the latest (ms), what the card says then, the Returns the fixture got and the events the calendar got.
 event_return() {
   local risen sent before from says=other
   before=$(google_writes)
   from=$(wc -l < "$flog")
-  risen=$(card_rises "#card button.main kbd" "Hyper, put the offsite on my calendar tomorrow at one")
+  risen=$(card_rises "#card:not(:has(.question)) button.main kbd" "${2-Hyper, put the offsite on my calendar tomorrow at one}" "${3:-}")
   if [ -z "$risen" ]; then say "#   early-enter: no card with its keys: $(pill_text)" >&2; return; fi
   sleep "$1"
   "$gesture" key return hid
   sent=$(($(now_ms) - 120)) # The helper ends 120 ms after its key-down, at the least.
   sleep 2
+  if [ "$1" != 0 ]; then until_n 10 page_has pill "Added" || true; fi
   if page_has pill "Click to confirm"; then says=click; elif page_has pill "Added"; then says=added; fi
   echo "$((sent - risen)) $says $(tail -n +$((from + 1)) "$flog" | grep -c '^keydown code=36$') $(($(google_writes) - before))"
 }
@@ -3849,6 +3856,326 @@ fi
 report_check command_key_warms_the_commands_host warm_verdict "${warm_port:-0}" "$scored_model" "$after_fn" "$after_command"
 report_check a_real_key_press_is_timed press_wait_verdict "$press_waits"
 data_dir=""
+
+# --- Run 2l: the agent's card (spec 922, AC-22) -------------------------------------------------
+
+# The end-to-end run's calendar, words and model (agent_script, agent_config), "Let Hyper work
+# things out" on in the config. The calendar is held while the step is looked at (hold_back,
+# let_go). Then the same question again, and a real Escape while the calendar is held (AC-18). The
+# fixture's log is judged from this run's start on: an earlier run's fault is not this one's.
+agent_live="$work/run2l"
+data_dir="$agent_live/data"
+mkdir -p "$agent_live"
+# AGENT_BOAT_ASK with no calendar named: this run has one account.
+boat_ask="Hyper, see when I am free for a boat visit and have it in my calendar"
+agent_scenario="data_dir = \"$data_dir\"
+logs_dir = \"$agent_live/logs\"
+selection = \"\"
+[speech]
+transcripts = [\"$AGENT_ASK\", \"$AGENT_ASK\", \"$AGENT_ASK\", \"$AGENT_ASK\", \"$AGENT_ASK\", \"$AGENT_ASK\", \"$AGENT_CAR_ASK\", \"$AGENT_CAR_ASK\", \"$AGENT_CAR_ASK\"]
+transcript = \"$boat_ask\"
+delay_ms = 120
+[cleanup]
+text = \"$answer\"
+$(agent_script)
+[google]
+seed = \"$root/rig/google/agent.toml\"
+[[google.accounts]]
+label = \"$AGENT_LABEL\"
+features = [\"calendar\"]"
+# The event of the last presses, on the day agent_script gives it, as Google is to be told of it.
+boat_day=$(seed_day $((AGENT_CAR_AT + 86400)) "$(date +%s)" %F)
+boat_event=$(event_of "$AGENT_BOAT" "${boat_day}T12:00:00" "${boat_day}T12:30:00" "$AGENT_LABEL")
+agent_answered=""
+agent_typed=""
+agent_entered=""
+agent_quiet=""
+agent_early=""
+agent_click=""
+agent_late=""
+agent_told=""
+# A real click on the agent's card's "Paste as text".
+click_words() {
+  local point
+  if point=$(page_point "[...document.querySelectorAll('#card .more-row button')].find((b) => b.innerText === 'Paste as text')"); then
+    # shellcheck disable=SC2086 # the point's "x y"
+    "$gesture" click $point
+  else
+    missed_click "run 2l: no point for Paste as text"
+  fi
+}
+card_title() { js pill "return document.querySelector('#card h1').textContent" | jq -r '. // empty'; }
+AGENT_CAR_STEP="Looking at your calendar: car check-up"
+# The card says its keys once it holds them.
+# shellcheck disable=SC2329 # called through until_n
+keys_shown() { [ "$(js pill "return !!document.querySelector('#card kbd')")" = true ]; }
+returns_since() { tail -n +$(($1 + 1)) "$flog" | grep -c '^keydown code=36$' || true; }
+# car_return <left|return|none>: the to-do asked for by voice, with that key really pressed while the
+# agent's card says what it looks at, or none. The to-do's card up for longer than its first half second, a real
+# Return: what the card said of its keys, the Returns the fixture got before the card and after it, and the
+# to-dos that came.
+car_return() {
+  local agent before from early=0 keys=none
+  clear_pill
+  front > /dev/null
+  before=$(car_todos)
+  agent=$(asked_of rig-agent)
+  hold_back answers || say "#   run 2l: the model could not be held" >&2
+  rig_post /rig/press > "$agent_live/press-$1.json"
+  until_n 40 car_held "$agent" || say "#   run 2l: the agent did not look for the event" >&2
+  until_n 10 page_has pill "$AGENT_CAR_STEP" || say "#   run 2l: no step on the card for the to-do: $(pill_text)" >&2
+  # With no keys to begin with, the card says nothing of which it has: no result, which is red.
+  if ! until_n 3 keys_shown; then
+    say "#   run 2l: the agent's card does not say its keys" >&2
+    let_go
+    clear_pill
+    return
+  fi
+  # The agent's card is up for longer than a card's first half second, so it has all the keys it takes. Then
+  # longer than a card's own wait after a key (card_keys::TYPING_GRACE), so only the count can tell.
+  sleep 1
+  from=$(wc -l < "$flog")
+  if [ "$1" != none ]; then "$gesture" key "$1" hid; sleep 2; fi
+  early=$(returns_since "$from")
+  let_go
+  if until_n 20 car_card; then
+    sleep 2
+    if page_has pill "Click to confirm"; then
+      keys=click
+    elif [ "$(js pill "return !!document.querySelector('#card kbd')")" = true ]; then
+      keys=held
+    fi
+    from=$(wc -l < "$flog")
+    "$gesture" key return hid
+    sleep 2
+    echo "$keys $early $(returns_since "$from") $(($(car_todos) - before))"
+  else
+    say "#   run 2l: no card for the to-do: $(pill_text)" >&2
+  fi
+  clear_pill
+}
+# told_since <n>: the events Google was told of since then, and those of them that are the card's.
+told_since() { echo "$(event_writes "$1" | grep -c . || true) $(event_writes "$1" | grep -cxF "$boat_event" || true)"; }
+card_height() { js pill "const c = document.getElementById('card'); return c && !c.hidden ? Math.round(c.getBoundingClientRect().height) : 0"; }
+agent_up=0
+esc_turn=""
+esc_before=""
+esc_after=""
+words_said=""
+words_turn=""
+words_before=""
+words_after=""
+words_clip=""
+placed_words=""
+placed_card=""
+placed_clip=""
+if HYPERME_NO_WALKTHROUGH=1 start_app run2l "$agent_scenario"; then
+  stop
+  if agent_config "$data_dir/config.toml" \
+    && awk '{ print } $0 == "[commands]" { print "work_it_out = true" }' "$data_dir/config.toml" > "$data_dir/config.toml.new" \
+    && mv "$data_dir/config.toml.new" "$data_dir/config.toml"; then
+    agent_up=1
+  else
+    say "#   run 2l: its config could not be given a model for the agent"
+  fi
+else
+  stop
+  say "#   run 2l: the rig build's driver did not answer in 60 s"
+fi
+front
+held=$(sel_of "$last_front")
+expect_before=$expect
+expect="$agent_live/expect.txt"
+: > "$expect"
+agent_from=$(wc -l < "$flog")
+fx "mark watch"
+if [ "$agent_up" = 1 ] && HYPERME_NO_WALKTHROUGH=1 start_app run2l-agent "$agent_scenario"; then
+  # The morning card first, so the agent's rises by itself.
+  if until_n 10 page_has pill "Good morning"; then clear_pill; fi
+  hold_back searches || say "#   run 2l: the calendar could not be held"
+  rig_post /rig/press > "$agent_live/press.json"
+  step_height=0
+  if until_n 40 page_has pill "$AGENT_STEP"; then
+    moment agent_card_rose "$held"
+    step_height=$(card_height)
+  else
+    echo "agent_card_rose $held" >> "$expect"
+    say "#   run 2l: no step on the card in 40 s: $(pill_text)"
+  fi
+  let_go
+  if until_n 30 page_has pill "What Hyper used"; then
+    sleep 1
+    moment agent_card_grew "$held"
+    answer_height=$(card_height)
+    if ! is_count "$step_height" || ! is_count "$answer_height" || [ "$answer_height" -le "$step_height" ]; then
+      echo "agent_card_taller $held" >> "$expect"
+      say "#   run 2l: the card did not grow: $step_height points at the step, $answer_height at the answer"
+    fi
+    "$gesture" key escape hid
+    if until_n 10 card_gone; then
+      moment agent_card_left "$held"
+    else
+      echo "agent_card_left $held" >> "$expect"
+      say "#   run 2l: the card still shown 10 s after Escape"
+    fi
+  else
+    printf 'agent_card_grew %s\nagent_card_left %s\n' "$held" "$held" >> "$expect"
+    say "#   run 2l: no answer on the card in 30 s: $(pill_text)"
+  fi
+  # AC-18: the real Escape while the calendar is read, then what a request still going would do.
+  clear_pill
+  hold_back searches || say "#   run 2l: the calendar could not be held again"
+  rig_post /rig/press > "$agent_live/press2.json"
+  if until_n 40 page_has pill "$AGENT_STEP"; then
+    until_n 3 keys_shown || say "#   run 2l: the step's card does not say its keys"
+    esc_before=$(asked_of rig-agent)
+    "$gesture" key escape hid
+    until_n 5 turn_is "Lucía Prado" 1 "failed:Cancelled" || say "#   run 2l: the turn 5 s after Escape: $(turn_of "Lucía Prado")"
+    let_go
+    # shellcheck disable=SC2329 # called through until_n
+    asked_more() { [ "$(asked_of rig-agent)" != "$esc_before" ]; }
+    until_n 3 asked_more || true
+    esc_after=$(asked_of rig-agent)
+    esc_turn=$(turn_of "Lucía Prado")
+  else
+    let_go
+    say "#   run 2l: no step on the card the second time in 40 s: $(pill_text)"
+  fi
+  # AC-18a: a real click on "Paste as text" while the calendar is read: the words go into the fixture's
+  # empty field, and nothing more is asked.
+  clear_pill
+  sleep "$SETTLED_S" # #1221
+  front
+  fx "clear"
+  sleep 0.5
+  printf 'rig-live words' | pbcopy
+  hold_back searches || say "#   run 2l: the calendar could not be held for Paste as text"
+  rig_post /rig/press > "$agent_live/press3.json"
+  if until_n 40 page_has pill "$AGENT_STEP"; then
+    words_said=$(card_title)
+    words_before=$(asked_of rig-agent)
+    click_words
+    until_n 5 turn_is "Lucía Prado" 1 "failed:Cancelled" || say "#   run 2l: the turn 5 s after Paste as text: $(turn_of "Lucía Prado")"
+    let_go
+    # shellcheck disable=SC2329 # called through until_n
+    words_asked_more() { [ "$(asked_of rig-agent)" != "$words_before" ]; }
+    until_n 3 words_asked_more || true
+    words_after=$(asked_of rig-agent)
+    words_turn=$(turn_of "Lucía Prado")
+    fx "value $agent_live/words.txt"
+    sleep 1
+    words_clip=$(pbpaste 2> /dev/null)
+  else
+    let_go
+    say "#   run 2l: no step on the card for Paste as text in 40 s: $(pill_text)"
+  fi
+  # AC-18a: on a whole answer the words are pasted, not the answer.
+  clear_pill
+  front
+  fx "clear"
+  rig_post /rig/press > "$agent_live/press4.json"
+  if until_n 40 page_has pill "What Hyper used"; then
+    sleep 1
+    placed_words=$(card_title)
+    click_words
+    sleep 3
+    fx "value $agent_live/placed.txt"
+    sleep 1
+  else
+    say "#   run 2l: no whole answer for Paste as text in 40 s: $(pill_text)"
+  fi
+  # And with the password field focused by then they are only copied, and the card says so.
+  clear_pill
+  hold_back searches || say "#   run 2l: the calendar could not be held for the password field"
+  rig_post /rig/press > "$agent_live/press5.json"
+  if until_n 40 page_has pill "$AGENT_STEP"; then
+    fx "focus secure"
+    sleep 0.5
+    click_words
+    until_n 5 page_has pill "Copied, not pasted" || true
+    placed_card=$(pill_text)
+    placed_clip=$(pbpaste 2> /dev/null)
+    fx "state placed"
+    sleep 0.5
+  else
+    say "#   run 2l: no step on the card for the password field in 40 s: $(pill_text)"
+  fi
+  let_go
+  fx "focus text"
+  # R-33: a real key while the agent works, and the answer then drawn on the same card: a later Return is the
+  # app's.
+  clear_pill
+  front > /dev/null
+  hold_back searches || say "#   run 2l: the calendar could not be held for the key before the answer"
+  rig_post /rig/press > "$agent_live/press6.json"
+  if until_n 40 page_has pill "$AGENT_STEP" && until_n 3 keys_shown; then
+    sleep 1
+    "$gesture" key left hid
+    sleep 2
+    let_go
+    if until_n 30 page_has pill "What Hyper used"; then
+      sleep 2
+      answered_keys=none
+      if page_has pill "Click to confirm"; then answered_keys=click; elif keys_shown; then answered_keys=held; fi
+      answered_from=$(wc -l < "$flog")
+      "$gesture" key return hid
+      sleep 2
+      agent_answered="$answered_keys $(returns_since "$answered_from")"
+    else
+      say "#   run 2l: no answer after the key in 30 s: $(pill_text)"
+    fi
+  else
+    let_go
+    say "#   run 2l: no step with its keys on the card before the key: $(pill_text)"
+  fi
+  # AC-24: a Return meant for the app in front, and one for the card.
+  agent_typed=$(car_return left)
+  agent_entered=$(car_return return)
+  agent_quiet=$(car_return none)
+  # AC-24: a real Return in the first half second of an event's card, a real click on that same card, and a
+  # Return later than that on another. One sent too late is asked again, as in early-enter.
+  for _ in 1 2 3 4 5 6; do
+    front > /dev/null
+    sleep 1
+    agent_mark=$(record_count)
+    agent_early=$(event_return 0 "" "$AGENT_BOAT")
+    if [ -n "$agent_early" ] && [ "${agent_early%% *}" -le "$EARLY_ENTER_MS" ]; then break; fi
+    say "#   run 2l: the early Return was not in time: '$agent_early'"
+  done
+  agent_told=$(told_since "$agent_mark")
+  if point=$(page_point "document.querySelector('#card button.main')"); then
+    # shellcheck disable=SC2086 # the point's "x y"
+    "$gesture" click $point
+    until_n 15 page_has pill "Added to your calendar" || say "#   run 2l: no done card after the click: $(pill_text)"
+    sleep 1
+    agent_told="$agent_told $(told_since "$agent_mark")"
+    agent_click=$(($(event_writes "$agent_mark" | grep -c . || true)))
+  else
+    missed_click "run 2l: no point for the event's button"
+  fi
+  front > /dev/null
+  sleep 1
+  agent_mark=$(record_count)
+  agent_late=$(event_return 1 "" "$AGENT_BOAT")
+  agent_told="$agent_told $(told_since "$agent_mark")"
+  clear_pill
+else
+  printf 'agent_card_rose -\nagent_card_grew -\nagent_card_left -\n' >> "$expect"
+  if [ "$agent_up" = 1 ]; then say "#   run 2l: the rig build's driver did not answer in 60 s after the restart"; fi
+fi
+fx "mark unwatch"
+stop
+sleep 0.5
+tail -n +$((agent_from + 1)) "$flog" > "$agent_live/fixture.log"
+report_check agent_card_keeps_focus focus_verdict "$agent_live/fixture.log" "$agent_live/expect.txt" "$fixture_pid_logged"
+report_check agent_esc_cancels agent_esc_verdict "$esc_turn" "$esc_before" "$esc_after"
+report_check agent_words_pasted agent_words_verdict "$agent_live/words.txt" "$words_said" "$words_turn" "$words_before" "$words_after" "rig-live words" "$words_clip"
+report_check agent_words_placed agent_words_placed_verdict "$agent_live/placed.txt" "$placed_words" "$placed_card" "$(secure_of placed)" "$placed_clip"
+report_check agent_answer_after_typing agent_answered_verdict "$agent_answered"
+report_check agent_card_after_typing agent_typing_verdict "$agent_typed" "$agent_entered" "$agent_quiet"
+report_check agent_event_takes_return agent_event_verdict "$agent_early" "$agent_click" "$agent_late" "$agent_told"
+fx "clear"
+expect=$expect_before
 
 # --- Run 2i: a real ⇧↵ includes the selected text (#1567) ---------------------------------------
 

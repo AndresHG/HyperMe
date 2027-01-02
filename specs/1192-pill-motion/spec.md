@@ -288,7 +288,7 @@ today, filling the window [I-C15].
     `act_on_card(app, Some(serial))` and the matching `Some(serial)` paths. `card_mail_reply` and
     `card_mail_draft` gain the check: `answers_click(serial)` under the lock that reads the card, then
     `settle_for(Some(serial))` [P-A7, P-C8];
-  - `answer_open`, `answer_copy`, `answer_paste` and `answer_retry` check the card's kind themselves
+  - `answer_open`, `answer_copy`, `answer_paste`, `answer_paste_words` (by the card's title, spec 922 R-13a) and `answer_retry` check the card's kind themselves
     (`chats.rs:1599`) and act on the card on screen, as today, and `card_command_*` and `card_similar_open`
     already carry the command's serial (`pill::Card::Command`, `pill.rs:870`), so they need no change
     [O-C7, O-A8];
@@ -611,7 +611,7 @@ pub struct Motion {
       (`:2964` to `:3022`), `card_draft_edit` (`:3032`), `card_draft_edit_cancel` (`:3121`),
       `card_draft_apply` (`:3136`), `card_draft_open_thread` (`:3181`), `pill_hands_free` (`:4215`) and
       `pill_clicked` (`:4226`);
-    - in `chats.rs`: `answer_copy`, `answer_paste`, `answer_retry` and `answer_regenerate`;
+    - in `chats.rs`: `answer_copy`, `answer_paste`, `answer_paste_words`, `answer_retry` and `answer_regenerate`;
     - in `sheet.rs`: `sheet_open` and `sheet_today`.
 
     `answer_open` and `card_similar_open` are async. The bubble's `handle` and `reset_position` run on the

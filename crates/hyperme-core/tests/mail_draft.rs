@@ -62,7 +62,7 @@ fn ac6_to_subject_and_thread_are_set_by_the_app() {
         reply.reply_to_message_id.as_deref(),
         thread[1].id.as_deref()
     );
-    assert!(!reply.reply_to_differs);
+    assert_eq!(reply.reply_to_differs, None);
     let args = draft::arguments(&reply, "Hi Alex,\n\nYes.");
     assert_eq!(
         args,
@@ -195,11 +195,14 @@ fn ac10_reply_to_is_used_and_warned_when_it_differs() {
     last.reply_to = Some("Billing <billing@example.test>".to_owned());
     let reply = fields(&[last.clone()]);
     assert_eq!(reply.to, ["billing@example.test"]);
-    assert!(reply.reply_to_differs);
+    assert_eq!(
+        reply.reply_to_differs.as_deref(),
+        Some("billing@example.test")
+    );
     last.reply_to = Some("ALEX@example.test".to_owned());
     let reply = fields(&[last]);
     assert_eq!(reply.to, ["ALEX@example.test"]);
-    assert!(!reply.reply_to_differs);
+    assert_eq!(reply.reply_to_differs, None);
 }
 
 /// AC-10 (R-17, R-26): an injection in the body asks for another recipient: the recipients are
@@ -943,7 +946,7 @@ fn a_name_on_a_card_is_clean_and_never_an_address() {
 
 /// AC-9 (R-17 as amended, owner, 4 December 2026): Edit fills To with what the user typed,
 /// any shape, each address once; anything that is not an address is refused; the subject is
-/// one line; the thread stays; the Reply-To warning goes once To changed.
+/// one line; the thread stays; the Reply-To warning goes once that address is out of To.
 #[test]
 fn ac9_edit_fills_to_and_subject() {
     assert_eq!(
@@ -967,14 +970,20 @@ fn ac9_edit_fills_to_and_subject() {
         to: vec!["billing@example.test".to_owned()],
         subject: "Re: Invoice".to_owned(),
         reply_to_message_id: Some("m-2".to_owned()),
-        reply_to_differs: true,
+        reply_to_differs: Some("billing@example.test".to_owned()),
     };
     let same = draft::edited(&fields, fields.to.clone(), "Re:  Invoice\n1042");
     assert_eq!(same.subject, "Re: Invoice 1042");
-    assert!(same.reply_to_differs);
+    assert!(same.reply_to_differs.is_some());
     assert_eq!(same.reply_to_message_id.as_deref(), Some("m-2"));
     let changed = draft::edited(&fields, vec!["alex@example.test".to_owned()], "Re: Invoice");
-    assert!(!changed.reply_to_differs);
+    assert_eq!(changed.reply_to_differs, None);
+    // Spec 922 R-33: with another address beside it, the Reply-To is still where the answer goes.
+    let two = ["billing@example.test", "alex@example.test"].map(str::to_owned);
+    let two = draft::edited(&fields, two.to_vec(), "Re: Invoice");
+    assert!(two.reply_to_differs.is_some());
+    let gone = draft::edited(&two, vec!["alex@example.test".to_owned()], "Re: Invoice");
+    assert_eq!(gone.reply_to_differs, None);
     assert!(draft::may_save(&changed));
 }
 

@@ -12,7 +12,7 @@ use hyperme_core::connector_settings::{
 };
 use hyperme_core::connector_setup as setup_core;
 use hyperme_core::registry::{Auth, Registry, ToolAccess};
-use hyperme_core::secrets::SecretStore;
+use hyperme_core::secrets::{SecretError, SecretStore};
 use hyperme_core::sync::{ToolSync, account_syncs_off};
 use hyperme_platform::keychain::KeychainStore;
 use hyperme_providers::setup::{self, ClientCredentials, SetupError};
@@ -46,6 +46,73 @@ pub fn connector_keychain() -> KeychainStore {
         return KeychainStore::in_memory(TEST_COPY_KEYCHAIN_SERVICE);
     }
     KeychainStore::with_service(keychain_service_for(crate::install::running_test_copy()))
+}
+
+/// The keychain a sign-in with Google gets, the one connector the agent reads. Just before it saves
+/// the account's token, which may be of another account under the same name, the agent's chats that
+/// read that name are closed (spec 922, R-19). When that cannot be written and there can be such chats,
+/// the token is not saved, and the old sign-in stays as it was.
+struct SignInKeyStore {
+    keychain: Arc<dyn SecretStore + Send + Sync>,
+    /// `google:work`.
+    account: String,
+    /// `[models.agent]` is named, without which no chat of the agent goes on.
+    agent: bool,
+    close_chats: Box<dyn Fn() -> Result<(), String> + Send + Sync>,
+}
+
+impl SignInKeyStore {
+    fn new(app: &AppHandle, keychain: Arc<dyn SecretStore + Send + Sync>, account: &str) -> Self {
+        let named = |config: Arc<Config>| {
+            let agent = hyperme_core::config::Task::Agent.key();
+            config.models.contains_key(agent)
+        };
+        let (agent, app, id) = (
+            crate::runtime::config(app).map_or(true, named),
+            app.clone(),
+            account.to_owned(),
+        );
+        SignInKeyStore {
+            keychain,
+            account: account.to_owned(),
+            agent,
+            close_chats: Box::new(move || close_agent_chats(&app, &id)),
+        }
+    }
+}
+
+/// Closes the agent's chats that read `account`: they can be read, not gone on with. An answer being
+/// written stops first, since it may still read the old account.
+fn close_agent_chats(app: &AppHandle, account: &str) -> Result<(), String> {
+    crate::chats::cancel_agent_answers();
+    crate::runtime::with_history_mut(app, |h| h.signed_in_again(account))
+}
+
+impl setup::SignInStore for SignInKeyStore {}
+
+impl SecretStore for SignInKeyStore {
+    fn get(&self, item: &str) -> Result<Option<String>, SecretError> {
+        self.keychain.get(item)
+    }
+
+    fn set(&self, item: &str, value: &str) -> Result<(), SecretError> {
+        if item == self.account
+            && let Err(why) = (self.close_chats)()
+        {
+            // A keychain that does not answer may hold a token.
+            if self.agent && !matches!(self.keychain.get(item), Ok(None)) {
+                return Err(SecretError(format!(
+                    "the account's chats could not be closed: {why}"
+                )));
+            }
+            tracing::warn!("sign-in: the agent's chats not closed: {why}");
+        }
+        self.keychain.set(item, value)
+    }
+
+    fn delete(&self, item: &str) -> Result<(), SecretError> {
+        self.keychain.delete(item)
+    }
 }
 
 /// Preset files the user added, beside the config.
@@ -511,24 +578,39 @@ fn save(
     after_save(&crate::runtime::config_file(app), &connectors, app)
 }
 
-/// What a Disconnect does on the Mac at once, before the provider is asked. Behind a trait so a
-/// test holds each call (#836 item 3).
+/// What a Disconnect does on the Mac at once, before the provider is asked, and a new sign-in once
+/// its token is saved. Behind a trait so a test holds each call (#836 item 3).
 trait Disconnecting {
+    /// The agent's chats that read the account are closed, on a new sign-in (spec 922, R-19).
+    fn close_chats(&self, account: &str);
     /// No client keeps a disconnected account's token (spec 382, PR 437).
     fn forget_auth(&self, account: &str);
-    /// Its mail threads in Chat go (spec 381 R-31).
+    /// Its mail threads in Chat go (spec 381 R-31), and the agent's that read it (spec 922, R-22).
     fn clear_mail(&self, account: &str);
+    /// The answers still being written stop: one may be reading the account.
+    fn stop_answers(&self);
     /// Every open Draft whose account `may` refuses ends (issue 639).
     fn end_drafts_of(&self, may: &dyn Fn(&str) -> bool);
 }
 
 impl Disconnecting for AppHandle {
+    fn close_chats(&self, account: &str) {
+        if let Err(why) = close_agent_chats(self, account) {
+            tracing::warn!("sign-in: the agent's chats not closed again: {why}");
+        }
+    }
+
     fn forget_auth(&self, account: &str) {
         crate::tasks::forget_auth(account);
     }
 
+    fn stop_answers(&self) {
+        crate::chats::cancel_every_answer();
+    }
+
     fn clear_mail(&self, account: &str) {
-        if let Err(why) = crate::runtime::with_history_mut(self, |h| h.delete_mail_threads(account))
+        if let Err(why) =
+            crate::runtime::with_history_mut(self, |h| h.delete_account_threads(account))
         {
             tracing::warn!("disconnect: chats not cleared: {why}");
         }
@@ -545,8 +627,24 @@ impl Disconnecting for AppHandle {
 /// that fails later and leaves the account in the settings (issue 639).
 fn let_go_at_once(app: &impl Disconnecting, account: &str) {
     app.forget_auth(account);
+    app.stop_answers();
     app.clear_mail(account);
     app.end_drafts_of(&|open| open != account);
+}
+
+/// A new sign-in of `account` has saved its token: no client keeps the old one (spec 382, PR 437). A
+/// chat begun since [`SignInKeyStore`] closed the others may have read with it, so they are closed again.
+/// Only then `save` writes the settings: when that fails, the old sign-in is not in use either.
+fn take_new_token<T>(
+    app: &impl Disconnecting,
+    account: &str,
+    save: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    app.forget_auth(account);
+    if account.starts_with("google:") {
+        app.close_chats(account);
+    }
+    save()
 }
 
 /// What a save of the connectors changes beside the file.
@@ -623,7 +721,12 @@ pub fn connectors_set_enabled(
     save(&app, |connectors, registry| {
         shown(registry, &account)?;
         cs::set_enabled(connectors, &account, enabled)
-    })
+    })?;
+    // An answer of the agent's being written may be reading the account just turned off (spec 922).
+    if !enabled {
+        crate::chats::cancel_agent_answers();
+    }
+    Ok(())
 }
 
 /// "Default for events" on an account row (spec 232 R-26): one account at most. Refused for a
@@ -872,11 +975,12 @@ pub async fn connectors_sign_in(
         return sign_in_discovered(&app, preset, store, label, features).await;
     }
     let oauth = std::sync::Arc::new(setup::oauth_client(&preset, &*store).map_err(sign_in_error)?);
+    let account = format!("{connector}:{label}");
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let task = {
         let (preset, store, oauth, label, features) = (
             preset.clone(),
-            store.clone(),
+            SignInKeyStore::new(&app, store.clone(), &account),
             oauth.clone(),
             label.clone(),
             features.clone(),
@@ -886,7 +990,7 @@ pub async fn connectors_sign_in(
                 &oauth,
                 &preset,
                 sign_in_browser(),
-                &*store,
+                &store,
                 &label,
                 &features,
                 hyperme_providers::oauth::DEFAULT_LISTEN_TIMEOUT,
@@ -900,7 +1004,6 @@ pub async fn connectors_sign_in(
         Ok(signed) => signed.map_err(sign_in_error)?,
         Err(_) => return Err(fail("Sign-in cancelled".to_owned())),
     };
-    let account = format!("{connector}:{label}");
     let auth = std::sync::Arc::new(
         hyperme_providers::mcp::AccountAuth::new(oauth, store, &account).with_token(signed.access),
     );
@@ -940,6 +1043,7 @@ async fn sign_in_discovered(
         testing: false,
         fix_url: None,
     };
+    let account = format!("{}:{label}", preset.id);
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let task = {
         let (preset, store, label, features) = (
@@ -966,7 +1070,6 @@ async fn sign_in_discovered(
         Ok(signed) => signed.map_err(|e| fail(discovered_error(&preset.name, e)))?,
         Err(_) => return Err(fail("Sign-in cancelled".to_owned())),
     };
-    let account = format!("{}:{label}", preset.id);
     let auth = std::sync::Arc::new(
         hyperme_providers::mcp::AccountAuth::new(std::sync::Arc::new(done.client), store, &account)
             .with_token(done.signed.access),
@@ -1018,14 +1121,13 @@ async fn finish_sign_in(
         fix_url: None,
     };
     let (app, connector) = (app.clone(), preset.id.clone());
-    let mut account = String::new();
-    save(&app, |connectors, _| {
-        account = setup_core::add_account(connectors, &connector, label, features, granted)?;
-        Ok(())
+    let account = format!("{connector}:{label}");
+    take_new_token(&app, &account, || {
+        save(&app, |connectors, _| {
+            setup_core::add_account(connectors, &connector, label, features, granted).map(drop)
+        })
     })
     .map_err(fail)?;
-    // A new sign-in brings a new token: no client keeps the old one (spec 382, PR 437).
-    crate::tasks::forget_auth(&account);
     // A new sign-in clears "Sign in again" (R-10).
     let data = account_data(&app).map_err(fail)?;
     hyperme_core::health::AccountStatusStore::clear(&*data, &account).map_err(fail)?;
@@ -1505,6 +1607,12 @@ mod tests {
         fn forget_auth(&self, account: &str) {
             self.0.lock().unwrap().push(format!("forget {account}"));
         }
+        fn close_chats(&self, account: &str) {
+            self.0.lock().unwrap().push(format!("close {account}"));
+        }
+        fn stop_answers(&self) {
+            self.0.lock().unwrap().push("answers stop".to_owned());
+        }
         fn clear_mail(&self, account: &str) {
             self.0.lock().unwrap().push(format!("clear {account}"));
         }
@@ -1530,6 +1638,7 @@ mod tests {
             *app.0.lock().unwrap(),
             [
                 "forget google:personal",
+                "answers stop",
                 "clear google:personal",
                 "drafts stay: google:work"
             ]
@@ -2249,5 +2358,84 @@ mod tests {
             .map(|a| a.notes.len())
             .collect();
         assert_eq!(notes, [1, 0, 0]);
+    }
+
+    /// Spec 922, R-19: the chats that read an account are closed before its new token is saved, and a
+    /// write that fails leaves the old token, so the new account is never live under the old chats.
+    /// Only the account's own token closes them.
+    #[test]
+    fn a_failed_write_keeps_the_old_sign_in() {
+        let new = (Some("new"), true);
+        for (written, agent, before, (token, saved)) in [
+            (false, true, Some("old"), (Some("old"), false)),
+            // The account has no old sign-in, or no model is named for the agent: signing in goes on.
+            (false, true, None, new),
+            (false, false, Some("old"), new),
+            (true, true, Some("old"), new),
+        ] {
+            let keychain = Arc::new(MemorySecretStore::default());
+            if let Some(before) = before {
+                keychain.set("google:work", before).unwrap();
+            }
+            let closed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let count = closed.clone();
+            let store = SignInKeyStore {
+                keychain: keychain.clone(),
+                account: "google:work".to_owned(),
+                agent,
+                close_chats: Box::new(move || {
+                    count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    written.then_some(()).ok_or_else(|| "disk full".to_owned())
+                }),
+            };
+            store.set("google#client", "a client").unwrap();
+            assert_eq!(closed.load(std::sync::atomic::Ordering::SeqCst), 0);
+            assert_eq!(store.set("google:work", "new").is_ok(), saved);
+            assert_eq!(closed.load(std::sync::atomic::Ordering::SeqCst), 1);
+            assert_eq!(keychain.get("google:work").unwrap().as_deref(), token);
+        }
+    }
+
+    /// R-10a: a sign-in that is taken back is read from the keychain, to be revoked, and removed from it.
+    #[test]
+    fn a_sign_in_taken_back_leaves_the_keychain() {
+        let keychain = Arc::new(MemorySecretStore::default());
+        let store = SignInKeyStore {
+            keychain: keychain.clone(),
+            account: "google:work".to_owned(),
+            agent: true,
+            close_chats: Box::new(|| Ok(())),
+        };
+        store.set("google:work", "new").unwrap();
+        assert_eq!(store.get("google:work").unwrap().as_deref(), Some("new"));
+        store.delete("google:work").unwrap();
+        assert_eq!(keychain.get("google:work").unwrap(), None);
+    }
+
+    /// Spec 922, R-19: a chat begun while the token was being saved may have read the old account, so
+    /// its chats are closed again once no client keeps the old token, whether or not the settings can
+    /// be saved then. Google's alone: the agent reads no other.
+    #[test]
+    fn a_saved_token_closes_the_chats_again() {
+        let app = LetGo::default();
+        let settings = |saved: Result<(), String>| {
+            app.0.lock().unwrap().push("settings".to_owned());
+            saved
+        };
+        let failed = take_new_token(&app, "google:work", || {
+            settings(Err("disk full".to_owned()))
+        });
+        assert!(failed.is_err());
+        take_new_token(&app, "linear:work", || settings(Ok(()))).unwrap();
+        assert_eq!(
+            *app.0.lock().unwrap(),
+            [
+                "forget google:work",
+                "close google:work",
+                "settings",
+                "forget linear:work",
+                "settings"
+            ]
+        );
     }
 }

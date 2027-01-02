@@ -301,6 +301,7 @@ fn summary_said(steps: Vec<String>) -> Said {
         account: Some("google:personal".to_owned()),
         again: None,
         alive: crate::voice_commands::Alive::default(),
+        agent: None,
     }
 }
 

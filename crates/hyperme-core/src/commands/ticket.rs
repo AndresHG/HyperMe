@@ -155,12 +155,10 @@ impl std::error::Error for TicketError {}
 /// A ticket ready for its card: where it goes, the one call ↵ makes, and what the card shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TicketPlan {
-    /// The account, such as `github:work`.
-    pub account: String,
     pub connector: String,
     pub server: String,
     pub tool: String,
-    pub arguments: Value,
+    /// It holds the account and the arguments of the call (spec 922, R-32).
     pub preview: Preview,
     /// Where the ticket goes, as "GitHub · octo-org/rocket" or "Linear · Mobile": the card's
     /// first line when the tracker is flagged (spec 382 R-16a).
@@ -1027,11 +1025,9 @@ pub fn plan_with(
     }
     let server = action_server(connector, action);
     Ok(TicketPlan {
-        account: account.id(),
         connector: connector.id.clone(),
         server,
         tool: action.tool.clone(),
-        arguments,
         preview: shown,
         place: place.place(),
         destination: place.id.clone(),

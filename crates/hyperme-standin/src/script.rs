@@ -12,6 +12,10 @@ use serde_json::{Value, json};
 pub enum Script {
     /// Every call of `tool` waits this long before it is answered.
     Delay { tool: String, delay: Duration },
+    /// Every call of `tool` whose arguments hold `holding` waits until
+    /// [`crate::StandIn::release`], [`HOLD_LIMIT`] at the most: a search can be held as long as a
+    /// test needs, and the syncs of the same tool are answered as usual (spec 922 AC-18).
+    Hold { tool: String, holding: String },
     /// The next `count` calls of `tool` fail, as `how` says.
     Fail {
         tool: String,
@@ -35,6 +39,10 @@ pub enum Script {
         count: usize,
     },
 }
+
+/// The longest a [`Script::Hold`] keeps a call, so a test that failed before it let go never hangs
+/// a run.
+pub const HOLD_LIMIT: Duration = Duration::from_secs(30);
 
 /// How a scripted failure fails.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +85,19 @@ impl Scripts {
             Script::Delay { tool: t, delay } if t == tool => Some(*delay),
             _ => None,
         })
+    }
+
+    /// Whether this call of `tool` is held.
+    pub(crate) fn held(&self, tool: &str, args: &Value) -> bool {
+        self.list.iter().any(|s| {
+            matches!(s, Script::Hold { tool: t, holding }
+                if t == tool && args.to_string().contains(holding.as_str()))
+        })
+    }
+
+    /// Lets go of every held call, and holds none from now on.
+    pub(crate) fn release(&mut self) {
+        self.list.retain(|s| !matches!(s, Script::Hold { .. }));
     }
 
     /// Whether this call of `tool` gets HTTP 503; counts it when it does.

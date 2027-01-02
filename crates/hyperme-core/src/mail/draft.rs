@@ -558,8 +558,9 @@ pub struct ReplyFields {
     pub subject: String,
     /// The last message, the draft's place in the thread.
     pub reply_to_message_id: Option<String>,
-    /// The last message names a Reply-To other than its sender: the card says so.
-    pub reply_to_differs: bool,
+    /// The Reply-To of the last message, when it is another than its sender: the card says so while it is
+    /// in To.
+    pub reply_to_differs: Option<String>,
 }
 
 /// "Re: " and the subject, unless it already starts with "Re:" in any case (R-17).
@@ -601,7 +602,7 @@ pub fn reply_fields(
             to: Vec::new(),
             subject: re_subject(subject),
             reply_to_message_id: None,
-            reply_to_differs: false,
+            reply_to_differs: None,
         };
     };
     let sender = address_of(&last.sender);
@@ -613,13 +614,12 @@ pub fn reply_fields(
         None => sender.as_deref().is_some_and(|a| own.contains(a)),
     };
     let reply_to = last.reply_to.as_deref().and_then(address_of);
-    let mut reply_to_differs = false;
+    let mut reply_to_differs = None;
     let candidates: Vec<String> = if by_account {
         last.to.iter().filter_map(|t| address_of(t)).collect()
     } else if let Some(reply_to) = reply_to {
-        reply_to_differs = sender
-            .as_deref()
-            .is_none_or(|s| !s.eq_ignore_ascii_case(&reply_to));
+        let differs = |s: &str| !s.eq_ignore_ascii_case(&reply_to);
+        reply_to_differs = (sender.as_deref().is_none_or(differs)).then(|| reply_to.clone());
         vec![reply_to]
     } else {
         sender.into_iter().collect()
@@ -663,10 +663,11 @@ pub fn parse_to(text: &str) -> Result<Vec<String>, String> {
 }
 
 /// A sender's name as a card shows it. The sender chose it, so it is cleaned as a deep draft's texts
-/// are, and one that holds an address is none: the card's address says who it is.
+/// are, and one that holds an address is none: the card's address says who it is. It is looked for in the
+/// whole name, since a long one is cut.
 pub fn shown_name(name: &str) -> Option<String> {
-    let name = deep::shown(name);
-    (!name.is_empty() && !name.contains(['@', '\u{FF20}', '\u{FE6B}'])).then_some(name)
+    let shown = deep::shown(name);
+    (!shown.is_empty() && !name.contains(['@', '\u{FF20}', '\u{FE6B}'])).then_some(shown)
 }
 
 /// A plain address: something, an @, and a domain with a dot, with no space or bracket, and every
@@ -684,11 +685,12 @@ fn is_address(text: &str) -> bool {
 }
 
 /// The fields after the user's Edit (owner, 4 December 2026): their To, their subject on one
-/// line, the same thread. The Reply-To warning goes once To was changed.
+/// line, the same thread. The Reply-To warning goes once that address is out of To.
 pub fn edited(fields: &ReplyFields, to: Vec<String>, subject: &str) -> ReplyFields {
     let subject = subject.split_whitespace().collect::<Vec<_>>().join(" ");
+    let differs = fields.reply_to_differs.clone();
     ReplyFields {
-        reply_to_differs: fields.reply_to_differs && to == fields.to,
+        reply_to_differs: differs.filter(|its| to.iter().any(|a| a.eq_ignore_ascii_case(its))),
         to,
         subject,
         reply_to_message_id: fields.reply_to_message_id.clone(),

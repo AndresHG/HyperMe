@@ -7,8 +7,8 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use hyperme_core::actions::Preview;
-use hyperme_core::commands::event::{self, CREATE_EVENT, EventPlan};
+use hyperme_core::actions::{self, Preview};
+use hyperme_core::commands::event::{self, Asked, CREATE_EVENT, EventPlan};
 use hyperme_core::config::Connectors;
 use hyperme_core::connector_settings::{self as cs, AccountEntry};
 use hyperme_core::connectors::MemoryRequestLog;
@@ -100,16 +100,15 @@ fn plan_for(args: &Value, words: &str) -> EventPlan {
     let connectors = connectors();
     event::plan(
         args,
-        words,
+        Asked::Words(words),
         &registry(&connectors),
         &connectors,
         now(),
-        &Madrid,
+        (&Madrid, "Europe/Madrid"),
         &MemoryEvents::default(),
         &hyperme_core::tasks::DayRules::default(),
     )
     .unwrap()
-    .in_zone("Europe/Madrid")
 }
 
 fn lunch() -> EventPlan {
@@ -198,7 +197,7 @@ async fn ac15_enter_adds_exactly_one_with_the_cards_fields() {
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0]["name"], CREATE_EVENT);
     let sent = &calls[0]["arguments"];
-    assert_eq!(sent, &plan.arguments);
+    assert_eq!(sent, plan.preview.arguments());
     assert_eq!(sent["summary"], "Lunch with Sam");
     assert_eq!(sent["startTime"], "2026-12-03T13:00:00");
     assert_eq!(sent["endTime"], "2026-12-03T13:30:00");
@@ -314,7 +313,11 @@ async fn guests_or_notifications_are_refused_before_any_call() {
     ] {
         let (mcp, server) = world().await;
         let mut plan = lunch();
-        plan.arguments[key] = value;
+        let mut arguments = plan.preview.arguments().clone();
+        arguments[key] = value;
+        let registry = registry(&connectors());
+        let google = registry.get("google").unwrap();
+        plan.preview = actions::preview(google, &account(), CREATE_EVENT, &arguments);
         let error = run(
             &server,
             &connectors(),
@@ -429,4 +432,34 @@ async fn issue639_a_switch_off_after_enter_adds_nothing() {
     .unwrap_err();
     assert!(matches!(error, ActionError::Refused(_)), "{error:?}");
     assert!(mcp.tool_calls().is_empty());
+}
+
+/// Spec 922, AC-25 (R-32): what Google gets is what the preview on the card holds, and it goes to no
+/// account but the preview's.
+#[tokio::test]
+async fn what_is_sent_is_what_the_preview_holds() {
+    let mut plan = lunch();
+    let mut arguments = plan.preview.arguments().clone();
+    arguments["visibility"] = json!("private");
+    let registry = registry(&connectors());
+    let google = registry.get("google").unwrap();
+    for (label, sent) in [("personal", 1), ("work", 0)] {
+        let (mcp, server) = world().await;
+        let to = AccountEntry {
+            label: label.to_owned(),
+            ..account()
+        };
+        plan.preview = actions::preview(google, &to, CREATE_EVENT, &arguments);
+        let card = card(Decision::Enter);
+        let end = run(&server, &connectors(), &plan, &card, Duration::from_secs(5)).await;
+        assert_eq!(end.is_ok(), sent == 1, "{label}: {end:?}");
+        let calls = mcp.tool_calls();
+        assert_eq!(calls.len(), sent, "{label}");
+        let shown = card.shown.lock().unwrap();
+        for (call, shown) in calls.iter().zip(shown.iter()) {
+            assert_eq!(&call["arguments"], shown.arguments());
+            let line = ("visibility".to_owned(), "private".to_owned());
+            assert!(shown.lines.contains(&line), "{:?}", shown.lines);
+        }
+    }
 }

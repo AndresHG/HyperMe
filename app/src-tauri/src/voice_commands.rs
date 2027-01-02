@@ -22,7 +22,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use hyperme_core::commands::event::CREATE_EVENT;
+use hyperme_core::agent::change;
+use hyperme_core::agent::door::{self, WORK_IT_OUT};
+use hyperme_core::commands::event::{CREATE_EVENT, EventPlan};
 use hyperme_core::commands::handler::{Command, CommandHandler, Ran};
 use hyperme_core::commands::keywords::{KeywordTable, Stage1};
 use hyperme_core::commands::remind;
@@ -38,6 +40,7 @@ use hyperme_core::traits::ErrorKind;
 use hyperme_platform::task_store::SqliteTaskStore;
 use tauri::AppHandle;
 
+use crate::agent::{Ended, Prepared};
 use crate::pill::{CommandStep, CommandView};
 use crate::tasks::AppClock;
 
@@ -53,12 +56,38 @@ impl CommandHandler for AppCommands {
     fn in_mail_thread(&self) -> bool {
         crate::mail_summary::open_in_mail(&self.0).is_some()
     }
+
+    /// Spec 922 R-2a: only with the agent's door open, and never a whole day question, which
+    /// needs no model.
+    fn routes_question(&self, question: &str) -> bool {
+        !self.in_mail_thread() && door_open(&self.0) && !is_day_question(&self.0, question)
+    }
+}
+
+/// Whether the agent's door is open (spec 922, R-4, R-7): the switch is on, the agent has a fit
+/// model, and the Commands model has a measured score.
+fn door_open<H: CommandHost>(host: &H) -> bool {
+    host.config().is_ok_and(|config| config.agent().is_some())
+        && host
+            .command_models()
+            .is_ok_and(|models| models.joined().is_some())
+}
+
+/// "Let Hyper work things out" is on with no model to run it (spec 922, R-7).
+fn needs_model<H: CommandHost>(host: &H) -> bool {
+    host.config().is_ok_and(|config| config.agent_needs_model())
+}
+
+fn is_day_question<H: CommandHost>(host: &H, question: &str) -> bool {
+    host.config().is_ok_and(|config| {
+        hyperme_core::commands::day::DayRows::new(&config.commands.day).is_day_question(question)
+    })
 }
 
 /// What was said, carried through a command's cards: the words for Paste as text, the process
 /// it was said into (Paste as text only pastes there), and the History entry that keeps the
 /// words until the command is done or pasted (review of PR 355).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Said {
     pub words: String,
     /// The process in front when the command started: Paste as text pastes only there
@@ -88,6 +117,8 @@ pub struct Said {
     /// it (#1567, [`offer_text`]): in memory only, gone with that card, never in a row or a trace.
     pub again: Option<Box<Command>>,
     pub alive: Alive,
+    /// The agent prepared it (specs/922-hyper-agent, slice 7): the turn in Chat that says how it ends.
+    pub agent: Option<Box<Prepared>>,
 }
 
 /// One for each [`Said`] there is: on a card, on its way from one to the next or being written to
@@ -160,6 +191,7 @@ impl Said {
             account: None,
             again: None,
             alive: Alive::default(),
+            agent: None,
         }
     }
 
@@ -194,10 +226,13 @@ impl Said {
     }
 }
 
+/// The command that adds to-dos.
+pub(crate) const ADD_TASKS: &str = "add_tasks";
+
 /// A tool's plain label on the Commands page.
 pub(crate) fn label_of(tool: &str) -> &'static str {
     match tool {
-        "add_tasks" => "Task",
+        ADD_TASKS => "Task",
         "update_task" => "Task change",
         "finish_task" => "Task done",
         CREATE_TICKET => "Ticket",
@@ -272,9 +307,11 @@ pub(crate) fn log_row(
 /// The one point where a command ends, whatever ended it (#231, #284): one call writes its
 /// command log row and adds it to the usage totals (`SqliteHistory::log_command`), on a
 /// blocking thread, never on the engine's task. With history off the store keeps only the
-/// numbers and the label, and the undo record in memory.
+/// numbers and the label, and the undo record in memory. Of a change the agent prepared, Chat says how
+/// it ended too (spec 922, R-22).
 pub fn ended(app: &AppHandle, end: End, said: &Said, undo: Option<Undo>) {
     let row = log_row(end, said, undo);
+    let prepared = said.agent.clone();
     let app = app.clone();
     let alive = said.alive.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -285,6 +322,10 @@ pub fn ended(app: &AppHandle, end: End, said: &Said, undo: Option<Undo>) {
             // The message only: it never holds the words.
             Err(why) => tracing::warn!("command log: {why}"),
         }
+        if let Some(prepared) = prepared {
+            crate::agent::say_ended(&app, &prepared, true);
+        }
+        // After Chat has its last sentence too: Forget waits for both (spec 12, R-130).
         drop(alive);
     });
 }
@@ -314,6 +355,8 @@ pub fn dropped(app: &AppHandle, step: Step) {
 pub(crate) trait Ends {
     fn end(&self, end: End, said: &Said, undo: Option<Undo>);
     fn finish(&self, said: &Said);
+    /// Chat says how a change ended while its done card is still up (spec 922, slice 7).
+    fn tell(&self, prepared: &Prepared);
 }
 
 impl Ends for AppHandle {
@@ -322,6 +365,12 @@ impl Ends for AppHandle {
     }
     fn finish(&self, said: &Said) {
         finished(self, said);
+    }
+    fn tell(&self, prepared: &Prepared) {
+        let (app, prepared) = (self.clone(), prepared.clone());
+        tauri::async_runtime::spawn_blocking(move || {
+            crate::agent::say_ended(&app, &prepared, false);
+        });
     }
 }
 
@@ -486,6 +535,99 @@ impl Step {
             Step::PutOff(_) => None,
         }
     }
+
+    /// The change the agent prepared, while its card waits for an answer (spec 922, slice 7), or, for a draft,
+    /// before it is written.
+    pub fn prepared(&self) -> Option<&Prepared> {
+        match self {
+            Step::Confirm { said, .. }
+            | Step::Mail {
+                said: Some(said), ..
+            }
+            | Step::Event {
+                step: crate::event_card::Step::Card(_),
+                said: Some(said),
+            } => said.agent.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// The event whose card waits for an answer.
+    pub fn event(&self) -> Option<&EventPlan> {
+        match self {
+            Step::Event {
+                step: crate::event_card::Step::Card(plan),
+                ..
+            } => Some(plan),
+            _ => None,
+        }
+    }
+
+    /// [`prepared`](Self::prepared), to change in place.
+    pub fn prepared_mut(&mut self) -> Option<&mut Prepared> {
+        match self {
+            Step::Confirm { said, .. }
+            | Step::Mail {
+                said: Some(said), ..
+            }
+            | Step::Event {
+                step: crate::event_card::Step::Card(_),
+                said: Some(said),
+            } => said.agent.as_deref_mut(),
+            _ => None,
+        }
+    }
+
+    /// Its card comes on screen now: a change of the agent's takes no answer for [`LOOK_FIRST`].
+    pub fn shows(&mut self, now: std::time::Instant) {
+        if let Some(prepared) = self.prepared_mut() {
+            prepared.shown = Some(now);
+        }
+    }
+
+    /// Whether a click comes too soon to be an answer to this card (spec 922, AC-24). An Enter so soon is
+    /// not taken at all (`card_keys::LOOK_FIRST`), and what the card's own keys take comes later than this
+    /// ends: it is `shown` before it holds them.
+    fn too_soon(&self, now: std::time::Instant) -> bool {
+        self.prepared()
+            .is_some_and(|prepared| prepared.shown.is_none_or(|at| now < at + LOOK_FIRST))
+    }
+
+    /// The change, ended because another command's card was open.
+    pub fn behind_another(mut self) -> Step {
+        if let Some(prepared) = self.prepared_mut() {
+            prepared.ended = Some(Ended::AnotherCard);
+        }
+        self
+    }
+}
+
+/// How long the card of a change takes no answer, a click neither: it comes seconds after it was asked
+/// for, and the click may be meant for what was there before. As long as for an Enter on any card.
+const LOOK_FIRST: Duration = hyperme_platform::card_keys::LOOK_FIRST;
+
+/// A click came before its card takes an answer.
+#[derive(Debug)]
+pub struct TooSoon;
+
+/// The step that the main answer to the card `serial` takes, if it holds one. Too soon it takes nothing:
+/// the change and its card stay, and the half second starts again (spec 922, AC-24).
+pub fn answered(
+    command: &mut crate::pill::CommandSlot<Step>,
+    serial: u64,
+    now: std::time::Instant,
+) -> Result<Option<Step>, TooSoon> {
+    if let Some(step) = command.step_for_mut(serial)
+        && step.too_soon(now)
+    {
+        step.shows(now);
+        // Its keys are not taken after this either.
+        if let Some(prepared) = step.prepared_mut() {
+            prepared.since.keys = None;
+        }
+        return Err(TooSoon);
+    }
+    Ok(command.take_for(serial))
 }
 
 /// The words, when no History entry keeps them: then a card offers Paste as text (R-20, R-21).
@@ -554,10 +696,15 @@ async fn run<H: CommandHost>(host: H, command: Command) -> Ran {
     let mut pending = Pending::new(Said::of(&command), move |said, end| {
         dropped.ended(end, said);
     });
-    let result = work_out(&host, &command, &mut pending.said).await;
+    let mut result = work_out(&host, &command, &mut pending.said).await;
     pending.disarm();
+    // Spec 922 R-2a: a question that comes to no command is asked in Chat, never shown as an
+    // error or as not understood.
+    if command.question && matches!(result, Ok(None) | Err(Handed::Failed(_))) {
+        result = Err(Handed::Question);
+    }
     let said = &pending.said;
-    match spoken(result, &command, said) {
+    match spoken(result, &command, said, needs_model(&host)) {
         Ok((step, card)) => {
             // A notice ("no task matches") is the end of the command.
             if matches!(step, Step::Notice(_)) {
@@ -567,6 +714,7 @@ async fn run<H: CommandHost>(host: H, command: Command) -> Ran {
             Ran::Taken
         }
         Err(Handed::Question) => Ran::Question,
+        Err(Handed::WorkItOut) => Ran::WorkItOut,
         // Its message is the pill's reason (issue 868: "Commands have no key: …").
         Err(Handed::Failed(message)) => {
             let end = if message == TOO_LONG {
@@ -671,6 +819,7 @@ fn spoken(
     found: Result<Option<(Step, Option<CommandView>)>, Handed>,
     command: &Command,
     said: &Said,
+    needs_model: bool,
 ) -> Result<(Step, Option<CommandView>), Handed> {
     match found? {
         Some((mut step, mut card)) => {
@@ -681,7 +830,7 @@ fn spoken(
             Ok((step, card))
         }
         None => {
-            let (mut step, mut card) = unclear(command.clone(), said.clone());
+            let (mut step, mut card) = unclear(command.clone(), said.clone(), needs_model);
             offer_text(&mut step, &mut card, command);
             // Its quiet line holds the words, so this one goes above it.
             if left_out(said) {
@@ -705,6 +854,7 @@ pub async fn retry(app: &AppHandle, words: String, of: i64, ticket: bool) -> Res
         selection: None,
         left_out: None,
         trace_key: None,
+        question: false,
     };
     let mut said = Said::of(&command);
     // HyperMe's own Home is in front: Paste as text copies instead of pasting into it.
@@ -714,6 +864,7 @@ pub async fn retry(app: &AppHandle, words: String, of: i64, ticket: bool) -> Res
     let found = match work_out(app, &command, &mut said).await {
         Ok(found) => found,
         Err(Handed::Question) => return Err("That reads as a question: ask it in Chat".into()),
+        Err(Handed::WorkItOut) => return Err(ASK_AGAIN.into()),
         Err(Handed::Failed(message)) => {
             let end = if message == TOO_LONG {
                 End::TooLong
@@ -751,6 +902,8 @@ pub enum Typed {
     Card(Box<Step>, Option<Box<CommandView>>),
     /// A question, or words that are no command: asked in Chat.
     Chat,
+    /// A request for the agent (spec 922, R-2).
+    WorkItOut,
     /// The router failed; the message says why (the provider, the deadline).
     Failed(String),
 }
@@ -760,6 +913,7 @@ fn typed_route(found: Result<Option<(Step, Option<CommandView>)>, Handed>) -> Ty
     match found {
         Ok(Some((step, card))) => Typed::Card(Box::new(step), card.map(Box::new)),
         Ok(None) | Err(Handed::Question) => Typed::Chat,
+        Err(Handed::WorkItOut) => Typed::WorkItOut,
         Err(Handed::Failed(message)) => Typed::Failed(message),
     }
 }
@@ -775,6 +929,7 @@ pub(crate) fn typed_command(text: &str) -> Command {
         selection: None,
         left_out: None,
         trace_key: None,
+        question: false,
     }
 }
 
@@ -965,6 +1120,7 @@ fn typed_end(
         }
         Typed::Card(..) => (None, "card", None),
         Typed::Chat => (None, "chat", None),
+        Typed::WorkItOut => (None, "agent", None),
         Typed::Failed(message) if message == TOO_LONG => {
             (Some(End::TooLong), "failed", Some("deadline"))
         }
@@ -1115,8 +1271,13 @@ fn read_by(keyed: bool, by: ReadBy, stand_in: bool) -> &'static str {
     }
 }
 
+/// A question for the agent on a card that only retries a command (spec 922).
+const ASK_AGAIN: &str = "That is a question for Hyper: ask it again";
+
 pub(crate) enum Handed {
     Question,
+    /// The Commands model called `work_it_out` (spec 922, R-2).
+    WorkItOut,
     Failed(String),
 }
 
@@ -1390,6 +1551,9 @@ async fn work_out_in<H: CommandHost>(
             if matches!(call.tool.name.as_str(), "answer" | "today") {
                 return Err(Handed::Question);
             }
+            if call.tool.name == WORK_IT_OUT {
+                return Err(Handed::WorkItOut);
+            }
             Act::Call { call, dates, sure }
         }
     };
@@ -1590,7 +1754,8 @@ fn ready_connectors(
 /// in `ready` (or, with none ready, to be refused on a card when the words say a ticket word:
 /// #748, #869), the mail tools (spec 381; a
 /// reply draft only in the mail thread `in_mail`), and `create_event` when an account may add
-/// events; those switched off in Settings never.
+/// events; those switched off in Settings never. With the agent ready, and outside a mail thread,
+/// the door to it too (spec 922, R-2, R-6), which `commands::stages` offers only where it may.
 fn command_tools(
     connectors: &hyperme_core::registry::Registry,
     config: &hyperme_core::config::Config,
@@ -1607,7 +1772,13 @@ fn command_tools(
             &table.rows_said(words),
         )
         .with_events(connectors, &config.connectors);
-    crate::mail_summary::with_tools(tools.with_remember(), in_mail).without(&config.commands.off)
+    let tools = crate::mail_summary::with_tools(tools.with_remember(), in_mail)
+        .without(&config.commands.off);
+    if in_mail.is_none() && config.agent().is_some() {
+        door::offer(tools)
+    } else {
+        tools
+    }
 }
 
 async fn apply(
@@ -1636,6 +1807,9 @@ pub(crate) fn finished(app: &AppHandle, said: &Said) {
 pub(crate) fn failed(app: &impl Ends, said: &Said, title: &str, line: &str) -> (Step, CommandView) {
     let mut said = said.clone();
     said.steps.push(format!("{title}: {line}"));
+    if let Some(prepared) = &mut said.agent {
+        prepared.ended = Some(Ended::Not(line.to_owned()));
+    }
     app.end(End::Failed, &said, None);
     notice_for(Some(&said), title, line)
 }
@@ -1665,6 +1839,10 @@ async fn save(
             said.field = lines.first().cloned();
             said.steps
                 .extend(lines.iter().map(|line| format!("{title}: {line}")));
+            if let Some(prepared) = &mut said.agent {
+                prepared.ended = Some(Ended::Added);
+                app.tell(prepared);
+            }
             let mut card = done_card(&title, lines);
             if said.tool == "add_tasks" && crate::remember_card::is_remember(&said.text) {
                 card = crate::remember_card::to_do_card(card);
@@ -1745,7 +1923,7 @@ async fn save_offline(
 /// ⌘Z on a done card: undoes the command's task change, and Today follows (an undone add is no
 /// longer new). A command that stays done, whatever stopped the undo, lets go of its words' row;
 /// a ⌘Z that did not undo keeps the record, so the Commands page can still offer Undo, or Undo
-/// anyway (review of PR 365).
+/// anyway (review of PR 365). A change of the agent's has no words to paste: undone, it has ended.
 async fn undo_done(
     app: &impl TaskWrites,
     undo: Option<Undo>,
@@ -1762,7 +1940,15 @@ async fn undo_done(
         return stays_done(&said, "Nothing to undo", None);
     };
     match reverse(app, undo.clone()).await {
-        Ok(()) => undone(said),
+        Ok(()) => {
+            let mut said = said;
+            if let Some(prepared) = &mut said.agent {
+                prepared.ended = Some(Ended::Undone);
+                app.end(End::Undone, &said, None);
+                return notice_for(None, "Undone", said.field.as_deref().unwrap_or_default());
+            }
+            undone(said)
+        }
         Err((why, left)) => stays_done(&said, &why, left.then_some(undo)),
     }
 }
@@ -1896,6 +2082,16 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
             ))
         }
         Step::Remember { step, said } => crate::remember_card::main(app, step, said).await,
+        Step::Confirm { said, .. }
+            if (said.agent.as_deref()).is_some_and(|by| !crate::agent::chat_there(app, by)) =>
+        {
+            Some(failed(
+                app,
+                &said,
+                "Nothing was added",
+                "Its chat was deleted",
+            ))
+        }
         Step::Confirm { plan, said } => {
             let Ok(store) = crate::tasks::task_store(app) else {
                 return Some(failed(app, &said, "Not saved", "Daily tasks are off"));
@@ -1916,7 +2112,7 @@ pub async fn main(app: &AppHandle, step: Step) -> Option<(Step, CommandView)> {
                 Made::Created(link) => {
                     said.steps.push("Created after ↵".to_owned());
                     said.link = link;
-                    said.account = Some(plan.account.clone());
+                    said.account = Some(plan.preview.account().to_owned());
                     finished(app, &said);
                 }
                 Made::Not(why) => said.steps.push(format!("Not created: {why}")),
@@ -1982,8 +2178,9 @@ fn tried(
     command: &Command,
     said: &Said,
     open: &[Task],
+    needs_model: bool,
 ) -> Tried {
-    match spoken(found, command, said) {
+    match spoken(found, command, said, needs_model) {
         Ok(found) => match for_retry(Some(found), open, false) {
             Retried::Card(mut card) => {
                 // A change gets a card of its own here, built after `spoken`.
@@ -1999,6 +2196,7 @@ fn tried(
             End::Dropped,
             "That reads as a question: ask it in Chat".to_owned(),
         ),
+        Err(Handed::WorkItOut) => Tried::Ended(End::Dropped, ASK_AGAIN.to_owned()),
         Err(Handed::Failed(message)) if message == TOO_LONG => Tried::Ended(End::TooLong, message),
         Err(Handed::Failed(message)) => Tried::Ended(End::Failed, message),
     }
@@ -2065,7 +2263,7 @@ async fn try_again(
         },
         _ => Vec::new(),
     };
-    let tried = tried(found, &command, &said, &open);
+    let tried = tried(found, &command, &said, &open, needs_model(app));
     if !crate::runtime::card_still_shown(app, shown) {
         said.steps.push(DISMISSED.to_owned());
         ended(app, End::Dropped, &said, None);
@@ -2213,7 +2411,7 @@ pub(crate) fn switched_off(app: &AppHandle, tool: &str) -> bool {
 }
 
 /// Whether `config` switches `tool` off (R-27).
-fn is_off(config: &hyperme_core::config::Config, tool: &str) -> bool {
+pub(crate) fn is_off(config: &hyperme_core::config::Config, tool: &str) -> bool {
     config.commands.off.iter().any(|name| name == tool)
 }
 
@@ -2535,7 +2733,7 @@ pub fn card_similar_open(app: AppHandle, serial: u64, index: u32) -> Result<(), 
 
 /// The plan's account is still connected and on, and its tool still asks before it runs.
 fn still_allowed(app: &AppHandle, plan: &TicketPlan) -> Result<(), String> {
-    still_asks(app, &plan.account, &plan.connector, &plan.tool)
+    still_asks(app, plan.preview.account(), &plan.connector, &plan.tool)
 }
 
 /// Whether a card's write may still go, from the settings as they are now: `account` still
@@ -2590,6 +2788,7 @@ fn notice(title: &str, line: &str) -> CommandView {
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        whole: false,
         chosen: None,
         more: None,
         write: None,
@@ -2647,13 +2846,18 @@ pub fn passive(view: CommandView, said: Option<&Said>) -> (Step, CommandView) {
 
 /// The "didn't understand" card (R-23 as amended 5 December 2026): the words as heard, as its
 /// quiet line (the note: secondary colour, cut at the card's width; style coordinator), Try
-/// again (↵) and Paste as text (⌘↵), which pastes only when asked.
-fn unclear(command: Command, said: Said) -> (Step, CommandView) {
+/// again (↵) and Paste as text (⌘↵), which pastes only when asked. With "Let Hyper work things
+/// out" on and no model for it, it names the setting (spec 922, R-7).
+fn unclear(command: Command, said: Said, needs_model: bool) -> (Step, CommandView) {
+    let setting = "\u{201c}Let Hyper work things out\u{201d} has no model yet";
     let view = CommandView {
         serial: 0,
         step: CommandStep::Confirm,
         title: "Didn\u{2019}t understand".to_owned(),
-        lines: vec![],
+        lines: needs_model
+            .then(|| setting.to_owned())
+            .into_iter()
+            .collect(),
         options: vec![],
         main: Some("Try again".to_owned()),
         second: Some("Paste as text".to_owned()),
@@ -2667,6 +2871,7 @@ fn unclear(command: Command, said: Said) -> (Step, CommandView) {
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        whole: false,
         chosen: None,
         more: None,
         write: None,
@@ -2707,6 +2912,7 @@ pub(crate) fn done_card(title: &str, lines: Vec<String>) -> CommandView {
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        whole: false,
         chosen: None,
         more: None,
         write: None,
@@ -2733,11 +2939,70 @@ fn confirm_card(plan: &Plan, open: &[Task]) -> CommandView {
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        whole: false,
         chosen: None,
         more: None,
         write: None,
         by_hand: false,
     }
+}
+
+/// The card of a change the agent prepared, whole, and its step (spec 922, AC-24, AC-25): the plan's own
+/// title and day, never the model's words. No Paste as text: by now the app in front may be another. The
+/// command log keeps the change and not what the user asked, which stays in Chat and goes with it.
+pub(crate) fn prepared_card(made: change::Made, by: Prepared) -> (Step, CommandView) {
+    let thread = by.thread;
+    let agent = Some(Box::new(by));
+    let said_of = |tool: &str, class, field, agent| Said {
+        tool: tool.to_owned(),
+        label: label_of(tool),
+        class,
+        field: Some(field),
+        agent,
+        ..Said::default()
+    };
+    let (step, view) = match made {
+        change::Made::Todo(todo) => {
+            let title = todo.title().to_owned();
+            let rest = todo.lines.iter().map(crate::event_card::card_line);
+            let view = CommandView {
+                title: "Add this to-do?".to_owned(),
+                lines: std::iter::once(title.clone()).chain(rest).collect(),
+                second: None,
+                ..confirm_card(&todo.plan, &[])
+            };
+            let said = said_of(ADD_TASKS, "local", title, agent);
+            let plan = todo.plan;
+            (Step::Confirm { plan, said }, view)
+        }
+        change::Made::Event(plan) => {
+            let view = crate::event_card::card_view(&plan, false);
+            // Its title and when it is, the card's first two lines.
+            let what = plan.preview.lines.iter().take(2);
+            let what: Vec<&str> = what.map(|(_, value)| value.as_str()).collect();
+            let said = Some(said_of(CREATE_EVENT, "outside", what.join(" · "), agent));
+            let step = crate::event_card::Step::Card(plan);
+            (Step::Event { step, said }, view)
+        }
+        // Today's draft, as Chat starts one: it is written before its card shows.
+        change::Made::Reply(reply) => {
+            use crate::mail_draft::{self, Target};
+            let target = Target::of_agent(*reply, thread);
+            let said = Some(Said {
+                agent,
+                ..mail_draft::said(&target)
+            });
+            let step = mail_draft::Step::Start(target);
+            (Step::Mail { step, said }, mail_draft::writing())
+        }
+    };
+    (
+        step,
+        CommandView {
+            whole: true,
+            ..view
+        },
+    )
 }
 
 /// The ticket's preview card. When the tracker was picked rather than named and two trackers
@@ -2776,6 +3041,7 @@ fn ticket_card(plan: &TicketPlan, said: &Said) -> CommandView {
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        whole: false,
         chosen: None,
         more: None,
         write: None,
@@ -2836,6 +3102,7 @@ fn choose_card(plan: &Plan, said_by: &Said) -> CommandView {
         working: None,
         tone: crate::pill::Tone::Plain,
         keys_until: None,
+        whole: false,
         chosen: None,
         more: None,
         write: None,
@@ -3265,6 +3532,7 @@ pub(crate) mod tests {
         let host = stand_in::Host::new(Ok(stand_in::Models {
             fields: stand_in::Model(Some(answer)),
             fields_by_fallback: false,
+            joined: false,
         }));
         let command = typed_command("what is due today?");
         let mut said = Said::of(&command);
@@ -3293,6 +3561,7 @@ pub(crate) mod tests {
             let host = stand_in::Host::new(Ok(stand_in::Models {
                 fields: stand_in::Model(Some(answer)),
                 fields_by_fallback: by_fallback,
+                joined: false,
             }));
             let command = typed_command("add buy oat milk to my list");
             let mut said = Said::of(&command);
@@ -3378,6 +3647,7 @@ pub(crate) mod tests {
             selection: None,
             left_out: None,
             trace_key: Some(1),
+            question: false,
         }
     }
 
@@ -3391,7 +3661,7 @@ pub(crate) mod tests {
         let command = spoken_command();
         let mut heard = said(Some(7));
         heard.words = command.words.clone();
-        let Ok((step, Some(card))) = spoken(Ok(None), &command, &heard) else {
+        let Ok((step, Some(card))) = spoken(Ok(None), &command, &heard, false) else {
             panic!("no card for words not understood");
         };
         let Step::Unclear {
@@ -3427,17 +3697,48 @@ pub(crate) mod tests {
         // A card, a question and a failure pass through unchanged.
         let (notice_step, notice_view) = notice_for(Some(&heard), "No task", "");
         assert!(matches!(
-            spoken(Ok(Some((notice_step, Some(notice_view)))), &command, &heard),
+            spoken(
+                Ok(Some((notice_step, Some(notice_view)))),
+                &command,
+                &heard,
+                false
+            ),
             Ok((Step::Notice(_), Some(_)))
         ));
         assert!(matches!(
-            spoken(Err(Handed::Question), &command, &heard),
+            spoken(Err(Handed::Question), &command, &heard, false),
             Err(Handed::Question)
         ));
         assert!(matches!(
-            spoken(Err(Handed::Failed("Groq: offline".into())), &command, &heard),
+            spoken(Err(Handed::Failed("Groq: offline".into())), &command, &heard, false),
             Err(Handed::Failed(m)) if m == "Groq: offline"
         ));
+    }
+
+    /// Spec 922 AC-13 (R-7): with "Let Hyper work things out" on and no fit model, the "didn't
+    /// understand" card names the setting, and the rest of it stays; with a fit model, or the
+    /// switch off, it is today's.
+    #[test]
+    fn spec922_words_not_understood_name_the_setting() {
+        let command = spoken_command();
+        let heard = said(Some(7));
+        let card = |needs_model| match spoken(Ok(None), &command, &heard, needs_model) {
+            Ok((_, Some(card))) => card,
+            _ => panic!("no card"),
+        };
+        let named = card(true);
+        assert_eq!(
+            named.lines,
+            ["\u{201c}Let Hyper work things out\u{201d} has no model yet"]
+        );
+        assert!(named.lines[0].chars().count() <= 46, "one line of the card");
+        assert_eq!(
+            CommandView {
+                lines: vec![],
+                ..named
+            },
+            card(false)
+        );
     }
 
     /// #1567 (spec 27 R-30): when the words may mean the selected text and it was not sent, the
@@ -3449,7 +3750,8 @@ pub(crate) mod tests {
             let heard = Said::of_said(command, None);
             let (step, mut view) = notice_for(Some(&heard), "No task", "");
             view.note = note.map(str::to_owned);
-            let Ok((_, Some(view))) = spoken(Ok(Some((step, Some(view)))), command, &heard) else {
+            let Ok((_, Some(view))) = spoken(Ok(Some((step, Some(view)))), command, &heard, false)
+            else {
                 panic!("no card");
             };
             (view.note, heard.steps)
@@ -3467,7 +3769,7 @@ pub(crate) mod tests {
         );
         // "Didn't understand": the words keep the quiet line, and this one stands above it.
         let heard = Said::of_said(&command, None);
-        let Ok((_, Some(view))) = spoken(Ok(None), &command, &heard) else {
+        let Ok((_, Some(view))) = spoken(Ok(None), &command, &heard, false) else {
             panic!("no card");
         };
         assert_eq!(view.lines, [line.as_str()]);
@@ -3479,7 +3781,8 @@ pub(crate) mod tests {
             title: "Done".to_owned(),
             lines: vec![],
         };
-        let Tried::Card(again) = tried(Ok(Some((apply, None))), &command, &heard, &[]) else {
+        let Tried::Card(again) = tried(Ok(Some((apply, None))), &command, &heard, &[], false)
+        else {
             panic!("no best-guess card");
         };
         assert_eq!(again.1.note, Some(line));
@@ -3502,7 +3805,7 @@ pub(crate) mod tests {
             Ok(Some((step, Some(ticket_card(&ticket_plan(), &heard)))))
         };
         for found in [ticket(), Ok(None)] {
-            let Ok((step, Some(view))) = spoken(found, &command, &heard) else {
+            let Ok((step, Some(view))) = spoken(found, &command, &heard, false) else {
                 panic!("no card");
             };
             assert_eq!(view.third.as_deref(), Some(INCLUDE_SELECTION));
@@ -3525,26 +3828,26 @@ pub(crate) mod tests {
             assert_eq!(again.left_out, None);
             assert_eq!(said.steps, ["Selected text included, by your key"]);
             // What comes of it neither says the text was left out nor offers it again.
-            let Tried::Card(after) = tried(Ok(None), &again, &said, &[]) else {
+            let Tried::Card(after) = tried(Ok(None), &again, &said, &[], false) else {
                 panic!("no card");
             };
             assert!(after.1.third.is_none() && after.1.lines.is_empty());
             assert!(with_text(after.0).is_err());
         }
         // Another card over it ("Writing a draft…") lets go of the text, the command's own too.
-        let Ok((mut under, _)) = spoken(Ok(None), &command, &heard) else {
+        let Ok((mut under, _)) = spoken(Ok(None), &command, &heard, false) else {
             panic!("no card");
         };
         forget_text(&mut under);
         assert!(matches!(&under, Step::Unclear { command, .. } if command.left_out.is_none()));
         assert!(with_text(under).is_err());
         // Any other answer to the card lets go of the text.
-        let Ok((step, _)) = spoken(ticket(), &command, &heard) else {
+        let Ok((step, _)) = spoken(ticket(), &command, &heard, false) else {
             panic!("no card");
         };
         assert!(with_text(without_text(step)).is_err());
         // Try again on "Didn't understand" keeps offering it.
-        let Tried::Card(again) = tried(Ok(None), &command, &heard, &[]) else {
+        let Tried::Card(again) = tried(Ok(None), &command, &heard, &[], false) else {
             panic!("no card");
         };
         assert_eq!(again.1.third.as_deref(), Some(INCLUDE_SELECTION));
@@ -3555,12 +3858,13 @@ pub(crate) mod tests {
             title: "Done".to_owned(),
             lines: vec![],
         };
-        let Tried::Card(guess) = tried(Ok(Some((apply, None))), &command, &heard, &[]) else {
+        let Tried::Card(guess) = tried(Ok(Some((apply, None))), &command, &heard, &[], false)
+        else {
             panic!("no best-guess card");
         };
         assert_eq!(guess.1.third, None);
         // Nothing was left out: nothing to offer.
-        let Ok((_, Some(plain))) = spoken(ticket(), &spoken_command(), &heard) else {
+        let Ok((_, Some(plain))) = spoken(ticket(), &spoken_command(), &heard, false) else {
             panic!("no card");
         };
         assert_eq!(plain.third, None);
@@ -3604,11 +3908,11 @@ pub(crate) mod tests {
             lines: vec![],
         };
         assert!(matches!(
-            card(tried(Ok(Some((apply, None))), &command, &heard, &[])),
+            card(tried(Ok(Some((apply, None))), &command, &heard, &[], false)),
             Step::Confirm { .. }
         ));
         assert!(matches!(
-            card(tried(Ok(None), &command, &heard, &[])),
+            card(tried(Ok(None), &command, &heard, &[], false)),
             Step::Unclear { .. }
         ));
         let ticket = Step::Ticket {
@@ -3617,14 +3921,20 @@ pub(crate) mod tests {
         };
         let view = ticket_card(&ticket_plan(), &heard);
         assert!(matches!(
-            card(tried(Ok(Some((ticket, Some(view)))), &command, &heard, &[])),
+            card(tried(
+                Ok(Some((ticket, Some(view)))),
+                &command,
+                &heard,
+                &[],
+                false
+            )),
             Step::Ticket { .. }
         ));
         let offline = Step::Offline {
             task: task_actions::offline("check the mark", 0, date!(2026 - 12 - 05)),
             said: heard.clone(),
         };
-        let ends = |found| match tried(found, &command, &heard, &[]) {
+        let ends = |found| match tried(found, &command, &heard, &[], false) {
             Tried::Ended(end, _) => end,
             Tried::Card(_) => panic!("a card"),
         };
@@ -3643,7 +3953,7 @@ pub(crate) mod tests {
     #[test]
     fn the_unclear_card_ends_dropped_whichever_way_it_goes() {
         use hyperme_platform::history::CommandOutcome as O;
-        let unclear_step = || unclear(spoken_command(), said(Some(7))).0;
+        let unclear_step = || unclear(spoken_command(), said(Some(7)), false).0;
         assert!(matches!(
             pasting(unclear_step()),
             Ok((_, Some(End::Dropped)))
@@ -3698,6 +4008,7 @@ pub(crate) mod tests {
             account: None,
             again: None,
             alive: Alive::default(),
+            agent: None,
         }
     }
 
@@ -3707,14 +4018,22 @@ pub(crate) mod tests {
     struct Rows {
         rows: std::sync::Mutex<Vec<hyperme_platform::history::NewCommand>>,
         finished: std::sync::Mutex<usize>,
+        /// What Chat is told of a change the agent prepared, as it is told.
+        told: std::sync::Mutex<Vec<String>>,
     }
 
     impl Ends for Rows {
         fn end(&self, end: End, said: &Said, undo: Option<Undo>) {
             self.rows.lock().unwrap().push(log_row(end, said, undo));
+            if let Some(prepared) = &said.agent {
+                self.tell(prepared);
+            }
         }
         fn finish(&self, _: &Said) {
             *self.finished.lock().unwrap() += 1;
+        }
+        fn tell(&self, prepared: &Prepared) {
+            self.told.lock().unwrap().push(prepared.sentence());
         }
     }
 
@@ -3740,7 +4059,7 @@ pub(crate) mod tests {
                 to: vec!["alex@example.test".to_owned()],
                 subject: "Re: Invoice 1042".to_owned(),
                 reply_to_message_id: Some("m-2".to_owned()),
-                reply_to_differs: false,
+                reply_to_differs: None,
             },
             body: "Hi Alex, we pay on [date].".to_owned(),
             original: "Hi Alex, we pay on [date].".to_owned(),
@@ -3794,16 +4113,14 @@ pub(crate) mod tests {
 
     fn ticket_plan() -> TicketPlan {
         TicketPlan {
-            account: "github:work".to_owned(),
             connector: "github".to_owned(),
-            server: "github".to_owned(),
-            tool: "create_issue".to_owned(),
-            arguments: serde_json::json!({"title": "Login bug"}),
-            preview: hyperme_core::actions::Preview {
-                title: "Create issue".to_owned(),
-                lines: vec![("Title".to_owned(), "Login bug".to_owned())],
-                enter: "Create".to_owned(),
-            },
+            server: "issues".to_owned(),
+            tool: "issue_write".to_owned(),
+            preview: crate::event_card::preview_for(
+                "github:work",
+                "issue_write",
+                &serde_json::json!({"title": "Login bug"}),
+            ),
             place: "GitHub · octo-org/rocket".to_owned(),
             destination: "octo-org/rocket".to_owned(),
             flag: None,
@@ -4210,6 +4527,9 @@ pub(crate) mod tests {
         fn finish(&self, said: &Said) {
             self.rows.finish(said);
         }
+        fn tell(&self, prepared: &Prepared) {
+            self.rows.tell(prepared);
+        }
     }
 
     impl TaskWrites for Writes {
@@ -4291,6 +4611,325 @@ pub(crate) mod tests {
         assert!(matches!(step, Step::Notice(_)));
         assert_eq!(app.changes(), 2, "not saved: nothing changed");
         assert_eq!(rows(&app.rows).last().unwrap().outcome, O::Failed);
+    }
+
+    /// A change the agent prepared for "Mira cuándo es la revisión del coche…", in its chat 3, turn 7.
+    fn prepared_todo(spanish: bool) -> (Step, CommandView) {
+        let mut plan = add_today("Car's check-up");
+        let Change::Add(tasks) = &mut plan.change else {
+            unreachable!("a new to-do");
+        };
+        tasks[0].day = Some(date!(2027 - 01 - 11));
+        let line = |label: &str, value: &str| (label.to_owned(), value.to_owned());
+        let todo = hyperme_core::agent::change::Todo {
+            plan,
+            lines: vec![
+                line("When", "Mon 11 Jan"),
+                line(
+                    "Hyper took the day from",
+                    "\"Dentist, Nora\", Tue 12 Jan (work)",
+                ),
+                line("Time chosen by Hyper", ""),
+            ],
+            start: None,
+        };
+        prepared_card(change::Made::Todo(Box::new(todo)), prepared_by(spanish))
+    }
+
+    fn prepared_by(spanish: bool) -> Prepared {
+        Prepared {
+            thread: 3,
+            turn: 7,
+            hold: 0,
+            since: crate::agent::Since {
+                keys: Some(4),
+                dictations: 0,
+            },
+            spanish,
+            shown: None,
+            ended: None,
+        }
+    }
+
+    /// Spec 922 AC-24, R-22 (slice 7, decisions 7 and 10): the card of an event the agent prepared is whole and
+    /// takes no answer in its first half second, nor its keys after an early one; closed, Chat says so, and
+    /// the row holds its title and when it is, and not where the day came from.
+    #[test]
+    fn an_event_goes_the_way_of_a_to_do() {
+        use hyperme_core::commands::event::Clashes;
+        let args = serde_json::json!({
+            "summary": "Lucía", "startTime": "2027-01-07T17:30:00",
+            "endTime": "2027-01-07T18:00:00", "notificationLevel": "NONE",
+        });
+        let mut preview = crate::event_card::preview_for("google:work", CREATE_EVENT, &args);
+        preview.lines[1].1 = "Thu 7 Jan 2027, 17:30–18:00".to_owned();
+        let took = "\"Dentist, Nora\" (personal)".to_owned();
+        preview
+            .lines
+            .push(("Hyper took the day from".to_owned(), took));
+        let plan = EventPlan {
+            connector: "google".to_owned(),
+            server: "calendar".to_owned(),
+            tool: CREATE_EVENT.to_owned(),
+            preview,
+            clashes: Clashes::Checking,
+        };
+        let (step, card) = prepared_card(change::Made::Event(Box::new(plan)), prepared_by(false));
+        assert!(card.whole && card.second.is_none());
+        // The clash read that ends late changes its own line alone.
+        let filled = crate::event_card::refill(card, &Clashes::Checking, &Clashes::NotChecked);
+        assert!(filled.whole);
+        let took = "Hyper took the day from: \"Dentist, Nora\" (personal)";
+        assert_eq!(filled.lines[2..], [took, "Clashes not checked"]);
+
+        let shown = std::time::Instant::now();
+        let mut command = crate::pill::CommandSlot::default();
+        let (serial, _) = command.arm(step);
+        command.step_for_mut(serial).unwrap().shows(shown);
+        assert!(answered(&mut command, serial, shown).is_err());
+        let since = command.step().unwrap().prepared().unwrap().since;
+        assert!(!since.nothing_until(since), "as if a key had gone down");
+        let later = shown + Duration::from_millis(500);
+        let Ok(Some(step)) = answered(&mut command, serial, later) else {
+            panic!("the event waits for its answer");
+        };
+
+        let app = Writes::new("agents-event");
+        let_go(&app, step);
+        let told = std::mem::take(&mut *app.rows.told.lock().unwrap());
+        assert_eq!(told, ["The card closed. Nothing was added."]);
+        let row = rows(&app.rows).remove(0);
+        assert_eq!((row.tool.as_str(), &row.said), (CREATE_EVENT, &None));
+        let field = "Lucía · Thu 7 Jan 2027, 17:30–18:00";
+        assert_eq!(row.field.as_deref(), Some(field));
+        assert!(!format!("{row:?}").contains("Nora"));
+    }
+
+    /// Spec 922 AC-29 (slice 7, decision 3): a reply the agent prepared is today's draft, still to
+    /// be written, from that one thread and the user's messages alone: no earlier turn, no answer. What
+    /// Chat and the row keep of it holds no mail.
+    #[test]
+    fn a_draft_goes_the_way_of_a_to_do() {
+        use crate::mail_draft::Step as Mail;
+        let reply = hyperme_core::agent::change::Reply {
+            account: "google:work".to_owned(),
+            thread: "t9".to_owned(),
+            messages: vec!["Any news from Nora?".to_owned(), "Tell her yes".to_owned()],
+            sender: Default::default(),
+        };
+        let (step, _) = prepared_card(change::Made::Reply(Box::new(reply)), prepared_by(false));
+        assert!(step.runs_first(), "nothing is written yet");
+        let Step::Mail {
+            step: Mail::Start(target),
+            ..
+        } = &step
+        else {
+            panic!("a draft starts as Chat's do");
+        };
+        assert_eq!(
+            (target.account.as_str(), &*target.thread),
+            ("google:work", "t9")
+        );
+        let chat = target.chat.as_ref().unwrap();
+        assert_eq!((chat.thread, chat.agent), (3, true));
+        assert_eq!(chat.words, "Any news from Nora?\n\nTell her yes");
+        assert!(chat.earlier.is_empty() && !chat.second);
+
+        let app = Writes::new("agents-draft");
+        let_go(&app, step);
+        let told = std::mem::take(&mut *app.rows.told.lock().unwrap());
+        assert_eq!(told, ["The card closed. Nothing was added."]);
+        let row = rows(&app.rows).remove(0);
+        assert_eq!(
+            (row.tool.as_str(), row.said.as_deref()),
+            ("create_draft", Some("Draft"))
+        );
+        assert_eq!((row.field, row.fields), (None, None));
+    }
+
+    /// Spec 922 AC-25: a line with no value shows its label alone, and the card is drawn whole. The rest of
+    /// it is read on the screen (e2e::agent_todo_from_event).
+    #[test]
+    fn a_prepared_card_is_whole() {
+        let (_, card) = prepared_todo(false);
+        assert_eq!(card.lines.last().unwrap(), "Time chosen by Hyper");
+        assert!(card.whole);
+    }
+
+    /// Spec 922 AC-24a (R-32a): the card of a to-do with a reminder says when, and to check it. Save keeps that reminder, the done card says it as a command's
+    /// does, and Undo takes it away with the to-do.
+    #[test]
+    fn a_prepared_reminder_is_saved_as_its_card_says() {
+        let app = Writes::new("agents-reminder");
+        let his = "Recuérdame el check-up el viernes";
+        let around = change::Around {
+            his: &change::His::new(his, Vec::new()),
+            seen: &hyperme_core::agent::seen::Seen::default(),
+            now: time::macros::datetime!(2999-01-02 12:00 UTC).to_utc(),
+            zone: &AppClock,
+            rules: &hyperme_core::tasks::DayRules::default(),
+        };
+        let asked = serde_json::json!({"title": "check-up", "remind": "2999-01-04"});
+        let made = change::todo(&asked, &around).unwrap();
+        let made = change::Made::Todo(Box::new(made));
+        let (step, card) = prepared_card(made, prepared_by(true));
+        assert_eq!(
+            card.lines,
+            [
+                "Check-up",
+                "Reminder: Fri 4, 09:00",
+                "Hyper worked out when. Check it."
+            ]
+        );
+
+        let Step::Confirm { plan, said } = step else {
+            panic!("a change waits for its answer");
+        };
+        let open = || tauri::async_runtime::block_on(app.store.open()).unwrap();
+        assert!(open().is_empty());
+        let lines = describe(&plan.change, &[]);
+        let save = save(&app, plan, said, "Added".to_owned(), lines, true);
+        let (step, card) = tauri::async_runtime::block_on(save);
+        assert_eq!(card.lines, ["Check-up · reminder Fri 4 Jan, 09:00"]);
+        let at = Reminder::on(date!(2999 - 01 - 04), time!(9:00), &AppClock);
+        assert_eq!(
+            open()[0].remind.map(|kept| kept.instant()),
+            Some(at.instant())
+        );
+        let Step::Done { undo, .. } = step else {
+            panic!("not saved");
+        };
+        tauri::async_runtime::block_on(take_back(&app, undo.unwrap())).unwrap();
+        assert!(open().is_empty());
+    }
+
+    /// Spec 922 AC-24 (slice 7, decision 7): an answer in the first half second of the card of a change
+    /// takes nothing and starts it again, so the second click of a double one saves nothing either; nor
+    /// does one before the card is on screen. A ready command's best guess is answered at once.
+    #[test]
+    fn an_answer_in_the_first_half_second_does_nothing() {
+        let shown = std::time::Instant::now();
+        let at = |ms| shown + Duration::from_millis(ms);
+        let mut command = crate::pill::CommandSlot::default();
+        let (serial, _) = command.arm(prepared_todo(false).0);
+        assert!(answered(&mut command, serial, shown).is_err(), "not shown");
+        command.step_for_mut(serial).unwrap().shows(shown);
+        for early in [499, 600, 1099] {
+            assert!(answered(&mut command, serial, at(early)).is_err());
+        }
+        assert!(matches!(
+            answered(&mut command, serial + 1, at(1200)),
+            Ok(None)
+        ));
+        let taken = answered(&mut command, serial, at(1599));
+        assert!(matches!(taken, Ok(Some(Step::Confirm { .. }))));
+
+        let (serial, _) = command.arm(Step::Confirm {
+            plan: add_today("Call the bank"),
+            said: said(None),
+        });
+        assert!(matches!(answered(&mut command, serial, shown), Ok(Some(_))));
+    }
+
+    /// Spec 922 R-22 (slice 7, decision 10): the row holds the to-do, added or not, and never what the user
+    /// asked nor the line that says where the day came from, whose words are not theirs.
+    #[test]
+    fn an_agents_row_holds_no_source_line() {
+        let app = Writes::new("agents-row");
+        let_go(&app, prepared_todo(false).0);
+        let closed = rows(&app.rows).remove(0);
+        assert_eq!(closed.field.as_deref(), Some("Car's check-up"));
+        assert_eq!(closed.said, None);
+        app.rows.rows.lock().unwrap().clear();
+        let (Step::Confirm { plan, said }, _) = prepared_todo(false) else {
+            panic!("a change waits for its answer");
+        };
+        let lines = describe(&plan.change, &[]);
+        let save = save(&app, plan, said, "Added".to_owned(), lines, true);
+        let (step, _) = tauri::async_runtime::block_on(save);
+        let_go(&app, step);
+        let rows = rows(&app.rows);
+        let [row] = &rows[..] else {
+            panic!("one row: {rows:?}");
+        };
+        assert_eq!(row.tool, "add_tasks");
+        assert_eq!(row.said, None);
+        assert_eq!(row.field.as_deref(), Some("Car's check-up · Mon 11 Jan"));
+        assert!(row.undo.is_some());
+        let whole = format!("{row:?}");
+        assert!(
+            !whole.contains("Nora") && !whole.contains("Dentist"),
+            "{whole}"
+        );
+    }
+
+    /// Spec 922 R-22, AC-23 (slice 7, decision 10): Chat says how each change ended: its card went;
+    /// another was open; it could not be written, and why; it was added, said as soon as it is; and ⌘Z.
+    #[test]
+    fn each_ending_has_its_sentence() {
+        let app = Writes::new("agents-endings");
+        let told = || std::mem::take(&mut *app.rows.told.lock().unwrap());
+        for (spanish, went, another) in [
+            (
+                false,
+                "The card closed. Nothing was added.",
+                "Nothing was added: another card was open. Ask me again.",
+            ),
+            (
+                true,
+                "La tarjeta se cerró. No se ha añadido nada.",
+                "No se ha añadido nada: había otra tarjeta abierta. Pídemelo otra vez.",
+            ),
+        ] {
+            let_go(&app, prepared_todo(spanish).0);
+            assert_eq!(told(), [went]);
+            let_go(&app, prepared_todo(spanish).0.behind_another());
+            assert_eq!(told(), [another]);
+        }
+
+        let mut draft = prepared_by(true);
+        draft.ended = Some(Ended::Saved);
+        assert_eq!(draft.sentence(), "El borrador se ha guardado.");
+        let mut again = prepared_by(false);
+        again.ended = Some(Ended::SignedInAgain);
+        assert_eq!(
+            again.sentence(),
+            "Nothing was added: one of this chat's accounts was signed in again."
+        );
+
+        let (Step::Confirm { plan, said }, _) = prepared_todo(false) else {
+            panic!("a change waits for its answer");
+        };
+        let (Step::Confirm { said: spanish, .. }, _) = prepared_todo(true) else {
+            panic!("a change waits for its answer");
+        };
+        failed(&app, &spanish, "Not saved", "Daily tasks are off");
+        let elsewhere = "No se ha añadido nada. El motivo está en la tarjeta.";
+        assert_eq!(told(), [elsewhere]);
+        failed(&app, &said, "Not saved", "The list is full.");
+        assert_eq!(told(), ["Nothing was added: the list is full."]);
+        let (step, card) = failed(&app, &said, "Not saved", "Daily tasks are off");
+        assert_eq!(told(), ["Nothing was added: daily tasks are off."]);
+        assert!(matches!(step, Step::Notice(None)) && card.second.is_none());
+
+        let lines = describe(&plan.change, &[]);
+        let save = save(&app, plan, said, "Added".to_owned(), lines, true);
+        let (step, _) = tauri::async_runtime::block_on(save);
+        assert_eq!(told(), ["It was added."], "before its done card goes");
+        let Step::Done {
+            undo,
+            said,
+            confirmed,
+        } = step
+        else {
+            panic!("a saved to-do gives the done card");
+        };
+        let undone = undo_done(&app, undo, said, confirmed);
+        let (step, card) = tauri::async_runtime::block_on(undone);
+        assert_eq!(told(), ["You undid it."]);
+        assert_eq!((card.title.as_str(), &card.second), ("Undone", &None));
+        let_go(&app, step);
+        assert!(told().is_empty(), "it has ended once");
     }
 
     /// #1567: a task saved at once shows no card before "Added", so that card says the selected
@@ -4685,25 +5324,16 @@ pub(crate) mod tests {
     }
 
     fn event_plan() -> hyperme_core::commands::event::EventPlan {
-        use hyperme_core::commands::event::{Clashes, EventPlan, EventTime};
-        let day = time::Date::from_calendar_date(2026, time::Month::December, 3).unwrap();
-        let at = |h| time::PrimitiveDateTime::new(day, time::Time::from_hms(h, 0, 0).unwrap());
+        use hyperme_core::commands::event::{Clashes, EventPlan};
         EventPlan {
-            account: "google:personal".to_owned(),
-            label: "personal".to_owned(),
             connector: "google".to_owned(),
             server: "calendar".to_owned(),
             tool: CREATE_EVENT.to_owned(),
-            arguments: serde_json::json!({"summary": "Lunch", "notificationLevel": "NONE"}),
-            preview: hyperme_core::actions::Preview {
-                title: "New event in Google · personal".to_owned(),
-                lines: vec![("What".to_owned(), "Lunch".to_owned())],
-                enter: "Add to calendar".to_owned(),
-            },
-            when: EventTime::Timed {
-                start: at(13),
-                end: at(14),
-            },
+            preview: crate::event_card::preview_for(
+                "google:personal",
+                CREATE_EVENT,
+                &serde_json::json!({"summary": "Lunch", "notificationLevel": "NONE"}),
+            ),
             clashes: Clashes::Found(Vec::new()),
         }
     }
@@ -4823,6 +5453,81 @@ pub(crate) mod tests {
             table.stage1(&tools, "put lunch with Sam on my calendar on Thursday at one"),
             Stage1::Hit { ref command, .. } if command == "event"
         ));
+    }
+
+    /// Spec 922 AC-11, AC-13 (R-7, R-48): with the switch off, or on with no fit model, the
+    /// router's tools are exactly today's and no question meets it, though the Commands model
+    /// has a measured score. With both, the door opens; with no such score it stays closed.
+    #[test]
+    fn with_no_agent_the_door_is_closed() {
+        let names = |config: &hyperme_core::config::Config| -> Vec<String> {
+            let registry =
+                hyperme_core::connector_settings::registry(None, &config.connectors).unwrap();
+            command_tools(&registry, config, &config.connectors, None, "")
+                .tools()
+                .iter()
+                .map(|t| t.name.clone())
+                .collect()
+        };
+        let off = hyperme_core::config::Config::default();
+        let mut on = off.clone();
+        on.commands.work_it_out = true;
+        assert!(!names(&off).iter().any(|n| n == WORK_IT_OUT));
+        assert_eq!(names(&on), names(&off));
+        let mut host = stand_in::Host::giving_to_the_agent();
+        assert!(door_open(&host));
+        for closed in [off.clone(), on, stand_in::with_agent(false)] {
+            assert_eq!(names(&closed), names(&off));
+            host.config = Arc::new(closed);
+            assert!(!door_open(&host));
+        }
+
+        let open = stand_in::with_agent(true);
+        let mut offered = names(&off);
+        offered.push(WORK_IT_OUT.to_owned());
+        assert_eq!(names(&open), offered, "only the door is new");
+        host.config = Arc::new(open);
+        let models = Arc::get_mut(host.models.as_mut().unwrap());
+        models.unwrap().joined = false;
+        assert!(!door_open(&host), "no measured score");
+        host.models = Err(no_commands_model(ErrorKind::Auth));
+        assert!(!door_open(&host));
+    }
+
+    /// Spec 922 AC-12 (R-2, R-7): a spoken request the Commands model gives to the agent comes to
+    /// it, with no card, no row and nothing planned; the same words and the same model with the
+    /// switch off never do.
+    #[tokio::test]
+    async fn a_spoken_request_goes_to_the_agent_only_with_the_door_open() {
+        let mut host = stand_in::Host::giving_to_the_agent();
+        let command = typed_command("find my last lunch with Alex");
+        assert_eq!(run(host.clone(), command.clone()).await, Ran::WorkItOut);
+        assert!(host.shown.lock().unwrap().is_empty());
+        assert!(host.ended.lock().unwrap().is_empty());
+        assert!(host.acted.lock().unwrap().is_empty());
+
+        host.config = Arc::new(stand_in::with_agent(false));
+        assert_ne!(run(host, command).await, Ran::WorkItOut);
+    }
+
+    /// Spec 922 AC-14 (R-2a): a question that met the router and came to no command, here one
+    /// whose models could not be built, is asked in Chat: no card, no reason and no row. The
+    /// same words as a command still fail as today.
+    #[tokio::test]
+    async fn a_question_the_router_cannot_read_is_asked_in_chat() {
+        for (question, ran) in [
+            (true, Ran::Question),
+            (false, Ran::Failed(no_commands_model(ErrorKind::Auth))),
+        ] {
+            let host = stand_in::Host::new(Err(no_commands_model(ErrorKind::Auth)));
+            let command = Command {
+                question,
+                ..spoken_command()
+            };
+            assert_eq!(run(host.clone(), command).await, ran);
+            assert!(host.shown.lock().unwrap().is_empty());
+            assert_eq!(host.ended.lock().unwrap().is_empty(), question);
+        }
     }
 
     /// Issue 869, AC-1 and AC-3: with no tracker, the router is offered the ticket tool for
@@ -4993,6 +5698,8 @@ pub(crate) mod stand_in {
     pub struct Models {
         pub fields: Model,
         pub fields_by_fallback: bool,
+        /// The Commands model has a measured score, so a miss is one joined call (spec 1037).
+        pub joined: bool,
     }
 
     impl StageModels<Model> for Models {
@@ -5009,8 +5716,25 @@ pub(crate) mod stand_in {
             self.fields_by_fallback
         }
         fn joined(&self) -> Option<hyperme_core::commands::stages::Joined<'_, Model>> {
-            None
+            self.joined
+                .then_some(hyperme_core::commands::stages::Joined { rescue: None })
         }
+    }
+
+    /// A config whose agent has a fit model, with its switch `on` or off (spec 922, R-7).
+    pub fn with_agent(on: bool) -> hyperme_core::config::Config {
+        let base = hyperme_core::config::DEFAULT_CONFIG
+            .replace("# work_it_out = true", &format!("work_it_out = {on}"));
+        let text = format!(
+            "{base}\n[models.agent]\nprovider = \"example\"\nmodel = \"m\"\nreasoning = \"low\"\n\n\
+             [providers.example]\nname = \"Example\"\nprotocol = \"openai-chat\"\n\
+             endpoint = \"https://example.test/v1\"\nroles = [\"tasks\"]\n\n\
+             [[providers.example.models]]\nid = \"m\"\ntools = true\nreasoning = [\"low\"]\n\
+             price_input_per_million_usd = 1.0\nprice_output_per_million_usd = 5.0\n\n\
+             [[providers.example.models.agent]]\nreasoning = \"low\"\n\
+             measured = \"2026-12-24\"\nsource = \"docs/results/example.md\"\n"
+        );
+        hyperme_core::config::Config::parse(&text, std::path::Path::new("config.toml")).unwrap()
     }
 
     /// Each command ended, with its steps.
@@ -5039,6 +5763,22 @@ pub(crate) mod stand_in {
                 shown: Arc::default(),
                 acted: Arc::default(),
                 notice: false,
+            }
+        }
+
+        /// The agent's door open, and a Commands model that gives every request to it.
+        pub fn giving_to_the_agent() -> Host {
+            let call = hyperme_core::commands::tools::ToolCall {
+                name: super::WORK_IT_OUT.to_owned(),
+                arguments: serde_json::json!({}),
+            };
+            Host {
+                config: Arc::new(with_agent(true)),
+                ..Host::new(Ok(Models {
+                    fields: Model(Some(ModelAnswer::Calls(vec![call]))),
+                    fields_by_fallback: false,
+                    joined: true,
+                }))
             }
         }
     }

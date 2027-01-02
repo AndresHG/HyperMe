@@ -29,11 +29,13 @@ fn google(seed: PathBuf) -> Google {
                 label: "rig".to_owned(),
                 features: vec!["gmail".into(), "gmail.drafts".into(), "calendar".into()],
                 signed_in: true,
+                seed: None,
             },
             GoogleAccount {
                 label: "later".to_owned(),
                 features: vec!["gmail".into()],
                 signed_in: false,
+                seed: None,
             },
         ],
         scripts: Vec::new(),
@@ -328,7 +330,7 @@ fn one_registry_builder() {
 #[tokio::test]
 async fn the_drafts_are_counted_per_account() {
     let given = google(seed_file());
-    let seed = seed(&given).unwrap();
+    let seed = seed(&given.seed).unwrap();
     let standin = StandIn::try_google(
         vec![hyperme_standin::Account {
             label: "rig".to_owned(),
@@ -353,7 +355,7 @@ fn the_seed_is_dated_to_the_run() {
     use time::format_description::well_known::Rfc3339;
     use time::{Duration, OffsetDateTime, macros::datetime};
 
-    let file = seed(&google(seed_file())).unwrap();
+    let file = seed(&seed_file()).unwrap();
     let now = datetime!(2027-01-15 08:00 UTC);
     let dated = dated_to(file.clone(), now).unwrap();
     let ms = |at: OffsetDateTime| (at.unix_timestamp_nanos() / 1_000_000) as i64;
@@ -403,6 +405,21 @@ fn the_seed_is_dated_to_the_run() {
     }
 }
 
+/// Spec 922 AC-21: two accounts can hold other mail; one with no seed of its own has the scenario's.
+#[test]
+fn an_account_may_have_its_own_seed() {
+    let mut google = google(seed_file());
+    google.accounts[1].seed = Some(seed_file().with_file_name("agent.toml"));
+    let seeds: Vec<Seed> = google
+        .accounts
+        .iter()
+        .map(|account| seed(seed_of(&google, account)).unwrap())
+        .collect();
+    assert_eq!(seeds[0], rig_seed("two-threads.toml"));
+    assert_eq!(seeds[1], rig_seed("agent.toml"));
+    assert_ne!(seeds[0], seeds[1]);
+}
+
 fn panel_seed() -> Seed {
     rig_seed("panel.toml")
 }
@@ -414,7 +431,7 @@ fn rig_seed(name: &str) -> Seed {
             .join(name),
     )
     .unwrap();
-    seed(&google(file)).unwrap()
+    seed(&file).unwrap()
 }
 
 /// Spec 1049 AC-7 (the seeded event, with Join): the panel seed's event marked `later_today` is
@@ -456,32 +473,35 @@ fn the_reminders_seed_reads() {
 }
 
 /// Spec 1049 AC-7 (Join on the event to come), issue #1154: at any hour a run starts, in any zone,
-/// each panel seed's event with the meeting link is the next one to come: no other event is under
-/// way or starts before it. The seed's other event, dated to the run, landed at 15:00 UTC on the
-/// run's day, so from 14:00 to 16:00 UTC Join opened nothing.
+/// each seed's event of the day (the panel's holds the meeting link) is the next one to come: no
+/// other event is under way or starts before it. The seed's other event, dated to the run, landed at
+/// 15:00 UTC on the run's day, so from 14:00 to 16:00 UTC Join opened nothing.
 #[test]
 fn the_event_with_the_link_is_always_the_next() {
     use time::macros::{datetime, offset};
     let at =
         |s: &str| OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).unwrap();
-    for (name, offset) in ["panel.toml", "panel-http.toml"].into_iter().flat_map(|n| {
-        [
-            offset!(-10),
-            offset!(-2),
-            offset!(UTC),
-            offset!(+1),
-            offset!(+9),
-        ]
-        .map(|o| (n, o))
-    }) {
+    for (name, offset) in ["panel.toml", "panel-http.toml", "agent.toml"]
+        .into_iter()
+        .flat_map(|n| {
+            [
+                offset!(-10),
+                offset!(-2),
+                offset!(UTC),
+                offset!(+1),
+                offset!(+9),
+            ]
+            .map(|o| (n, o))
+        })
+    {
         for minutes in (0..24 * 60).step_by(10) {
             let now = datetime!(2027-01-15 00:00 UTC) + time::Duration::minutes(minutes);
             let seed = later_today(dated_to(rig_seed(name), now).unwrap(), now, offset).unwrap();
             let link = seed.events.iter().find(|e| e.later_today).unwrap();
             for other in seed.events.iter().filter(|e| !e.later_today) {
                 assert!(
-                    at(&other.end) <= now,
-                    "{name} at {now} ({offset}): {} is still to come or under way",
+                    at(&other.end) <= now || at(&other.start) > at(&link.start),
+                    "{name} at {now} ({offset}): {} is under way or comes first",
                     other.id
                 );
             }

@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use hyperme_core::brief::{self, DayCounts, Meeting, MorningCard, Now, Part, Sources, TodayView};
 use hyperme_core::call_sense::{At, CallSense, Reading};
+use hyperme_core::chat::DayMeeting;
 use hyperme_core::schedule::Zone;
 use hyperme_core::scheduler::{Clock, Job, JobKind, JobStatus, JobStore, Runner, SyncRun};
 use hyperme_core::sync;
@@ -350,7 +351,7 @@ pub async fn day_card(app: &tauri::AppHandle) -> Result<MorningCard, String> {
 }
 
 /// What Chat's `day_context` tool returns for `range` (spec 271, R-15): titles, times and
-/// states of the tasks and meetings, from the store and the calendar cache only.
+/// states of the tasks and meetings, and the guests' names, from the store and the calendar cache only.
 pub async fn day_context(app: &tauri::AppHandle, range: &str) -> Result<String, String> {
     let (store, rules) = state(app)?;
     day_context_in(&store, &AppClock, &rules, AppClock.now(), range).await
@@ -382,14 +383,13 @@ pub(crate) async fn day_context_in(
         let Some(day) = today.checked_add(Duration::days(offset)) else {
             break;
         };
-        let list = sync::meetings_on(store, day, zone)?
+        let list = sync::events_on(store, day, zone)?
             .into_iter()
-            .map(|m| Meeting {
+            .map(|m| DayMeeting {
                 title: m.title,
                 start: m.start.to_offset(zone.offset_at(m.start)).time(),
                 end: m.end.to_offset(zone.offset_at(m.end)).time(),
-                account: None,
-                link: None,
+                guests: m.attendees,
             })
             .collect();
         meetings.push((day, list));

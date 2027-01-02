@@ -371,7 +371,7 @@ mod tests {
                 to: vec!["alex@example.test".to_owned()],
                 subject: "Re: quillsubject".to_owned(),
                 reply_to_message_id: None,
-                reply_to_differs: false,
+                reply_to_differs: None,
             },
             thread: vec![ThreadMessage {
                 sender: "Alex <alex@example.test>".to_owned(),

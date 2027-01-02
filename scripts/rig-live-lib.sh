@@ -2791,6 +2791,100 @@ focus_verdict() {
   [ "$faults" -eq 0 ]
 }
 
+# Spec 922 AC-18: <turn> is what turn_of says of the question a real Escape stopped, `<thread> 1
+# failed:Cancelled`; <before> and <after> are the requests the agent's model had at the Escape and
+# once the calendar had been let go.
+agent_esc_verdict() {
+  local turn=$1 before=$2 after=$3
+  case "$turn" in
+    *" 1 failed:Cancelled") ;;
+    *) echo "the turn is \"$turn\", not cancelled"; return 1 ;;
+  esac
+  if ! is_count "$before" || [ "$before" -lt 1 ] || [ "$after" != "$before" ]; then
+    echo "the agent's model had \"$before\" requests at the Escape and \"$after\" after it"
+    return 1
+  fi
+}
+
+# Spec 922 AC-18a: a real click on "Paste as text" while the agent reads the calendar. <value> is the
+# fixture's field after it, <words> the title the card showed; <turn>, <before> and <after> are as for
+# agent_esc_verdict; <clip before> and <clip after> are the clipboard around the click.
+agent_words_verdict() {
+  local value=$1 words=$2 turn=$3 before=$4 after=$5 clip_before=$6 clip_after=$7 bad=0
+  if [ -z "$words" ]; then echo "not one word was read from the card"; return 1; fi
+  if [ "$(cat "$value" 2> /dev/null)" != "$words" ]; then
+    echo "the field holds \"$(head -c 200 "$value" 2> /dev/null)\", not the words \"$words\""
+    bad=1
+  fi
+  agent_esc_verdict "$turn" "$before" "$after" || bad=1
+  if [ -z "$clip_before" ] || [ "$clip_after" != "$clip_before" ]; then
+    echo "the clipboard held \"$clip_before\" and now \"$clip_after\""
+    bad=1
+  fi
+  return "$bad"
+}
+
+# Spec 922 AC-18a: "Paste as text" clicked on a whole answer, then while the agent works with the
+# password field focused. <value> is the fixture's field after the first and <words> the card's title;
+# <card> is what the card said after the second, <secure> the characters in the password field and
+# <clip> the clipboard then.
+agent_words_placed_verdict() {
+  local value=$1 words=$2 card=$3 secure=$4 clip=$5 bad=0
+  if [ -z "$words" ]; then echo "not one word was read from the card"; return 1; fi
+  if [ "$(cat "$value" 2> /dev/null)" != "$words" ]; then
+    echo "on a whole answer the field holds \"$(head -c 200 "$value" 2> /dev/null)\", not the words \"$words\""
+    bad=1
+  fi
+  case $card in
+    *Stopped*"Copied, not pasted: password field"*) ;;
+    *) echo "with the password field focused the card says \"$card\""; bad=1 ;;
+  esac
+  if [ "$secure" != 0 ]; then echo "the password field holds ${secure:-an unread number of} characters"; bad=1; fi
+  if [ "$clip" != "$words" ]; then echo "the words were not copied: the clipboard holds \"$clip\""; bad=1; fi
+  return "$bad"
+}
+
+# Spec 922 R-33: the card of an answer that came after a real key: what it said of its keys, and how many of the
+# Returns pressed then reached the fixture.
+agent_answered_verdict() {
+  [ "$1" = "click 1" ] && return 0
+  echo "the answer after a key: \"$1\", not a card to click and the Return for the app"
+  return 1
+}
+
+# Spec 922 AC-24, R-33: the card of a change after a real arrow pressed while the agent worked, after a
+# Return, then after no key: what the card said of its keys (`click` or `held`), how many Returns reached the
+# fixture before it came and how many after, and how many to-dos came.
+agent_typing_verdict() {
+  local typed=$1 entered=$2 quiet=$3 bad=0
+  if [ "$typed" != "click 0 1 0" ]; then
+    echo "after a key: \"$typed\", not a card to click, a Return for the app and no to-do"
+    bad=1
+  fi
+  if [ "$entered" != "click 1 1 0" ]; then
+    echo "after a Return: \"$entered\", not a card to click, both Returns for the app and no to-do"
+    bad=1
+  fi
+  if [ "$quiet" != "held 0 0 1" ]; then
+    echo "after no key: \"$quiet\", not a card with its keys, no Return for the app and one to-do"
+    bad=1
+  fi
+  return "$bad"
+}
+
+# agent_event_verdict <early> <click> <late> <told>: spec 922 AC-24, a real Return on the card of an event the
+# agent worked out. The first three are early_enter_verdict's. told: the events Google was told of, and those of
+# them that are the card's, up to the click, after it, and after the later Return on another card.
+agent_event_verdict() {
+  local bad=0
+  early_enter_verdict "$1" "$2" "$3" || bad=$?
+  if [ "$bad" != 3 ] && [ "$4" != "0 0 1 1 1 1" ]; then
+    echo "Google was told of '$4', not of nothing before the click, then the card's event once, and once more on the other card"
+    bad=1
+  fi
+  return "$bad"
+}
+
 # AC-30: the field holds the dictated text exactly <dictations> times (each landed once, none
 # twice), and the clipboard after the run is what it was before, which was readable.
 paste_verdict() {
@@ -3208,6 +3302,7 @@ live_starts_of() {
     black_pill_held | black_pill_cut_short | black_pill_buttons | black_pill_second_click | black_pill_beside_panel | black_pill_dragged | black_pill_keeps_focus | black_pill_full_screen) echo black-pill black-pill-reduced ;;
     nothing_recorded_before_yes | each_side_in_its_own_file | dictation_inside_a_meeting | stops_after_hang_up | killed_while_recording) echo real-streams real-streams-killed ;;
     lost_sound_comes_back) echo real-freeze ;;
+    agent_card_keeps_focus | agent_esc_cancels | agent_words_pasted | agent_words_placed | agent_answer_after_typing | agent_card_after_typing | agent_event_takes_return) echo run2l run2l-agent ;;
     *) return 1 ;;
   esac
 }

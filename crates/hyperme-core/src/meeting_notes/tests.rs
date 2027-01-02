@@ -63,6 +63,8 @@ impl LanguageModel for Script {
         on_event(Event::Text(text));
         on_event(Event::Usage {
             input: 10,
+            cached: 0,
+            cache_written: 0,
             output: 2,
         });
         if let Some(end) = self.ends.get(nth).cloned().unwrap_or(Some(End::Stop)) {

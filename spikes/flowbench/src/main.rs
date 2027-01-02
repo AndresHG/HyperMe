@@ -3,10 +3,12 @@
 //! Measures the time from key release to cleaned text for two pipelines, on recorded samples or
 //! on the live microphone. The plan is `docs/SPEED_TEST.md`.
 
+mod agent_check;
 mod allowance;
 mod audio;
 mod cleanup;
 mod commands;
+mod door_check;
 mod fake;
 mod http;
 mod split;
@@ -389,6 +391,32 @@ struct Args {
     #[arg(long, value_name = "PATH")]
     out: Option<PathBuf>,
 
+    /// Whether Hyper's agent works with its real model (spec 922): the invented requests of
+    /// agent-check.json through the app's own agent, with the marks, the prices and the stop written
+    /// there. Real paid calls to Anthropic. What it finds goes to a new folder in DIR
+    #[arg(long, value_name = "DIR")]
+    agent_check: Option<PathBuf>,
+
+    /// Whether offering the agent makes the ready commands worse (spec 922, AC-10): every command case
+    /// with the door and without, and the requests meant for the agent. Marks, prices and stop are in
+    /// door-check.json. Real paid calls to Anthropic. What it finds goes to a new folder in DIR
+    #[arg(long, value_name = "DIR", conflicts_with = "agent_check")]
+    door_check: Option<PathBuf>,
+
+    /// With --door-check, the owner's own texts from FILE in place of the invented ones. The file and DIR
+    /// stay out of the repository; door_real.py judges the answers of the door
+    #[arg(long, value_name = "FILE", requires = "door_check")]
+    real: Option<PathBuf>,
+
+    /// With --door-check, another question in place of the door: whether the words are for Hyper or for
+    /// somebody else. second_question.py judges the answers, and with --real second_question_real.py
+    #[arg(long, requires = "door_check")]
+    second_question: bool,
+
+    /// --agent-check or --door-check with good answers in place of a model: no key, no money
+    #[arg(long)]
+    rehearse: bool,
+
     /// Sample names to run, for example es-01 en-01; default: every WAV in samples/
     samples: Vec<String>,
 }
@@ -418,6 +446,21 @@ async fn main() -> Result<()> {
     refuse_closed_on_openrouter(&args)?;
     if let Some(dir) = &args.samples_dir {
         SAMPLES_DIR.set(dir.clone()).expect("set once");
+    }
+    if let Some(dir) = &args.agent_check {
+        return agent_check::run(dir, args.rehearse).await;
+    }
+    if let Some(dir) = &args.door_check {
+        return door_check::run(
+            dir,
+            args.rehearse,
+            args.real.as_deref(),
+            args.second_question,
+        )
+        .await;
+    }
+    if args.rehearse {
+        bail!("--rehearse goes with --agent-check or --door-check");
     }
     if !args.score_cleanup.is_empty() {
         return speechscore::run_cleanup(

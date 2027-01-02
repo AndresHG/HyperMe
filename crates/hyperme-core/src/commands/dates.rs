@@ -106,7 +106,13 @@ pub fn check_dates(
         && arguments["remind"].is_null()
         && arguments["tasks"][0]["remind"].is_null();
     if let ([date], true) = (&mut found[..], one)
-        && let Some(day) = unread_day(&tokens(&date.words), &date.check, &said, when)
+        && let Some(day) = unread_day(
+            &tokens(&date.words),
+            &date.check,
+            &said,
+            when,
+            Reading::Task,
+        )
     {
         date.check = DateCheck::ModelOnly(day.to_string());
         date.worked_out = true;
@@ -116,9 +122,9 @@ pub fn check_dates(
 
 /// When a command was said: the clock, and the rules its day words are read by.
 #[derive(Clone, Copy)]
-struct At<'r> {
-    now: PrimitiveDateTime,
-    rules: &'r DayRules,
+pub(super) struct At<'r> {
+    pub(super) now: PrimitiveDateTime,
+    pub(super) rules: &'r DayRules,
 }
 
 fn walk(value: &Value, at: String, said: &[String], when: At, found: &mut Vec<CheckedDate>) {
@@ -178,15 +184,22 @@ fn compare(ours: Option<Said>, model: Option<&str>) -> Option<DateCheck> {
 /// The model's day with our time, when `phrase`, the words we read, is only a part of what was `said` of the
 /// day and does not contradict it: a time alone with the model's day said elsewhere ("on 3 January at
 /// 13:00" given as "at 13:00"), or a weekday without what moves it ("last Friday" given as "Friday").
-/// With no sign of the model's day in the words ours stands.
-fn unread_day(phrase: &[String], check: &DateCheck, said: &[String], when: At) -> Option<Said> {
+/// With no sign of the model's day in the words ours stands. The one rule for a to-do and for an event,
+/// each with its `reading` of an hour.
+pub(super) fn unread_day(
+    phrase: &[String],
+    check: &DateCheck,
+    said: &[String],
+    when: At,
+    reading: Reading,
+) -> Option<Said> {
     let DateCheck::Disagree { ours, model } = check else {
         return None;
     };
     let ((ours, time), (theirs, _)) = (parse_iso(ours)?, parse_iso(model)?);
     let at = said.windows(phrase.len()).position(|w| w == phrase)?;
     let end = at + phrase.len();
-    let read = |words: &[String]| resolve_on(&words.join(" "), when.now, when.rules, Reading::Task);
+    let read = |words: &[String]| resolve_on(&words.join(" "), when.now, when.rules, reading);
     // A phrase with a day of its own cannot take "today" too.
     let time_alone = [&["today".to_owned()], phrase].concat();
     let part = if read(&time_alone).is_some() {
@@ -355,6 +368,15 @@ pub fn said_in(words: &str, said: &str) -> bool {
     was_said(words, &tokens(said))
 }
 
+/// `words` as `said` writes them, when they occur in it as [`said_in`] tells.
+pub(super) fn as_said(words: &str, said: &str) -> Option<String> {
+    let written: Vec<&str> = split(said).collect();
+    let (words, keys) = (tokens(words), tokens(said));
+    let mut places = 0..(keys.len() + 1).saturating_sub(words.len());
+    let at = places.find(|at| !words.is_empty() && keys[*at..].starts_with(&words))?;
+    Some(written[at..at + words.len()].join(" "))
+}
+
 /// `words` occur, word for word, in `said`.
 fn was_said(words: &str, said: &[String]) -> bool {
     let words = tokens(words);
@@ -376,10 +398,12 @@ fn agrees(ours: Said, model: &str) -> bool {
 
 /// Lower case, accents folded (ñ kept), split at anything but letters, digits and `:`.
 pub(super) fn tokens(text: &str) -> Vec<String> {
+    split(text).map(dictionary::key).collect()
+}
+
+fn split(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !(c.is_alphanumeric() || c == ':'))
         .filter(|w| !w.is_empty())
-        .map(dictionary::key)
-        .collect()
 }
 
 /// Words that may stand around a date without changing it.

@@ -6,8 +6,10 @@
 
 use serde_json::Value;
 
+use crate::commands::event::CREATE_EVENT;
 use crate::connector_settings::AccountEntry;
 use crate::connector_setup::{features, may_use, offered};
+use crate::mail::draft::CREATE_DRAFT;
 use crate::registry::{Connector, ToolAccess, glob};
 
 /// What happens when a tool is asked for.
@@ -66,7 +68,8 @@ fn implied_missing<'a>(connector: &'a Connector, feature: &str) -> Option<&'a st
         .map(|entry| entry.missing.as_str())
 }
 
-/// What the preview card shows (R-23).
+/// What the preview card shows (R-23), and what Enter sends: the only copy of the account and of the
+/// arguments, set by [`preview`] alone, so nothing else can be sent (spec 922, R-32).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Preview {
     pub title: String,
@@ -74,6 +77,26 @@ pub struct Preview {
     pub lines: Vec<(String, String)>,
     /// The Enter button's words.
     pub enter: String,
+    account: String,
+    arguments: Value,
+}
+
+impl Preview {
+    /// The account it goes to, such as `google:work`.
+    pub fn account(&self) -> &str {
+        &self.account
+    }
+
+    /// The name the user gave that account, such as `work`.
+    pub fn label(&self) -> &str {
+        let named = self.account.split_once(':');
+        named.map_or(self.account.as_str(), |(_, label)| label)
+    }
+
+    /// The arguments of the one call.
+    pub fn arguments(&self) -> &Value {
+        &self.arguments
+    }
 }
 
 fn shown(value: &Value) -> Option<String> {
@@ -91,31 +114,76 @@ fn shown(value: &Value) -> Option<String> {
     }
 }
 
+/// The tools whose preview says every argument (spec 922, R-32).
+const WHOLE: [&str; 2] = [CREATE_EVENT, CREATE_DRAFT];
+
+/// Whether an argument needs no line: it is always the same, and is so now (the user's own calendar,
+/// nobody told, their signature), or another line says it (an event's When, the mail a draft replies to).
+fn left_out(key: &str, value: &Value) -> bool {
+    match key {
+        "calendarId" => *value == "primary",
+        "notificationLevel" => *value == "NONE",
+        "includeSignature" => *value == true,
+        "endTime" | "allDay" | "timeZone" | "replyToMessageId" => true,
+        _ => false,
+    }
+}
+
+/// What no line of `fields` says of `args`, each as it is, nested or empty too.
+fn uncovered(fields: &[[String; 2]], args: &Value) -> Vec<(String, String)> {
+    let says_all = |value: &Value| {
+        let texts = |list: &Vec<Value>| list.iter().all(Value::is_string);
+        shown(value).is_some() && value.as_array().is_none_or(texts)
+    };
+    let left = args
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, value)| {
+            let covered = fields.iter().any(|[field, _]| field == *key) && says_all(value);
+            !covered && !left_out(key, value)
+        });
+    left.map(|(key, value)| {
+        let text = value.as_str().map(str::to_owned);
+        (key.clone(), text.unwrap_or_else(|| value.to_string()))
+    })
+    .collect()
+}
+
 /// The preview of `tool` with `args`: the preset's title, labels and order, or every argument
 /// when the preset has no preview for it.
 pub fn preview(connector: &Connector, account: &AccountEntry, tool: &str, args: &Value) -> Preview {
     let place = format!("{} · {}", connector.name, account.label);
-    match connector.actions.iter().find(|a| a.tool == tool) {
-        Some(action) => Preview {
-            title: format!("{} in {place}", action.title),
-            lines: action
+    let (title, lines, enter) = match connector.actions.iter().find(|a| a.tool == tool) {
+        Some(action) => {
+            let mut lines: Vec<(String, String)> = action
                 .fields
                 .iter()
                 .filter_map(|[key, label]| Some((label.clone(), shown(args.get(key)?)?)))
-                .collect(),
-            enter: action.enter.clone(),
-        },
-        None => Preview {
-            title: format!("Run {tool} in {place}"),
-            lines: args
-                .as_object()
+                .collect();
+            if WHOLE.contains(&tool) {
+                lines.extend(uncovered(&action.fields, args));
+            }
+            let title = format!("{} in {place}", action.title);
+            (title, lines, action.enter.clone())
+        }
+        None => (
+            format!("Run {tool} in {place}"),
+            args.as_object()
                 .map(|map| {
                     map.iter()
                         .filter_map(|(k, v)| Some((k.clone(), shown(v)?)))
                         .collect()
                 })
                 .unwrap_or_default(),
-            enter: "Run".to_owned(),
-        },
+            "Run".to_owned(),
+        ),
+    };
+    Preview {
+        title,
+        lines,
+        enter,
+        account: account.id(),
+        arguments: args.clone(),
     }
 }

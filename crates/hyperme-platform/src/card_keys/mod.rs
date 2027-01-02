@@ -30,6 +30,9 @@ pub const TYPING_GRACE: Duration = Duration::from_millis(500);
 /// which sees every key-down, writes it.
 static LAST_KEY_DOWN_MS: AtomicU64 = AtomicU64::new(0);
 
+/// Every key-down since HyperMe started. Nothing resets it, [`forget_typing`] neither.
+static KEY_DOWNS: AtomicU64 = AtomicU64::new(0);
+
 /// How long a card on screen takes no ↵ and no number: one pressed so soon was meant for the app in
 /// front, and reaches it ([`KeyGate::answers_from`]; owner, 31 December 2026, for ↵).
 pub const LOOK_FIRST: Duration = Duration::from_millis(500);
@@ -46,6 +49,15 @@ fn now_ms() -> u64 {
 /// A key went down somewhere: the hotkey listener calls this for every key-down.
 pub fn note_key_down() {
     LAST_KEY_DOWN_MS.store(now_ms(), Ordering::Relaxed);
+    KEY_DOWNS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// How many keys went down so far, to know whether one did since the user asked for something (spec 922,
+/// R-33). One typed in a password field is not seen. `None` until the first is heard: a listener that
+/// hears nothing (no Input Monitoring, a grant gone stale, a copy that starts none) looks the same as
+/// nobody typing.
+pub fn key_downs() -> Option<u64> {
+    Some(KEY_DOWNS.load(Ordering::Relaxed)).filter(|&heard| heard > 0)
 }
 
 /// A key event reached the hotkey listener, a modifier's too, with this source user data. One that
@@ -643,6 +655,18 @@ mod tests {
         assert!(super::typing_now());
         super::forget_typing();
         assert!(!super::typing_now());
+    }
+
+    /// Spec 922, AC-24 (R-33): a key typed since the user asked still counts once the clock of typing is
+    /// forgotten, so the agent's card takes a click only.
+    #[test]
+    fn a_key_then_forget_typing_still_means_click() {
+        super::note_key_down();
+        let asked = super::key_downs();
+        assert!(asked.is_some());
+        super::note_key_down();
+        super::forget_typing();
+        assert_ne!(super::key_downs(), asked);
     }
 
     use std::sync::Mutex;

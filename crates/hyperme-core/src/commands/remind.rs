@@ -30,8 +30,8 @@ const OPEN: [&str; 5] = ["later", "later on", "luego", "mas tarde", "despues"];
 /// Said before the time, and nothing to do with it: "until Monday", "dentro de 2 horas".
 const LEADING: [&str; 7] = ["until", "till", "for", "hasta", "para", "dentro de", "in"];
 
-/// A reminder's own words, as [`dates`] says them.
-const SAME: [(&str, &str); 10] = [
+/// The parts of today, as [`dates`] says them.
+const TODAY: [(&str, &str); 7] = [
     ("this morning", "today in the morning"),
     ("esta mañana", "today in the morning"),
     ("this afternoon", "today in the afternoon"),
@@ -39,6 +39,10 @@ const SAME: [(&str, &str); 10] = [
     ("this evening", "today in the evening"),
     ("tonight", "today in the evening"),
     ("esta noche", "today in the evening"),
+];
+
+/// A reminder's own words, as [`dates`] says them.
+const SAME: [(&str, &str); 3] = [
     ("next week", "next monday"),
     ("la semana que viene", "next monday"),
     ("la proxima semana", "next monday"),
@@ -91,13 +95,7 @@ pub fn read(
     for (ours, theirs) in SAME {
         words = replaced(&words, ours, theirs);
     }
-    // "tomorrow afternoon", "Friday night".
-    words = replaced(&words, "night", "evening");
-    for part in ["morning", "afternoon", "evening"] {
-        if !has(&words, &format!("the {part}")) {
-            words = replaced(&words, part, &format!("in the {part}"));
-        }
-    }
+    words = day_parts(&words);
     let local = now.to_offset(zone.offset_at(now));
     let local = local.date().with_time(local.time());
     let resolve = |words: &str| dates::resolve_on(words, local, rules, Reading::Reminder);
@@ -160,6 +158,22 @@ fn replaced(words: &str, from: &str, to: &str) -> String {
         .replace(&format!(" {from} "), &format!(" {to} "))
         .trim()
         .to_owned()
+}
+
+/// `words` with the parts of a day as [`dates`] says them: "tonight", "tomorrow afternoon", "Friday night".
+pub(super) fn day_parts(words: &str) -> String {
+    let said = |words: String, (ours, theirs): &(&str, &str)| replaced(&words, ours, theirs);
+    let mut words = replaced(
+        &TODAY.iter().fold(words.to_owned(), said),
+        "night",
+        "evening",
+    );
+    for part in ["morning", "afternoon", "evening"] {
+        if !has(&words, &format!("the {part}")) {
+            words = replaced(&words, part, &format!("in the {part}"));
+        }
+    }
+    words
 }
 
 /// What asks for a reminder (R-40): a command with none of these sets none, whatever the model
@@ -351,7 +365,7 @@ fn is_number(word: &str) -> bool {
 }
 
 /// Whether the command `said` asks for a reminder.
-pub(super) fn asked(said: &str) -> bool {
+pub(crate) fn asked(said: &str) -> bool {
     let said = spoken(said).join(" ");
     ASKS.iter().any(|phrase| has(&said, phrase))
 }

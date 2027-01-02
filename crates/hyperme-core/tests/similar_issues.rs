@@ -287,5 +287,8 @@ fn the_likely_account_is_the_one_named_or_the_default() {
     // On the server the plan, and so the search, uses.
     let target = similar::likely_target(&reg, &both.connectors, "a Linear ticket", None).unwrap();
     let plan = plan(&both, json!({"title": "Crash", "tracker": "linear"}));
-    assert_eq!((target.account, target.server), (plan.account, plan.server));
+    assert_eq!(
+        (target.account.as_str(), target.server),
+        (plan.preview.account(), plan.server)
+    );
 }

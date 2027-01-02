@@ -1,0 +1,31 @@
+# Spec 922 (slice 6): the mail of the second account of `agenttwo` (scripts/rig-e2e.sh), invented; its
+# events are agent.toml's, added by agent_seeds. Its newest inbox message has the date of agent.toml's,
+# so both are moved by the same days. Google asks for an OK before it opens a thread here (AC-20), and
+# holds mails back in every search of the agent's (AC-19).
+
+events_a_page = 1
+names_apart = true
+mails_held_back = 1
+
+[[threads]]
+id = "thread-s1"
+[[threads.messages]]
+id = "message-s1"
+subject = "Studio keys"
+sender = "Marta Soler <marta.soler@example.com>"
+to = ["studio@example.org"]
+snippet = "The keys are at the front desk."
+body = "The keys are at the front desk."
+internal_date = 1796900000000
+labels = ["INBOX", "UNREAD"]
+
+[[threads]]
+id = "thread-kiln"
+[[threads.messages]]
+id = "message-kiln"
+subject = "The kiln"
+sender = "Noa Ferrer <noa.ferrer@example.com>"
+to = ["studio@example.org"]
+snippet = "The kiln needs a new door"
+body = "The kiln needs a new door before the winter."
+internal_date = 1795000000000

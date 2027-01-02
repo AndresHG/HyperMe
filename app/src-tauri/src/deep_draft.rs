@@ -619,7 +619,7 @@ pub fn failure_view(failure: Failure, project: &DeepProject) -> CommandView {
 /// The mail needs no reply (R-44): a quick draft's card for it, with the agent's reason as its own
 /// words, and what left for the web or was refused, which has no other card to be on.
 pub fn no_reply_view(read: &ReadForReply, why: &str, watch: Watch) -> CommandView {
-    let mut view = mail_draft::no_reply_view(&read.fields, &read.thread);
+    let mut view = mail_draft::no_reply_view(&read.fields, &read.thread, None);
     view.lines.push(format!("Claude Code says: {why}"));
     view.lines.extend(watch.lines);
     view

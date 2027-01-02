@@ -19,7 +19,7 @@ use crate::config::Connectors;
 use crate::connector_settings::AccountEntry;
 use crate::mail::filter::is_no_reply;
 use crate::people::Mailbox;
-use crate::registry::{Connector, Pull, Registry, ToolAccess};
+use crate::registry::{Connector, Pull, Registry, ThreadRead, ToolAccess};
 use crate::schedule::{Schedule, Zone, local_instant};
 use crate::scheduler::{Job, JobKind};
 use crate::tasks::{NewTask, Source, TaskStore};
@@ -401,7 +401,8 @@ pub struct Event {
     pub url: Option<String>,
     pub status: Option<String>,
     /// Who organises it and who is invited, address and name apart, in the answer's order
-    /// (issue #353). Kept for the people index after 1.0; never sent to a model.
+    /// (issue #353), without rooms and without the user. Only [`crate::people::invited`] may write the
+    /// attendees for a model: names, never an address.
     pub organizer: Option<Mailbox>,
     pub attendees: Vec<Mailbox>,
     /// How many minutes before the start Google Calendar pops up for it: its own reminders, or the
@@ -416,9 +417,12 @@ pub struct Event {
 
 impl Event {
     pub(crate) fn cancelled(&self) -> bool {
-        self.status.as_deref() == Some("cancelled")
+        self.status.as_deref() == Some(CANCELLED)
     }
 }
+
+/// The status of an event that was called off.
+const CANCELLED: &str = "cancelled";
 
 /// The events cache (design.md, "Storage").
 pub trait EventStore: Send + Sync {
@@ -613,6 +617,11 @@ fn time_at(text: &str, zone: &dyn Zone) -> Option<(UtcDateTime, bool)> {
     if let Ok(at) = OffsetDateTime::parse(text, &Rfc3339) {
         return Some((at.to_utc(), false));
     }
+    Some((local_midnight(day_of(text)?, zone).to_utc(), true))
+}
+
+/// The day of `YYYY-MM-DD`.
+pub(crate) fn day_of(text: &str) -> Option<Date> {
     let mut parts = text.splitn(3, '-').map(str::parse::<i32>);
     let (Some(Ok(year)), Some(Ok(month)), Some(Ok(day))) =
         (parts.next(), parts.next(), parts.next())
@@ -620,8 +629,7 @@ fn time_at(text: &str, zone: &dyn Zone) -> Option<(UtcDateTime, bool)> {
         return None;
     };
     let month = time::Month::try_from(u8::try_from(month).ok()?).ok()?;
-    let day = Date::from_calendar_date(year, month, u8::try_from(day).ok()?).ok()?;
-    Some((local_midnight(day, zone).to_utc(), true))
+    Date::from_calendar_date(year, month, u8::try_from(day).ok()?).ok()
 }
 
 /// A mailbox from two fields of `item`, or `None` when both are missing.
@@ -645,21 +653,15 @@ fn organizer_at(item: &Value, fields: &BTreeMap<String, String>) -> Option<Mailb
 
 /// An event's attendees: the list at the `attendees` field, each read with the
 /// `attendee_address` and `attendee_name` paths. One marked true at `attendee_resource` is a
-/// room or other resource, not a person, and is left out.
+/// room or other resource, not a person, and one at `attendee_self` is the user: both are left out.
 fn attendees_at(item: &Value, fields: &BTreeMap<String, String>) -> Vec<Mailbox> {
     let Some(Value::Array(list)) = fields.get("attendees").and_then(|path| lookup(item, path))
     else {
         return Vec::new();
     };
-    let resource = |attendee: &Value| {
-        fields
-            .get("attendee_resource")
-            .and_then(|path| lookup(attendee, path))
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-    };
+    let is = |attendee: &Value, field: &str| flag_at(attendee, fields, field) == Some(true);
     list.iter()
-        .filter(|attendee| !resource(attendee))
+        .filter(|a| !is(a, "attendee_resource") && !is(a, "attendee_self"))
         .filter_map(|attendee| mailbox_at(attendee, fields, "attendee_address", "attendee_name"))
         .collect()
 }
@@ -889,6 +891,19 @@ async fn event_items<C: ToolCaller>(
     pull: &Pull,
     args: Value,
 ) -> Result<Vec<Value>, SyncError> {
+    let listed = event_pages(caller, pull, args).await?;
+    if !listed.whole {
+        return Err(incomplete(pull));
+    }
+    Ok(listed.items)
+}
+
+/// As [`event_items`], with what a partial list held.
+async fn event_pages<C: ToolCaller>(
+    caller: &C,
+    pull: &Pull,
+    args: Value,
+) -> Result<Listed, SyncError> {
     let read = |answer: &Value| {
         items(answer, pull)
             .map(|page| {
@@ -898,21 +913,177 @@ async fn event_items<C: ToolCaller>(
             })
             .map_err(SyncError::Failed)
     };
-    let listed = match &pull.cursor {
-        Some(cursor) => cursor_pages(caller, pull, cursor, args, MAX_PAGES, read).await?,
+    match &pull.cursor {
+        Some(cursor) => cursor_pages(caller, pull, cursor, args, MAX_PAGES, read).await,
         None => {
             let answer = caller.call(&pull.server, &pull.tool, args).await?;
-            Listed {
+            Ok(Listed {
                 items: read(&answer)?.unwrap_or_default(),
                 whole: true,
                 total: None,
-            }
+            })
         }
-    };
-    if !listed.whole {
-        return Err(incomplete(pull));
     }
-    Ok(listed.items)
+}
+
+/// An event a search found, and the page that shows it (not its meeting link).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundEvent {
+    pub event: Event,
+    pub page: Option<String>,
+}
+
+/// What a search of a calendar found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FoundEvents {
+    pub events: Vec<FoundEvent>,
+    /// False when more follow that were not read.
+    pub whole: bool,
+    /// How many could not be read, for want of a field an event needs.
+    pub unreadable: usize,
+}
+
+/// Searches one account's events from the start of `from` to `to` (spec 922, R-16): the calendar
+/// pull's own tool, every page within MAX_PAGES, with `pull.search` holding `words` when there
+/// are any, in the order `newest_first` says. Unlike a sync, a partial list is returned and says
+/// so (R-14), and so is an item without the fields an event needs. Cancelled events and those the
+/// user declined are left out. Nothing is written anywhere.
+pub async fn search_events<C: ToolCaller>(
+    caller: &C,
+    account: &str,
+    pull: &Pull,
+    words: Option<&str>,
+    (from, to): (Date, OffsetDateTime),
+    now: UtcDateTime,
+    zone: &(dyn Zone + Sync),
+) -> Result<FoundEvents, SyncError> {
+    let first = local_midnight(from, zone);
+    let mut args = fill_args(&pull.args, first, first, to, now, zone);
+    if let Some(map) = args.as_object_mut() {
+        let order = match newest_first(first, to, now) {
+            true => &pull.newest_first,
+            false => &pull.soonest_first,
+        };
+        map.extend(
+            order
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone())),
+        );
+    }
+    if let (Some(words), Some(map)) = (words, args.as_object_mut()) {
+        if pull.search.is_empty() {
+            return Err(SyncError::Failed(format!("{}: has no search", pull.tool)));
+        }
+        map.extend(with_words(&pull.search, words));
+    }
+    let listed = event_pages(caller, pull, args).await?;
+    let mut found = FoundEvents {
+        events: Vec::new(),
+        whole: listed.whole,
+        unreadable: 0,
+    };
+    for item in &listed.items {
+        // First, since a cancelled one may come with no more than its id.
+        if text_at(item, &pull.fields, "status").as_deref() == Some(CANCELLED)
+            || response_at(item, &pull.fields).as_deref() == Some("declined")
+        {
+            continue;
+        }
+        let Some(event) = map_event(item, pull, account, zone) else {
+            found.unreadable += 1;
+            continue;
+        };
+        if !found.events.iter().any(|f| f.event.id == event.id) {
+            let page = text_at(item, &pull.fields, "page");
+            found.events.push(FoundEvent { event, page });
+        }
+    }
+    Ok(found)
+}
+
+/// Whether a search from `from` to `to` lists the newest events first: when most of it has gone
+/// by, so a list cut short loses the oldest ("the last time", though it ends today); else the
+/// soonest first.
+pub(crate) fn newest_first(from: OffsetDateTime, to: OffsetDateTime, now: UtcDateTime) -> bool {
+    now - from.to_utc() >= to.to_utc() - now
+}
+
+/// A mail thread that [`look_for_mail`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundMail {
+    pub mail: MailMeta,
+    /// False when the service gave no date: `received_at` is then the time of the search.
+    pub dated: bool,
+}
+
+/// What [`look_for_mail`] found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FoundMails {
+    pub mails: Vec<FoundMail>,
+    /// False when more follow that were not read, or one came with no id.
+    pub whole: bool,
+    /// The service held some back until the user approves it.
+    pub held_back: bool,
+}
+
+/// Looks for one account's mail threads with `query`, which `agent::mail::query` writes (spec 922,
+/// R-16): the mail pull's own tool, one call and one page, which says whether it is all of it
+/// (R-14). Unlike [`search_mail`], over all the mail. Nothing is stored.
+pub async fn look_for_mail<C: ToolCaller>(
+    caller: &C,
+    account: &str,
+    pull: &Pull,
+    query: &str,
+    now: UtcDateTime,
+) -> Result<FoundMails, SyncError> {
+    let look = pull.look.as_ref().ok_or("this connector has no search")?;
+    let args = pull.args.iter().chain(&look.args);
+    let mut args: Map<String, Value> = args.map(|(k, v)| (k.clone(), v.clone())).collect();
+    args.insert(look.arg.clone(), Value::String(query.to_owned()));
+    let answer = caller
+        .call(&pull.server, &pull.tool, Value::Object(args))
+        .await?;
+    let listed = items(&answer, pull)?;
+    let mails: Vec<FoundMail> = listed
+        .iter()
+        .filter_map(|item| {
+            let id = text_at(item, &pull.fields, "id")?;
+            let date = text_at(item, &pull.fields, "date");
+            let mut mail = mail_meta(id, item, pull, account, now);
+            // A thread is listed with its messages, as it is read.
+            if let Some(read) = &pull.thread
+                && let Some(last) = lookup(item, &format!("{}.-1", read.list))
+            {
+                mail.sender = Mailbox::parse(&named_sender(last, read));
+            }
+            Some(FoundMail {
+                mail,
+                dated: date.is_some_and(|date| mail_date(&date).is_some()),
+            })
+        })
+        .collect();
+    let last = |cursor| more_follows(cursor, &answer) == Some(false);
+    Ok(FoundMails {
+        whole: pull.cursor.as_ref().is_some_and(last) && mails.len() == listed.len(),
+        mails,
+        held_back: held_back(&answer) > 0,
+    })
+}
+
+/// `args` with `{words}` filled in: the arguments of a pull's own search.
+fn with_words<'a>(
+    args: impl IntoIterator<Item = (&'a String, &'a Value)>,
+    words: &str,
+) -> Map<String, Value> {
+    args.into_iter()
+        .map(|(key, value)| {
+            let value = match value {
+                Value::String(text) => Value::String(text.replace("{words}", words)),
+                other => other.clone(),
+            };
+            (key.clone(), value)
+        })
+        .collect()
 }
 
 /// What a pull whose list was partial fails with: nothing changed.
@@ -1186,6 +1357,12 @@ pub fn meetings_on(
     day: Date,
     zone: &dyn Zone,
 ) -> Result<Vec<Meeting>, String> {
+    let events = events_on(store, day, zone)?;
+    Ok(events.into_iter().map(Meeting::from).collect())
+}
+
+/// The events behind [`meetings_on`], whole.
+pub fn events_on(store: &dyn EventStore, day: Date, zone: &dyn Zone) -> Result<Vec<Event>, String> {
     let next = day.checked_add(Duration::days(1)).unwrap_or(day);
     let from = local_midnight(day, zone).to_utc();
     let to = local_midnight(next, zone).to_utc();
@@ -1193,7 +1370,6 @@ pub fn meetings_on(
         .between(None, from, to)?
         .into_iter()
         .filter(|e| !e.cancelled() && !e.all_day)
-        .map(Meeting::from)
         .collect())
 }
 
@@ -1314,7 +1490,7 @@ fn listed(value: &Value) -> Option<String> {
 }
 
 /// A mail date: RFC 3339, an RFC 2822 header, or Unix milliseconds as text.
-fn mail_date(text: &str) -> Option<UtcDateTime> {
+pub(crate) fn mail_date(text: &str) -> Option<UtcDateTime> {
     use time::format_description::well_known::Rfc2822;
     if let Ok(at) = OffsetDateTime::parse(text, &Rfc3339) {
         return Some(at.to_utc());
@@ -2043,18 +2219,7 @@ pub async fn search_mail<C: ToolCaller>(
         return Ok(Vec::new());
     }
     let said = words.join(" ");
-    let args: Map<String, Value> = pull
-        .args
-        .iter()
-        .chain(&pull.search)
-        .map(|(key, value)| {
-            let value = match value {
-                Value::String(text) => Value::String(text.replace("{words}", &said)),
-                other => other.clone(),
-            };
-            (key.clone(), value)
-        })
-        .collect();
+    let args = with_words(pull.args.iter().chain(&pull.search), &said);
     let answer = caller
         .call(&pull.server, &pull.tool, Value::Object(args))
         .await?;
@@ -2425,14 +2590,65 @@ pub async fn read_thread<C: ToolCaller>(
     pull: &Pull,
     thread: &str,
 ) -> Result<Vec<ThreadMessage>, SyncError> {
-    let read = pull
-        .thread
-        .as_ref()
-        .ok_or("this connector cannot read a thread")?;
-    let tool = pull
-        .body_tool
-        .as_deref()
-        .ok_or("this connector cannot read a thread")?;
+    let answer = ask_thread(caller, pull, thread).await?;
+    let mut messages = messages_in(&answer, pull)?;
+    let last = messages.split_off(messages.len().saturating_sub(THREAD_MESSAGES));
+    Ok(last.into_iter().map(|(message, _)| message).collect())
+}
+
+/// All the messages of a thread, the oldest first, each with its sender's name and the names of its
+/// attachments, read as [`read_thread`] does. Those names are the agent's alone (spec 922): a
+/// draft, a summary and a deep task get what [`read_thread`] gives.
+pub async fn read_messages<C: ToolCaller>(
+    caller: &C,
+    pull: &Pull,
+    thread: &str,
+) -> Result<Vec<(ThreadMessage, Vec<String>)>, SyncError> {
+    let answer = ask_thread(caller, pull, thread).await?;
+    let read = pull.thread.as_ref().ok_or(NO_THREADS)?;
+    let attachments = |m: &Value| -> Vec<String> {
+        let path = read.fields.get("attachments");
+        let list = path.and_then(|path| lookup(m, path));
+        let list = list.and_then(Value::as_array).into_iter().flatten();
+        // One with no name is still one he is told of.
+        list.map(|a| text_at(a, &read.fields, "attachment_name").unwrap_or_else(|| "?".to_owned()))
+            .collect()
+    };
+    let messages = messages_in(&answer, pull)?.into_iter();
+    Ok(messages
+        .map(|(message, m)| {
+            let sender = named_sender(m, read);
+            (ThreadMessage { sender, ..message }, attachments(m))
+        })
+        .collect())
+}
+
+/// The sender of a message with the name that the service sends apart from the address, in the
+/// thread read's `names`; as it came when it holds a name itself, or when none was sent.
+fn named_sender(message: &Value, read: &ThreadRead) -> String {
+    let sender = text_at(message, &read.fields, "sender").unwrap_or_default();
+    let Mailbox { address, name } = Mailbox::parse(&sender);
+    let (Some(address), None) = (address, name) else {
+        return sender;
+    };
+    let same = |one: &String| {
+        let known = Mailbox::parse(one).address;
+        known.is_some_and(|known| known.eq_ignore_ascii_case(&address))
+    };
+    let mut names = list_at(message, &read.fields, "names").into_iter();
+    names.find(same).unwrap_or(sender)
+}
+
+const NO_THREADS: &str = "this connector cannot read a thread";
+
+/// The answer of the pull's body tool for one thread.
+async fn ask_thread<C: ToolCaller>(
+    caller: &C,
+    pull: &Pull,
+    thread: &str,
+) -> Result<Value, SyncError> {
+    let read = pull.thread.as_ref().ok_or(NO_THREADS)?;
+    let tool = pull.body_tool.as_deref().ok_or(NO_THREADS)?;
     let arg = pull.body_arg.as_deref().unwrap_or("id");
     let mut args: Map<String, Value> = read
         .args
@@ -2440,26 +2656,33 @@ pub async fn read_thread<C: ToolCaller>(
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     args.insert(arg.to_owned(), Value::String(thread.to_owned()));
-    let answer = caller.call(&pull.server, tool, Value::Object(args)).await?;
-    let list = lookup(&answer, &read.list)
+    caller.call(&pull.server, tool, Value::Object(args)).await
+}
+
+/// The messages in that answer, the oldest first, each beside what it was read from.
+fn messages_in<'a>(
+    answer: &'a Value,
+    pull: &Pull,
+) -> Result<Vec<(ThreadMessage, &'a Value)>, SyncError> {
+    let read = pull.thread.as_ref().ok_or(NO_THREADS)?;
+    let tool = pull.body_tool.as_deref().unwrap_or_default();
+    let list = lookup(answer, &read.list)
         .and_then(Value::as_array)
         .filter(|list| !list.is_empty())
         .ok_or_else(|| format!("{tool}: no messages in the answer"))?;
     let fields = &read.fields;
-    Ok(list[list.len().saturating_sub(THREAD_MESSAGES)..]
-        .iter()
-        .map(|m| ThreadMessage {
-            id: text_at(m, fields, "id"),
-            sender: text_at(m, fields, "sender").unwrap_or_default(),
-            to: list_at(m, fields, "to"),
-            cc: list_at(m, fields, "cc"),
-            date: text_at(m, fields, "date"),
-            subject: text_at(m, fields, "subject"),
-            body: text_at(m, fields, "body").unwrap_or_default(),
-            reply_to: text_at(m, fields, "reply_to"),
-            labels: list_at(m, fields, "labels"),
-        })
-        .collect())
+    let message = |m: &Value| ThreadMessage {
+        id: text_at(m, fields, "id"),
+        sender: text_at(m, fields, "sender").unwrap_or_default(),
+        to: list_at(m, fields, "to"),
+        cc: list_at(m, fields, "cc"),
+        date: text_at(m, fields, "date"),
+        subject: text_at(m, fields, "subject"),
+        body: text_at(m, fields, "body").unwrap_or_default(),
+        reply_to: text_at(m, fields, "reply_to"),
+        labels: list_at(m, fields, "labels"),
+    };
+    Ok(list.iter().map(|m| (message(m), m)).collect())
 }
 
 /// The most pages a pull reads: 1,000 issues at GitHub's 100 a page, 2,500 events at Google's

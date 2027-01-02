@@ -3041,6 +3041,7 @@ pub mod mac {
                     state: panel_chat::Asked::named(&t.state).unwrap_or(panel_chat::Asked::Asking),
                     question: t.question,
                     answer: t.answer,
+                    said: t.note,
                     message: t.message,
                 })
                 .collect(),
@@ -6958,6 +6959,7 @@ mod tests {
                          https://example.com/agenda."
                             .into(),
                     ),
+                    said: None,
                     state: Asked::Answered,
                     message: None,
                 },
@@ -6965,6 +6967,7 @@ mod tests {
                     id: 32,
                     question: "Who is in the review?".into(),
                     answer: None,
+                    said: None,
                     state: Asked::Failed,
                     message: Some("Couldn't reach the model".into()),
                 },
@@ -7744,6 +7747,7 @@ mod tests {
             id: 1,
             question: question.to_owned(),
             answer: Some(answer.to_owned()),
+            said: None,
             state: Asked::Answered,
             message: None,
         };
@@ -7770,7 +7774,11 @@ mod tests {
             dictation(1, words),
             dictation(2, "Buy oat milk"),
         ]));
-        for turn in [turn(words, "Yes"), turn("Who is Ana?", words)] {
+        let said = Turn {
+            said: Some(words.to_owned()),
+            ..turn("Who is Ana?", "Yes")
+        };
+        for turn in [turn(words, "Yes"), turn("Who is Ana?", words), said] {
             chat.read(Ok(Some(thread(turn))));
             forget(&mut todo, &mut dictations, &mut chat, &has);
             assert!(chat.view().turns.is_empty());

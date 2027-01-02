@@ -79,6 +79,9 @@ struct Shared {
     busy: bool,
     /// How many dictations and retries have begun, so one that is over between two looks is seen.
     dictations: u64,
+    /// [`since_now`] just after the last Enter, click or key of a card that asked Hyper something, and
+    /// after the last dictation (spec 922, slice 7, decision 7).
+    asked: crate::agent::Asked,
     /// The dictation Home asked to retry, while that retry runs (spec 98, R-16).
     home_retry: Option<DictationId>,
     /// History is on in the config (spec 98, R-19).
@@ -325,6 +328,7 @@ pub fn start(app: &AppHandle, menu: TrayMenu) {
         traces,
         busy: false,
         dictations: 0,
+        asked: Default::default(),
         home_retry: None,
         history_enabled: self::config(app).map_or(true, |config| config.history.enabled),
         dictionary: None,
@@ -1308,7 +1312,12 @@ async fn show_statuses(app: AppHandle, mut statuses: mpsc::UnboundedReceiver<Sta
             bubble_activity(&app, send);
         }
         match status {
-            Status::Transcribing if released.is_none() => released = Some(Instant::now()),
+            Status::Transcribing if released.is_none() => {
+                released = Some(Instant::now());
+                let mut shared = lock(&app);
+                let now = since_now(&shared);
+                shared.asked.note(true, now);
+            }
             Status::Ending { left_s, .. } => bubble_countdown(&app, left_s as u8),
             Status::Done { .. } => {
                 if let Some(at) = released.take() {
@@ -1694,10 +1703,10 @@ fn show_when(app: &AppHandle, view: View, may: impl FnOnce(&Shared) -> bool) -> 
         let shown_parks = (view.kind == crate::sheet_panel::KIND).then_some(true);
         let dropped = take_step(app, &mut shared, shown_parks);
         let unfinished = card_replaced(&mut shared);
-        // An answer still streaming stops with its card, under this lock, so it can never stop
-        // an answer whose card shows after it (review of PR 338; #596).
+        // An answer still streaming stops with its card (the agent's ends in Chat), under this
+        // lock, so it can never stop an answer whose card shows after it (review of PR 338; #596).
         if unfinished {
-            crate::chats::cancel_card_answer();
+            crate::chats::replace_card_answer();
         }
         let own = shared.own.take();
         // A pill state in the sheet's place (a dictation): what was held has left its mark and
@@ -2642,7 +2651,10 @@ fn show_card_as(
             let called = pill::parks_quietly(&card);
             take_step(app, &mut shared, Some(called))
         };
-        shared.card.show(card.clone(), update);
+        let anew = update
+            && shared.card.keys().holding()
+            && pill::answer_keys_change(shared.card.card(), &card);
+        shared.card.show(card.clone(), update && !anew);
         // Spec 507 R-27: its keys wait from the moment it is there, each time it comes.
         if let Some(ask) = pill::ask_on(Some(&card)) {
             let now = std::time::Instant::now();
@@ -2652,7 +2664,7 @@ fn show_card_as(
         // Spec 271, R-23: an answer still streaming for the answer card this one replaced stops
         // under this lock, so it can never stop an answer whose card shows after it (#596).
         if let Some((_, true)) = answer_gone {
-            crate::chats::cancel_card_answer();
+            crate::chats::replace_card_answer();
         }
         let keyboard_back = had_key && !panel_may_become_key();
         // Spec 1291 R-9, R-12: an alert, and a morning card with to-dos that wait, go when each
@@ -2666,9 +2678,10 @@ fn show_card_as(
             replaced_own,
             answer_gone,
             timed,
+            anew,
         )
     };
-    let (generation, dropped, sheet_ended, keyboard_back, replaced_own, answer_gone, timed) =
+    let (generation, dropped, sheet_ended, keyboard_back, replaced_own, answer_gone, timed, anew) =
         generation;
     // Spec 271, R-20: with Keep chats off its thread goes with the card (its stream stopped
     // above).
@@ -2730,7 +2743,7 @@ fn show_card_as(
         }
         let _ = events::Card(card.clone()).emit_to(app, PILL);
     });
-    if !update {
+    if !update || anew {
         hold_card_keys(app);
     }
     sync_panel(app);
@@ -2832,6 +2845,14 @@ fn hold_card_keys_if(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) -> bool
         if !may(&shared) {
             return false;
         }
+        // Spec 922 AC-24: a change of the agent's, when the next Enter may be meant for another app. Read
+        // under the lock that takes the keys, so they are never taken for a card that came in between.
+        if typed_since(&shared) {
+            shared.card.keys().let_go();
+            drop(shared);
+            let _ = events::CardKeys("click".to_owned()).emit_to(app, PILL);
+            return true;
+        }
         // Spec 577 R-10, R-12a: a draft panel state's 60 s starts when it first holds keys.
         let now = unix_ms();
         let started = match shared.card.card() {
@@ -2905,6 +2926,68 @@ fn hold_card_keys_if(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) -> bool
         let _ = events::CardKeys(keys_state_name(state).to_owned()).emit_to(app, PILL);
     }
     state.is_some()
+}
+
+/// The keys pressed and the dictations begun so far.
+fn since_now(shared: &Shared) -> crate::agent::Since {
+    crate::agent::Since {
+        keys: hyperme_platform::card_keys::key_downs(),
+        dictations: shared.dictations,
+    }
+}
+
+/// `since`, its keys unknown when macOS does not let HyperMe hear them. Asked of macOS only for the
+/// agent, never as a dictation ends.
+fn if_heard(since: crate::agent::Since) -> crate::agent::Since {
+    #[cfg(feature = "rig")]
+    if crate::rig::hears_keys() {
+        return since;
+    }
+    crate::agent::Since {
+        keys: since
+            .keys
+            .filter(|_| hyperme_platform::permissions::input_monitoring()),
+        ..since
+    }
+}
+
+/// Hyper was asked something just now, not by voice: its Enter or its button is the last one counted.
+pub fn asked_now(app: &AppHandle) {
+    let mut shared = lock(app);
+    let now = since_now(&shared);
+    shared.asked.note(false, now);
+}
+
+/// The counts of the last request, `aloud` (a dictation's) or not (see [`asked_now`]), for the agent to
+/// take as it starts.
+pub fn asked(app: &AppHandle, aloud: bool) -> crate::agent::Since {
+    let since = lock(app).asked.of(aloud);
+    if_heard(since)
+}
+
+/// The step of the command card on screen, if it holds one.
+fn step_on_screen(shared: &Shared) -> Option<&crate::voice_commands::Step> {
+    let serial = shared.command.current()?;
+    pill::shows_command(shared.card.card(), serial)
+        .then(|| shared.command.step())
+        .flatten()
+}
+
+/// The card on screen is a change of the agent's, and a key went down or a dictation began since it was
+/// asked for, or may have, when HyperMe cannot hear the keys (spec 922, AC-24).
+fn typed_since(shared: &Shared) -> bool {
+    step_on_screen(shared)
+        .and_then(crate::voice_commands::Step::prepared)
+        .is_some_and(|prepared| !prepared.since.nothing_until(if_heard(since_now(shared))))
+}
+
+/// The agent's chat whose change waits on the card on screen: a request to the agent goes on there, as
+/// it does from its answer's card (spec 922, slice 7, decision 10).
+pub fn prepared_thread(app: &AppHandle) -> Option<i64> {
+    let shared = lock(app);
+    step_on_screen(&shared)
+        .and_then(crate::voice_commands::Step::prepared)
+        .map(|prepared| prepared.thread)
 }
 
 /// Now, in Unix ms: a draft panel state's key window is read against it (spec 577 R-10, R-12a),
@@ -4114,6 +4197,55 @@ fn arrival<S>(
     Ok((step, result))
 }
 
+/// Where the card of a change the agent prepared goes as it comes (spec 922, slice 7, decision 8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Comes {
+    Shows,
+    /// In `command_pending`, until the dictation or its Undo is over.
+    Waits,
+    /// Another card is open: that one stays and this change ends.
+    Ends,
+}
+
+/// Whether the change of the chat `thread` leaves `card` its place: a command's, an edit's text, which
+/// would be lost, "Transcribe?", whose call would go unasked, and the answer of another chat (spec 922,
+/// slice 7, decision 8).
+fn stays(card: Option<&pill::Card>, thread: i64) -> bool {
+    match card {
+        Some(pill::Card::Command(_) | pill::Card::Meeting(_)) => true,
+        Some(pill::Card::Answer(answer)) => answer.thread != thread,
+        card => card.is_some_and(pill::Card::is_text),
+    }
+}
+
+/// `on_screen`: a card that [`stays`] is on the panel, with the step it holds, if any. `waiting`: the step in
+/// `command_pending`. `held_back`: a dictation runs, or the Undo of one is offered. A change of the same
+/// chat is no other command: this one takes its place, and that of an event's done card, which has no Undo
+/// to lose.
+fn comes(
+    step: &crate::voice_commands::Step,
+    on_screen: Option<Option<&crate::voice_commands::Step>>,
+    waiting: Option<&crate::voice_commands::Step>,
+    held_back: bool,
+) -> Comes {
+    use crate::{event_card, voice_commands::Step};
+    let chat = |step: &Step| step.prepared().map(|by| by.thread);
+    let other = |there: Option<&Step>| match there {
+        Some(Step::Event {
+            step: event_card::Step::Added(_),
+            ..
+        }) => false,
+        _ => there.and_then(chat) != chat(step),
+    };
+    if on_screen.is_some_and(other) || waiting.is_some_and(|step| other(Some(step))) {
+        Comes::Ends
+    } else if held_back {
+        Comes::Waits
+    } else {
+        Comes::Shows
+    }
+}
+
 /// Holds `step` for a new card and shows it: the card carries the serial its answers need.
 fn arm_command_card(
     app: &AppHandle,
@@ -4124,6 +4256,9 @@ fn arm_command_card(
     let ticket = crate::voice_commands::ticket_of(&step);
     // Spec 232 R-27: an event's card for a day outside the cache fills its clash line in.
     let event = crate::event_card::checking(&step);
+    // Of a draft, only before it is written: a written one is parked and comes back as any draft does.
+    let comes_now = step.runs_first() || !matches!(step, crate::voice_commands::Step::Mail { .. });
+    let prepared = step.prepared().filter(|_| comes_now).map(|by| by.thread);
     let replaced = {
         let mut shared = lock(app);
         // Spec 577: a Draft write's result, delivered once (W2). One whose "Writing a draft…"
@@ -4157,6 +4292,35 @@ fn arm_command_card(
                 return;
             }
         };
+        if let Some(thread) = prepared {
+            let up = stays(shared.card.card(), thread);
+            let on_screen = up.then(|| step_on_screen(&shared));
+            let waiting = shared.command_pending.as_ref().map(|(step, _)| step);
+            let place = comes(&step, on_screen, waiting, shared.busy || undo);
+            if place != Comes::Shows {
+                let ends = if place == Comes::Waits {
+                    let earlier = shared.command_pending.replace((step, Some(view)));
+                    earlier.map(|(step, _)| step)
+                } else {
+                    Some(step.behind_another())
+                };
+                drop(shared);
+                if let Some(step) = ends {
+                    crate::voice_commands::dropped(app, step);
+                }
+                return;
+            }
+            if step.runs_first() {
+                // The change before it in the same chat goes as it starts. An open draft is parked, and
+                // is what shows again.
+                let earlier = take_step(app, &mut shared, Some(true));
+                drop(shared);
+                if let Some(earlier) = earlier {
+                    crate::voice_commands::dropped(app, earlier);
+                }
+                return begin_command(app, step, None);
+            }
+        }
         if shared.busy {
             // A dictation got in the way (review of PR 355): the step ends now, and its card shows
             // afterwards only as information. A deep draft's gives its quick draft back, parked.
@@ -4202,6 +4366,9 @@ fn arm_command_card(
         );
         let (serial, replaced) = shared.command.arm(step);
         view.serial = serial;
+        if let Some(step) = shared.command.step_for_mut(serial) {
+            step.shows(Instant::now());
+        }
         replaced.and_then(|step| leaves(app, &mut shared, step, parked, true))
     };
     if let Some(step) = replaced {
@@ -4217,9 +4384,28 @@ fn arm_command_card(
     if let (Some(plan), Some(base)) = (event, base) {
         crate::event_card::spawn_clashes(app, base, plan);
     }
+    if (done || prepared.is_some()) && ended_unseen(app, serial) {
+        return;
+    }
     if done {
         watch_done_card(app, serial);
     }
+}
+
+/// Ends the command of the card `serial` if a dictation began before it could show. What was done stays
+/// done, and what is on the panel is not this card's to close.
+fn ended_unseen(app: &AppHandle, serial: u64) -> bool {
+    let step = {
+        let mut shared = lock(app);
+        if pill::shows_command(shared.card.card(), serial) {
+            return false;
+        }
+        shared.command.take_for(serial)
+    };
+    if let Some(step) = step {
+        crate::voice_commands::dropped(app, step);
+    }
+    true
 }
 
 /// A command that waited leaves before its card showed: a Draft it holds is parked, as when its
@@ -4276,16 +4462,6 @@ fn watch_done_card(app: &AppHandle, serial: u64) {
         }
     };
     let first = seen(&app);
-    if first.card == DoneCard::Gone {
-        // A dictation began before it could show: what was done stays done, and what is on the
-        // panel is not this card's to close.
-        // Two statements, so the lock is let go before the command ends.
-        let step = lock(&app).command.take_for(serial);
-        if let Some(step) = step {
-            crate::voice_commands::dropped(&app, step);
-        }
-        return;
-    }
     tauri::async_runtime::spawn(async move {
         // The pointer is read with no lock held: it waits for the main thread.
         let now = |app: &AppHandle, dictating: bool, awaited: bool| Now {
@@ -4425,7 +4601,19 @@ pub fn card_still_shown(app: &AppHandle, generation: u64) -> bool {
 #[tauri::command]
 #[specta::specta]
 pub fn card_command_main(app: AppHandle, serial: u64) {
-    let Some(step) = lock(&app).command.take_for(serial) else {
+    let mut shared = lock(&app);
+    let answer = crate::voice_commands::answered(&mut shared.command, serial, Instant::now());
+    // Too soon, the card stays (spec 922, AC-24). It takes only a click from here, since the tap still
+    // counts from when the card came and would swallow an Enter that this one refuses again.
+    let early = answer.is_err();
+    if early {
+        shared.card.keys().let_go();
+    }
+    drop(shared);
+    if early {
+        let _ = events::CardKeys("click".to_owned()).emit_to(&app, PILL);
+    }
+    let Ok(Some(step)) = answer else {
         return;
     };
     // Retry on a deep draft (spec 507): the card stays until the next is ready.
@@ -4834,7 +5022,16 @@ fn settle_when(app: &AppHandle, may: impl FnOnce(&Shared) -> bool) {
         // At rest on the bead (no native bubble), what waited rises over it (second review of
         // PR 568); emptying the panel lets it rise in `hide_as`.
         Change::Show(view) => {
-            let shown = show_when(app, view, may).is_some();
+            // An answer card is closed here, not replaced, so the agent's answer stops too (spec 922,
+            // R-13), told before `show_when` would let it end in Chat, and under the same lock.
+            let closes = |shared: &Shared| {
+                let may = may(shared);
+                if may && pill::answer_leaves(shared.card.card(), false).is_some() {
+                    crate::chats::cancel_card_answer();
+                }
+                may
+            };
+            let shown = show_when(app, view, closes).is_some();
             if shown && meeting {
                 rises_after_a_double_click(app);
             } else if shown && !command_after_undo(app) {
@@ -4880,8 +5077,10 @@ fn hide_as(app: &AppHandle, replaced: bool, may: impl FnOnce(&Shared) -> bool) -
         // Spec 271, R-23: an answer still streaming stops with its card, closed or replaced,
         // under this lock, so it can never stop an answer whose card shows after it (#596).
         let closed = pill::answer_leaves(closed.as_ref(), false);
-        if unfinished || closed.is_some() {
+        if closed.is_some() {
             crate::chats::cancel_card_answer();
+        } else if unfinished {
+            crate::chats::replace_card_answer();
         }
         (
             closed,
@@ -5021,6 +5220,9 @@ fn after_kept_panel(app: &AppHandle) -> bool {
                 // stay, and a command card armed in between parks it again (spec 577 R-8a).
                 let (serial, replaced) = shared.command.arm(step);
                 view.serial = serial;
+                if let Some(step) = shared.command.step_for_mut(serial) {
+                    step.shows(Instant::now());
+                }
                 shared.restoring = Some((serial, view.clone()));
                 Rises::Draft(Box::new((view, replaced)))
             }
@@ -6775,6 +6977,99 @@ mod tests {
         assert_eq!(arrival(&mut writes, &mut late, "step"), Err("step"));
         let mut plain = crate::mail_draft::writing();
         assert_eq!(arrival(&mut writes, &mut plain, "step"), Ok(("step", None)));
+    }
+
+    /// The change the agent prepared in the chat `thread`, as its card comes.
+    fn change_in(thread: i64) -> crate::voice_commands::Step {
+        use hyperme_core::commands::task_actions;
+        let todo = hyperme_core::agent::change::Todo {
+            plan: task_actions::Plan {
+                worked_out: false,
+                change: task_actions::Change::Add(Vec::new()),
+                questions: Vec::new(),
+            },
+            lines: Vec::new(),
+            start: None,
+        };
+        let by = crate::agent::Prepared {
+            thread,
+            turn: 1,
+            hold: 0,
+            since: Default::default(),
+            spanish: false,
+            shown: None,
+            ended: None,
+        };
+        crate::voice_commands::prepared_card(
+            hyperme_core::agent::change::Made::Todo(Box::new(todo)),
+            by,
+        )
+        .0
+    }
+
+    /// Spec 922 R-22 (slice 7, decision 8): a change that comes while another card is open, a command's
+    /// done one or one with no step ("Creating…") too, or while a command waits for the dictation to
+    /// end, ends there. With nothing open it waits for a dictation or its Undo; a new command then takes
+    /// its place, by `set_command`, which asks nothing of it.
+    #[test]
+    fn a_waiting_command_stays_and_a_new_one_wins() {
+        let ready = crate::voice_commands::Step::Notice(None);
+        let change = change_in(3);
+        for held_back in [false, true] {
+            assert_eq!(comes(&change, None, Some(&ready), held_back), Comes::Ends);
+            for on_screen in [Some(&ready), None] {
+                let there = comes(&change, Some(on_screen), None, held_back);
+                assert_eq!(there, Comes::Ends);
+            }
+        }
+        assert_eq!(comes(&change, None, None, true), Comes::Waits);
+        assert_eq!(comes(&change, None, None, false), Comes::Shows);
+        assert!(ready.prepared().is_none(), "a ready command is never asked");
+
+        // An event's done card has no Undo to lose, so it gives its place.
+        let added = crate::voice_commands::Step::Event {
+            step: crate::event_card::Step::Added(None),
+            said: None,
+        };
+        let there = |held_back| comes(&change, Some(Some(&added)), None, held_back);
+        assert_eq!((there(false), there(true)), (Comes::Shows, Comes::Waits));
+
+        // An edit's text, "Transcribe?" and another chat's answer stay too. The agent's own answer
+        // gives its place.
+        let answer = |thread| pill::answer_card(thread, "Remind me", pill::AnswerState::Thinking);
+        let transcribe = pill::Card::Meeting(pill::MeetingView {
+            serial: 3,
+            title: "Transcribe?".into(),
+            language: "Language: Spanish".into(),
+            other_language: "Change to English".into(),
+            who_reads: String::new(),
+            never: None,
+            keys: true,
+        });
+        for (card, there) in [
+            (Some(transcribe), true),
+            (Some(pill::edited_card("The text he edited")), true),
+            (Some(answer(4)), true),
+            (Some(answer(3)), false),
+            (None, false),
+        ] {
+            assert_eq!(stays(card.as_ref(), 3), there, "{card:?}");
+            let place = comes(&change, there.then_some(None), None, false);
+            assert_eq!(place == Comes::Ends, there, "{card:?}");
+        }
+    }
+
+    /// Spec 922 R-22 (slice 7, decision 8): "make it at six" takes the place of the change before it in
+    /// the same chat, on screen or waiting; one of another chat stays.
+    #[test]
+    fn a_card_of_the_same_chat_is_replaced() {
+        let (change, before, other) = (change_in(3), change_in(3), change_in(4));
+        let on_screen = |there, held_back| comes(&change, Some(Some(there)), None, held_back);
+        assert_eq!(on_screen(&before, false), Comes::Shows);
+        assert_eq!(on_screen(&before, true), Comes::Waits);
+        assert_eq!(on_screen(&other, false), Comes::Ends);
+        assert_eq!(comes(&change, None, Some(&before), true), Comes::Waits);
+        assert_eq!(comes(&change, None, Some(&other), true), Comes::Ends);
     }
 
     /// T-11 AC-4 (#814 item 7, #707): the hide's paint goes through the gate the shows paint

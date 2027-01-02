@@ -99,11 +99,11 @@ fn plans(config: &Config) -> Value {
         .map(|args| {
             let plan = match ticket::plan(args, &registry, &config.connectors) {
                 Ok(plan) => json!({
-                    "account": plan.account,
+                    "account": plan.preview.account(),
                     "connector": plan.connector,
                     "server": plan.server,
                     "tool": plan.tool,
-                    "arguments": plan.arguments,
+                    "arguments": plan.preview.arguments(),
                     "card": {
                         "title": plan.preview.title,
                         "lines": plan.preview.lines,

@@ -199,14 +199,14 @@ fails "1240 AC-6 converted_to_draft as a trigger" "e2e.yml runs on 'converted_to
 
 # Issue 1496, AC-4: e2e.yml has one Mac job for each half scripts/rig-e2e-lib.sh lists.
 fresh
-edit e2e.yml 's/half: \[1, 2, 3, 4\]/half: [1, 2, 3]/'
-fails "1496 AC-4 a half that no job runs" "e2e.yml runs the halves '1 2 3', not '1 2 3 4' (halves in scripts/rig-e2e-lib.sh)"
+edit e2e.yml 's/half: \[1, 2, 3, 4, 5\]/half: [1, 2, 3, 4]/'
+fails "1496 AC-4 a half that no job runs" "e2e.yml runs the halves '1 2 3 4', not '1 2 3 4 5' (halves in scripts/rig-e2e-lib.sh)"
 fresh
-sed 's/^halves="1 2 3 4"/halves="1 2 3 4 5"/' "$work/root/scripts/rig-e2e-lib.sh" > "$work/lib" && mv "$work/lib" "$work/root/scripts/rig-e2e-lib.sh"
-fails "1496 AC-4 a fifth half without its job" "e2e.yml runs the halves '1 2 3 4', not '1 2 3 4 5' (halves in scripts/rig-e2e-lib.sh)"
+sed 's/^halves="1 2 3 4 5"/halves="1 2 3 4 5 6"/' "$work/root/scripts/rig-e2e-lib.sh" > "$work/lib" && mv "$work/lib" "$work/root/scripts/rig-e2e-lib.sh"
+fails "1496 AC-4 a sixth half without its job" "e2e.yml runs the halves '1 2 3 4 5', not '1 2 3 4 5 6' (halves in scripts/rig-e2e-lib.sh)"
 fresh
 rm "$work/root/scripts/rig-e2e-lib.sh"
-fails "1496 AC-4 halves that cannot be read" "e2e.yml runs the halves '1 2 3 4', not ''"
+fails "1496 AC-4 halves that cannot be read" "e2e.yml runs the halves '1 2 3 4 5', not ''"
 
 # shape <types line or empty> <job text>: a new workflow for pull requests.
 shape() {

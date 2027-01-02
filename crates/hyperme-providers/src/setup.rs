@@ -11,7 +11,7 @@ use hyperme_core::connectors::AccountData;
 use std::sync::Arc;
 
 use hyperme_core::registry::{Auth, Connector, DeviceEndpoints, Transport};
-use hyperme_core::secrets::SecretStore;
+use hyperme_core::secrets::{MemorySecretStore, SecretStore};
 use serde_json::{Value, json};
 
 use crate::device::{DeviceClient, DeviceToken};
@@ -152,6 +152,13 @@ pub fn oauth_client(
     )))
 }
 
+/// A store that settles what hangs on an account before it replaces its token, which may be of another
+/// person's account under the same name (spec 922, R-19). The Keychain's own store is none, so a sign-in
+/// that does not go through the app's does not compile.
+pub trait SignInStore: SecretStore {}
+
+impl SignInStore for MemorySecretStore {}
+
 /// Signs the account `<connector>:<label>` in with only the scopes `features` switch on. A
 /// client whose refresh token ends within a week is a project in "Testing": the sign-in is
 /// revoked and removed, and the error points at the fix (R-10a). The answer says which
@@ -160,7 +167,7 @@ pub async fn sign_in_account(
     oauth: &OAuthClient,
     connector: &Connector,
     browser: &(dyn Browser + Sync),
-    store: &(dyn SecretStore + Sync),
+    store: &(dyn SignInStore + Sync),
     label: &str,
     features: &[String],
     timeout: Duration,

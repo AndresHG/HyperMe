@@ -70,13 +70,13 @@ fn a_linear_ticket_goes_to_the_default_team() {
         json!({"title": "Crash on upload", "body": "The sheet closes and the app quits.", "tracker": "Linear"}),
         Some("github:work"),
     );
-    assert_eq!(plan.account, "linear:test");
+    assert_eq!(plan.preview.account(), "linear:test");
     assert_eq!(plan.connector, "linear");
     assert_eq!(plan.server, "linear");
     assert_eq!(plan.tool, "save_issue");
     assert_eq!(
-        plan.arguments,
-        json!({"team": "MOB", "title": "Crash on upload", "description": "The sheet closes and the app quits."})
+        plan.preview.arguments(),
+        &json!({"team": "MOB", "title": "Crash on upload", "description": "The sheet closes and the app quits."})
     );
     assert_eq!(
         first_line(&plan),
@@ -104,8 +104,8 @@ fn a_linear_ticket_goes_to_the_default_team() {
         None,
     );
     assert_eq!(
-        labelled.arguments,
-        json!({"team": "MOB", "title": "Dark mode", "labels": ["Feature"]})
+        labelled.preview.arguments(),
+        &json!({"team": "MOB", "title": "Dark mode", "labels": ["Feature"]})
     );
 }
 
@@ -116,7 +116,11 @@ fn routing_follows_the_words_then_the_last_tracker() {
     let last = Some("github:work");
     let team = |args: Value| {
         let plan = plan(&config, args, last);
-        (plan.account, plan.arguments["team"].clone(), plan.flag)
+        (
+            plan.preview.account().to_owned(),
+            plan.preview.arguments()["team"].clone(),
+            plan.flag,
+        )
     };
     // A team said picks Linear, with case, spacing, "the" and "team" ignored.
     for said in [
@@ -145,8 +149,8 @@ fn routing_follows_the_words_then_the_last_tracker() {
 
     // "in GitHub" picks GitHub's default repository, with no flag.
     let github = plan(&config, json!({"title": "X", "tracker": "GitHub"}), last);
-    assert_eq!(github.account, "github:work");
-    assert_eq!(github.arguments["repo"], "rocket");
+    assert_eq!(github.preview.account(), "github:work");
+    assert_eq!(github.preview.arguments()["repo"], "rocket");
     assert_eq!(github.flag, None);
     // A repository said picks GitHub, as in 0.2.
     let named = plan(
@@ -154,7 +158,7 @@ fn routing_follows_the_words_then_the_last_tracker() {
         json!({"title": "X", "destination": "dotfiles"}),
         last,
     );
-    assert_eq!(named.arguments["repo"], "dotfiles");
+    assert_eq!(named.preview.arguments()["repo"], "dotfiles");
     assert_eq!(named.flag, None);
 
     // A name two teams share is refused with both, never guessed.
@@ -174,7 +178,7 @@ fn routing_follows_the_words_then_the_last_tracker() {
 
     // Nothing named: the last tracker used, flagged on the card's first line.
     let fallback = plan(&config, json!({"title": "X"}), last);
-    assert_eq!(fallback.account, "github:work");
+    assert_eq!(fallback.preview.account(), "github:work");
     assert_eq!(fallback.flag, Some("last used"));
     assert_eq!(fallback.place, "GitHub · octo-org/rocket");
     // The flag is not among the preview's lines: those stay as in 0.2.
@@ -185,7 +189,7 @@ fn routing_follows_the_words_then_the_last_tracker() {
 
     // Linear used last.
     let linear = plan(&config, json!({"title": "X"}), Some("linear:test"));
-    assert_eq!(linear.account, "linear:test");
+    assert_eq!(linear.preview.account(), "linear:test");
     assert_eq!(linear.flag, Some("last used"));
 }
 
@@ -197,16 +201,16 @@ fn routing_follows_the_words_then_the_last_tracker() {
 fn with_no_last_ticket_the_first_tracker_is_flagged() {
     let config = both();
     let first = plan(&config, json!({"title": "X"}), None);
-    assert_eq!(first.account, "github:work");
+    assert_eq!(first.preview.account(), "github:work");
     assert_eq!(first.flag, Some("first connected"));
 
     let linear_first = self::config(&format!("{LINEAR}{GITHUB}"));
     let first = plan(&linear_first, json!({"title": "X"}), None);
-    assert_eq!(first.account, "linear:test");
+    assert_eq!(first.preview.account(), "linear:test");
     assert_eq!(first.flag, Some("first connected"));
 
     let gone = plan(&config, json!({"title": "X"}), Some("linear:old"));
-    assert_eq!(gone.account, "linear:test");
+    assert_eq!(gone.preview.account(), "linear:test");
     assert_eq!(gone.flag, Some("last used"));
     let unknown = plan(&config, json!({"title": "X"}), Some("jira:work"));
     assert_eq!(unknown.flag, Some("first connected"));
@@ -222,7 +226,7 @@ fn github_alone_never_reads_the_last_tracker() {
         &config.connectors
     ));
     let plan = plan(&config, json!({"title": "X"}), Some("linear:test"));
-    assert_eq!(plan.account, "github:work");
+    assert_eq!(plan.preview.account(), "github:work");
     assert_eq!(plan.flag, None);
     assert!(ticket::routes_by_last_used(
         &registry(&both()),
@@ -243,7 +247,7 @@ fn without_the_write_switch_linear_takes_no_ticket() {
         &config.connectors
     ));
     let plan = plan(&config, json!({"title": "X"}), Some("linear:test"));
-    assert_eq!(plan.account, "github:work");
+    assert_eq!(plan.preview.account(), "github:work");
     assert_eq!(plan.flag, None);
 
     let alone = self::config(&read_only);
@@ -283,13 +287,13 @@ fn the_schema_follows_the_connected_trackers() {
         json!({"title": "X", "destination": "Linear"}),
         None,
     );
-    assert_eq!(said.arguments["team"], "MOB");
+    assert_eq!(said.preview.arguments()["team"], "MOB");
     let in_github = plan(
         &both(),
         json!({"title": "X", "destination": "github"}),
         Some("linear:test"),
     );
-    assert_eq!(in_github.account, "github:work");
+    assert_eq!(in_github.preview.account(), "github:work");
     assert_eq!(in_github.flag, None);
 }
 
@@ -498,7 +502,7 @@ fn names_two_places_share_are_refused_across_trackers() {
         json!({"title": "X", "destination": "octo-org/web"}),
         None,
     );
-    assert_eq!(full.arguments["repo"], "web");
+    assert_eq!(full.preview.arguments()["repo"], "web");
 
     let second = LINEAR.replace("label = \"test\"", "label = \"home\"");
     let two = self::config(&format!("{LINEAR}{second}"));
@@ -558,7 +562,7 @@ fn only_what_was_said_counts_as_named() {
         last,
         "create a ticket for this crash",
     );
-    assert_eq!(invented.account, "github:work");
+    assert_eq!(invented.preview.account(), "github:work");
     assert_eq!(invented.flag, Some("last used"));
 
     let said = heard(
@@ -567,7 +571,7 @@ fn only_what_was_said_counts_as_named() {
         last,
         "create a ticket for this in Linear",
     );
-    assert_eq!(said.account, "linear:test");
+    assert_eq!(said.preview.account(), "linear:test");
     assert_eq!(said.flag, None);
     let team = heard(
         &config,
@@ -575,7 +579,7 @@ fn only_what_was_said_counts_as_named() {
         last,
         "crea un ticket en el equipo mobile",
     );
-    assert_eq!(team.arguments["team"], "MOB");
+    assert_eq!(team.preview.arguments()["team"], "MOB");
     assert_eq!(team.flag, None);
 
     // GitHub alone keeps 0.2: the model's repository is taken as it comes.
@@ -586,7 +590,7 @@ fn only_what_was_said_counts_as_named() {
         None,
         "create a ticket for this",
     );
-    assert_eq!(repo.arguments["repo"], "dotfiles");
+    assert_eq!(repo.preview.arguments()["repo"], "dotfiles");
 }
 
 /// Review of PR 430: with two Linear workspaces, the pick is flagged and the card names the
@@ -600,7 +604,7 @@ fn two_workspaces_are_flagged_and_named() {
         &config.connectors
     ));
     let first = plan(&config, json!({"title": "X"}), None);
-    assert_eq!(first.account, "linear:test");
+    assert_eq!(first.preview.account(), "linear:test");
     assert_eq!(first.flag, Some("first connected"));
     assert_eq!(first.place, "Linear · test · Mobile");
     assert_eq!(
@@ -608,7 +612,7 @@ fn two_workspaces_are_flagged_and_named() {
         ("Team".to_owned(), "Linear · test · Mobile".to_owned())
     );
     let home = plan(&config, json!({"title": "X"}), Some("linear:home"));
-    assert_eq!(home.account, "linear:home");
+    assert_eq!(home.preview.account(), "linear:home");
     assert_eq!(home.flag, Some("last used"));
 
     let two = "[[connectors.accounts]]\nconnector = \"github\"\nlabel = \"home\"\n\
@@ -681,7 +685,7 @@ fn a_short_key_counts_only_as_whole_words() {
         None,
         "create a ticket for this title",
     );
-    assert_eq!(inside.arguments["team"], "MOB");
+    assert_eq!(inside.preview.arguments()["team"], "MOB");
     assert_eq!(inside.flag, Some("first connected"));
     let said = heard(
         &config,
@@ -689,7 +693,7 @@ fn a_short_key_counts_only_as_whole_words() {
         None,
         "create a ticket in IT",
     );
-    assert_eq!(said.arguments["team"], "IT");
+    assert_eq!(said.preview.arguments()["team"], "IT");
     assert_eq!(said.flag, None);
 
     // The tracker too: "Linear" inside "nonlinear" is not "in Linear".
@@ -699,7 +703,7 @@ fn a_short_key_counts_only_as_whole_words() {
         Some("github:work"),
         "create a ticket for this nonlinear bug",
     );
-    assert_eq!(tracker.account, "github:work");
+    assert_eq!(tracker.preview.account(), "github:work");
     assert_eq!(tracker.flag, Some("last used"));
 }
 
@@ -712,7 +716,7 @@ fn issue990_a_linear_write_not_granted_takes_no_ticket() {
     let not_granted = format!("{LINEAR}granted_scopes = [\"read\"]\n");
     let config = config(&format!("{GITHUB}{not_granted}"));
     let plan = plan(&config, json!({"title": "X"}), Some("linear:test"));
-    assert_eq!(plan.account, "github:work");
+    assert_eq!(plan.preview.account(), "github:work");
     let alone = self::config(&not_granted);
     for words in [
         "create a ticket for this in Linear",

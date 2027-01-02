@@ -122,7 +122,13 @@
   }
 
   async function disconnect() {
-    const note = page.disconnect_note ? ` ${page.disconnect_note}` : '';
+    // Spec 381 R-31 and spec 922 R-22: Google is the one kind of account a chat is about for now; a
+    // to-do comes from any.
+    const chats = connector === 'google'
+      ? " Chats about this account's mail or calendar, or that used a to-do from it, are deleted too."
+      : ' Chats that used a to-do from it are deleted too.';
+    const kept = ' Commands you asked for, added or not, stay in Commands for as long as Keep for says, or for 30 days with Dictation history off.';
+    const note = chats + kept + (page.disconnect_note ? ` ${page.disconnect_note}` : '');
     if (!confirm(`Disconnect ${page.title}? This removes access and deletes what HyperMe cached from this account.${note}`)) return;
     try {
       await commands.connectorsDisconnect(page.id);

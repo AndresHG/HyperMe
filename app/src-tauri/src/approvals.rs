@@ -441,7 +441,7 @@ mod tests {
                 to: vec!["alex@example.test".to_owned()],
                 subject: "Re: Lunch".to_owned(),
                 reply_to_message_id: None,
-                reply_to_differs: false,
+                reply_to_differs: None,
             },
             body: "Hi Alex".to_owned(),
             original: "Hi Alex".to_owned(),

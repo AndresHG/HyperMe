@@ -11,8 +11,7 @@ mod tasks_store;
 use std::path::Path;
 use std::sync::Mutex;
 
-use hyperme_core::brief;
-use hyperme_core::chat::day_context;
+use hyperme_core::chat::{DayMeeting, day_context};
 use hyperme_core::config::{Config, Connectors, DEFAULT_CONFIG};
 use hyperme_core::connector_settings as cs;
 use hyperme_core::people::Mailbox;
@@ -286,10 +285,10 @@ async fn the_pull_keeps_the_type_and_the_own_answer() {
 }
 
 /// Issue #353, AC-3: a pull keeps each event's organiser and attendees, address and display name
-/// apart, in the answer's order, without rooms. AC-4: none of them reaches the meetings the
-/// daily rhythm gets or the day context Chat sends to a model.
+/// apart, in the answer's order, without rooms and without the user. Spec 271, R-15 (owner, 30 December
+/// 2026): of them, the day context Chat sends to a model holds the guests' names, never an address.
 #[tokio::test]
-async fn the_pull_keeps_organiser_and_attendees_apart_and_away_from_models() {
+async fn the_pull_keeps_people_apart_and_sends_their_names_never_addresses() {
     let calendar = FakeCalendar::default();
     let mut planning = event(
         "a1",
@@ -342,27 +341,27 @@ async fn the_pull_keeps_organiser_and_attendees_apart_and_away_from_models() {
         [
             mailbox("host@example.test", Some("Host Person")),
             mailbox("guest@example.test", None),
-            mailbox("me@example.test", Some("Synthetic Me")),
         ]
     );
     assert_eq!(stored[1].organizer, None);
     assert!(stored[1].attendees.is_empty());
 
-    let meetings = sync::meetings_on(&store, date(27), &Plus1).unwrap();
+    let meetings = sync::events_on(&store, date(27), &Plus1).unwrap();
     assert_eq!(meetings.len(), 2);
     let meetings = meetings
         .into_iter()
-        .map(|m| brief::Meeting {
+        .map(|m| DayMeeting {
             title: m.title,
             start: m.start.time(),
             end: m.end.time(),
-            account: Some(m.account),
-            link: m.url,
+            guests: m.attendees,
         })
         .collect();
     let sent = day_context("today", date(27), 0, &[], &[(date(27), meetings)]).to_string();
     assert!(sent.contains("Planning"), "{sent}");
-    for private in ["example.test", "Host Person", "Synthetic Me"] {
+    assert!(sent.contains(">Host Person; 1 not named<"), "{sent}");
+    assert_eq!(sent.matches("invited").count(), 1, "none for Focus: {sent}");
+    for private in ["example.test", "Synthetic Me", "Room 4"] {
         assert!(
             !sent.contains(private),
             "{private} reached the model: {sent}"
