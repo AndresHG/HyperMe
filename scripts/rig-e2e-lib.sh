@@ -2612,6 +2612,8 @@ forget_while_chat_is_used() {
         why="the refusal of a spoken question says: $(pill_text)"
       elif ! kept_with_its_sound "$(newest_failed)"; then
         why="a refused question was not kept with its sound"
+      elif [ "$(sql "SELECT message FROM dictations WHERE id = $(newest_failed)")" != "Your knowledge is changing right now. Try again in a moment." ]; then
+        why="History does not say why the question was refused"
       elif [ "$(asked_of rig-agent)" != "$agent" ]; then
         why="a refused question went to the agent's model"
       elif ! forget_held; then

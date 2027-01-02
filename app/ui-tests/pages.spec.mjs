@@ -6609,7 +6609,7 @@ test('pill-question-refused-by-forget', async ({ page }) => {
     await page.setViewportSize({ width: width(label), height: 32 });
     await page.evaluate((label) => window.__mockEmit('pill', { kind: 'retry', label, hide_after_ms: null, retry: true }), label);
     await expect(page.locator('.label')).toHaveText(label);
-    return page.locator('.label').evaluate((el) => el.scrollWidth > el.clientWidth);
+    return page.locator('.label').evaluate((el) => el.scrollWidth > el.clientWidth + 1);
   };
   await open(page, 'pill.html', { width: 420, height: 32 });
   expect(await cut('Your knowledge is changing right now. Try again in a moment. · Retry')).toBe(true);
