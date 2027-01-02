@@ -2531,14 +2531,17 @@ forget_a_to_do_that_speaks() {
   clear_pill
   report forget_a_to_do_that_speaks "$why"
 }
-# AC-97 (R-130, R-131): Forget is kept back just before it looks. A dictation is kept meanwhile as ever, and
-# is found; a follow-up in the agent's chat waits, and what its model then gets has nothing of it.
+# AC-97 (R-130, R-131): first an answer that does not end: Forget waits for it, a dictation begun meanwhile
+# is pasted, and Forget then says that it did nothing. Then Forget is kept back just before it looks. A
+# dictation is pasted and kept meanwhile as ever, and is found; a follow-up in the agent's chat waits, and what its model then gets has nothing of it.
 forget_config() { agent_config "${data_dir:-$work/data}/config.toml"; }
 forget_held() { [ "$(rig_get /rig/hold-forget | jq -r '.held' 2> /dev/null)" = true ]; }
 forget_hold() { [ "$(rig_post /rig/hold-forget/on | jq -r '.hold_forget' 2> /dev/null)" = true ]; }
 forget_let_go() { rig_post /rig/hold-forget/off > /dev/null; }
+forget_waits() { [ "$(rig_get /rig/hold-answer | jq -r '.forget_waits' 2> /dev/null)" = true ]; }
+forget_says() { js home 'return document.querySelector("#forget")?.innerText'; }
 forget_while_chat_is_used() {
-  local why="" page="people/Alex Example.md" thread said agent left
+  local why="" page="people/Alex Example.md" thread said agent left pasted
   went_on() { [ "$(asked_of rig-agent)" != "$agent" ] || [ "$(turns_of "$thread")" != "answered:|answered:" ]; }
   if ! learn_restart forget_config || ! agent_opened; then
     why="the app did not start again with the agent"
@@ -2558,11 +2561,38 @@ forget_while_chat_is_used() {
     clear_pill
   fi
   if [ -z "$why" ]; then
+    pasted=$(insert_times | grep -c .)
+    if [ "$(rig_post /rig/hold-answer/on | jq -r '.hold_answer' 2> /dev/null)" != true ]; then
+      why="the rig kept no answer going"
+    elif ! forget_press Forget all || ! until_n 4 forget_waits; then
+      why="Forget did not wait for the answer: $(forget_says)"
+    elif ! key_pressed || ! until_n 4 in_progress || ! forget_waits; then
+      why="no dictation began while Forget waited: $(pill_text), $(forget_says)"
+    elif ! until_n 30 inserts_kept $((pasted + 1)) || ! why=$(insert_verdict $((pasted + 1)) 1500); then
+      why="a dictation while Forget waited: ${why:-it was not pasted}"
+    elif ! until_n 10 page_has home "Your knowledge is changing right now. Try again in a moment."; then
+      why="Forget did not give up: $(forget_says)"
+    elif ! known_has "$page" "- $FORGET_FACT"; then
+      why="Forget gave up, and the fact is gone"
+    fi
+    rig_post /rig/hold-answer/off > /dev/null
+    until_n 10 not_busy
+    clear_pill
+    if [ -z "$why" ]; then
+      forget_press Done
+      js home "[...document.querySelectorAll('#knowledge-fact button')].find(b => b.innerText.trim() === 'Forget…')?.click(); return true" > /dev/null
+      if ! until_n 10 page_has home "This cannot be undone"; then why="Forget did not open again: $(forget_says)"; fi
+    fi
+  fi
+  if [ -z "$why" ]; then
     said=$(newest_done)
+    pasted=$(insert_times | grep -c .)
     if ! forget_hold || ! forget_press Forget all || ! until_n 10 forget_held; then
       why="Forget was not kept back: $(js home 'return document.querySelector("#forget")?.innerText')"
     elif ! key_pressed || ! until_n 30 newer_done "${said:-0}" || ! until_n 10 not_busy; then
       why="a dictation did not end while Forget was under way: $(pill_text)"
+    elif ! until_n 10 inserts_kept $((pasted + 1)) || ! why=$(insert_verdict $((pasted + 1)) 1500); then
+      why="a dictation while Forget was under way: ${why:-it was not pasted}"
     elif ! forget_held; then
       why="Forget went on before the dictation had ended"
     fi
